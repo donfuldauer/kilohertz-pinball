@@ -1,0 +1,11 @@
+config.toml: render_quality: "High" is not valid here (unknown variant `High`, expected one of `low`, `medium`, `high`
+in `render_quality`); using the default
+config.toml: unknown key future_section (kept)
+config.toml: unknown key future_top (kept)
+config.toml: unknown key future_when (kept)
+config.toml: unknown key backglass_pip.extra_pip (kept)
+config.toml: unknown key calibration.future_cal (kept)
+config.toml: unknown key calibration.plunger.future_plunger (kept)
+config.toml: unknown key audio.future_audio (kept)
+config.toml: unknown key telemetry.future_t (kept)
+config.toml: unknown key dof.future_d (kept)

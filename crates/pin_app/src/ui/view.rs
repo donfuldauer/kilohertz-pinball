@@ -16,13 +16,8 @@
 //!   kept), and textures of tables no longer listed are dropped each frame in
 //!   time linear in the cache and the table count.
 
-use super::config::AppConfig;
-use super::menu::{
-    MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MenuInput, MenuState, Panel, SettingChange,
-    SettingRow, TableLoadState,
-};
-use super::scan::{TableEntry, TableFeature, TableStatus};
-use pin_core::input::{CabinetAxis, CabinetInput};
+use super::menu::{MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MenuInput, MenuState, Panel};
+use super::panels::{self, PanelCtx};
 use pin_render::ui::{egui, show_overlay};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,39 +27,19 @@ use std::path::{Path, PathBuf};
 /// evicted least recently used first.
 pub const PREVIEW_TEXTURE_BUDGET_BYTES: u64 = 64 << 20;
 
-/// Vertical inner margin of a table row, points (each side).
-const ROW_MARGIN_Y: f32 = 2.0;
-/// Horizontal inner margin of a table row, points (each side).
-const ROW_MARGIN_X: f32 = 4.0;
-
 /// Highlight of the focused row.
-const FOCUS_FILL: egui::Color32 = egui::Color32::from_rgb(40, 70, 120);
+pub(in crate::ui) const FOCUS_FILL: egui::Color32 = egui::Color32::from_rgb(40, 70, 120);
 /// Badge fill.
-const BADGE_FILL: egui::Color32 = egui::Color32::from_rgb(60, 90, 60);
+pub(in crate::ui) const BADGE_FILL: egui::Color32 = egui::Color32::from_rgb(60, 90, 60);
 /// Error text.
-const ERROR_TEXT: egui::Color32 = egui::Color32::from_rgb(255, 120, 110);
+pub(in crate::ui) const ERROR_TEXT: egui::Color32 = egui::Color32::from_rgb(255, 120, 110);
 /// Footer key hints: light grey, ≈ 10:1 contrast on the near-black backdrop
 /// (4.4 review N15 asks for ≥ 4.5:1).
 pub const HINT_TEXT: egui::Color32 = egui::Color32::from_rgb(200, 200, 205);
 /// Footer hint size relative to the body text height.
 const HINT_SIZE_FRACTION: f32 = 0.8;
 /// Accent for titles.
-const TITLE_TEXT: egui::Color32 = egui::Color32::from_rgb(250, 230, 160);
-
-/// Width share of the settings list in the input panel.
-const INPUT_SETTINGS_FRACTION: f32 = 0.62;
-/// Narrowest body (points) that shows two columns side by side (settings +
-/// live readings, table list + details); narrower panels stack them.
-const SIDE_BY_SIDE_MIN_WIDTH: f32 = 700.0;
-/// The same for the table browser (list + details need less width).
-const TABLES_SIDE_BY_SIDE_MIN_WIDTH: f32 = 560.0;
-/// Width (side by side) or height (stacked) share of the table list.
-const TABLE_LIST_FRACTION: f32 = 0.5;
-
-/// Short names of the cabinet inputs for the live display.
-const INPUT_NAMES: [&str; CabinetInput::COUNT] = [
-    "L flip", "R flip", "L upper", "R upper", "Action", "Start", "Launch", "Tilt",
-];
+pub(in crate::ui) const TITLE_TEXT: egui::Color32 = egui::Color32::from_rgb(250, 230, 160);
 
 /// Bound each additional upload to 16 MiB, even for a poster-sized custom print.
 fn card_texture(ctx: &egui::Context, image: &pin_assets::ImageData) -> Option<egui::TextureHandle> {
@@ -101,7 +76,7 @@ struct CachedPreview {
 /// keyed by bundle path, see the module docs) and the scroll-into-view state.
 #[derive(Default)]
 pub struct MenuView {
-    pub(super) table: Option<std::sync::Arc<crate::orchestrator::TableVisuals>>,
+    pub(in crate::ui) table: Option<std::sync::Arc<crate::orchestrator::TableVisuals>>,
     cards: Option<Vec<egui::TextureHandle>>,
     previews: BTreeMap<PathBuf, CachedPreview>,
     /// Sum of `bytes` over `previews`.
@@ -181,41 +156,13 @@ impl MenuView {
             let footer_h = footer_height(ui);
             let body_h = (ui.available_height() - footer_h).max(0.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), body_h), |ui| {
-                match state.panel() {
-                    Panel::Tables => self.tables(ui, state, scroll, &mut out),
-                    Panel::Display => settings(ui, state, state.display_rows(), scroll, &mut out),
-                    Panel::Input => {
-                        // Settings get ~60 % of the width (label + slider +
-                        // value box), the live readings the rest.
-                        // A narrow (portrait) panel stacks them instead.
-                        let (w, h) = (ui.available_width(), ui.available_height());
-                        if w >= SIDE_BY_SIDE_MIN_WIDTH {
-                            let left = (w * INPUT_SETTINGS_FRACTION).floor();
-                            ui.horizontal_top(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(left, h),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        ui.set_max_width(left);
-                                        ui.set_max_height(h);
-                                        ui.set_max_height(h);
-                                        settings(ui, state, &SettingRow::INPUT, scroll, &mut out);
-                                    },
-                                );
-                                ui.separator();
-                                column(ui, h, |ui| live(ui, state));
-                            });
-                        } else {
-                            let top = (h * INPUT_SETTINGS_FRACTION).floor();
-                            ui.allocate_ui(egui::vec2(w, top), |ui| {
-                                ui.set_max_height(top);
-                                settings(ui, state, &SettingRow::INPUT, scroll, &mut out);
-                            });
-                            ui.separator();
-                            live(ui, state);
-                        }
-                    }
-                }
+                let mut ctx = PanelCtx {
+                    view: self,
+                    state,
+                    scroll,
+                    out: &mut out,
+                };
+                panels::panel_for(state.panel()).draw(ui, &mut ctx);
             });
             ui.separator();
             footer(ui, state);
@@ -267,7 +214,7 @@ impl MenuView {
 
     /// The texture of `art` (the preview of the table at `path`), uploaded
     /// on first use and marked as used this frame.
-    fn preview_texture(
+    pub(in crate::ui) fn preview_texture(
         &mut self,
         ctx: &egui::Context,
         path: &Path,
@@ -373,444 +320,6 @@ impl MenuView {
             }
         });
     }
-
-    fn tables(
-        &mut self,
-        ui: &mut egui::Ui,
-        state: &MenuState,
-        scroll: bool,
-        out: &mut Vec<MenuInput>,
-    ) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Filter:");
-            let mut filter = state.filter().to_owned();
-            if ui
-                .add(egui::TextEdit::singleline(&mut filter).desired_width(160.0))
-                .changed()
-            {
-                out.push(MenuInput::SetFilter(filter));
-            }
-            if ui.button("Rescan").clicked() {
-                out.push(MenuInput::Rescan);
-            }
-            ui.label(format!(
-                "{} of {} tables",
-                state.visible_tables().len(),
-                state.tables().len()
-            ));
-        });
-        let focused = state.focused_table();
-        let (w, h) = (ui.available_width(), ui.available_height());
-        // List and details side by side; a narrow (portrait) panel stacks
-        // them so badge rows keep a usable width.
-        if w >= TABLES_SIDE_BY_SIDE_MIN_WIDTH {
-            let left = (w * TABLE_LIST_FRACTION).floor();
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(left, h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_max_width(left);
-                        ui.set_max_height(h);
-                        table_list(ui, state, focused, scroll, out);
-                    },
-                );
-                ui.separator();
-                column(ui, h, |ui| self.details_or_hint(ui, state, focused, out));
-            });
-        } else {
-            let top = (h * TABLE_LIST_FRACTION).floor();
-            ui.allocate_ui(egui::vec2(w, top), |ui| {
-                ui.set_max_height(top);
-                table_list(ui, state, focused, scroll, out);
-            });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("pin_menu_details")
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.details_or_hint(ui, state, focused, out));
-        }
-    }
-
-    fn details_or_hint(
-        &mut self,
-        ui: &mut egui::Ui,
-        state: &MenuState,
-        focused: Option<usize>,
-        out: &mut Vec<MenuInput>,
-    ) {
-        if let Some(i) = focused {
-            let t = &state.tables()[i];
-            self.table_details(ui, t, state.load_state(), i, out);
-        } else {
-            ui.label("Select a table.");
-        }
-    }
-
-    fn table_details(
-        &mut self,
-        ui: &mut egui::Ui,
-        t: &TableEntry,
-        load: &TableLoadState,
-        index: usize,
-        out: &mut Vec<MenuInput>,
-    ) {
-        ui.label(egui::RichText::new(t.title()).strong().color(TITLE_TEXT));
-        match &t.status {
-            TableStatus::Ready(info) => {
-                if let Some(art) = &info.preview {
-                    let tex = self.preview_texture(ui.ctx(), &t.path, art);
-                    let max_w = ui.available_width().min(256.0);
-                    let scale = (max_w / art.width as f32).min(160.0 / art.height as f32);
-                    ui.image((
-                        tex,
-                        egui::vec2(art.width as f32 * scale, art.height as f32 * scale),
-                    ));
-                } else {
-                    ui.label(egui::RichText::new("(no preview)").weak());
-                }
-                if let Some(e) = &info.preview_error {
-                    ui.label(egui::RichText::new(format!("Preview: {e}")).color(ERROR_TEXT));
-                }
-                ui.label(format!("by {}", info.author));
-                ui.label(format!(
-                    "version {} · {} player{}",
-                    info.version,
-                    info.players_max,
-                    if info.players_max == 1 { "" } else { "s" }
-                ));
-                if info.warning_count > 0 {
-                    ui.label(format!("{} validation warning(s)", info.warning_count));
-                }
-                badges(ui, &info.features);
-                let busy = load.is_busy();
-                let label = if busy { "Loading…" } else { "Play" };
-                if ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new(egui::RichText::new(label).strong()),
-                    )
-                    .clicked()
-                {
-                    out.push(MenuInput::LoadTable(index));
-                }
-            }
-            TableStatus::Broken(e) => {
-                ui.label(egui::RichText::new("Cannot be loaded:").color(ERROR_TEXT));
-                egui::ScrollArea::vertical()
-                    .id_salt("pin_menu_error")
-                    .max_height(200.0)
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new(e).monospace().color(ERROR_TEXT));
-                    });
-            }
-        }
-        match load {
-            TableLoadState::Failed { path, error } if *path == t.path => {
-                ui.label(egui::RichText::new(format!("Load failed: {error}")).color(ERROR_TEXT));
-            }
-            TableLoadState::Loading(path) | TableLoadState::LoadRequested(path)
-                if *path == t.path =>
-            {
-                ui.label("Loading…");
-            }
-            _ => {}
-        }
-    }
-}
-
-/// A top-down column filling the rest of a horizontal row, `h` high, whose
-/// width is fixed so wrapping rows (badges) wrap inside it.
-fn column<R>(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let w = ui.available_width();
-    ui.allocate_ui_with_layout(
-        egui::vec2(w, h),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            ui.set_max_width(w);
-            ui.set_max_height(h);
-            add(ui)
-        },
-    )
-    .inner
-}
-
-/// Height of one table row in `ui`'s style, points (without the spacing
-/// between rows): the margins, the title line, the item spacing and the
-/// author / badges line (at least an interactive row high). Every row has
-/// this height whatever its content, so the list can be virtualised.
-fn table_row_height(ui: &egui::Ui) -> f32 {
-    let body = ui.text_style_height(&egui::TextStyle::Body);
-    let small = ui.text_style_height(&egui::TextStyle::Small);
-    let second = small.max(ui.spacing().interact_size.y);
-    (2.0 * ROW_MARGIN_Y + body + ui.spacing().item_spacing.y + second).ceil()
-}
-
-/// The scrolling table list, virtualised: only the rows in the viewport are
-/// laid out ([`egui::ScrollArea::show_rows`]). The focused row is scrolled
-/// into view only when `scroll` (the focus just changed), wherever it is in
-/// the list.
-fn table_list(
-    ui: &mut egui::Ui,
-    state: &MenuState,
-    focused: Option<usize>,
-    scroll: bool,
-    out: &mut Vec<MenuInput>,
-) {
-    let visible = state.visible_tables();
-    let area = egui::ScrollArea::vertical()
-        .id_salt("pin_menu_tables")
-        .auto_shrink([false, false]);
-    if visible.is_empty() {
-        area.show(ui, |ui| {
-            ui.label("No tables found.");
-        });
-        return;
-    }
-    let row_h = table_row_height(ui);
-    let pitch = row_h + ui.spacing().item_spacing.y;
-    let focused_row = focused.and_then(|f| visible.iter().position(|&i| i == f));
-    area.show_rows(ui, row_h, visible.len(), |ui, rows| {
-        if scroll && let Some(r) = focused_row {
-            // The row may be outside `rows` (not laid out): scroll to where
-            // it sits in the full-height content.
-            let top = ui.max_rect().top() + (r as f32 - rows.start as f32) * pitch;
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(ui.max_rect().left(), top),
-                egui::vec2(ui.max_rect().width(), row_h),
-            );
-            ui.scroll_to_rect(rect, None);
-        }
-        for &i in &visible[rows] {
-            let t = &state.tables()[i];
-            let resp = table_row(ui, t, focused == Some(i), row_h);
-            if resp.double_clicked() {
-                out.push(MenuInput::LoadTable(i));
-            } else if resp.clicked() {
-                out.push(MenuInput::FocusTable(i));
-            }
-        }
-    });
-}
-
-fn badges(ui: &mut egui::Ui, features: &[TableFeature]) {
-    ui.horizontal_wrapped(|ui| {
-        for f in features {
-            // A plain label (known size, so the row wraps between badges)
-            // with a coloured background; it never wraps inside itself.
-            ui.add(egui::Label::new(badge_text(f)).wrap_mode(egui::TextWrapMode::Extend));
-        }
-    });
-}
-
-/// One fixed-height (`row_h`) list row: the title (truncated), then the
-/// author and as many badges as fit (or a broken table's first error line,
-/// truncated), all clipped to the row.
-fn table_row(ui: &mut egui::Ui, t: &TableEntry, focused: bool, row_h: f32) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), row_h),
-        egui::Sense::hover(),
-    );
-    if ui.is_rect_visible(rect) {
-        if focused {
-            ui.painter().rect_filled(rect, 0.0, FOCUS_FILL);
-        }
-        let inner = rect.shrink2(egui::vec2(ROW_MARGIN_X, ROW_MARGIN_Y));
-        let mut row = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(inner)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        row.set_clip_rect(rect.intersect(ui.clip_rect()));
-        row.add(egui::Label::new(egui::RichText::new(t.title()).strong()).truncate());
-        row.horizontal(|ui| match &t.status {
-            TableStatus::Ready(info) => {
-                ui.add(egui::Label::new(egui::RichText::new(&info.author).small()).truncate());
-                for f in &info.features {
-                    let galley = badge_text(f).into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Extend),
-                        f32::INFINITY,
-                        egui::TextStyle::Small,
-                    );
-                    // Only whole badges that fit; the rest are in the details.
-                    if galley.size().x + ui.spacing().item_spacing.x > ui.available_width() {
-                        break;
-                    }
-                    ui.add(egui::Label::new(galley));
-                }
-            }
-            TableStatus::Broken(e) => {
-                let first = e.lines().next().unwrap_or("");
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(format!("Broken: {first}"))
-                            .small()
-                            .color(ERROR_TEXT),
-                    )
-                    .truncate(),
-                );
-            }
-        });
-    }
-    ui.interact(
-        rect,
-        egui::Id::unique(("pin_menu_table_row", &t.path)),
-        egui::Sense::click(),
-    )
-}
-
-/// A badge label's text: the label padded, white on [`BADGE_FILL`].
-fn badge_text(f: &TableFeature) -> egui::WidgetText {
-    egui::RichText::new(format!(" {} ", f.label()))
-        .small()
-        .color(egui::Color32::WHITE)
-        .background_color(BADGE_FILL)
-        .into()
-}
-
-fn settings(
-    ui: &mut egui::Ui,
-    state: &MenuState,
-    rows: &[SettingRow],
-    scroll: bool,
-    out: &mut Vec<MenuInput>,
-) {
-    let cfg: &AppConfig = state.config();
-    let focus = state.focus();
-    // Sliders take a share of the width so label + slider + value box fit.
-    ui.spacing_mut().slider_width = (ui.available_width() * 0.3).clamp(60.0, 220.0);
-    egui::ScrollArea::vertical()
-        .id_salt(("pin_menu_settings", state.panel().label()))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Grid::new(("pin_menu_grid", state.panel().label()))
-                .num_columns(2)
-                .spacing([16.0, 6.0])
-                .show(ui, |ui| {
-                    for (k, row) in rows.iter().enumerate() {
-                        let r = k + 1;
-                        if *row == SettingRow::DecodedAudioBudget {
-                            ui.label(egui::RichText::new("Advanced · audio").strong().weak());
-                            ui.end_row();
-                        }
-                        if *row == SettingRow::TableCameraPreset {
-                            ui.label(egui::RichText::new("This table").strong().weak());
-                            ui.end_row();
-                        }
-                        if *row == SettingRow::CameraDistance {
-                            ui.label(
-                                egui::RichText::new("Custom camera · global")
-                                    .strong()
-                                    .weak(),
-                            );
-                            ui.end_row();
-                        }
-                        let mut label = egui::RichText::new(row.label());
-                        if focus == r {
-                            label = label.background_color(FOCUS_FILL).strong();
-                        }
-                        let resp = ui.label(label);
-                        if scroll && focus == r {
-                            resp.scroll_to_me(None);
-                        }
-                        setting_control(ui, *row, r, cfg, &state.setting_text(*row), out);
-                        ui.end_row();
-                    }
-                });
-        });
-}
-
-fn setting_control(
-    ui: &mut egui::Ui,
-    row: SettingRow,
-    r: usize,
-    cfg: &AppConfig,
-    text: &str,
-    out: &mut Vec<MenuInput>,
-) {
-    if let (Some(range), Some(mut v)) = (row.range(), row.number(cfg)) {
-        let before = v;
-        // No `step_by`: egui anchors its grid at the range minimum and would
-        // snap (and so "change") values such as the 100 ms release window
-        // on every frame. Cabinet / arrow steps use the row's grid instead.
-        let slider = egui::Slider::new(&mut v, range.min..=range.max);
-        let slider = if range.step >= 1.0 {
-            slider.integer()
-        } else {
-            slider
-        };
-        let resp = ui.add(slider);
-        // The slider reports `changed` when it merely snaps the stored value
-        // to its step grid (float rounding); only a real move is an edit, so
-        // drawing a frame never steals the focus.
-        if resp.changed()
-            && (v - before).abs() > range.step * 1e-3
-            && let Some(ch) = SettingChange::number(row, v)
-        {
-            out.push(MenuInput::FocusRow(r));
-            out.push(MenuInput::Set(ch));
-        }
-    } else if matches!(row, SettingRow::Wireframe | SettingRow::ShowPip) {
-        let pip = row == SettingRow::ShowPip;
-        let mut on = if pip { cfg.show_pip } else { cfg.wireframe };
-        if ui.checkbox(&mut on, text).changed() {
-            out.push(MenuInput::FocusRow(r));
-            out.push(MenuInput::Set(if pip {
-                SettingChange::ShowPip(on)
-            } else {
-                SettingChange::Wireframe(on)
-            }));
-        }
-    } else {
-        ui.horizontal(|ui| {
-            if ui.small_button("<").clicked() {
-                out.push(MenuInput::FocusRow(r));
-                out.push(MenuInput::Left);
-            }
-            ui.label(text);
-            if ui.small_button(">").clicked() {
-                out.push(MenuInput::FocusRow(r));
-                out.push(MenuInput::Right);
-            }
-        });
-    }
-}
-
-fn live(ui: &mut egui::Ui, state: &MenuState) {
-    let m = state.monitor();
-    ui.label(egui::RichText::new("Live input").strong());
-    ui.horizontal_wrapped(|ui| {
-        for (i, input) in CabinetInput::ALL.iter().enumerate() {
-            let on = m.is_pressed(*input);
-            let text = egui::RichText::new(INPUT_NAMES[i]).small();
-            let text = if on {
-                text.background_color(egui::Color32::from_rgb(40, 160, 60))
-                    .color(egui::Color32::WHITE)
-            } else {
-                text.weak()
-            };
-            ui.label(text);
-        }
-    });
-    let p = m.plunger();
-    ui.label(format!("Plunger raw {:+.3}  rest {:+.3}", p.raw, p.rest));
-    ui.add(
-        egui::ProgressBar::new(p.position.clamp(0.0, 1.0))
-            .text(format!("position {:.2}", p.position)),
-    );
-    if let Some(v) = p.last_release {
-        ui.label(format!("Last release {v:.2}/s"));
-    }
-    let [nx, ny] = m.nudge();
-    ui.label(format!("Nudge x {nx:+.3}  y {ny:+.3}"));
-    ui.add(egui::ProgressBar::new((nx.abs()).clamp(0.0, 1.0)).text(format!("x {nx:+.2}")));
-    ui.add(egui::ProgressBar::new((ny.abs()).clamp(0.0, 1.0)).text(format!("y {ny:+.2}")));
-    ui.label(format!(
-        "Flipper axes L {:.2}  R {:.2}",
-        m.axis(CabinetAxis::LeftFlipper),
-        m.axis(CabinetAxis::RightFlipper)
-    ));
 }
 
 /// Font of the footer hint (a fraction of the body text size).
@@ -890,7 +399,7 @@ pub fn menu_hint_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::scan::{PreviewArt, TableInfo};
+    use crate::ui::scan::{PreviewArt, TableEntry, TableFeature, TableInfo, TableStatus};
     use pin_render::ui::{overlay_style, raw_input};
 
     /// `n` ready tables; each has a `side`² preview when `side > 0`.

@@ -29,12 +29,14 @@
 //! seen
 //! the first table start, and a refusal is visible in the menu at once.
 
+use super::config::overrides;
 use super::config::{
     AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
     MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
     MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
 };
 use super::live::InputMonitor;
+use super::panels;
 use super::scan::TableEntry;
 use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
@@ -801,24 +803,12 @@ impl MenuState {
         self.focus[self.panel.index()]
     }
 
-    /// The active camera exposes its tuning controls after the preset
-    /// rows. Keep the table override in place as it cycles through Custom.
+    /// The rows of the display panel for the active camera: the custom
+    /// camera exposes its tuning controls after the preset rows (see
+    /// [`panels::display_rows`]). The table override stays in place as it
+    /// cycles through Custom.
     pub fn display_rows(&self) -> &'static [SettingRow] {
-        if self.effective_camera() != CameraPreset::Custom {
-            return &SettingRow::DISPLAY;
-        }
-        static ROWS: std::sync::OnceLock<Vec<SettingRow>> = std::sync::OnceLock::new();
-        ROWS.get_or_init(|| {
-            let mut rows = SettingRow::DISPLAY.to_vec();
-            rows.extend([
-                SettingRow::CameraDistance,
-                SettingRow::CameraHeight,
-                SettingRow::CameraPitch,
-                SettingRow::CameraFov,
-                SettingRow::CameraLateral,
-            ]);
-            rows
-        })
+        panels::display_rows(self.effective_camera())
     }
 
     fn clamp_display_focus(&mut self) {
@@ -829,21 +819,16 @@ impl MenuState {
 
     /// Number of rows of the shown panel, tab bar included.
     pub fn row_count(&self) -> usize {
-        1 + match self.panel {
-            Panel::Tables => self.visible.len(),
-            Panel::Display => self.display_rows().len(),
-            Panel::Input => SettingRow::INPUT.len(),
-        }
+        1 + panels::panel_for(self.panel).row_count(self)
     }
 
     /// The setting row under the focus (display/input panels).
     pub fn focused_setting(&self) -> Option<SettingRow> {
         let row = self.focus().checked_sub(1)?;
-        match self.panel {
-            Panel::Tables => None,
-            Panel::Display => self.display_rows().get(row).copied(),
-            Panel::Input => SettingRow::INPUT.get(row).copied(),
-        }
+        panels::panel_for(self.panel)
+            .nav_rows(self)
+            .get(row)
+            .copied()
     }
 
     /// Index (into [`tables`](Self::tables)) of the focused table.
@@ -1460,18 +1445,15 @@ impl MenuState {
                 {
                     match p {
                         Some(p) => {
-                            if c.camera_overrides.len() < MAX_CAMERA_OVERRIDES
-                                || c.camera_overrides.contains_key(id)
+                            if !overrides::set(&mut c.camera_overrides, id, p, MAX_CAMERA_OVERRIDES)
                             {
-                                c.camera_overrides.insert(id.to_owned(), p);
-                            } else {
                                 self.notice = Some(format!(
                                     "at most {MAX_CAMERA_OVERRIDES} tables keep their own camera"
                                 ));
                             }
                         }
                         None => {
-                            c.camera_overrides.remove(id);
+                            overrides::clear(&mut c.camera_overrides, id);
                         }
                     }
                 }
