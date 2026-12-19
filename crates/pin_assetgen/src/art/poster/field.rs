@@ -15,6 +15,7 @@ impl Print {
             img: Image::new(512 * density, 1070 * density, ColorType::Rgb),
             pal: self.inks(meta),
             look,
+            small: false,
         };
         if let Print::Historical(era) = self {
             p.historical_field(era, layout);

@@ -8,7 +8,7 @@ use history::Era;
 mod field;
 mod lettering;
 pub(super) use lettering::caption;
-pub(crate) use lettering::hand_caption;
+pub(crate) use lettering::hand_caption_shaped;
 mod scenes;
 
 use super::look::{Hand, Look, pen};
@@ -70,6 +70,9 @@ struct Plate {
     img: Image,
     pal: Palette,
     look: Look,
+    /// The plate prints small where it is seen (the playfield's own
+    /// wordmark): lettering takes its small-text form.
+    small: bool,
 }
 
 /// Union of the square nib impressions along a DDA line. The nib centre
@@ -101,6 +104,7 @@ impl Plate {
             img: Image::new(512, 384, color),
             pal,
             look: Look::LEGACY,
+            small: false,
         }
     }
     fn scaled(pal: Palette, height: u32, density: u32) -> Self {
@@ -108,6 +112,7 @@ impl Plate {
             img: Image::new(512 * density, height * density, ColorType::Rgb),
             pal,
             look: Look::LEGACY,
+            small: false,
         }
     }
     fn with(self, look: Look) -> Self {
@@ -328,13 +333,13 @@ impl Print {
         look: Look,
     ) {
         let mut p = Plate::scaled(self.inks(meta), 106, density).with(look);
+        p.small = true;
         let border = 2 * i64::from(density);
         let [top, bottom] = band;
         let w = i64::from(img.width);
-        let ground = look
-            .house()
-            .map_or(p.pal.dark, |house| title_band(&p, house));
-        p.rect(ground, 0, 0, 512, 104);
+        // Small lettering reads best light on the dark ground, the
+        // showcard's too.
+        p.rect(p.pal.dark, 0, 0, 512, 104);
         p.wordmark(self, title);
         let h = bottom - top;
         if matches!(self, Self::Historical(Era::Ocean)) {

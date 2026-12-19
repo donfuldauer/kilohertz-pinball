@@ -14,6 +14,9 @@ enum Align {
     Right,
 }
 
+/// Largest cap height (card pixels) set as small text: row names and copy.
+const SMALL_CAP: i64 = 34;
+
 /// Sets `text` with its cap line at `y`, cap height `cap`, inside
 /// `[x, x + w)`; condensed or reduced to fit. Returns the inked width.
 #[allow(clippy::too_many_arguments)]
@@ -26,8 +29,13 @@ fn set(
     hand: Hand,
     align: Align,
 ) -> i64 {
-    let s = pen::fit(hand, text, cap as f64, w as f64);
-    let lean = s.cap * pen::spec(hand).slant;
+    // Card copy and row names are small text; headings keep every effect.
+    let opts = pen::Opts {
+        small: cap <= SMALL_CAP,
+        min_gap_px: 0.0,
+    };
+    let s = pen::fit_with(hand, text, cap as f64, w as f64, opts);
+    let lean = s.cap * s.slant;
     let tw = s.width + lean;
     let ox = match align {
         Align::Left => x as f64,
@@ -36,7 +44,7 @@ fn set(
     };
     // Smaller type sits on the same baseline.
     let oy = y as f64 + (cap as f64 - s.cap);
-    let pad = (s.cap * 0.5) as i64 + 6;
+    let pad = (s.cap * 0.5 + s.reach) as i64 + 6;
     let area = [
         ox as i64 - pad,
         oy as i64 - pad,
@@ -183,7 +191,7 @@ fn timing(img: &mut Image, w: i64, h: i64, title: &str, e: &Edition, score: bool
             set(
                 img,
                 &label.to_uppercase(),
-                [col[1], y, 220],
+                [col[1], y, 200],
                 30,
                 ink,
                 Hand::Condensed,
@@ -410,7 +418,7 @@ fn checklist(img: &mut Image, w: i64, h: i64, title: &str, e: &Edition, score: b
             set(
                 img,
                 a,
-                [120, y + 4, 230],
+                [120, y + 4, 215],
                 30,
                 navy,
                 Hand::Stencil,
@@ -601,7 +609,7 @@ fn seed(img: &mut Image, w: i64, h: i64, title: &str, e: &Edition, score: bool) 
     set(
         img,
         &title,
-        [44, 46, panel - 28],
+        [44, 46, panel - 58],
         40,
         paper,
         Hand::Brush,
@@ -785,9 +793,10 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
     img.circle(px, py, 60, 2, blue, 200);
     for j in 0..5 {
         let y = py - 40 + 20 * j;
-        let pts: Vec<[f64; 2]> = (0..=60)
+        // Short of the score column, so the lines never cross a figure.
+        let pts: Vec<[f64; 2]> = (0..=42)
             .map(|i| {
-                let x = (px - 300 + 5 * i) as f64;
+                let x = (px - 210 + 5 * i) as f64;
                 [x, y as f64 + 6.0 * libm::sin(x / 14.0)]
             })
             .collect();
@@ -796,7 +805,7 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
     set(
         img,
         "NIGHT",
-        [px - 50, py - 26, 100],
+        [px - 42, py - 26, 84],
         18,
         blue,
         Hand::Typewriter,
@@ -805,7 +814,7 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
     set(
         img,
         "MAIL",
-        [px - 50, py + 10, 100],
+        [px - 42, py + 10, 84],
         18,
         blue,
         Hand::Typewriter,
@@ -837,7 +846,7 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
             let l = set(
                 img,
                 a,
-                [60, y, w - 520],
+                [60, y, w - 700],
                 26,
                 ink,
                 Hand::Typewriter,
@@ -846,7 +855,7 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
             let r = set(
                 img,
                 b,
-                [w - 470, y, 230],
+                [w - 600, y, 230],
                 26,
                 blue,
                 Hand::Typewriter,
@@ -855,7 +864,7 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
             leaders(
                 img,
                 60 + l + 8,
-                w - 240 - r - 8,
+                w - 370 - r - 8,
                 y + 22,
                 mix(ink, [252, 244, 220], 130),
             );
@@ -869,10 +878,12 @@ fn airmail(img: &mut Image, w: i64, _h: i64, title: &str, e: &Edition, score: bo
                 Hand::Typewriter,
                 Align::Left,
             );
+            // The first line stops short of the postmark's cancel lines.
+            let room = if i == 0 { w - 560 } else { w - 340 };
             set(
                 img,
                 b,
-                [90, y + 24, w - 340],
+                [90, y + 24, room],
                 22,
                 ink,
                 Hand::Typewriter,

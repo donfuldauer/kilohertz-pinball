@@ -82,18 +82,31 @@ pub(crate) fn hand_caption(
     outline: Option<(Ink, i64)>,
 ) -> [i64; 4] {
     let s = pen::fit(hand, text, cap, max_w);
+    hand_caption_shaped(img, hand, &s, centre, fg, outline)
+}
+
+/// Draws the shaped line `s` in `hand` centred on `centre`, as
+/// [`hand_caption`] does.
+pub(crate) fn hand_caption_shaped(
+    img: &mut Image,
+    hand: Hand,
+    s: &pen::Shape,
+    centre: [i64; 2],
+    fg: Ink,
+    outline: Option<(Ink, i64)>,
+) -> [i64; 4] {
     let k = s.cap / 10.0;
-    let lean = s.cap * pen::spec(hand).slant;
+    let lean = s.cap * s.slant;
     let ox = centre[0] as f64 - (s.width + lean) / 2.0;
     let oy = centre[1] as f64 - s.cap / 2.0;
-    let pad = (4.0 * k + 4.0) as i64 + outline.map_or(0, |o| o.1);
+    let pad = (4.0 * k + 4.0 + s.reach) as i64 + outline.map_or(0, |o| o.1);
     let area = [
         libm::floor(ox) as i64 - pad,
         libm::floor(oy) as i64 - pad,
         libm::ceil(ox + s.width + lean) as i64 + pad,
         libm::ceil(oy + s.cap * 1.35) as i64 + pad,
     ];
-    let inked = pen::ink(hand, &s, ox, oy, area);
+    let inked = pen::ink(hand, s, ox, oy, area);
     if let Some((ink, r)) = outline {
         inked.body.grow(r).paint(img, area[0], area[1], ink, 255);
     }
@@ -129,8 +142,14 @@ impl Plate {
         if text.trim().is_empty() {
             return;
         }
-        let shape = pen::fit(hand, &text, 56.0 * df, 466.0 * df);
-        let lean = shape.cap * pen::spec(hand).slant;
+        let opts = pen::Opts {
+            small: self.small,
+            min_gap_px: 0.0,
+        };
+        let shape = pen::fit_with(hand, &text, 56.0 * df, 466.0 * df, opts);
+        // Drop shadows and outlines shrink with the lettering's form.
+        let depth = if self.small { d.max(2) / 2 } else { d };
+        let lean = shape.cap * shape.slant;
         let ox = (512.0 * df - shape.width - lean) / 2.0;
         let oy = 52.0 * df - shape.cap / 2.0;
         // The showcard arc: the middle rides high.
@@ -197,11 +216,12 @@ impl Plate {
             }
             Hand::Tuscan => {
                 let shade = body.grow(d);
-                for i in 1..=6 * d {
+                for i in 1..=6 * depth {
                     shade.paint(&mut self.img, i, i, pal.dark, 255);
                 }
                 shade.paint(&mut self.img, 0, 0, pal.dark, 255);
-                body.paint(&mut self.img, 0, 0, pal.spot, 255);
+                let face = if self.small { pal.light } else { pal.spot };
+                body.paint(&mut self.img, 0, 0, face, 255);
                 if let Some(line) = &inked.line {
                     let mut l = line.clone();
                     l.cut(&{

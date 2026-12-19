@@ -2,7 +2,7 @@
 //! printed under its insert, and the name in the label hand.
 
 use super::Hand;
-use super::pen::{Mask, Nib, ink_path};
+use super::pen::{Mask, Nib, Opts, Shape, fit_with, ink_path, overhang};
 use super::trim::rounded;
 use crate::art::{BLACK, Image, luma, mix};
 use pin_core::fmath::max_f64;
@@ -50,6 +50,8 @@ pub(crate) fn text_room(house: Hand, w: i64, h: i64, k: i64) -> (f64, f64) {
     let width = (w + 10 * k) as f64;
     // Keep the shot name inside the tag, clear of its ornaments.
     let room = match house {
+        // Clear of the leaning plate's edges.
+        Hand::Speed => width - 8.0 * kf,
         Hand::Neon => width - 6.0 * kf,
         Hand::Ripple => width - 5.0 * kf,
         _ => width - 3.0 * kf,
@@ -57,9 +59,42 @@ pub(crate) fn text_room(house: Hand, w: i64, h: i64, k: i64) -> (f64, f64) {
     ((h - 2 * k) as f64 * 0.92, room)
 }
 
+/// A label's text as `hand` prints it: in capitals, the size that reads
+/// on an insert label (a hand's lower case is too small there).
+pub(crate) fn label_case(hand: Hand, text: &str) -> String {
+    hand.cased(text, false)
+}
+
+/// How much wider than its text box a tag may grow to keep its letters
+/// at size.
+const TAG_GROWTH: f64 = 1.15;
+
+/// The shaped text of a label of `house` in `hand` (`text` already cased)
+/// for the text box `w` x `h` with `k` pixels per millimetre: small text
+/// with letters at least `min_gap` pixels apart, and how far the tag must
+/// grow on each side to hold it.
+pub(crate) fn label_shape(
+    house: Hand,
+    hand: Hand,
+    text: &str,
+    [w, h]: [i64; 2],
+    k: i64,
+    min_gap: f64,
+) -> (Shape, f64) {
+    let (cap, room) = text_room(house, w, h, k);
+    let opts = Opts {
+        small: true,
+        min_gap_px: min_gap,
+    };
+    let s = fit_with(hand, text, cap, room * TAG_GROWTH, opts);
+    let need = s.width + overhang(&s);
+    (s, max_f64(0.0, need - room) / 2.0)
+}
+
 /// Draws the tag of `house` for the text box `[x, y, w, h]` (pixels) with
 /// `k` pixels per millimetre (at least 1) and lamp colour `stroke`, then
-/// the text in `hand`. Returns the box the tag covers.
+/// the text in `hand` with letters at least `min_gap` pixels apart.
+/// Returns the box the tag covers.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tag(
     img: &mut Image,
@@ -69,19 +104,30 @@ pub(crate) fn tag(
     [x, y, w, h]: [i64; 4],
     k: i64,
     stroke_ink: Ink,
+    min_gap: f64,
 ) -> [i64; 4] {
     let stroke_ink = super::trim::off_lamp(stroke_ink);
     let (fg, back) = text_colours(house, stroke_ink);
     let kf = k as f64;
+    let text = label_case(hand, text);
+    let (shape, grow) = label_shape(house, hand, &text, [w, h], k, min_gap);
     let (x0, y0, x1, y1) = (
-        (x - 5 * k) as f64,
+        (x - 5 * k) as f64 - grow,
         (y - 3 * k) as f64,
-        (x + w + 5 * k) as f64,
+        (x + w + 5 * k) as f64 + grow,
         (y + h + 2 * k) as f64,
     );
     let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     let th = y1 - y0;
+    let need = shape.width + overhang(&shape);
     let mut keyline = None;
+    // How far the tag reaches past `x0` and `x1` on each side.
+    let mut side = match house {
+        Hand::Tuscan => 5.0 * kf,
+        Hand::Instrument => 4.0 * kf,
+        Hand::Inline => 2.0 * kf + max_f64(0.0, 1.6 * th - (x1 - x0)) / 2.0,
+        _ => kf,
+    };
     match house {
         Hand::Speed => {
             // A slanted number plate; chevrons lead off its right end.
@@ -125,7 +171,23 @@ pub(crate) fn tag(
             );
         }
         Hand::Stencil => {
-            // No box: the name is sprayed on the deck over a hazard stripe.
+            // The name is sprayed through a stencil onto a dark plate with
+            // clipped corners, over a hazard stripe.
+            let c = 1.5 * kf;
+            fill(
+                img,
+                &[
+                    [x0 + c, y0],
+                    [x1 - c, y0],
+                    [x1, y0 + c],
+                    [x1, y1 - c],
+                    [x1 - c, y1],
+                    [x0 + c, y1],
+                    [x0, y1 - c],
+                    [x0, y0 + c],
+                ],
+                back,
+            );
             let (sy0, sy1) = (y1 - 0.5 * kf, y1 + 2.5 * kf);
             for yy in sy0 as i64..sy1 as i64 {
                 for xx in x0 as i64 + k..x1 as i64 - k {
@@ -169,8 +231,13 @@ pub(crate) fn tag(
             }
         }
         Hand::Brush => {
-            // An oval cartouche with a leaf at its shoulder.
-            let (rx, ry) = ((x1 - x0) / 2.0 + 2.0 * kf, th / 2.0 + kf);
+            // An oval cartouche with a leaf at its shoulder, wide enough
+            // that the letters' corners stay clear of its curving rim.
+            let ry = th / 2.0 + kf;
+            let corner = shape.cap * 0.6 + 2.0 * kf;
+            let room = libm::sqrt(max_f64(1.0 - (corner / ry) * (corner / ry), 0.2));
+            let rx = max_f64((x1 - x0) / 2.0 + 2.0 * kf, (need / 2.0 + 2.0 * kf) / room);
+            side = max_f64(side, rx - (x1 - x0) / 2.0);
             let oval: Vec<[f64; 2]> = (0..=48)
                 .map(|i| {
                     let a = f64::from(i) * core::f64::consts::TAU / 48.0;
@@ -283,33 +350,23 @@ pub(crate) fn tag(
         }
         _ => {}
     }
-    let text = hand.cased(text, true);
-    let (cap, room) = text_room(house, w, h, k);
     let shift = match house {
         Hand::Neon => 1.5 * kf,
+        // The plate leans right; its middle sits right of the box's.
+        Hand::Speed => (0.3 * th - 2.0 * kf) / 2.0,
         _ => 0.0,
     };
-    crate::art::poster::hand_caption(
+    crate::art::poster::hand_caption_shaped(
         img,
         hand,
-        &text,
+        &shape,
         [(cx + shift) as i64, cy as i64 + (k + 1) / 2],
-        cap,
-        room,
         fg,
         keyline,
     );
-    let lean = if house == Hand::Speed {
-        0.3 * th + 9.0 * kf
-    } else {
-        0.0
-    };
-    let side = match house {
-        Hand::Tuscan => 5.0 * kf,
-        Hand::Instrument => 4.0 * kf,
-        Hand::Inline => 2.0 * kf + max_f64(0.0, 1.6 * th - (x1 - x0)) / 2.0,
-        _ => kf,
-    };
+    // The plate's lean; its trailing chevrons are left out, so a label
+    // after it may print over them rather than move down a line.
+    let lean = if house == Hand::Speed { 0.3 * th } else { 0.0 };
     [
         (x0 - side) as i64,
         y0 as i64,

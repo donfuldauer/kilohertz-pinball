@@ -49,18 +49,17 @@ pub struct Strokes {
     pub x_height: f64,
 }
 
-/// The stroke proportions of `hand`.
+/// The stroke proportions of `hand` in its small-text form, the form
+/// insert labels and card copy print in.
 pub fn strokes(hand: Hand) -> Strokes {
     // Half weight in tenths of the cap height: a full stroke is twice it.
-    let r = pen::weight(hand) / 10.0;
+    let r = pen::weight_of(hand, true) / 10.0;
     let thin = match hand {
         Hand::Tuscan => 2.0 * 0.32 * r,
         Hand::Brush => 2.0 * 0.38 * r,
         Hand::Condensed => 2.0 * 0.8 * r,
-        // The ripple swells and thins the nib by 38 %.
-        Hand::Ripple => 2.0 * 0.62 * r,
-        // The outer of three lines, between the stroke and the cut.
-        Hand::Inline => (1.0 - 0.64) * r,
+        // The ripple swells and thins the nib by 20 % in small text.
+        Hand::Ripple => 2.0 * 0.8 * r,
         // The tube wall around the bore.
         Hand::Neon => (1.0 - 0.42) * r,
         _ => 2.0 * r,
@@ -98,4 +97,73 @@ pub fn missing(hand: Hand, text: &str, title: bool) -> Vec<char> {
 /// an insert lit in `stroke`.
 pub fn label_inks(house: Hand, stroke: [u8; 3]) -> ([u8; 3], [u8; 3]) {
     super::tags::text_colours(house, super::trim::off_lamp(stroke))
+}
+
+/// How the glyphs of one line of lettering sit, in target pixels: the
+/// clear gap between the ink of each pair of neighbouring glyphs (inside a
+/// word, and across a word space) and the ink width of each glyph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spacing {
+    /// Cap height.
+    pub cap: f64,
+    /// Clear gaps between neighbours inside a word; negative when their
+    /// ink overlaps. Pairs with no row in common are left out.
+    pub letter: Vec<f64>,
+    /// Clear gaps across word spaces.
+    pub word: Vec<f64>,
+    /// Ink width of every glyph.
+    pub widths: Vec<f64>,
+}
+
+/// Coverage that counts as ink when measuring spacing: a quarter, so
+/// anti-aliased edges that already touch count as touching.
+const INK: u8 = 64;
+
+/// Per row: the leftmost and rightmost inked column of `m`.
+fn row_spans(m: &pen::Mask) -> Vec<Option<(i64, i64)>> {
+    (0..i64::from(m.h))
+        .map(|y| {
+            let mut span = None;
+            for x in 0..i64::from(m.w) {
+                if m.at(x, y) >= INK {
+                    span = Some(span.map_or((x, x), |(a, _): (i64, i64)| (a, x)));
+                }
+            }
+            span
+        })
+        .collect()
+}
+
+/// The spacing of `l` as drawn.
+pub fn spacing(l: &pen::Lettering) -> Spacing {
+    let (masks, _) = pen::glyph_inks(l);
+    let spans: Vec<_> = masks.iter().map(row_spans).collect();
+    let mut out = Spacing {
+        cap: l.shape.cap,
+        letter: Vec::new(),
+        word: Vec::new(),
+        widths: Vec::new(),
+    };
+    for s in &spans {
+        let lo = s.iter().flatten().map(|p| p.0).min();
+        let hi = s.iter().flatten().map(|p| p.1).max();
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            out.widths.push((hi - lo + 1) as f64);
+        }
+    }
+    for i in 1..spans.len() {
+        let gap = spans[i - 1]
+            .iter()
+            .zip(&spans[i])
+            .filter_map(|(a, b)| Some(b.as_ref()?.0 - a.as_ref()?.1 - 1))
+            .min();
+        if let Some(g) = gap {
+            if l.shape.space_before.get(i) == Some(&true) {
+                out.word.push(g as f64);
+            } else {
+                out.letter.push(g as f64);
+            }
+        }
+    }
+    out
 }

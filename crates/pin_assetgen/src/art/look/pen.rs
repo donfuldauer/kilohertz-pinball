@@ -293,6 +293,29 @@ pub struct Shape {
     pub width: f64,
     /// Cap height in pixels.
     pub cap: f64,
+    /// Per stroke: which glyph of the line it belongs to (0-based).
+    pub glyph: Vec<usize>,
+    /// Per glyph: whether a word space comes before it.
+    pub space_before: Vec<bool>,
+    /// Forward slant the line was shaped with (x per unit of height).
+    pub slant: f64,
+    /// Whether the line is set in the hand's small-text form.
+    pub small: bool,
+    /// How far the ink reaches past the stroke centre lines sideways,
+    /// pixels.
+    pub reach: f64,
+}
+
+/// How a line is shaped beyond its hand, cap height and squeeze.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Opts {
+    /// Set in the hand's small-text form: no effect finer than the reader
+    /// can see (speed cuts, inline cuts, split serifs), a gentler slant
+    /// and ripple, narrower stencil bridges.
+    pub small: bool,
+    /// Smallest clear gap between letters, pixels (on top of the hand's
+    /// own).
+    pub min_gap_px: f64,
 }
 
 /// The per-hand drawing parameters, in glyph units (cap height 10).
@@ -304,44 +327,69 @@ pub(crate) struct Spec {
     pub wide: f64,
     /// Forward slant, units of x per unit of height above the baseline.
     pub slant: f64,
-    /// Gap after each glyph.
-    pub track: f64,
-    /// Width of a space.
-    pub space: f64,
     /// Every glyph shares one advance (typewriter).
     pub mono: Option<f64>,
+    /// Clear gap between the ink of neighbouring letters.
+    pub clear: f64,
 }
 
 /// The drawing parameters of `hand`.
 pub(crate) fn spec(hand: Hand) -> Spec {
+    spec_of(hand, false)
+}
+
+/// The drawing parameters of `hand`, in its small-text form if `small`.
+pub(crate) fn spec_of(hand: Hand, small: bool) -> Spec {
+    let sp = base_spec(hand);
+    let clear = match hand {
+        Hand::Speed => 1.1,
+        Hand::Tuscan => 1.4,
+        Hand::Stencil | Hand::Ripple => 1.3,
+        _ => 1.2,
+    };
+    let sp = Spec { clear, ..sp };
+    match (hand, small) {
+        // Racing capitals keep their lean but open up to read small.
+        (Hand::Speed, true) => Spec {
+            wide: 1.05,
+            slant: 0.2,
+            ..sp
+        },
+        // Showcard capitals narrow to keep their size where room is short.
+        (Hand::Tuscan, true) => Spec { wide: 1.2, ..sp },
+        _ => sp,
+    }
+}
+
+fn base_spec(hand: Hand) -> Spec {
     use Skeleton::*;
-    let s = |skeleton, wide, slant, track, space| Spec {
+    let s = |skeleton, wide, slant| Spec {
         skeleton,
         wide,
         slant,
-        track,
-        space,
         mono: None,
+        clear: 1.2,
     };
     match hand {
-        Hand::Legacy | Hand::Speed => s(Square, 1.45, 0.32, 1.7, 4.0),
-        Hand::Instrument => s(Round, 1.0, 0.0, 2.6, 5.0),
-        Hand::Stencil => s(Square, 1.12, 0.0, 2.6, 4.5),
-        Hand::Tuscan => s(Square, 1.3, 0.0, 3.4, 5.0),
-        Hand::Brush => s(Round, 0.92, 0.0, 2.1, 4.2),
-        Hand::Inline => s(Round, 1.12, 0.0, 2.8, 5.0),
-        Hand::Neon => s(Round, 1.0, 0.2, 2.6, 5.0),
-        Hand::Ripple => s(Round, 0.86, 0.0, 2.0, 4.5),
+        Hand::Legacy | Hand::Speed => s(Square, 1.45, 0.32),
+        Hand::Instrument => s(Round, 1.0, 0.0),
+        Hand::Stencil => s(Square, 1.12, 0.0),
+        Hand::Tuscan => s(Square, 1.3, 0.0),
+        Hand::Brush => s(Round, 0.92, 0.0),
+        Hand::Inline => s(Round, 1.12, 0.0),
+        Hand::Neon => s(Round, 1.0, 0.2),
+        Hand::Ripple => s(Round, 0.86, 0.0),
+        // Monospaced letters fill most of their cell, as a typewriter's do.
         Hand::Mono => Spec {
             mono: Some(9.0),
-            ..s(Round, 0.82, 0.0, 0.0, 9.0)
+            ..s(Round, 0.95, 0.0)
         },
         Hand::Typewriter => Spec {
             mono: Some(9.4),
-            ..s(Round, 0.8, 0.0, 0.0, 9.4)
+            ..s(Round, 0.95, 0.0)
         },
-        Hand::Condensed => s(Square, 0.82, 0.0, 1.6, 3.2),
-        Hand::Plain => s(Round, 0.95, 0.0, 1.9, 4.2),
+        Hand::Condensed => s(Square, 0.9, 0.0),
+        Hand::Plain => s(Round, 0.95, 0.0),
     }
 }
 
@@ -435,29 +483,129 @@ pub(crate) fn cased(hand: Hand, text: &str, title: bool) -> String {
     }
 }
 
+/// Pixels an anti-aliased edge spreads (at a quarter coverage) on the two
+/// sides of a gap together.
+const AA_PX: f64 = 1.5;
+
+/// Half the length of a Tuscan serif bar, in half stroke weights.
+fn serif(small: bool) -> f64 {
+    if small { 1.1 } else { 1.9 }
+}
+
+/// Ripple of the ripple hand's nib (fraction of its size).
+fn ripple(small: bool) -> f64 {
+    if small { 0.2 } else { 0.38 }
+}
+
+/// How far the ink of `hand` reaches past a stroke's centre line
+/// sideways, glyph units: the nib, serif bars, swelling and leaning.
+pub(crate) fn reach(hand: Hand, small: bool) -> f64 {
+    let w = weight_of(hand, small);
+    match hand {
+        Hand::Tuscan => (serif(small) + 0.1) * w,
+        // The broad pen's sideways extent, plus the bounce's lean.
+        Hand::Brush => 0.85 * w + 0.25,
+        Hand::Ripple => (1.0 + ripple(small)) * w,
+        _ => w,
+    }
+}
+
+/// Smallest and largest `x` of a glyph's centre lines.
+fn x_extent(paths: &[Path]) -> (f64, f64) {
+    let mut lo = f64::MAX;
+    let mut hi = f64::MIN;
+    for p in paths.iter().flatten() {
+        lo = min_f64(lo, p[0]);
+        hi = max_f64(hi, p[0]);
+    }
+    if lo > hi { (0.0, 0.0) } else { (lo, hi) }
+}
+
 /// Lays out `text` (already cased) in `hand` at cap height `cap` pixels,
-/// horizontally condensed by `squeeze` (1 = natural width).
-pub(crate) fn shape(hand: Hand, text: &str, cap: f64, squeeze: f64) -> Shape {
-    let sp = spec(hand);
+/// horizontally condensed by `squeeze` (1 = natural width). Letters sit a clear gap apart measured on
+/// their ink (the nib and ornaments included), so neighbours never touch;
+/// condensing narrows the letters, never the gaps; and a word space is at
+/// least as wide as a typical letter and three letter gaps.
+pub(crate) fn shape_with(hand: Hand, text: &str, cap: f64, squeeze: f64, o: Opts) -> Shape {
+    let sp = spec_of(hand, o.small);
     let k = cap / 10.0;
+    // A slanted line's nib also reaches sideways through its height.
+    let e = reach(hand, o.small) + weight_of(hand, o.small) * sp.slant;
+    // The clear gap holds after anti-aliasing softens each edge.
+    let soft = if k > 0.0 { AA_PX / k } else { 0.0 };
+    let clear = max_f64(
+        sp.clear + soft,
+        if k > 0.0 { o.min_gap_px / k } else { 0.0 },
+    );
+    let squeeze = squeeze.clamp(0.0, 1.0);
     let mut out = Shape {
         cap,
+        slant: sp.slant,
+        small: o.small,
+        reach: e * k,
         ..Shape::default()
     };
+    let glyphs: Vec<Option<super::glyphs::Glyph>> = text
+        .chars()
+        .map(|c| {
+            if c == ' ' {
+                None
+            } else {
+                glyph(sp.skeleton, c)
+            }
+        })
+        .collect();
+    let width_of = |g: &super::glyphs::Glyph| {
+        let (lo, hi) = x_extent(&g.paths);
+        (hi - lo) * sp.wide
+    };
+    // A typical letter's ink: the median letter of the line (the hand's
+    // `n` for an empty one), spread by the slant.
+    let mut widths: Vec<f64> = glyphs.iter().flatten().map(width_of).collect();
+    widths.sort_by(f64::total_cmp);
+    let median = widths
+        .get(widths.len() / 2)
+        .copied()
+        .unwrap_or_else(|| glyph(sp.skeleton, 'n').map_or(5.0, |g| width_of(&g)));
+    let typical = median * squeeze + 2.0 * e + 10.0 * sp.slant;
+    let word = max_f64(3.0 * clear, typical + soft) + soft;
+    // A monospaced cell holds the median letter with its gap; a wider
+    // letter pushes the cells after it on.
+    let cell = sp
+        .mono
+        .map(|c| max_f64(c * squeeze, median * squeeze + 2.0 * e + clear));
+    // `pen`: where the next glyph's centre lines may start; `right`: where
+    // the last glyph's ended.
     let mut pen = 0.0;
+    let mut right: Option<f64> = None;
     let mut index = 0usize;
-    for c in text.chars() {
+    let mut spaced = false;
+    for (c, g) in text.chars().zip(&glyphs) {
         if c == ' ' {
-            pen += sp.mono.unwrap_or(sp.space) * squeeze;
+            // Some way into a second cell: one cell would leave a word gap
+            // little wider than the gaps narrow letters leave in theirs.
+            if let Some(cell) = cell {
+                pen += 1.4 * cell;
+            }
+            spaced = index > 0;
             continue;
         }
-        let Some(g) = glyph(sp.skeleton, c) else {
+        let Some(g) = g else {
             continue;
         };
-        let gw = g.width * sp.wide;
-        let left = match sp.mono {
-            Some(cell) => pen + max_f64(cell - gw, 0.0) / 2.0 * squeeze,
-            None => pen,
+        let (lo, hi) = x_extent(&g.paths);
+        let gw = (hi - lo) * sp.wide * squeeze;
+        let left = match (cell, right) {
+            (Some(cell), _) => {
+                let centred = pen + (cell - gw) / 2.0;
+                match right {
+                    Some(r) => max_f64(centred, r + 2.0 * e + clear),
+                    None => centred,
+                }
+            }
+            (None, Some(r)) if spaced => r + 2.0 * e + word,
+            (None, Some(r)) => r + 2.0 * e + clear,
+            (None, None) => 0.0,
         };
         // Bounce: alternate glyphs ride up and down, and lean a little.
         let (dy, tilt) = if hand == Hand::Brush {
@@ -466,13 +614,13 @@ pub(crate) fn shape(hand: Hand, text: &str, cap: f64, squeeze: f64) -> Shape {
         } else {
             (0.0, 0.0)
         };
+        let cx = (hi - lo) * sp.wide / 2.0;
         let (fr, cl) = joins(&g.paths, 0.45);
         for (path, (f, c)) in g.paths.iter().zip(fr.into_iter().zip(cl)) {
             let pts: Path = path
                 .iter()
                 .map(|&[x, y]| {
-                    let cx = gw / 2.0;
-                    let x = x * sp.wide;
+                    let x = (x - lo) * sp.wide;
                     let (x, y) = (x + (y - 5.0) * tilt, y - (x - cx) * tilt + dy);
                     let x = left + x * squeeze + (10.0 - y) * sp.slant;
                     let y = if hand == Hand::Ripple {
@@ -486,48 +634,63 @@ pub(crate) fn shape(hand: Hand, text: &str, cap: f64, squeeze: f64) -> Shape {
             out.strokes.push(pts);
             out.free.push(f);
             out.closed.push(c);
+            out.glyph.push(index);
         }
-        pen += match sp.mono {
-            Some(cell) => cell * squeeze,
-            None => (gw + sp.track) * squeeze,
-        };
+        out.space_before.push(spaced);
+        spaced = false;
+        right = Some(left + gw);
+        if let Some(cell) = cell {
+            // The next cell starts a cell on, or later if this glyph had
+            // to move right to keep its gap.
+            pen = max_f64(pen + cell, left - (cell - gw) / 2.0 + cell);
+        }
         index += 1;
     }
-    let tail = if sp.mono.is_some() {
-        0.0
-    } else {
-        sp.track * squeeze
-    };
-    out.width = max_f64(pen - tail, 0.0) * k;
+    out.width = max_f64(right.unwrap_or(0.0), 0.0) * k;
     out
 }
 
-/// The natural width in pixels of `text` (cased) in `hand` at `cap`.
-pub(crate) fn measure(hand: Hand, text: &str, cap: f64) -> f64 {
-    shape(hand, text, cap, 1.0).width + overhang(hand, cap)
-}
-
-/// Extra width taken by slant and nib beyond the advance.
-fn overhang(hand: Hand, cap: f64) -> f64 {
-    let sp = spec(hand);
-    cap * sp.slant + 2.0 * weight(hand) * cap / 10.0
+/// Extra width the ink of `s` takes beyond its advance: the slant and
+/// the ink's reach either side.
+pub(crate) fn overhang(s: &Shape) -> f64 {
+    s.cap * s.slant + 2.0 * s.reach
 }
 
 /// Shapes `text` to fit `max_w` pixels: condensed down to 86 % first,
 /// then smaller. Returns the shape (cap may be below `cap`).
 pub(crate) fn fit(hand: Hand, text: &str, cap: f64, max_w: f64) -> Shape {
-    let natural = measure(hand, text, cap);
+    fit_with(hand, text, cap, max_w, Opts::default())
+}
+
+/// [`fit`] with options; small text condenses only to 92 % before it
+/// shrinks.
+pub(crate) fn fit_with(hand: Hand, text: &str, cap: f64, max_w: f64, o: Opts) -> Shape {
+    let full = shape_with(hand, text, cap, 1.0, o);
+    let natural = full.width + overhang(&full);
     if natural <= max_w || natural <= 0.0 {
-        return shape(hand, text, cap, 1.0);
+        return full;
     }
-    let squeeze = max_f64(max_w / natural, 0.86);
-    let s = shape(hand, text, cap, squeeze);
-    let w = s.width + overhang(hand, cap);
-    if w <= max_w {
-        return s;
+    // Width is linear in the squeeze: letters condense, gaps stay.
+    let gaps = shape_with(hand, text, cap, 0.0, o).width;
+    let floor = if o.small { 0.92 } else { 0.86 };
+    let span = full.width - gaps;
+    let squeeze = if span > 0.0 {
+        ((max_w - overhang(&full) - gaps) / span).clamp(floor, 1.0)
+    } else {
+        floor
+    };
+    let mut cap_now = cap;
+    let mut s = shape_with(hand, text, cap_now, squeeze, o);
+    // Smaller: a few steps, since a minimum gap in pixels is not linear.
+    for _ in 0..6 {
+        let w = s.width + overhang(&s);
+        if w <= max_w || cap_now <= 1.0 {
+            break;
+        }
+        cap_now = max_f64(cap_now * max_w / max_f64(w, 1.0) * 0.995, 1.0);
+        s = shape_with(hand, text, cap_now, squeeze, o);
     }
-    let smaller = cap * max_w / max_f64(w, 1.0);
-    shape(hand, text, max_f64(smaller, 1.0), squeeze)
+    s
 }
 
 /// Half stroke weight in glyph units.
@@ -548,6 +711,15 @@ pub(crate) fn weight(hand: Hand) -> f64 {
     }
 }
 
+/// Half stroke weight in glyph units, in the small-text form if `small`:
+/// the racing capitals lighten there, so their counters stay open.
+pub(crate) fn weight_of(hand: Hand, small: bool) -> f64 {
+    match (hand, small) {
+        (Hand::Speed, true) => 0.85,
+        _ => weight(hand),
+    }
+}
+
 /// The inked layers of a shaped line.
 #[derive(Clone, Debug)]
 pub struct Inked {
@@ -561,13 +733,108 @@ pub struct Inked {
     pub at: [i64; 2],
 }
 
+/// One line of lettering as it was inked: the hand, the shaped line and
+/// where its origin sat in the target (pixels).
+#[derive(Clone, Debug)]
+pub struct Lettering {
+    /// The hand it is drawn in.
+    pub hand: Hand,
+    /// The shaped line.
+    pub shape: Shape,
+    /// The target pixel of the shape's origin.
+    pub origin: [f64; 2],
+}
+
+std::thread_local! {
+    static RECORD: core::cell::RefCell<Option<Vec<Lettering>>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+/// Runs `f` and returns, with its result, every line of lettering `f`
+/// inked on this thread, in drawing order. Nothing is kept when no
+/// recording is running, so drawing is unchanged.
+pub fn record<R>(f: impl FnOnce() -> R) -> (R, Vec<Lettering>) {
+    let outer = RECORD.with(|r| r.replace(Some(Vec::new())));
+    let out = f();
+    let got = RECORD.with(|r| r.replace(outer)).unwrap_or_default();
+    // An enclosing recording sees these lines too.
+    RECORD.with(|r| {
+        if let Some(v) = r.borrow_mut().as_mut() {
+            v.extend(got.iter().cloned());
+        }
+    });
+    (out, got)
+}
+
+/// The body ink of each glyph of `l` drawn alone, as masks over the same
+/// area, and the area's origin in target pixels. Glyph `i`'s mask is entry
+/// `i` (see [`Shape::space_before`] for word breaks).
+pub fn glyph_inks(l: &Lettering) -> (Vec<Mask>, [i64; 2]) {
+    let s = &l.shape;
+    let pad = 2.0 * s.cap + 4.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in s.strokes.iter().flatten() {
+        x0 = min_f64(x0, p[0]);
+        y0 = min_f64(y0, p[1]);
+        x1 = max_f64(x1, p[0]);
+        y1 = max_f64(y1, p[1]);
+    }
+    if x0 > x1 {
+        return (Vec::new(), [0, 0]);
+    }
+    let area = [
+        libm::floor(l.origin[0] + x0 - pad) as i64,
+        libm::floor(l.origin[1] + y0 - pad) as i64,
+        libm::ceil(l.origin[0] + x1 + pad) as i64,
+        libm::ceil(l.origin[1] + y1 + pad) as i64,
+    ];
+    let n = s.space_before.len();
+    let masks = (0..n)
+        .map(|g| {
+            let mut one = Shape {
+                cap: s.cap,
+                width: s.width,
+                slant: s.slant,
+                small: s.small,
+                reach: s.reach,
+                ..Shape::default()
+            };
+            for (i, stroke) in s.strokes.iter().enumerate() {
+                if s.glyph.get(i) == Some(&g) {
+                    one.strokes.push(stroke.clone());
+                    one.free.push(s.free[i]);
+                    one.closed.push(s.closed[i]);
+                    one.glyph.push(0);
+                }
+            }
+            one.space_before.push(false);
+            ink_quiet(l.hand, &one, l.origin[0], l.origin[1], area).body
+        })
+        .collect();
+    (masks, [area[0], area[1]])
+}
+
 /// Inks `shape` in `hand` into masks covering `[x, y, x + w, y + h)` of
 /// the target; `(ox, oy)` places the shape's origin in target pixels.
 pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -> Inked {
+    RECORD.with(|r| {
+        if let Some(v) = r.borrow_mut().as_mut() {
+            v.push(Lettering {
+                hand,
+                shape: shape.clone(),
+                origin: [ox, oy],
+            });
+        }
+    });
+    ink_quiet(hand, shape, ox, oy, area)
+}
+
+/// [`ink`] without recording.
+fn ink_quiet(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -> Inked {
     let [x0, y0, x1, y1] = area;
     let (w, h) = ((x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32);
     let k = shape.cap / 10.0;
-    let r = weight(hand) * k;
+    let r = weight_of(hand, shape.small) * k;
     let place = |p: &Path| -> Path {
         p.iter()
             .map(|&[x, y]| [x + ox - x0 as f64, y + oy - y0 as f64])
@@ -576,6 +843,8 @@ pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -
     let mut paths: Vec<Path> = shape.strokes.iter().map(place).collect();
     // Bridges and tube gaps: open strokes where they meet another.
     let gap = match hand {
+        // Small stencil letters keep narrow bridges, or they fall apart.
+        Hand::Stencil if shape.small => 1.2 * k,
         Hand::Stencil => (2.0 * weight(hand) + 1.0) * k,
         Hand::Neon => (2.0 * weight(hand) + 0.7) * k,
         _ => 0.0,
@@ -619,7 +888,7 @@ pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -
         Hand::Condensed => Nib::rect(r, r * 0.8),
         Hand::Tuscan => Nib::rect(r, r * 0.32),
         Hand::Brush => Nib::pen(r, r * 0.38, -38.0),
-        Hand::Ripple => Nib::round(r).rippled(0.38, 0.9 * shape.cap),
+        Hand::Ripple => Nib::round(r).rippled(ripple(shape.small), 0.9 * shape.cap),
         _ => Nib::round(r),
     };
     let mut body = Mask::new(w, h);
@@ -629,6 +898,8 @@ pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -
     let mut line = None;
     let mut glow = None;
     match hand {
+        // The cuts are finer than a small letter can show.
+        Hand::Speed if shape.small => {}
         Hand::Speed => {
             // Two horizontal speed cuts across the lower half.
             for (a, b) in [(5.5, 6.1), (7.3, 7.85)] {
@@ -654,13 +925,17 @@ pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -
                     }
                     let up = if dy > 0.0 { -1.0 } else { 1.0 };
                     let y = e[1] + up * 0.15 * k;
-                    let half = 2.4 * r;
+                    let half = serif(shape.small) * r;
                     let mut bar = Mask::new(w, h);
                     ink_path(
                         &mut bar,
                         &[[e[0] - half, y], [e[0] + half, y]],
                         Nib::rect(0.1 * r, 0.55 * r),
                     );
+                    if shape.small {
+                        body.union(&bar);
+                        continue;
+                    }
                     // The split: a small notch at the outer edge.
                     let mut notch = Mask::new(w, h);
                     let tip = [e[0], y + up * 0.75 * r];
@@ -673,15 +948,21 @@ pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -
                     body.union(&bar);
                 }
             }
-            let mut hi = Mask::new(w, h);
-            for p in &paths {
-                ink_path(&mut hi, p, Nib::rect(0.2 * r, 0.06 * r));
+            if !shape.small {
+                let mut hi = Mask::new(w, h);
+                for p in &paths {
+                    ink_path(&mut hi, p, Nib::rect(0.2 * r, 0.06 * r));
+                }
+                line = Some(hi);
             }
-            line = Some(hi);
         }
         Hand::Brush | Hand::Ripple => {
             // Round, bubbled terminals at free ends.
-            let t = if hand == Hand::Brush { 0.62 } else { 1.3 };
+            let t = match (hand, shape.small) {
+                (Hand::Brush, _) => 0.62,
+                (_, true) => 1.05,
+                _ => 1.3,
+            };
             for (i, p) in paths.iter().enumerate() {
                 if p.len() < 2 || i >= shape.free.len() {
                     continue;
@@ -693,6 +974,8 @@ pub(crate) fn ink(hand: Hand, shape: &Shape, ox: f64, oy: f64, area: [i64; 4]) -
                 }
             }
         }
+        // Small inline letters print solid: their three lines would merge.
+        Hand::Inline if shape.small => {}
         Hand::Inline => {
             let mut mid = Mask::new(w, h);
             let mut core = Mask::new(w, h);

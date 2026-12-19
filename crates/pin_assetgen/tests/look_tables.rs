@@ -3,10 +3,11 @@
 //! legible from the player's seat, and are drawn the same on every run.
 
 use pin_assetgen::TableMeta;
-use pin_assetgen::art::look::{Card, Hand, Look, specimen};
+use pin_assetgen::art::look::{Card, Hand, Look, pen, specimen};
 use pin_assetgen::art::{
     ColorType, Image, cabinet_art, layout::label_sizes, playfield_from_layout_hd,
 };
+use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::table::TableManifest;
 use pin_core::schema::{CabinetGeometry, LayoutManifest, Theme};
 use std::path::Path;
@@ -580,6 +581,277 @@ fn styled_trim_prints_the_build_palette() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Spacing and reading at the player's seat.
+// ---------------------------------------------------------------------------
+
+/// Smallest clear gap between the ink of two letters of a word, as a
+/// fraction of the cap height: a tenth of the cap is the usual minimum
+/// for display lettering; below about 8 % letters read as touching.
+const MIN_LETTER_GAP: f64 = 0.08;
+
+/// A word gap is at least this many letter gaps (the median of its line),
+/// so words never run together: two and a half reads as a break even in
+/// monospaced type, where narrow letters leave wide gaps in their cells.
+const WORD_GAP_LETTERS: f64 = 2.5;
+
+fn median(v: &[f64]) -> f64 {
+    let mut v = v.to_vec();
+    v.sort_by(f64::total_cmp);
+    v.get(v.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// Every line of lettering a table prints, exactly as drawn: the translite
+/// wordmark, every cabinet panel and apron card, and the playfield.
+fn drawn_lines(t: &Loaded) -> Vec<pen::Lettering> {
+    let theme = t.theme();
+    let look = Look::of(&theme);
+    let ((), lines) = pen::record(|| {
+        specimen::title(&t.meta, &theme, look, &theme.title, ColorType::Rgb);
+        for &(id, _) in pin_assetgen::art::CABINET_ART {
+            cabinet_art(&t.meta, &theme, &cabinet(), id);
+        }
+        playfield_from_layout_hd(&t.meta, &t.layout, &t.table);
+    });
+    lines
+}
+
+/// Every title, label and card line of every themed table keeps its
+/// letters apart and its words apart: no two neighbouring glyphs of a
+/// word come closer than [`MIN_LETTER_GAP`] of the cap height (overlap
+/// is a negative gap), and every word gap is at least
+/// [`WORD_GAP_LETTERS`] letter gaps and at least as wide as a typical
+/// letter of the line (its median ink width).
+#[test]
+fn every_line_keeps_its_letters_and_words_apart() {
+    let mut bad = Vec::new();
+    let mut lines_seen = 0;
+    for t in all() {
+        for l in drawn_lines(&t) {
+            let sp = specimen::spacing(&l);
+            lines_seen += 1;
+            let what = format!(
+                "{} {:?} cap {:.1} ({} glyphs)",
+                t.id,
+                l.hand,
+                sp.cap,
+                sp.widths.len()
+            );
+            if let Some(&min) = sp.letter.iter().min_by(|a, b| a.total_cmp(b)) {
+                let floor = MIN_LETTER_GAP * sp.cap;
+                if min < floor {
+                    bad.push(format!("{what}: letter gap {min:.1} px < {floor:.1}"));
+                }
+            }
+            let letter = median(&sp.letter);
+            let typical = median(&sp.widths);
+            for &g in &sp.word {
+                let floor = max_f64(WORD_GAP_LETTERS * letter, typical);
+                if g < floor {
+                    bad.push(format!(
+                        "{what}: word gap {g:.1} px < {floor:.1} (letter gap {letter:.1}, letter {typical:.1})"
+                    ));
+                }
+            }
+        }
+    }
+    for b in &bad {
+        println!("{b}");
+    }
+    assert!(
+        lines_seen > 50,
+        "every table letters its art ({lines_seen} lines)"
+    );
+    assert!(
+        bad.is_empty(),
+        "{} lines crowd their letters or words",
+        bad.len()
+    );
+}
+
+/// Relative luminance of an sRGB colour (WCAG).
+fn lum(c: [u8; 3]) -> f64 {
+    let f = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            libm::pow((v + 0.055) / 1.055, 2.4)
+        }
+    };
+    0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+}
+
+/// How one insert label reads from the player's seat, in screen pixels at
+/// 1080p (see [`SCREEN_PX_PER_MM`]).
+#[derive(Debug)]
+struct Reading {
+    text: String,
+    /// Median letter height.
+    height: f64,
+    /// Smallest clear gap between neighbouring letters of a word.
+    gap: f64,
+    /// Each letter's widest enclosed counter (the open space between its
+    /// strokes along a row), in order; 0 for a letter without one.
+    counters: Vec<f64>,
+    /// Contrast ratio (WCAG) between the letters' ink and the pixels
+    /// right around them, the 10th percentile over those pixels.
+    contrast: f64,
+}
+
+fn reading(p: &pin_assetgen::art::layout::LabelProbe) -> Reading {
+    let f = p.px_per_mm * SCREEN_PX_PER_MM.recip();
+    let (w, h) = (p.pixels.width as i64, p.pixels.height as i64);
+    let at = |m: &pen::Mask, x: i64, y: i64| m.at(x, y);
+    let mut heights = Vec::new();
+    let mut counters = Vec::new();
+    let mut gap = f64::INFINITY;
+    let mut prev: Option<&pen::Mask> = None;
+    for (m, space) in &p.glyphs {
+        let rows: Vec<i64> = (0..h)
+            .filter(|&y| (0..w).any(|x| at(m, x, y) >= 128))
+            .collect();
+        if let (Some(a), Some(b)) = (rows.first(), rows.last()) {
+            heights.push((b - a + 1) as f64);
+        }
+        let mut open = 0i64;
+        for y in 0..h {
+            let ink: Vec<i64> = (0..w).filter(|&x| at(m, x, y) >= 128).collect();
+            for pair in ink.windows(2) {
+                open = open.max(pair[1] - pair[0] - 1);
+            }
+        }
+        counters.push(open as f64 / f);
+        if let (Some(a), false) = (prev, *space) {
+            for y in 0..h {
+                let r = (0..w).rev().find(|&x| at(a, x, y) >= 64);
+                let l = (0..w).find(|&x| at(m, x, y) >= 64);
+                if let (Some(r), Some(l)) = (r, l) {
+                    gap = min_f64(gap, (l - r - 1) as f64);
+                }
+            }
+        }
+        prev = Some(m);
+    }
+    // Contrast: the letters' solid ink against what surrounds it within
+    // one screen pixel.
+    let reach = f.round() as i64;
+    let cover = |x: i64, y: i64| p.glyphs.iter().map(|(m, _)| at(m, x, y)).max().unwrap_or(0);
+    let px = |x: i64, y: i64| {
+        let i = ((y * w + x) * 3) as usize;
+        [p.pixels.data[i], p.pixels.data[i + 1], p.pixels.data[i + 2]]
+    };
+    let mut ink = Vec::new();
+    let mut solid = vec![false; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            if cover(x, y) == 255 {
+                solid[(y * w + x) as usize] = true;
+                ink.push(lum(px(x, y)));
+            }
+        }
+    }
+    let ink = median(&ink);
+    let mut ratios = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            if cover(x, y) >= 32 {
+                continue;
+            }
+            let near = (-reach..=reach).any(|dy| {
+                (-reach..=reach).any(|dx| {
+                    let (u, v) = (x + dx, y + dy);
+                    (0..w).contains(&u) && (0..h).contains(&v) && solid[(v * w + u) as usize]
+                })
+            });
+            if near {
+                let l = lum(px(x, y));
+                ratios.push((max_f64(ink, l) + 0.05) / (min_f64(ink, l) + 0.05));
+            }
+        }
+    }
+    ratios.sort_by(f64::total_cmp);
+    Reading {
+        text: p.text.clone(),
+        height: median(&heights) / f,
+        gap: if gap.is_finite() {
+            gap / f
+        } else {
+            f64::INFINITY
+        },
+        counters,
+        contrast: ratios.get(ratios.len() / 10).copied().unwrap_or(0.0),
+    }
+}
+
+/// Contrast every label keeps (or the plain label's, if lower): 7:1, the
+/// enhanced contrast asked of small text.
+const MIN_CONTRAST: f64 = 7.0;
+
+/// Every insert label of every themed table reads at least as well from
+/// the player's seat (1080p, [`SCREEN_PX_PER_MM`]) as the plain label the
+/// same table prints without a look of its own, measured on the finished
+/// playfield art: letters no more than a screen pixel shorter, letter gaps
+/// no narrower, every letter's counter no more than half a screen pixel
+/// more closed than the same letter's in the plain label (a counter that
+/// shuts by more fills in on screen), and the contrast of the
+/// ink with the pixels right around it at least [`MIN_CONTRAST`] or the
+/// plain label's, whichever is lower.
+#[test]
+fn insert_labels_read_at_least_as_well_as_the_plain_labels() {
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for t in all() {
+        let mut plain = t.table.clone();
+        if let Some(theme) = plain.theme.as_mut() {
+            theme.fonts.clear();
+        }
+        let styled = pin_assetgen::art::layout::label_probes(&t.meta, &t.layout, &t.table);
+        let before = pin_assetgen::art::layout::label_probes(&t.meta, &t.layout, &plain);
+        assert_eq!(styled.len(), before.len(), "{}", t.id);
+        assert!(styled.iter().all(|p| p.styled), "{}", t.id);
+        assert!(before.iter().all(|p| !p.styled), "{}", t.id);
+        for (s, b) in styled.iter().zip(&before) {
+            seen += 1;
+            let (s, b) = (reading(s), reading(b));
+            // The letter whose counter closes most against the plain one.
+            let closing = s
+                .counters
+                .iter()
+                .zip(&b.counters)
+                .filter(|(_, b)| **b > 0.0)
+                .map(|(s, b)| s - b)
+                .fold(f64::INFINITY, min_f64);
+            println!(
+                "{:>12} {:<12} height {:.2}/{:.2} gap {:.2}/{:.2} counter change {:+.2} contrast {:.1}/{:.1}",
+                t.id, s.text, s.height, b.height, s.gap, b.gap, closing, s.contrast, b.contrast
+            );
+            let mut fail = |what: &str| bad.push(format!("{} {}: {what}", t.id, s.text));
+            if s.height < b.height - 1.0 {
+                fail("letters shorter");
+            }
+            if s.gap < b.gap {
+                fail("letter gaps narrower");
+            }
+            if s.counters.len() != b.counters.len() || closing < -0.5 {
+                fail("counters closed");
+            }
+            if s.contrast < min_f64(MIN_CONTRAST, b.contrast) {
+                fail("contrast lower");
+            }
+        }
+    }
+    for b in &bad {
+        println!("{b}");
+    }
+    assert!(seen >= 8, "every themed table prints labels");
+    assert!(
+        bad.is_empty(),
+        "{} labels read worse than the plain ones",
+        bad.len()
+    );
 }
 
 mod bounded {

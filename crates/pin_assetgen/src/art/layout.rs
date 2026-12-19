@@ -26,6 +26,7 @@
 //! visible text area, an insert outline of at most 7 points, one lane's
 //! offset rails).
 
+use super::look::pen::Mask;
 use super::{BLACK, Image, WHITE, fit_scale, mix, palette_color, readable};
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, blit_text};
@@ -786,10 +787,11 @@ pub fn label_sizes(layout: &LayoutManifest, table: &TableManifest) -> Vec<LabelS
         .iter()
         .filter_map(|ins| {
             let caption = insert_caption(&theme.motif, &ins.lamp);
-            let (t, _, _, w, h, k, _) = label_box(f, caption, 0.0, 0.0, Some(ins.shape))?;
-            let (cap, room) = super::look::tags::text_room(house, w, h, k);
-            let text = hand.cased(&t, true);
-            let cap = super::look::pen::fit(hand, &text, cap, room).cap / s;
+            let (t, _, _, w, h, k, scale) = label_box(f, caption, 0.0, 0.0, Some(ins.shape))?;
+            let text = super::look::tags::label_case(hand, &t);
+            let (shape, _) =
+                super::look::tags::label_shape(house, hand, &text, [w, h], k, label_gap(scale));
+            let cap = shape.cap / s;
             let lower = text.chars().any(char::is_lowercase);
             Some(LabelSize {
                 cap_mm: cap,
@@ -826,6 +828,7 @@ pub(crate) fn label_specimen(
         &mut Vec::new(),
         Some(InsertShape::Circle),
         look,
+        None,
     );
     img
 }
@@ -915,6 +918,7 @@ fn label(
     placed: &mut Vec<[i64; 4]>,
     illustration: Option<InsertShape>,
     look: super::look::Look,
+    probe: Option<&mut Vec<LabelProbe>>,
 ) {
     let illustrated = illustration.is_some();
     let Some((t, x, mut y, w, h, k, scale)) = label_box(f, lamp, cx, bottom_mm, illustration)
@@ -950,8 +954,36 @@ fn label(
             } else {
                 look.label
             };
-            let b = super::look::tags::tag(img, house, hand, &t, [x, y, w, h], k, stroke);
+            let (b, lines) = super::look::pen::record(|| {
+                super::look::tags::tag(
+                    img,
+                    house,
+                    hand,
+                    &t,
+                    [x, y, w, h],
+                    k,
+                    stroke,
+                    label_gap(scale),
+                )
+            });
             placed.push(b);
+            if let (Some(v), Some(line)) = (probe, lines.last()) {
+                let region = grown(b, 2 * k, img);
+                let (masks, at) = super::look::pen::glyph_inks(line);
+                let glyphs = masks
+                    .iter()
+                    .zip(&line.shape.space_before)
+                    .map(|(m, &sp)| (reframe(m, at, region), sp))
+                    .collect();
+                v.push(LabelProbe {
+                    text: t,
+                    styled: true,
+                    px_per_mm: f.s,
+                    region,
+                    pixels: crop(img, region),
+                    glyphs,
+                });
+            }
             return;
         }
         placed.push([x - k, y - k, x - k + w, y - k + h]);
@@ -976,7 +1008,143 @@ fn label(
         if k == 1 || !super::poster::caption(img, &t, [x, y], scale, fg, outline) {
             text_clipped(img, FONT_5X7, &t, x, y, scale, fg, outline);
         }
+        if let Some(v) = probe {
+            let b = if illustrated {
+                [x - 6 * k, y - 3 * k, x + w + 4 * k, y + h + 2 * k]
+            } else {
+                [x - k, y - k, x - k + w, y - k + h]
+            };
+            let region = grown(b, 2 * k, img);
+            let mut glyphs = Vec::new();
+            let mut space = false;
+            for (i, c) in t.chars().enumerate() {
+                if c == ' ' {
+                    space = true;
+                    continue;
+                }
+                let mut one = Image::new(
+                    (region[2] - region[0]).max(1) as u32,
+                    (region[3] - region[1]).max(1) as u32,
+                    ColorType::Rgb,
+                );
+                let c = c.to_string();
+                let (gx, gy) = (x - region[0], y - region[1]);
+                let cell = 6 * i64::from(scale) * i as i64;
+                if k == 1
+                    || !super::poster::caption(&mut one, &c, [gx + cell, gy], scale, WHITE, BLACK)
+                {
+                    let prefix: String = t.chars().take(i).collect();
+                    let at = gx + i64::from(FONT_5X7.text_width(&prefix) * scale);
+                    text_clipped(&mut one, FONT_5X7, &c, at, gy, scale, WHITE, BLACK);
+                }
+                let mut m = Mask::new(one.width, one.height);
+                for (d, px) in m.data.iter_mut().zip(one.data.chunks_exact(3)) {
+                    *d = px[0];
+                }
+                glyphs.push((m, space));
+                space = false;
+            }
+            v.push(LabelProbe {
+                text: t,
+                styled: false,
+                px_per_mm: f.s,
+                region,
+                pixels: crop(img, region),
+                glyphs,
+            });
+        }
     }
+}
+
+/// The smallest clear gap, pixels, between the letters of a styled label
+/// whose plain label is set at bitmap `scale`: the plain label's one-dot
+/// gap, plus a pixel for the anti-aliased edges either side.
+fn label_gap(scale: u32) -> f64 {
+    f64::from(scale) + 1.0
+}
+
+/// `b` grown by `by` pixels on every side, clamped to `img`.
+fn grown(b: [i64; 4], by: i64, img: &Image) -> [i64; 4] {
+    let (w, h) = (i64::from(img.width), i64::from(img.height));
+    [
+        (b[0] - by).clamp(0, w),
+        (b[1] - by).clamp(0, h),
+        (b[2] + by).clamp(0, w),
+        (b[3] + by).clamp(0, h),
+    ]
+}
+
+/// The pixels of `img` inside `region`.
+fn crop(img: &Image, region: [i64; 4]) -> Image {
+    let mut out = Image::new(
+        (region[2] - region[0]).max(1) as u32,
+        (region[3] - region[1]).max(1) as u32,
+        img.color,
+    );
+    let ch = img.data.len() / (img.width as usize * img.height as usize).max(1);
+    for y in region[1]..region[3] {
+        for x in region[0]..region[2] {
+            let src = (y as usize * img.width as usize + x as usize) * ch;
+            let dst =
+                ((y - region[1]) as usize * out.width as usize + (x - region[0]) as usize) * ch;
+            out.data[dst..dst + ch].copy_from_slice(&img.data[src..src + ch]);
+        }
+    }
+    out
+}
+
+/// `m` (origin `at`) redrawn over `region`.
+fn reframe(m: &Mask, at: [i64; 2], region: [i64; 4]) -> Mask {
+    let mut out = Mask::new(
+        (region[2] - region[0]).max(1) as u32,
+        (region[3] - region[1]).max(1) as u32,
+    );
+    for y in 0..i64::from(out.h) {
+        for x in 0..i64::from(out.w) {
+            out.data[(y * i64::from(out.w) + x) as usize] =
+                m.at(x + region[0] - at[0], y + region[1] - at[1]);
+        }
+    }
+    out
+}
+
+/// One insert label as drawn on the high-density playfield, for measuring
+/// how it reads.
+#[derive(Clone, Debug)]
+pub struct LabelProbe {
+    /// The label's text.
+    pub text: String,
+    /// Whether it is drawn in the table's own look (else the plain label).
+    pub styled: bool,
+    /// Drawing pixels per playfield millimetre.
+    pub px_per_mm: f64,
+    /// The region `[x0, y0, x1, y1)` around the label, drawing pixels.
+    pub region: [i64; 4],
+    /// The finished pixels of `region` right after the label was drawn.
+    pub pixels: Image,
+    /// The ink of each glyph alone, as a coverage mask over `region`, and
+    /// whether a word space comes before it.
+    pub glyphs: Vec<(Mask, bool)>,
+}
+
+/// Every insert label of `table`'s high-density playfield as drawn, in
+/// insert order (the same drawing as [`playfield_from_layout_hd`]); empty
+/// when the table's motif has no illustrated print or the layout is too
+/// big for the high-density drawing.
+pub fn label_probes(
+    meta: &TableMeta,
+    layout: &LayoutManifest,
+    table: &TableManifest,
+) -> Vec<LabelProbe> {
+    let (w, h) = playfield_mm(layout);
+    if super::poster::Print::for_motif(&table.effective_theme().motif).is_none()
+        || max_f32(w, h) >= PLAYFIELD_MAX_SIDE_PX as f32
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    draw(meta, layout, table, 4, Some(&mut out));
+    out
 }
 
 /// f: the title band (black at [`TITLE_BAND_ALPHA`]) and `title`
@@ -1033,7 +1201,7 @@ pub fn playfield_from_layout(
     layout: &LayoutManifest,
     table: &TableManifest,
 ) -> Image {
-    draw(meta, layout, table, 1)
+    draw(meta, layout, table, 1, None)
 }
 
 /// Render an illustrated kit at up to 2 px/mm and 2048 px on the long
@@ -1051,7 +1219,7 @@ pub fn playfield_from_layout_hd(
     {
         return playfield_from_layout(meta, layout, table);
     }
-    let img = draw(meta, layout, table, 4);
+    let img = draw(meta, layout, table, 4, None);
     let mut out = Image::new(img.width / 2, img.height / 2, ColorType::Rgb);
     let stride = img.width as usize * 3;
     for (row, dst) in img
@@ -1073,7 +1241,13 @@ pub fn playfield_from_layout_hd(
     out
 }
 
-fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, density: u32) -> Image {
+fn draw(
+    meta: &TableMeta,
+    layout: &LayoutManifest,
+    table: &TableManifest,
+    density: u32,
+    mut probes: Option<&mut Vec<LabelProbe>>,
+) -> Image {
     let (width, length) = playfield_mm(layout);
     let ((w, h), s) = if density == 1 {
         (playfield_size_px(layout), playfield_px_per_mm(layout))
@@ -1156,6 +1330,7 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
             &mut placed,
             print.map(|_| ins.shape),
             look,
+            probes.as_deref_mut(),
         );
     }
     let band = title_band_mm(layout);
