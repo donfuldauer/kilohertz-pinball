@@ -1128,10 +1128,27 @@ on the RTX 4070.
 | GPU, audio and app tests, RTX 4070 | 3,804 passed and one failed of 3,805. No image comparison failed. |
 
 The one failure was the check that each table's committed rules file
-matches a rebuild. On a Windows host the two `generations` rebuilds
-differed by two bytes each, a backslash in an embedded source path. The
-rebuild scripts now remap the whole path and the check passes on both
-hosts with the committed files unchanged.
+matches a rebuild. It had two causes, and the second was older than
+this work.
+
+- On a Windows host the two `generations` rebuilds differed by two
+  bytes each, a backslash in an embedded source path.
+- On any host the same two rebuilds depended on the checkout directory.
+  The guest SDK lies outside each rules crate's workspace, so the build
+  tool hashed its absolute path into symbol names, and the hash moved
+  the code layout. Of ten Linux directories tried with the old scripts,
+  `generations` matched in nine and its `deep_current` table in six.
+
+The scripts now build from a staged copy in which the SDK sits under
+the crate's own workspace, so the hash depends only on a relative path,
+and they remap the whole source path. All five tables rebuild to the
+committed bytes on Windows and in three differently named Linux
+directories. The committed files are unchanged.
+
+That check returns early when the WebAssembly target is not installed,
+which is how a Linux run first appeared to pass in 0.07 s without
+comparing anything. Runs here set `PIN_REQUIRE_WASM32=1` so a missing
+target fails.
 
 A first gate run dropped 83 of 60,001 ticks (0.138% against a limit of
 0.1%) while a native test run was using eight cores. Repeated on an
@@ -1142,8 +1159,8 @@ exceeds the Windows length limit. It ran in WSL.
 
 ### Seen on hardware
 
-DX12 on the RTX 4070, presenting to a 1280 by 720 virtual display at
-60 Hz. No monitor is attached, so nothing here measures light leaving a
+At `7022f7aa`. DX12 on the RTX 4070, presenting to a 1280 by 720
+virtual display at 60 Hz. No monitor is attached, so nothing here measures light leaving a
 panel. Captures and scripts are in `target/fidelity-step3/`.
 
 - **Anisotropic filtering.** 16x is in effect and makes no visible
@@ -1175,7 +1192,8 @@ panel. Captures and scripts are in `target/fidelity-step3/`.
   15.15 ms at most against a 10 ms limit, and some presses were counted
   as three frames. With raw keyboard input the figure is 0.14 and
   0.18 ms and no press takes three frames. The flip itself was never
-  late. To be fixed in the next batch.
+  late. To be fixed in the next batch. Both traces, 65 presses each on
+  Medium, are in `target/fidelity-step3/key-timestamps/`.
 - **Sound.** A device opened. The app does not report its name, block
   size or latency, so sound timing was not measured.
 
