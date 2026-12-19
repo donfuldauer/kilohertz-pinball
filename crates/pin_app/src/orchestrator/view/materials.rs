@@ -337,19 +337,20 @@ pub const MAX_LAMP_COORD_M: f32 = 100.0;
 /// Intensity of an insert's light at full level (irradiance at 1 m, the
 /// `pin_render` light units: `C · I / d²` at distance `d`).
 ///
-/// 0.0034: 1.36 at 5 cm (just under what a table key light gives the
-/// playfield), 0.34 at 10 cm. The light sits 4 mm above the print, so on
+/// 0.0025: 1.0 at 5 cm (below what a table key light gives the
+/// playfield), 0.25 at 10 cm. The light sits 4 mm above the print, so on
 /// the print itself it is the insert's diffuse pool
 /// ([`pin_render::pbr::lamp_pool_radiance`]) that counts: in cabinet
 /// lighting, with the studio key, the lit insert gives a mid-grey print
-/// about 1.2 times its key-lit radiance 3 cm away and a twentieth of it
-/// 8 cm away. A ball between the insert and the print therefore darkens
-/// its shadow there clearly (a third or more at play size) while the pool
-/// is gone a few centimetres further on. The earlier 0.0015 gave about
-/// half that pool, and a ball shadow under a lit insert darkened by under
-/// 10 % in captures at play size. Bounded by the key light's 1.4 at 5 cm,
-/// so it never whites out the print around the insert.
-pub const INSERT_LIGHT_INTENSITY: f32 = 0.0034;
+/// about 0.9 times its key-lit radiance 3 cm away and a twenty-fifth of
+/// it 8 cm away. A ball between the insert and the print therefore
+/// darkens its shadow there clearly while the pool is gone a few
+/// centimetres further on. The earlier 0.0015 gave 60 % of that pool, and
+/// a ball shadow under a lit insert darkened by under 10 % in captures at
+/// play size. Higher values (0.0034 was tried) clip a dim red insert's
+/// own surface under its light before full level, which hides an
+/// incandescent insert's last warm-up steps.
+pub const INSERT_LIGHT_INTENSITY: f32 = 0.0025;
 
 /// Intensity of a GI lamp's light at full level and full GI tint
 /// (irradiance at 1 m): 0.012 gives 1.2 at 10 cm, 0.3 at 20 cm and 0.075
@@ -360,7 +361,7 @@ pub const INSERT_LIGHT_INTENSITY: f32 = 0.0034;
 pub const GI_LIGHT_INTENSITY: f32 = 0.012;
 
 /// Intensity of a flasher's light at full level (irradiance at 1 m): 0.05,
-/// four times a GI lamp and 15 times an insert, so a firing flasher is by
+/// four times a GI lamp and 20 times an insert, so a firing flasher is by
 /// far the brightest light near it (5 at 10 cm, 0.56 at 30 cm).
 pub const FLASHER_LIGHT_INTENSITY: f32 = 0.05;
 
