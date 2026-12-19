@@ -7,6 +7,11 @@ local sw, coil, lamp, scene, key, feed, steel, ping
 local faces, bells, kickers, cabinet = {}, {}, {}, {}
 -- Ball search: the tick a playfield switch last closed.
 local quiet = 0
+-- From the second ball until the first dive of a game, each ball starts
+-- with the dive lit for 10 s. lit_until is the tick it goes out, or -1
+-- when the gate is not on that timer.
+local lit_until = -1
+local LIT_FOR = 10000
 local SEARCH_AFTER, SEARCH_EVERY = 6000, 2000
 
 local function bind()
@@ -24,7 +29,7 @@ local function bind()
 end
 
 function on_save_state()
-  return {state, score, ball, dives, mask, diving, open, eject, scene_until, drain, quiet}
+  return {state, score, ball, dives, mask, diving, open, eject, scene_until, drain, quiet, lit_until}
 end
 
 function on_restore_state(v)
@@ -33,10 +38,11 @@ function on_restore_state(v)
   state, score, ball, dives, mask = v[1], v[2], v[3], v[4], v[5]
   diving, open, eject, scene_until, drain = v[6], v[7], v[8], v[9], v[10]
   quiet = v[11] or 0
+  lit_until = v[12] or -1
 end
 
 local function gate(on)
-  open = on
+  open, lit_until = on, -1
   pinball.hold_coil(coil.gate, on)
   pinball.set_lamp(lamp.dive, on and 1 or 0)
 end
@@ -79,6 +85,10 @@ local function serve()
   update()
   level(false)
   pinball.hold_coil(coil.disk_on, true)
+  if ball > 1 and dives == 0 then
+    gate(true)
+    lit_until = pinball.tick() + LIT_FOR
+  end
   pinball.spawn_ball(feed, steel)
 end
 
@@ -102,6 +112,8 @@ end
 local function descend()
   if diving then return end
   dives = dives + 1
+  -- The dive turns the tower to its next face.
+  pinball.pulse_coil(coil.advance, 20)
   update()
   level(true)
   pinball.show_scene(scene.scene_dive)
@@ -120,7 +132,7 @@ function on_switch(id, closed)
   elseif state == GAME then
     if id == sw.launch then
       pinball.pulse_coil(coil.plunger_coil, 300)
-    elseif id == sw.action and not diving and not open then
+    elseif id == sw.action and not diving and (not open or lit_until >= 0) then
       gate(true)
     elseif id == sw.descent then
       descend()
@@ -181,6 +193,9 @@ end
 function on_tick()
   local t = pinball.tick()
   search(t)
+  if t == lit_until then
+    gate(false)
+  end
   if t == eject then
     eject = -1
     pinball.pulse_coil(coil.lift, 20)

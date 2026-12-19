@@ -388,7 +388,7 @@ surface_normal = [0.0, 0.167595, 0.985855]
 rest_angle_deg = 27.0
 sweep_angle_deg = -49.0
 eos_angle_fraction = 0.92
-shape = { type = "StraightCapsule", length = 73.0, base_radius = 11.0, tip_radius = 6.5 }
+shape = { type = "StraightCapsule", length = 65.0, base_radius = 11.0, tip_radius = 6.5 }
 staging = { type = "DedicatedButton", input = "left_flipper" }
 
 [[flippers]]
@@ -401,7 +401,7 @@ surface_normal = [0.0, 0.167595, 0.985855]
 rest_angle_deg = 153.0
 sweep_angle_deg = 49.0
 eos_angle_fraction = 0.92
-shape = { type = "StraightCapsule", length = 73.0, base_radius = 11.0, tip_radius = 6.5 }
+shape = { type = "StraightCapsule", length = 65.0, base_radius = 11.0, tip_radius = 6.5 }
 staging = { type = "DedicatedButton", input = "right_flipper" }
 
 # At rest the gate seals the mouth: a 63 mm flap hanging from a raised pin
