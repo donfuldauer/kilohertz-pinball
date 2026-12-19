@@ -143,7 +143,7 @@ fn check_lift(samples: &[(u64, BallState, bool)]) {
     );
 }
 
-const LOWER_SHOT: u64 = 3940;
+const LOWER_SHOT: u64 = 3949;
 
 fn play(dir: &Path, action: bool, flip_below: bool) -> Vec<u64> {
     use CabinetInput::*;

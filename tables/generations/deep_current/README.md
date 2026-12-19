@@ -41,6 +41,10 @@ wall away from it, so only some of those balls reach an outlane. The right
 divider rises past the point where the plunge crosses the table, so the
 plunge always feeds the right inlane.
 
+The chamber bats are 65 mm long. The gap between their tips is wide
+enough that the far cup takes the ball back within a few returns, even
+for a careful player.
+
 The back of the diving bell slopes at 18.4°, so a ball that falls onto
 it from above rolls off. If no playfield switch closes for 6 s during a
 game, the rules search for the ball: they index the tower every 2 s
@@ -52,14 +56,14 @@ as the chamber's exit. A second transition zone would bypass the lift.
 Run `cargo test -p pin_sim --test deep_current` for a real-input replay,
 closed-gate check, lamp handoff, controlled shot from below, lift, drain
 and Lua/Wasm state-hash comparison. With seed 1, press Start at tick 1,
-Launch at 500 and Action at 650. Flip right at 2508 and again at 3940.
+Launch at 500 and Action at 650. Flip right at 2508 and again at 3949.
 Hold each button for 65 ms. The lower shot raises the score from 2,500 to
-5,000 by tick 4040. Without the second press, the score stays at 2,500
-through that tick. The cup closes at tick 7546 and the ball rolls to
-its seat by tick 7698. At tick 7947 the coil fires and the landing lights
+5,000 by tick 4049. Without the second press, the score stays at 2,500
+through that tick. The cup closes at tick 6707 and the ball rolls to
+its seat by tick 6915. At tick 7108 the coil fires and the landing lights
 come on. The ball travels 136.5 mm up the clear tube, reaches the lip at
-tick 8032 with 45,000 points and rebounds off the playfield at tick 8276.
-The game advances to ball two at tick 11664.
+tick 7193 with 45,000 points and rebounds off the playfield at tick 7437.
+The game advances to ball two at tick 10825.
 
 Rebuild the browser guest with
 `rules-wasm/rebuild.sh` in this directory after editing its Rust source.
