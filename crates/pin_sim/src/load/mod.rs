@@ -1272,6 +1272,8 @@ impl Simulation {
         let mut specs = Vec::new();
         let mut diverters = Vec::new();
         let mut gates = Vec::new();
+        // The mech index of each gate binding, in binding order.
+        let mut gate_mechs = Vec::new();
         let mut newtons = Vec::new();
         // Dynamic mesh slots (SPEC Appendix A): one per mech, in manifest
         // order, at most MAX_DYNAMIC_MESHES.
@@ -1307,6 +1309,7 @@ impl Simulation {
                 MechKind::Gate => {
                     let (colliders, _) = bound_colliders(&named, &mech.name);
                     slot.source = SlotSource::Gate(gates.len());
+                    gate_mechs.push(specs.len() - 1);
                     gates.push(GateBinding {
                         coil: mech.coil,
                         switch: mech.switch,
@@ -1349,6 +1352,15 @@ impl Simulation {
             }
         }
         let mut mechs = MechSet::new(&specs, &defaults).map_err(|e| build_err(format!("{e:?}")))?;
+        // A gate the mech set simulates as a hinged flap replaces its wall:
+        // the wall stays off for good, the coil moves the flap (not the
+        // wall), and the switch follows the flap.
+        for (g, &mi) in gates.iter_mut().zip(&gate_mechs) {
+            if mechs.gate_state(mi).is_some() {
+                disabled_at_load.append(&mut g.colliders);
+                g.switch = None;
+            }
+        }
         tuning.apply_surfaces(&table, &mut mechs)?;
         // Hang the bob at equilibrium in the mounted cabinet. Changing
         // gravity on its first tick would swing a 120 mm rod by 13.6 mm

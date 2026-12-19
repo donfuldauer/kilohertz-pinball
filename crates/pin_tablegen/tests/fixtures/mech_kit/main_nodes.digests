@@ -31,6 +31,8 @@
 # deflector, crown, steel tip and raised ramp guards are new. Indices shift.
 # The raised Apex Circuit and Feature Lab gates change only the manifest
 # digests here. Every recorded collider node stayed byte-identical.
+# The same two manifest lines moved again when both gates gained a flap
+# radius and pin height (one-way flap gates); the nodes are unchanged.
 mech_kit table.toml 4763 feb12471452fc3db
 mech_kit node 0 floor 0187673fd508dc00
 mech_kit node 1 walls[0] 7b4a4eb3314b51dd
@@ -68,7 +70,7 @@ mech_kit node 32 visual:flipper:lower_left#shaft 274d1cdba0a16a14
 mech_kit node 33 visual:flipper:lower_right a15ab9ff85c39ef7
 mech_kit node 34 visual:flipper:lower_right#rubber 45dc4c006758deac
 mech_kit node 35 visual:flipper:lower_right#shaft 3077d65cb9bee1b0
-apex_circuit table.toml 23693 83b3befea951de84
+apex_circuit table.toml 23720 eb1c0812114b50d2
 apex_circuit node 0 floor 0187673fd508dc00
 apex_circuit node 1 decks[0] 0f71c30d151b8aae
 apex_circuit node 2 decks[1] 004083a97ce28cb2
@@ -174,7 +176,7 @@ apex_circuit node 101 visual:flipper:right_flipper#shaft b15e4bc7e29e61bf
 apex_circuit node 102 visual:flipper:left_upper 7b36b3688003adc1
 apex_circuit node 103 visual:flipper:left_upper#rubber c6b07b39aa427ab5
 apex_circuit node 104 visual:flipper:left_upper#shaft 8bdfc4097ed41e9b
-feature_lab table.toml 16408 ca130e5c0758e19a
+feature_lab table.toml 16435 c110fb76cc91585c
 feature_lab node 0 floor 98a9a0eceeb81b94
 feature_lab node 1 walls[0] 0a5dce692b4a5c4d
 feature_lab node 2 walls[1] 79cff0f019ac4f04

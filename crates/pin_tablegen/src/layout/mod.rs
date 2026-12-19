@@ -1755,7 +1755,7 @@ mod art_tests {
         (
             "apex_circuit",
             "b283875f4c3ecdefa2bda2e0a1dc62867b1a7522f2b5d5235e0ab9c6338bd5d6",
-            "ba5a82d0b2867e9b1f1a7aca76edd9543b957aefd7a63467fee4934c05abccd4",
+            "00603e7109423cc2851a71e63f1ad4dd7eddf68ffc2cb2cd4a4304a3ff4ea94a",
         ),
         (
             "sky_deck",
@@ -1770,7 +1770,7 @@ mod art_tests {
         (
             "feature_lab",
             "b9a38187f9600fb57ca944c82c683cc77991c3d324649953140b710a9f1a0328",
-            "32ffa78b14b2e2278580eb0249f0103cb56b162c9f11b4a3e92600509005fad6",
+            "eec8061dd2db4bdaf0f85b9426f224916e955c1ee64f44e019a3b51ae1fc2e22",
         ),
     ];
 
