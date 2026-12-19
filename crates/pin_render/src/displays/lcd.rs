@@ -1,9 +1,14 @@
 //! LCD mode: a 16:9 compositor of rectangles, sprites and vector text.
 
+use super::faces::{
+    Face, face_font, face_style, styled_text, text_face, unstyle_char, wave_offset,
+};
 use super::fonts::DisplayFonts;
 #[cfg(not(target_arch = "wasm32"))]
 use super::quad::render_offscreen;
-use super::quad::{QuadDraw, QuadInstance, QuadRenderer, STROKE_HALF_WIDTH, WHITE, glyph_slot};
+use super::quad::{
+    GLYPH_SLOTS, QuadDraw, QuadInstance, QuadRenderer, STROKE_HALF_WIDTH, WHITE, glyph_slot,
+};
 use super::routing::fit_aspect;
 use super::scene::{LayerKind, Scene};
 use super::score::{PersistValues, ScoreState, expand_text_with, score_view_layout};
@@ -137,8 +142,28 @@ fn rgba(c: [u8; 3], opacity: f32) -> [u8; 4] {
     ]
 }
 
+/// Width in pixels of `chars` characters of `face` with glyph cells
+/// `cell` pixels tall: `(n·(w + 1) − 1) · x_scale · cell / h` for a face of
+/// `w × h` units ([`vector_text_width`] for the default face).
+pub fn face_text_width(face: Face, chars: usize, cell: f32) -> f32 {
+    let Some(ff) = face_font(face) else {
+        let n = chars;
+        if n == 0 {
+            return 0.0;
+        }
+        return (GLYPH_ADVANCE_UNITS * n as f32 - 1.0) * cell / 7.0;
+    };
+    if chars == 0 {
+        return 0.0;
+    }
+    let adv = (ff.width() + 1) as f32;
+    (adv * chars as f32 - 1.0) * face_style(face).x_scale * cell / ff.height() as f32
+}
+
+#[allow(clippy::too_many_arguments)]
 fn text_item(
     text: String,
+    face: Face,
     anchor: [f32; 2],
     cell: f32,
     align: super::Align,
@@ -147,14 +172,15 @@ fn text_item(
     max_w: f32,
 ) -> LcdItem {
     let mut cell = cell;
-    let w = vector_text_width(&text, cell);
+    let n = text.chars().count();
+    let w = face_text_width(face, n, cell);
     if w > max_w && w > 0.0 {
         cell *= max_w / w;
     }
-    let w = vector_text_width(&text, cell);
+    let w = face_text_width(face, n, cell);
     LcdItem::Text {
         origin: [align.left_of(anchor[0], w), valign.top_of(anchor[1], cell)],
-        text,
+        text: styled_text(face, &text),
         cell,
         color,
     }
@@ -224,6 +250,7 @@ impl LcdDrawList {
             match &layer.kind {
                 LayerKind::Text(t) => items.push(text_item(
                     expand_text_with(t, scores, persist),
+                    scene.face_of(layer),
                     [st.x * fw, st.y * fh],
                     layer.size * fh,
                     layer.align,
@@ -290,6 +317,7 @@ impl LcdDrawList {
                             .map(|v| (f32::from(v) * t.emphasis).round() as u8);
                         items.push(text_item(
                             t.text,
+                            scene.face_of(layer),
                             [b[0] + t.x * bw, b[1] + t.y * bh],
                             t.size * bh,
                             t.align,
@@ -535,19 +563,60 @@ impl LcdRenderer {
                         cell,
                         color,
                     } => {
-                        let unit = cell / 7.0;
+                        let face = text_face(text);
+                        if face == Face::Default {
+                            let unit = cell / 7.0;
+                            for (i, ch) in text.chars().enumerate() {
+                                if ch == ' ' {
+                                    continue;
+                                }
+                                let x = origin[0] + i as f32 * GLYPH_ADVANCE_UNITS * unit;
+                                let r = [x, origin[1], x + 5.0 * unit, origin[1] + 7.0 * unit];
+                                draws.push(QuadDraw {
+                                    inst: QuadInstance {
+                                        rect: map(r),
+                                        uv: [0.0, 0.0, 5.0, 7.0],
+                                        color: premul(*color),
+                                        params: [3.0, glyph_slot(ch) as f32, unit * s, 0.0],
+                                    },
+                                    tex: (WHITE, WHITE),
+                                    blend: super::quad::Blend::Over,
+                                });
+                            }
+                            continue;
+                        }
+                        let (gw, gh) = face_font(face)
+                            .map_or((5.0, 7.0), |f| (f.width() as f32, f.height() as f32));
+                        let style = face_style(face);
+                        let unit = cell / gh;
+                        let ux = unit * style.x_scale;
                         for (i, ch) in text.chars().enumerate() {
-                            if ch == ' ' {
+                            let (f, plain) = unstyle_char(ch);
+                            if plain == Some(' ') {
                                 continue;
                             }
-                            let x = origin[0] + i as f32 * GLYPH_ADVANCE_UNITS * unit;
-                            let r = [x, origin[1], x + 5.0 * unit, origin[1] + 7.0 * unit];
+                            // A plain character inside styled text keeps the
+                            // face's cell, drawn with the face's glyph.
+                            let slot = plain.map_or(GLYPH_SLOTS - 1, glyph_slot);
+                            let x = origin[0] + i as f32 * (gw + 1.0) * ux;
+                            let y = origin[1]
+                                + if style.wave {
+                                    wave_offset(i) * unit
+                                } else {
+                                    0.0
+                                };
+                            let r = [x, y, x + gw * ux, y + gh * unit];
                             draws.push(QuadDraw {
                                 inst: QuadInstance {
                                     rect: map(r),
-                                    uv: [0.0, 0.0, 5.0, 7.0],
+                                    uv: [0.0, 0.0, gw, gh],
                                     color: premul(*color),
-                                    params: [3.0, glyph_slot(ch) as f32, unit * s, 0.0],
+                                    params: [
+                                        3.0,
+                                        slot as f32,
+                                        ux.min(unit) * s,
+                                        if f == face { face.index() as f32 } else { 0.0 },
+                                    ],
                                 },
                                 tex: (WHITE, WHITE),
                                 blend: super::quad::Blend::Over,

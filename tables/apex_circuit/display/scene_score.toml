@@ -2,11 +2,151 @@ schema_version = 1
 hardware = "dmd"
 duration_ms = 0
 background = "#000000"
+font = "italic"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 0.0
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 0.25
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 0.5
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 0.75
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.007812
+y = 0.125
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.007812
+y = 0.375
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.007812
+y = 0.625
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.007812
+y = 0.875
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.984375
+y = 0.125
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.984375
+y = 0.375
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.984375
+y = 0.625
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.984375
+y = 0.875
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.992188
+y = 0.0
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.992188
+y = 0.25
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.992188
+y = 0.5
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.992188
+y = 0.75
+w = 0.007812
+h = 0.125
+color = "#9a9a9a"
+
+[[layers]]
+kind = "rect"
+x = 0.203125
+y = 0.6875
+w = 0.59375
+h = 0.03125
+color = "#5a5a5a"
 
 [[layers]]
 kind = "score"
+x = 0.023438
+y = 0.0
+w = 0.953125
+h = 1.0
 color = "#ffffff"
-
 [[audio]]
 sound = "music_theme"
 track = 0

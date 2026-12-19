@@ -3,6 +3,7 @@ hardware = "dmd"
 duration_ms = 4000
 repeat = true
 background = "#000000"
+font = "italic"
 
 [[layers]]
 kind = "video"
@@ -13,25 +14,358 @@ w = 1.0
 h = 1.0
 
 [[layers]]
+kind = "rect"
+x = 0.25
+y = 0.0
+w = 0.75
+h = 1.0
+color = "#000000"
+
+[[layers]]
+kind = "rect"
+x = 0.265625
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.296875
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.328125
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.359375
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.390625
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.421875
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.453125
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.484375
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.515625
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.546875
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.578125
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.609375
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.640625
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.671875
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.703125
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.734375
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.765625
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.796875
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.828125
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.859375
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.890625
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.921875
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.953125
+y = 0.90625
+w = 0.03125
+h = 0.09375
+color = "#8a8a8a"
+
+[[layers]]
+kind = "rect"
+x = 0.984375
+y = 0
+w = 0.03125
+h = 0.0625
+color = "#8a8a8a"
+
+[[layers]]
 kind = "text"
 text = "APEX CIRCUIT"
-x = 0.655
-y = 0.33
+x = 0.625
+y = 0.3
+w = 0.734375
 size = 0.24
 color = "#ffffff"
-start_ms = 0
+start_ms = 430
 fade_in_ms = 120
 
 [[layers]]
 kind = "text"
 text = "PRESS START"
-x = 0.655
-y = 0.6799999999999999
+x = 0.625
+y = 0.66
+w = 0.734375
 size = 0.24
-color = "#ffba67"
-start_ms = 145
+color = "#f2f2f2"
+start_ms = 550
 fade_in_ms = 120
 
+[[layers]]
+kind = "rect"
+x = -0.12
+y = 0.0
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.02, 0.0]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.12
+y = 0.25
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.02, 0.25]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.12
+y = 0.5
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.02, 0.5]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.12
+y = 0.75
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.02, 0.75]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.08875
+y = 0.125
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.05125, 0.125]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.08875
+y = 0.375
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.05125, 0.375]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.08875
+y = 0.625
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.05125, 0.625]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.08875
+y = 0.875
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.05125, 0.875]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.0575
+y = 0.0
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.0825, 0.0]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.0575
+y = 0.25
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.0825, 0.25]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.0575
+y = 0.5
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.0825, 0.5]
+move_ms = 420
+
+[[layers]]
+kind = "rect"
+x = -0.0575
+y = 0.75
+w = 0.03125
+h = 0.125
+color = "#ffffff"
+end_ms = 430
+from = [1.0825, 0.75]
+move_ms = 420
 [[audio]]
 action = "stop"
 track = 0

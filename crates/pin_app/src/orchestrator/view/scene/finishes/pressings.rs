@@ -1,6 +1,6 @@
 //! Surface tooling for the generated mechanism kit. Leave the moving
 //! shoes, steel rings, bindings and contact faces in their local frame.
-use super::{INK, IVORY, Ink, SILVER, VisualMesh};
+use super::{INK, Ink, VisualMesh};
 
 // The stock up-kicker has an inward band (bottom/top pairs) and a
 // separate disc fan. Project each directly so the opening, near wall and
@@ -244,7 +244,8 @@ pub(super) fn sling(m: &mut VisualMesh, material: &str) -> bool {
     true
 }
 
-pub(super) fn sling_ink(x: f32, y: f32, trim: Ink) -> Ink {
+/// `inks`: the plastic, the printed outline and the plated metal.
+pub(super) fn sling_ink(x: f32, y: f32, trim: Ink, [light, dark, metal]: [Ink; 3]) -> Ink {
     if y < 0. {
         // Fixed cover. The two dark grommets seat the standoffs of
         // the upper wing. Leave a white edge along the moving rubber.
@@ -252,11 +253,11 @@ pub(super) fn sling_ink(x: f32, y: f32, trim: Ink) -> Ink {
         let v = (y + 0.5) * (5. / 0.46);
         let seat = (u + 34.).abs().min((u - 38.).abs()).hypot(v + 2.);
         if seat < 3.1 || v < -4.4 || u.abs() > 49. || (2.4..3.3).contains(&v) {
-            INK
+            dark
         } else if seat < 4. || v < -3.3 {
-            SILVER
+            metal
         } else if v >= 3.3 || v.abs() < 0.55 {
-            IVORY
+            light
         } else {
             trim
         }
@@ -267,9 +268,9 @@ pub(super) fn sling_ink(x: f32, y: f32, trim: Ink) -> Ink {
         let v = (y - 0.5) * (14. / 0.46) + 6.;
         let end = (u - 46.).abs().hypot(v - 16.);
         if end < 1.8 || u > 52.2 || v > 19.3 {
-            INK
+            dark
         } else if end < 3. || (18.2..19.3).contains(&v) {
-            SILVER
+            metal
         } else if v > 13. || u > 50. {
             [88, 101, 116]
         } else {

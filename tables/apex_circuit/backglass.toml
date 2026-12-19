@@ -16,5 +16,5 @@ file = "backglass/logo_mask.png"
 
 [score_display]
 mode = "dmd"
-dmd = { width = 128, height = 32, color = "orange" }
+dmd = { width = 128, height = 32, color = "red" }
 lcd = { width = 1920, height = 1080 }

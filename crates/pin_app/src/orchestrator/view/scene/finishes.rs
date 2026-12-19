@@ -5,6 +5,7 @@ use super::{ImageData, VisualMesh};
 use pin_assets::gltf::PbrMaterial;
 use pin_core::{TableManifest, schema::PartLibrary};
 
+mod livery;
 pub(super) mod period;
 mod pressings;
 #[cfg(test)]
@@ -38,6 +39,11 @@ enum Print {
 pub(super) struct Finishes {
     accent: Ink,
     trim: Ink,
+    light: Ink,
+    dark: Ink,
+    metal: Ink,
+    flipper: Ink,
+    rubber: [f32; 3],
     stock: Option<PartLibrary>,
     images: Vec<(Print, usize)>,
     remaining_lips: usize,
@@ -47,20 +53,49 @@ pub(super) struct Finishes {
 
 impl Finishes {
     pub(super) fn for_table(table: &TableManifest, era: Option<period::Era>) -> Self {
+        let theme = table.effective_theme();
+        let kit = Self::new(&theme.palette);
+        let motif = table.theme.as_ref().and_then(|t| t.motif.as_deref());
+        let livery = livery::Livery::of(&table.meta.id, motif);
         Self {
             stock: if super::dressing::scenery(table).is_some() || era.is_some() {
                 PartLibrary::builtin().ok()
             } else {
                 None
             },
-            ..Self::new(&table.effective_theme().palette)
+            ..match livery {
+                Some(l) => Self {
+                    accent: l.accent,
+                    trim: l.trim,
+                    light: l.light,
+                    dark: l.dark,
+                    metal: l.metal,
+                    flipper: l.flipper,
+                    rubber: l.rubber,
+                    ..kit
+                },
+                None => kit,
+            }
         }
     }
 
+    /// The shared kit look tinted by a theme `palette`: accent from its
+    /// third colour, trim from its fourth (a three-colour palette uses its
+    /// second instead of a fixed blue). Entries are read by index with a
+    /// fallback, so a short or empty palette is fine.
     pub(super) fn new(palette: &[Ink]) -> Self {
+        let trim = match palette.len() {
+            3 => palette.get(1).copied(),
+            _ => palette.get(3).copied(),
+        };
         Self {
             accent: palette.get(2).copied().unwrap_or([245, 74, 36]),
-            trim: palette.get(3).copied().unwrap_or([78, 198, 248]),
+            trim: trim.unwrap_or([78, 198, 248]),
+            light: IVORY,
+            dark: INK,
+            metal: SILVER,
+            flipper: IVORY,
+            rubber: livery::KIT_RUBBER,
             stock: None,
             images: Vec::new(),
             // Bound extra geometry even for untrusted custom tables.
@@ -349,7 +384,8 @@ impl Finishes {
                 Print::Wing
             }
             "rubber_white" if name.starts_with("visual:posts[") && name.ends_with("#ring") => {
-                p.base_color = [0.014, 0.019, 0.025, 1.0];
+                let [r, g, b] = self.rubber;
+                p.base_color = [r, g, b, 1.0];
                 p.roughness = 0.58;
                 return;
             }
@@ -469,7 +505,9 @@ impl Finishes {
         match print {
             Print::Guide(era) => era.guide(x, y),
             Print::Pillar(era, steel) => era.pillar(x, y, steel),
-            Print::Sling => pressings::sling_ink(x, y, self.trim),
+            Print::Sling => {
+                pressings::sling_ink(x, y, self.trim, [self.light, self.dark, self.metal])
+            }
             Print::Cup => pressings::cup_ink(x, y),
             Print::Ring => {
                 // A pressed chrome striking band between the skirt
@@ -490,19 +528,23 @@ impl Finishes {
                     .min(b)
                     .min((a - b).abs() * std::f32::consts::FRAC_1_SQRT_2);
                 if r2 > 0.94 {
-                    INK
+                    self.dark
                 } else if r2 > 0.80 {
-                    if y < 0.0 { IVORY } else { SILVER }
+                    if y < 0.0 { self.light } else { self.metal }
                 } else if r2 > 0.72 {
-                    INK
+                    self.dark
                 } else if r2 > 0.30 {
-                    if spoke < 0.045 { IVORY } else { self.accent }
+                    if spoke < 0.045 {
+                        self.light
+                    } else {
+                        self.accent
+                    }
                 } else if r2 > 0.25 {
-                    IVORY
+                    self.light
                 } else if a + 3.0 * b < 0.44 || b + 3.0 * a < 0.44 {
                     self.trim
                 } else {
-                    INK
+                    self.dark
                 }
             }
             Print::Wing => {
@@ -512,9 +554,9 @@ impl Finishes {
                 if edge > 0.89 {
                     self.trim
                 } else if edge > 0.73 || stripe < 0.08 {
-                    INK
+                    self.dark
                 } else if stripe < 0.16 {
-                    IVORY
+                    self.light
                 } else {
                     self.accent
                 }
@@ -524,15 +566,15 @@ impl Finishes {
                 // shoulder. The projecting rubber ring is a separate mesh.
                 let h = (1.0 - y) * 0.5;
                 if x > 0.56 {
-                    pressings::seat_ink(SILVER, y)
+                    pressings::seat_ink(self.metal, y)
                 } else if (0.30..0.48).contains(&h) || !(0.05..0.95).contains(&h) {
-                    INK
+                    self.dark
                 } else if (0.12..0.27).contains(&h) || (0.50..0.73).contains(&h) {
                     self.accent
                 } else if h > 0.87 {
-                    SILVER
+                    self.metal
                 } else {
-                    IVORY
+                    self.light
                 }
             }
             Print::Band => {
@@ -564,36 +606,36 @@ impl Finishes {
                 } else if (u - u.clamp(10., 58.)).hypot(y * 11.) < 1.05 {
                     if y > 0.025 { [255; 3] } else { [199, 190, 172] }
                 } else {
-                    IVORY
+                    self.flipper
                 }
             }
             Print::Bat => {
-                // Quiet ivory moulding with a narrow, debossed centre rib.
+                // Quiet moulding with a narrow, debossed centre rib.
                 // Avoid another bright striped patch over the inlane art.
                 if b > 0.87 {
-                    SILVER
+                    self.metal
                 } else if a + b * 1.4 < 0.50 && b < 0.10 {
                     [211, 202, 180]
                 } else {
-                    IVORY
+                    self.flipper
                 }
             }
             Print::Target => {
                 if !(0.10..=0.54).contains(&r2) {
                     self.accent
                 } else if r2 < 0.25 {
-                    INK
+                    self.dark
                 } else {
-                    IVORY
+                    self.light
                 }
             }
             Print::Stud => {
                 if r2 > 0.86 || (0.53..0.69).contains(&r2) || (r2 < 0.38 && a.min(b) < 0.13) {
-                    INK
+                    self.dark
                 } else if (x + 0.35 * y).abs() < 0.22 || (r2 > 0.69 && y < 0.) {
-                    IVORY
+                    self.light
                 } else {
-                    SILVER
+                    self.metal
                 }
             }
             Print::Guard(paint) => {

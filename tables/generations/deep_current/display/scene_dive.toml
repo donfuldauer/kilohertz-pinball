@@ -2,6 +2,7 @@ schema_version = 1
 hardware = "modern"
 duration_ms = 0
 background = "#030e28"
+font = "wave"
 
 [[layers]]
 kind = "video"
@@ -12,56 +13,248 @@ w = 1.0
 h = 1.0
 
 [[layers]]
+kind = "rect"
+x = 0.574
+y = 0.0
+w = 0.426
+h = 1.0
+color = "#04132f"
+
+[[layers]]
+kind = "rect"
+x = 0.568
+y = 0.0
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.572
+y = 0.055556
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.575
+y = 0.111111
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.576
+y = 0.166667
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.575
+y = 0.222222
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.572
+y = 0.277778
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.568
+y = 0.333333
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.564
+y = 0.388889
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.561
+y = 0.444444
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.56
+y = 0.5
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.561
+y = 0.555556
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.564
+y = 0.611111
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.568
+y = 0.666667
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.572
+y = 0.722222
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.575
+y = 0.777778
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.576
+y = 0.833333
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.575
+y = 0.888889
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.572
+y = 0.944444
+w = 0.006
+h = 0.057556
+color = "#39ead8"
+
+[[layers]]
+kind = "rect"
+x = 0.597
+y = 0.04
+w = 0.012
+h = 0.022
+color = "#d8b46a"
+
+[[layers]]
+kind = "rect"
+x = 0.96
+y = 0.04
+w = 0.012
+h = 0.022
+color = "#d8b46a"
+
+[[layers]]
+kind = "rect"
+x = 0.597
+y = 0.93
+w = 0.012
+h = 0.022
+color = "#d8b46a"
+
+[[layers]]
+kind = "rect"
+x = 0.96
+y = 0.93
+w = 0.012
+h = 0.022
+color = "#d8b46a"
+
+[[layers]]
 kind = "text"
 text = "DIVE LOG"
 x = 0.785
-w = 0.386
-y = 0.238
-size = 0.046
-color = "#39ead8"
+y = 0.15
+w = 0.39
+size = 0.075
+color = "#e9fffb"
 fade_in_ms = 110
 
 [[layers]]
 kind = "text"
 text = "HIT ALL 3"
 x = 0.785
-w = 0.386
-y = 0.457
-size = 0.098
-color = "#ffffff"
-from = [0.785, 0.526]
+y = 0.29
+w = 0.39
+size = 0.066
+color = "#39ead8"
+from = [0.785, 0.37]
 move_ms = 190
+
+[[layers]]
+kind = "rect"
+x = 0.66
+y = 0.36
+w = 0.25
+h = 0.005
+color = "#d8b46a"
+alpha = 0.8
 
 [[layers]]
 kind = "text"
 text = "CORAL BELLS"
 x = 0.785
-w = 0.386
-y = 0.608
-size = 0.069
-color = "#ffb977"
+y = 0.43
+w = 0.39
+size = 0.066
+color = "#ff9a7a"
 start_ms = 200
 
 [[layers]]
 kind = "text"
 text = "BONUS 25000"
 x = 0.785
-w = 0.386
-y = 0.701
-size = 0.049
-color = "#ffb977"
+y = 0.57
+w = 0.39
+size = 0.066
+color = "#d8b46a"
 start_ms = 280
 
 [[layers]]
 kind = "text"
 text = "{score}"
 x = 0.785
-w = 0.386
-y = 0.794
-size = 0.059
-color = "#ffffff"
+y = 0.78
+w = 0.39
+size = 0.09
+color = "#e9fffb"
 start_ms = 360
-
 [[audio]]
 sound = "sfx_mode"
 track = 1

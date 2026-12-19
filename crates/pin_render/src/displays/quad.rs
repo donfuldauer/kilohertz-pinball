@@ -3,6 +3,7 @@
 //! additive blending), texture upload and offscreen readback.
 
 use super::RgbaImage;
+use super::faces::{Face, face_font, face_style};
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
 use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, LAST_CHAR};
@@ -90,11 +91,13 @@ fn vs(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
     return out;
 }
 
-fn lit(g: i32, q: vec2<i32>) -> bool {
-    if (q.x < 0 || q.y < 0 || q.x >= 5 || q.y >= 7) {
+// Lit cell `q` of glyph `g` of the face with metrics `m` (cell width,
+// cell height, atlas row, stroke half-width).
+fn lit_in(m: vec4<f32>, g: i32, q: vec2<i32>) -> bool {
+    if (q.x < 0 || q.y < 0 || q.x >= i32(m.x) || q.y >= i32(m.y)) {
         return false;
     }
-    return textureLoad(font, vec2<i32>(g * 5 + q.x, q.y), 0).r > 0.5;
+    return textureLoad(font, vec2<i32>(g * i32(m.x) + q.x, i32(m.z) + q.y), 0).r > 0.5;
 }
 
 fn seg_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -103,30 +106,35 @@ fn seg_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(p - (a + ab * t));
 }
 
-// Distance (glyph units) from `p` to the strokes of glyph `g`: lit cells are
-// dots joined to lit neighbours; diagonals only where both orthogonal
-// neighbours are unlit.
-fn glyph_dist(g: i32, p: vec2<f32>) -> f32 {
+// Distance (glyph units) from `p` to the strokes of glyph `g` of face `f`:
+// lit cells are dots joined to lit neighbours; diagonals only where both
+// orthogonal neighbours are unlit. A lamp face draws the dots alone.
+fn glyph_dist_in(f: i32, g: i32, p: vec2<f32>) -> f32 {
+    let m = face_metrics(f);
+    let joined = !face_dots(f);
     let c = vec2<i32>(floor(p));
     var d = 1.0e9;
     for (var dy = -1; dy <= 1; dy = dy + 1) {
         for (var dx = -1; dx <= 1; dx = dx + 1) {
             let q = c + vec2<i32>(dx, dy);
-            if (!lit(g, q)) {
+            if (!lit_in(m, g, q)) {
                 continue;
             }
             let qc = vec2<f32>(q) + vec2<f32>(0.5);
             d = min(d, length(p - qc));
+            if (!joined) {
+                continue;
+            }
             for (var ey = -1; ey <= 1; ey = ey + 1) {
                 for (var ex = -1; ex <= 1; ex = ex + 1) {
                     if (ex == 0 && ey == 0) {
                         continue;
                     }
                     let n = q + vec2<i32>(ex, ey);
-                    if (!lit(g, n)) {
+                    if (!lit_in(m, g, n)) {
                         continue;
                     }
-                    if (ex != 0 && ey != 0 && (lit(g, vec2<i32>(n.x, q.y)) || lit(g, vec2<i32>(q.x, n.y)))) {
+                    if (ex != 0 && ey != 0 && (lit_in(m, g, vec2<i32>(n.x, q.y)) || lit_in(m, g, vec2<i32>(q.x, n.y)))) {
                         continue;
                     }
                     d = min(d, seg_dist(p, qc, qc + vec2<f32>(f32(ex), f32(ey))));
@@ -135,6 +143,11 @@ fn glyph_dist(g: i32, p: vec2<f32>) -> f32 {
         }
     }
     return d;
+}
+
+// The default face (the instrument shaders print with it).
+fn glyph_dist(g: i32, p: vec2<f32>) -> f32 {
+    return glyph_dist_in(0, g, p);
 }
 
 // A backglass can shrink from 512 x 384 to a few dozen pixels. One
@@ -172,8 +185,9 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     if (mode == 1 || mode == 2) {
         c = translite(in.uv, in.params.zw, mode == 2) * in.color;
     } else if (mode == 3) {
-        let d = glyph_dist(i32(in.params.y + 0.5), in.uv);
-        let cov = clamp(0.5 - (d - STROKE_HALF_WIDTH) * in.params.z, 0.0, 1.0);
+        let f = i32(in.params.w + 0.5);
+        let d = glyph_dist_in(f, i32(in.params.y + 0.5), in.uv);
+        let cov = clamp(0.5 - (d - face_metrics(f).w) * in.params.z, 0.0, 1.0);
         c = in.color * cov;
     } else if (mode >= 4) {
         let tint = in.color.rgb / max(0.00001, in.color.a);
@@ -200,7 +214,7 @@ pub(super) struct QuadInstance {
     /// Premultiplied colour multiplier.
     pub color: [f32; 4],
     /// `mode` (0 solid, 1 image, 2 masked image, 3 glyph), glyph slot,
-    /// target pixels per glyph unit, unused.
+    /// target pixels per glyph unit, face index (glyphs; 0 = default).
     pub params: [f32; 4],
 }
 
@@ -595,28 +609,90 @@ pub(super) struct QuadRenderer {
     scratch: Vec<QuadInstance>,
 }
 
-/// The vector-font atlas of `font`'s glyph bits: `(width, height, RGBA8)`,
-/// one 5 × 7 slot per glyph (ASCII 32–126, then the fallback). Pixels
-/// outside a font's cell read as unlit, so any cell size is safe.
+/// Atlas row of each face's glyphs (faces stacked top to bottom in
+/// [`Face::ALL`] order; the default face first, at row 0).
+pub(super) fn face_rows() -> [(u32, u32, u32); Face::ALL.len()] {
+    let mut out = [(5, 7, 0); Face::ALL.len()];
+    let mut y = 0;
+    for (i, &f) in Face::ALL.iter().enumerate() {
+        let (w, h) = face_font(f).map_or((5, 7), |ff| (ff.width(), ff.height()));
+        out[i] = (w, h, y);
+        y += h;
+    }
+    out
+}
+
+/// The vector-font atlas: `(width, height, RGBA8)`. Rows 0..7 hold `font`'s
+/// glyph bits (the default face: a bundle's 5×7 or the kit's), one 5 × 7
+/// slot per glyph (ASCII 32–126, then the fallback), exactly as before the
+/// faces existed; each styled face follows in its own rows, one
+/// `width × height` slot per glyph. Pixels outside a font's cell read as
+/// unlit, so any cell size is safe.
 pub(super) fn font_atlas(font: &BitmapFont) -> (u32, u32, Vec<u8>) {
-    let (aw, ah) = (GLYPH_SLOTS * 5, 7);
+    let rows = face_rows();
+    let aw = GLYPH_SLOTS * rows.iter().map(|r| r.0).max().unwrap_or(5);
+    let ah = rows.iter().map(|r| r.2 + r.1).max().unwrap_or(7);
     let mut atlas = vec![0u8; (aw * ah * 4) as usize];
+    let mut set = |x: u32, y: u32| {
+        let o = ((y * aw + x) * 4) as usize;
+        atlas[o..o + 4].copy_from_slice(&[255; 4]);
+    };
     for slot in 0..GLYPH_SLOTS {
+        let c = char::from_u32(FIRST_CHAR + slot).unwrap_or(' ');
         let g = if slot == GLYPH_SLOTS - 1 {
             font.fallback()
         } else {
-            font.glyph_or_fallback(char::from_u32(FIRST_CHAR + slot).unwrap_or(' '))
+            font.glyph_or_fallback(c)
         };
         for y in 0..7 {
             for x in 0..5 {
                 if g.pixel(x, y) {
-                    let o = ((y * aw + slot * 5 + x) * 4) as usize;
-                    atlas[o..o + 4].copy_from_slice(&[255; 4]);
+                    set(slot * 5 + x, y);
+                }
+            }
+        }
+        for (&f, &(w, h, y0)) in Face::ALL.iter().zip(&rows) {
+            let Some(ff) = face_font(f) else {
+                continue;
+            };
+            let glyph = if slot == GLYPH_SLOTS - 1 {
+                ff.fallback()
+            } else {
+                ff.glyph_or_fallback(c)
+            };
+            for y in 0..h {
+                for x in 0..w {
+                    if ff.lit(glyph, x, y) {
+                        set(slot * w + x, y0 + y);
+                    }
                 }
             }
         }
     }
     (aw, ah, atlas)
+}
+
+/// WGSL of the face table: `face_metrics(f)` = (cell width, cell height,
+/// atlas row, stroke half-width) and `face_dots(f)`; unknown indices are
+/// the default face.
+fn face_wgsl() -> String {
+    let rows = face_rows();
+    let mut metrics = String::new();
+    let mut dots = String::new();
+    for (i, (&f, &(w, h, y0))) in Face::ALL.iter().zip(&rows).enumerate().skip(1) {
+        let st = face_style(f);
+        metrics.push_str(&format!(
+            "        case {i}: {{ return vec4<f32>({:?}, {:?}, {:?}, {:?}); }}\n",
+            w as f32, h as f32, y0 as f32, st.stroke_half_width
+        ));
+        if st.dots {
+            dots.push_str(&format!("        case {i}: {{ return true; }}\n"));
+        }
+    }
+    format!(
+        "fn face_metrics(f: i32) -> vec4<f32> {{\n    switch f {{\n{metrics}        default: {{ return vec4<f32>(5.0, 7.0, 0.0, STROKE_HALF_WIDTH); }}\n    }}\n}}\n\
+         fn face_dots(f: i32) -> bool {{\n    switch f {{\n{dots}        default: {{ return false; }}\n    }}\n}}\n"
+    )
 }
 
 fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
@@ -940,7 +1016,8 @@ impl QuadRenderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        // Font atlas: the 5×7 glyph bits, one 5-column slot per glyph.
+        // Font atlas: the 5×7 glyph bits, one 5-column slot per glyph, then
+        // the display faces.
         let (aw, ah, atlas) = font_atlas(FONT_5X7);
         let font = upload_rgba8(device, ctx.queue(), "display font atlas", aw, ah, &atlas);
         let font_view = font.create_view(&Default::default());
@@ -1193,7 +1270,8 @@ impl QuadRenderer {
 /// WGSL sources of the display shaders (for naga validation in tests).
 pub(super) fn quad_shader_source() -> String {
     format!(
-        "const STROKE_HALF_WIDTH: f32 = {STROKE_HALF_WIDTH:?};\n{OUTPUT_WGSL}\n{INSTRUMENT_WGSL}\n{QUAD_WGSL}"
+        "const STROKE_HALF_WIDTH: f32 = {STROKE_HALF_WIDTH:?};\n{OUTPUT_WGSL}\n{}\n{INSTRUMENT_WGSL}\n{QUAD_WGSL}",
+        face_wgsl()
     )
 }
 

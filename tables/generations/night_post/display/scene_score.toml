@@ -1,60 +1,113 @@
 schema_version = 1
 hardware = "dmd"
 duration_ms = 0
-background = "#140e0f"
+background = "#0b1026"
+font = "board"
 
 [[layers]]
 kind = "rect"
-x = 0.023
-y = 0.043
-w = 0.954
-h = 0.014
-color = "#612d1a"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 0.17
+color = "#18214a"
+
+[[layers]]
+kind = "text"
+text = "NIGHT POST"
+x = 0.04
+y = 0.085
+w = 0.5
+align = "left"
+size = 0.09
+color = "#ffc346"
+
+[[layers]]
+kind = "text"
+text = "DEPARTURES"
+x = 0.96
+y = 0.085
+w = 0.36
+align = "right"
+size = 0.07
+color = "#31cde1"
 
 [[layers]]
 kind = "rect"
-x = 0.023
-y = 0.943
-w = 0.954
-h = 0.014
-color = "#612d1a"
+x = 0.03
+y = 0.215
+w = 0.94
+h = 0.006
+color = "#31cde1"
+alpha = 0.7
 
 [[layers]]
 kind = "rect"
-x = 0.022
-y = 0.043
-w = 0.008
-h = 0.914
-color = "#612d1a"
+x = 0.03
+y = 0.495
+w = 0.94
+h = 0.006
+color = "#31cde1"
+alpha = 0.7
 
 [[layers]]
 kind = "rect"
-x = 0.97
-y = 0.043
-w = 0.008
-h = 0.914
-color = "#612d1a"
+x = 0.03
+y = 0.775
+w = 0.94
+h = 0.006
+color = "#31cde1"
+alpha = 0.7
+
+[[layers]]
+kind = "text"
+text = "STATUS"
+x = 0.04
+y = 0.355
+w = 0.19
+align = "left"
+size = 0.075
+color = "#31cde1"
+
+[[layers]]
+kind = "text"
+text = "SCORE"
+x = 0.04
+y = 0.635
+w = 0.19
+align = "left"
+size = 0.075
+color = "#31cde1"
 
 [[layers]]
 kind = "alphanumeric"
-x = 0.06
-y = 0.17
-w = 0.88
-h = 0.235
-digits = 12
 text = "BALL {persist:ball}"
-color = "#ffad46"
+digits = 12
+x = 0.25
+y = 0.245
+w = 0.71
+h = 0.22
+color = "#ffc346"
 
 [[layers]]
 kind = "alphanumeric"
-x = 0.06
-y = 0.55
-w = 0.88
-h = 0.235
-digits = 12
 text = "{score}"
-color = "#ffad46"
+digits = 12
+x = 0.25
+y = 0.525
+w = 0.71
+h = 0.22
+color = "#ffc346"
 
+[[layers]]
+kind = "text"
+text = "ALL STOPS NIGHT MAIL"
+x = 0.5
+y = 0.885
+w = 0.9
+size = 0.07
+color = "#31cde1"
+alpha = 0.85
 [[audio]]
 sound = "music_post"
 track = 0

@@ -268,7 +268,10 @@ fn req_vis_002_formed_parts_keep_the_generated_moving_faces() {
             assert!((m.uvs[j + 1][1] - m.uvs[j + 2][1]).abs() < 1e-4);
             let tex = &images[m.base_color_image.unwrap()];
             if cover {
-                assert_eq!(ink(tex, [0.5, 0.25]), IVORY);
+                // The white edge is the table's plastic (gloss black on
+                // this table's livery, ivory on the shared kit).
+                assert_eq!(ink(tex, [0.5, 0.25]), kit.light);
+                assert_ne!(kit.light, IVORY);
             } else {
                 assert!(ink(tex, [0.5, 0.75])[0] < 25);
             }
@@ -310,7 +313,9 @@ fn req_vis_002_post_seat_and_screw_clear_the_rolling_ball() {
     assert!(m.uvs[..n].iter().all(|p| p[0] < 0.73));
     assert!(m.uvs[n..].iter().all(|p| p[0] > 0.8));
     let tex = &images[m.base_color_image.unwrap()];
-    assert_eq!(ink(tex, [0.89, 0.5]), SILVER);
+    // The seat is the table's plated metal (this livery's drab steel).
+    assert_eq!(ink(tex, [0.89, 0.5]), kit.metal);
+    assert_ne!(kit.metal, SILVER);
     assert_eq!(ink(tex, [0.89, 0.97]), INK);
     let (mut cap, g) = part(&scene, "visual:posts[0]#cap");
     let before = cap.clone();
@@ -517,4 +522,92 @@ fn flush_lamp_inserts_get_the_playfield_lacquer_only() {
     dome.lamp = Some(1);
     assert!(!lacquer_flush_insert(&mut dome));
     assert_eq!(dome.material.clearcoat, 0.0);
+}
+
+fn themed_manifest(dir: &str) -> TableManifest {
+    let path = format!(
+        "{}/../../tables/{dir}/table.toml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    TableManifest::from_toml_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// Each themed table's parts kit has its own colours: every pair of
+/// liveries differs visibly in its plastics and in accent and trim, every
+/// table loads its own livery, and the printed wing, post, flipper and
+/// sling textures differ between every pair of tables.
+#[test]
+fn themed_tables_have_their_own_finishes() {
+    let dirs = [
+        "apex_circuit",
+        "feature_lab",
+        "sky_deck",
+        "generations/penny_fair",
+        "generations/bell_garden",
+        "generations/solar_relay",
+        "generations/night_post",
+        "generations/deep_current",
+    ];
+    let mut kits = Vec::new();
+    for ((id, motif), dir) in livery::THEMED.into_iter().zip(dirs) {
+        let l = livery::Livery::of(id, Some(motif)).expect(id);
+        // The id alone, or with another motif, keeps the shared kit.
+        assert_eq!(livery::Livery::of(id, None), None);
+        assert_eq!(livery::Livery::of(id, Some("custom")), None);
+        let table = themed_manifest(dir);
+        assert_eq!(table.meta.id, id);
+        let kit = Finishes::for_table(&table, None);
+        assert_eq!(
+            (kit.light, kit.dark, kit.metal, kit.flipper),
+            (l.light, l.dark, l.metal, l.flipper),
+            "{id}"
+        );
+        assert_eq!(
+            (kit.accent, kit.trim, kit.rubber),
+            (l.accent, l.trim, l.rubber),
+            "{id}"
+        );
+        assert_ne!(kit.trim, [78, 198, 248], "{id}: shared trim");
+        let prints: Vec<Vec<u8>> = [Print::Wing, Print::Post, Print::Bat, Print::Sling]
+            .into_iter()
+            .map(|p| kit.image(p).rgba8)
+            .collect();
+        kits.push((id, l, prints));
+    }
+    let apart = |a: Ink, b: Ink| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap() >= 24;
+    for (i, (a, la, pa)) in kits.iter().enumerate() {
+        for (b, lb, pb) in &kits[i + 1..] {
+            assert!(apart(la.light, lb.light), "{a} / {b}: plastics");
+            assert!(
+                apart(la.accent, lb.accent) || apart(la.trim, lb.trim),
+                "{a} / {b}: accent and trim"
+            );
+            assert_ne!(la.rubber, lb.rubber, "{a} / {b}: rubber");
+            for (k, (x, y)) in pa.iter().zip(pb).enumerate() {
+                assert_ne!(x, y, "{a} / {b}: print {k}");
+            }
+        }
+    }
+}
+
+/// Tables without a livery keep the shared kit: the old inks, and the old
+/// fallbacks for a missing palette; a three-colour palette takes its trim
+/// from its own second colour rather than the shared blue.
+#[test]
+fn tables_without_a_livery_keep_the_shared_kit() {
+    let kit = Finishes::new(&[]);
+    assert_eq!(
+        (kit.light, kit.dark, kit.metal, kit.flipper, kit.rubber),
+        (IVORY, INK, SILVER, IVORY, livery::KIT_RUBBER)
+    );
+    assert_eq!((kit.accent, kit.trim), ([245, 74, 36], [78, 198, 248]));
+    let three = Finishes::new(&[[1, 2, 3], [40, 50, 60], [7, 8, 9]]);
+    assert_eq!((three.accent, three.trim), ([7, 8, 9], [40, 50, 60]));
+    let four = Finishes::new(&[[1, 2, 3], [40, 50, 60], [7, 8, 9], [90, 91, 92]]);
+    assert_eq!((four.accent, four.trim), ([7, 8, 9], [90, 91, 92]));
+    // A themed table's id under another motif is a custom table.
+    let mut table = themed_manifest("apex_circuit");
+    table.theme.as_mut().unwrap().motif = Some("custom".into());
+    let custom = Finishes::for_table(&table, None);
+    assert_eq!((custom.light, custom.metal), (IVORY, SILVER));
 }
