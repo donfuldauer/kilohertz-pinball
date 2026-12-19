@@ -21,11 +21,24 @@
 //! wait of a command pushed at a uniformly random moment is
 //! `sum(gap^2) / (2 sum(gap))`, also reported.
 //!
+//! When the caller knows the last moment it saw no command pending (the
+//! audio thread checks at every wake), that moment bounds the command
+//! tighter than the render gap and is used instead.
+//!
 //! **Mix to output.** The block that carries the command's first frame plays
 //! after the audio already queued in the output stream when it was written
 //! (`queued ahead`) and after the device's own buffer (`device buffer`,
 //! the backend's reported latency). Command to output is bounded by the sum
-//! of the three.
+//! of the three (the queue model). The model assumes the device drains the
+//! stream continuously; a device that takes a whole period at once holds a
+//! block written just after a pull until the next pull, so the model can
+//! read up to one device period low.
+//!
+//! **Measured at the pull.** With the device's pulls logged
+//! ([`crate::pacing`]), each command block is matched to the pull that hands
+//! its first frame to the device: command to hand-off is measured from the
+//! command's bound to that pull (plus the frame's place in it), and command
+//! to output adds the device buffer ([`MixTiming::record_output`]).
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -69,7 +82,9 @@ pub struct OutputReport {
     pub device_buffer_frames: u32,
     /// Frames per engine block.
     pub block_frames: u32,
-    /// Frames the engine keeps queued in the stream ahead of the device.
+    /// Frames the engine keeps queued in the stream ahead of the device
+    /// until the device's first pull (afterwards a paced stream follows the
+    /// pulls, [`crate::pacing`]).
     pub queue_target_frames: u32,
 }
 
@@ -91,7 +106,7 @@ impl OutputReport {
         format!(
             "audio output: device {:?} (driver {}), stream {} Hz {} ch, device {} Hz {} ch, \
              device buffer {} frames ({} ms, backend-reported output latency), engine block {} \
-             frames ({} ms), queue target {} frames ({} ms)",
+             frames ({} ms), startup queue {} frames ({} ms)",
             self.device,
             self.driver,
             self.stream_rate,
@@ -172,6 +187,8 @@ pub struct MixTiming {
     commands: AtomicU64,
     command_bound: Histogram,
     queued_ahead: Histogram,
+    outputs: AtomicU64,
+    to_device: Histogram,
 }
 
 impl Default for MixTiming {
@@ -192,15 +209,25 @@ impl MixTiming {
             commands: AtomicU64::new(0),
             command_bound: Histogram::new(),
             queued_ahead: Histogram::new(),
+            outputs: AtomicU64::new(0),
+            to_device: Histogram::new(),
         }
     }
 
     /// Records one render at `now_ns` (a monotonic clock) that consumed
     /// `commands` pending sound commands, written into an output stream
     /// that already held `queued_ahead_us` of audio (`None` for a sink
-    /// without a queue). The first render only starts the clock. Call from
-    /// one thread (the audio thread).
-    pub fn record(&self, now_ns: u64, commands: usize, queued_ahead_us: Option<u64>) {
+    /// without a queue). `since_ns` is the last moment no command was
+    /// pending, when known: the commands' bound is then `now_ns - since_ns`
+    /// instead of the render gap. The first render only starts the clock.
+    /// Call from one thread (the audio thread).
+    pub fn record(
+        &self,
+        now_ns: u64,
+        commands: usize,
+        queued_ahead_us: Option<u64>,
+        since_ns: Option<u64>,
+    ) {
         let last = self.last_ns.swap(now_ns, Ordering::Relaxed);
         self.renders.fetch_add(1, Ordering::Relaxed);
         if last == u64::MAX || now_ns < last {
@@ -212,13 +239,25 @@ impl MixTiming {
             .fetch_add(gap_us.saturating_mul(gap_us), Ordering::Relaxed);
         self.gaps.add(gap_us);
         if commands > 0 {
+            let bound_us = since_ns
+                .filter(|&s| s <= now_ns)
+                .map_or(gap_us, |s| (now_ns - s) / 1000);
             self.commands.fetch_add(commands as u64, Ordering::Relaxed);
             for _ in 0..commands.min(64) {
-                self.command_bound.add(gap_us);
+                self.command_bound.add(bound_us);
                 if let Some(q) = queued_ahead_us {
                     self.queued_ahead.add(q);
                 }
             }
+        }
+    }
+
+    /// Records `commands` commands whose block was handed to the device
+    /// `to_device_us` after their bound (measured at the pull).
+    pub fn record_output(&self, commands: u64, to_device_us: u64) {
+        self.outputs.fetch_add(commands, Ordering::Relaxed);
+        for _ in 0..commands.min(64) {
+            self.to_device.add(to_device_us);
         }
     }
 
@@ -241,6 +280,10 @@ impl MixTiming {
             command_max_us: self.command_bound.percentile(100),
             ahead_p50_us: self.queued_ahead.percentile(50),
             ahead_max_us: self.queued_ahead.percentile(100),
+            outputs: self.outputs.load(Ordering::Relaxed),
+            to_device_p50_us: self.to_device.percentile(50),
+            to_device_p99_us: self.to_device.percentile(99),
+            to_device_max_us: self.to_device.percentile(100),
         }
     }
 }
@@ -269,6 +312,14 @@ pub struct MixTimingSummary {
     pub ahead_p50_us: u64,
     /// Largest audio queued ahead of a command's block.
     pub ahead_max_us: u64,
+    /// Commands timed at the device pull.
+    pub outputs: u64,
+    /// Median command to device hand-off (measured at the pull).
+    pub to_device_p50_us: u64,
+    /// 99th percentile of command to device hand-off.
+    pub to_device_p99_us: u64,
+    /// Largest command to device hand-off.
+    pub to_device_max_us: u64,
 }
 
 impl MixTimingSummary {
@@ -279,8 +330,10 @@ impl MixTimingSummary {
         format!(
             "audio timing: {} renders, render gap p50 {} ms max {} ms; {} sound commands: \
              command to mix <= p50 {} ms p99 {} ms max {} ms (mean wait of a uniformly timed \
-             command {} ms); queued ahead p50 {} ms max {} ms; device buffer {} ms; command to \
-             output <= p50 {} ms max {} ms",
+             command {} ms); queued ahead p50 {} ms max {} ms; device buffer {} ms; queue model: \
+             command to output <= p50 {} ms max {} ms; measured at the pull ({} commands): \
+             command to hand-off <= p50 {} ms p99 {} ms max {} ms, command to output <= p50 {} \
+             ms p99 {} ms max {} ms",
             self.renders,
             ms(self.gap_p50_us),
             ms(self.gap_max_us),
@@ -294,6 +347,13 @@ impl MixTimingSummary {
             ms(device_us),
             ms(self.command_p50_us + self.ahead_p50_us + device_us),
             ms(self.command_max_us + self.ahead_max_us + device_us),
+            self.outputs,
+            ms(self.to_device_p50_us),
+            ms(self.to_device_p99_us),
+            ms(self.to_device_max_us),
+            ms(self.to_device_p50_us + device_us),
+            ms(self.to_device_p99_us + device_us),
+            ms(self.to_device_max_us + device_us),
         )
     }
 }
@@ -335,7 +395,7 @@ mod tests {
             "device 48000 Hz 2 ch",
             "device buffer 480 frames (10.00 ms, backend-reported output latency)",
             "engine block 256 frames (5.33 ms)",
-            "queue target 1024 frames (21.33 ms)",
+            "startup queue 1024 frames (21.33 ms)",
         ] {
             assert!(l.contains(want), "{want:?} in {l}");
         }
@@ -352,11 +412,11 @@ mod tests {
         let t = MixTiming::new();
         // Renders every 5 ms; commands arrive in the third (2) and fifth (1)
         // render, with 16 and 21 ms queued ahead.
-        t.record(1_000_000, 0, Some(0));
-        t.record(6_000_000, 0, Some(16_000));
-        t.record(11_000_000, 2, Some(16_000));
-        t.record(16_000_000, 0, Some(16_000));
-        t.record(23_000_000, 1, Some(21_000));
+        t.record(1_000_000, 0, Some(0), None);
+        t.record(6_000_000, 0, Some(16_000), None);
+        t.record(11_000_000, 2, Some(16_000), None);
+        t.record(16_000_000, 0, Some(16_000), None);
+        t.record(23_000_000, 1, Some(21_000), None);
         let s = t.summary();
         assert_eq!(s.renders, 5);
         assert_eq!(s.commands, 3);
@@ -375,7 +435,41 @@ mod tests {
             "{l}"
         );
         assert!(
-            l.contains("command to output <= p50 31.00 ms max 38.00 ms"),
+            l.contains("queue model: command to output <= p50 31.00 ms max 38.00 ms"),
+            "{l}"
+        );
+        assert!(l.contains("measured at the pull (0 commands)"), "{l}");
+    }
+
+    #[test]
+    fn a_known_quiet_moment_bounds_commands_tighter_than_the_gap() {
+        let t = MixTiming::new();
+        t.record(0, 0, Some(0), None);
+        // A 10 ms render gap, but no command was pending 1.5 ms ago.
+        t.record(10_000_000, 1, Some(2_000), Some(8_500_000));
+        // A quiet moment after the render (a clock mix-up) falls back to the gap.
+        t.record(20_000_000, 1, Some(2_000), Some(25_000_000));
+        let s = t.summary();
+        assert_eq!(s.commands, 2);
+        assert_eq!(s.command_p50_us, 1_500);
+        assert_eq!(s.command_max_us, 10_000);
+    }
+
+    #[test]
+    fn measured_output_adds_the_device_buffer() {
+        let t = MixTiming::new();
+        t.record_output(2, 6_000);
+        t.record_output(1, 14_000);
+        let s = t.summary();
+        assert_eq!(s.outputs, 3);
+        assert_eq!((s.to_device_p50_us, s.to_device_max_us), (6_000, 14_000));
+        let l = s.line(10_000);
+        assert!(
+            l.contains(
+                "measured at the pull (3 commands): command to hand-off <= p50 6.00 ms p99 \
+                 14.00 ms max 14.00 ms, command to output <= p50 16.00 ms p99 24.00 ms max 24.00 \
+                 ms"
+            ),
             "{l}"
         );
     }
@@ -384,9 +478,9 @@ mod tests {
     fn mix_timing_empty_and_clock_steps_back() {
         let t = MixTiming::default();
         assert_eq!(t.summary(), MixTimingSummary::default());
-        t.record(5, 3, None);
+        t.record(5, 3, None, None);
         // The first render only starts the clock; a step back is skipped.
-        t.record(1, 3, None);
+        t.record(1, 3, None, None);
         let s = t.summary();
         assert_eq!((s.renders, s.commands, s.gap_max_us), (2, 0, 0));
     }
@@ -398,10 +492,10 @@ mod tests {
         fn percentiles_are_ordered_and_bounded(gaps in prop::collection::vec(1u64..200_000, 1..300)) {
             let t = MixTiming::new();
             let mut now = 0u64;
-            t.record(now, 0, None);
+            t.record(now, 0, None, None);
             for g in &gaps {
                 now += g * 1000;
-                t.record(now, 1, Some(*g));
+                t.record(now, 1, Some(*g), None);
             }
             let s = t.summary();
             let max = *gaps.iter().max().unwrap();

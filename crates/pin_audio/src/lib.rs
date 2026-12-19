@@ -6,11 +6,15 @@
 //! * [`mixer`] (Subphase 3.3): three-bus real-time mixer with voice limiting,
 //!   callout ducking, WAV/Vorbis decoding and an SDL3 output stream (the
 //!   output stream only with the default cargo feature `sdl`).
+//! * [`pacing`]: pacing a device stream to the device's pulls (render just
+//!   before the pull that takes the block) and timing a sound command to
+//!   the pull that hands it to the device.
 //! * [`report`]: audio output reporting (device, backend buffer, command to
 //!   mix and mix to output timing), logging only.
 
 pub mod mechanics;
 pub mod mixer;
+pub mod pacing;
 pub mod report;
 pub mod scene;
 pub mod ssf;

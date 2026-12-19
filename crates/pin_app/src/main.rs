@@ -249,6 +249,7 @@ fn audio_output(
     match DeviceStream::open(platform.audio(), mixer.sample_rate) {
         Ok((owner, sink)) => {
             eprintln!("pin_app: {}", owner.report().line());
+            eprintln!("pin_app: {}", sink.pacing_line());
             (Some(owner), Box::new(sink))
         }
         Err(e) => {
