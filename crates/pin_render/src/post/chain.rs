@@ -346,6 +346,8 @@ pub struct PostChain {
     /// The camera of the previous presented frame (see [`PostChain::encode`]).
     prev_camera: Option<PbrCamera>,
     coverage: bool,
+    /// Dither the final 8-bit quantisation ([`PostChain::set_dither`]).
+    dither: bool,
 }
 
 fn check_size(device: &wgpu::Device, w: u32, h: u32) -> Result<(), GpuError> {
@@ -497,6 +499,7 @@ impl PostChain {
             queue: ctx.queue().clone(),
             output_format,
             encode_srgb: !is_srgb,
+            dither: false,
             blur: pipeline("post blur", "fs_blur", HDR_FORMAT),
             prefilter: pipeline("post prefilter", "fs_prefilter", HDR_FORMAT),
             down: pipeline("post down", "fs_down", HDR_FORMAT),
@@ -541,6 +544,22 @@ impl PostChain {
     /// The configuration.
     pub fn config(&self) -> &PostConfig {
         &self.config
+    }
+
+    /// Dithers the final quantisation (default off): before an 8-bit
+    /// unsigned-normalised output (encoded by the shader) rounds the
+    /// display-encoded colour, each channel gets triangular noise of
+    /// ±1 code, the same at a pixel in every frame (no temporal flicker),
+    /// so a dim gradient shows no steps and its mean level is kept
+    /// exactly. The noise fades to nothing at codes 0 and 255, which stay
+    /// exact. Other outputs are unchanged.
+    pub fn set_dither(&mut self, on: bool) {
+        self.dither = on;
+    }
+
+    /// Whether [`set_dither`](Self::set_dither) is on.
+    pub fn dither(&self) -> bool {
+        self.dither
     }
 
     /// Replaces the configuration (the size-dependent targets are rebuilt
@@ -771,9 +790,20 @@ impl PostChain {
                 if b.enabled { 1.0 } else { 0.0 },
             ],
             image: [w as f32, h as f32, 0.0, 0.0],
-            aa: [0.0; 4],
+            aa: [0.0, if self.dithers() { 1.0 } else { 0.0 }, 0.0, 0.0],
             balls,
         }
+    }
+
+    /// Whether the output is dithered: asked for, and the shader itself
+    /// encodes into an 8-bit unsigned-normalised target.
+    fn dithers(&self) -> bool {
+        self.dither
+            && self.encode_srgb
+            && matches!(
+                self.output_format,
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            )
     }
 
     /// Records the chain: `input` (an [`HDR_FORMAT`] view of the chain's

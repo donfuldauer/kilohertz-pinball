@@ -1412,6 +1412,9 @@ impl TableRenderer {
         pbr.set_msaa_samples(opts.post.aa.samples())?;
         let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
+        if let Some(q) = quality {
+            post.set_dither(q.dither);
+        }
         let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
