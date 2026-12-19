@@ -6,13 +6,11 @@ in playfield coordinates, with +Y upfield, unless marked as image coordinates.
 
 ## Status
 
-The isolated contact checks, filmed comparisons, repeated shots, release
-images and live checks below were completed at `cf02d5de7d9f` and repeated
-on a second machine with a clean build. The results at that revision are
-in [the final checks](#final-checks). A further filmed comparison of
-passive rubber found no reason to change the rebound model. The three
-items that this software-rendered, headless machine cannot settle are
-listed there as unverified.
+Work is in progress. The checks below were completed at `cf02d5de7d9f`
+and are summarised in [the final checks](#final-checks). A second batch
+of physics and rendering changes followed. Its results and the four
+scenario tests it leaves to re-derive are in
+[the second batch](#the-second-batch).
 
 ## Evaluation procedure
 
@@ -1019,3 +1017,75 @@ in tests or fixtures and none changed what the ball does.
   1.21 m/s, so nothing here measures a post above that speed. The
   fixed 0.65 stays: it sits inside the measured spread, and a loss law
   with no measurement behind it would change every recorded shot.
+
+## The second batch
+
+A survey of the physics and rendering code after the checkpoint picked
+changes that are confined in effect and need no new geometry.
+
+### Ball contact
+
+- **Ball on ball.** Two balls shared the 0.60 rebound of a steel ball on
+  a wire guide. Hardened steel balls rebound near 0.9. Ball-on-ball
+  contact has its own table, 0.90 for steel on steel. Measured ratio
+  0.90000 head-on and oblique from 0.2 to 3 m/s. Momentum is conserved
+  and energy never rises.
+- **Captive ball.** A struck captive ball rolled at the full struck
+  speed, about 40% more energy than it received. It now slides under
+  floor friction and settles to 5/7 of the struck speed (measured
+  0.7143). Up a slope it reaches 71 to 84% of the height its energy
+  allows. The old model reached 140%.
+- **Other ball materials.** Ceramic, plastic and resin balls fell back
+  to their free rebound (0.78 to 0.84) on steel, plastic, acrylic and
+  some rubber. Nine pairs were added beside their neighbours, 0.45 to
+  0.72. These are engineering values, like the rest of the table.
+- **Stacked balls on a moving floor.** At the higher rebound a
+  five-ball column sank 50 um into a rising floor when one disturbance
+  used up the event budget of a sub-step. A frozen ball beside a body
+  that moves this tick now gets an extra sub-step boundary. The sink is
+  under 0.1 um.
+
+A lone steel ball that touches neither another ball nor the captive
+ball follows the same path bit for bit. The steel replay reference is
+unchanged.
+
+### Picture
+
+- **Medium.** The default preset on hardware had no anti-aliasing. It
+  now filters edges after tone mapping and skips ridges and one-pixel
+  lines. Stair-step error falls to 0.13 to 0.57 of its value on slopes
+  from 1/8 to 0.6. A thin-stroke pattern keeps 91% of its variance.
+  Low and High are unchanged.
+- **Lamp shadows.** Each lamp within 0.15 m casts a soft shadow of the
+  ball from a 5 mm bulb. The uniform darkening around the ball is
+  reduced so one lamp is not shadowed twice. The contact ratios at F1,
+  F6 and F10 are 0.29, 0.29 and 0.77 against a limit of 0.80.
+- **Inserts.** A lit insert is brightest at its centre and falls to
+  0.35 at the rim with the same mean. Flush inserts carry the
+  playfield's lacquer.
+- **Texture filtering.** Material textures use 16x anisotropic
+  filtering on hardware. It stays off on software adapters, where it
+  put an 11% error at magnified texel centres. It has not been seen on
+  a real GPU.
+
+### Results at `87e712aa7ea5`
+
+Linux, software Vulkan. Lint is clean. 4,868 tests that need no GPU
+pass. Of the GPU, audio and app tests 3,853 pass and five fail. The
+gate and its soaks have not been run on this batch.
+
+One failure was an expectation that predates the lacquer on inserts and
+is corrected. The other four are scripted scenes whose history passes
+through a contact that was changed on purpose. Turning off each new
+mechanism in turn showed that none is moved by the extra sub-step
+boundary and none involves a lone steel ball.
+
+| Test | Why it moved | To do |
+| --- | --- | --- |
+| `real_flipper` `launch_dead_bounce` | The launch-button plunge strikes the captive ball, which now returns the ball at 0.90. The ball goes left and never reaches the right bat. | Find a launch route that gives a dead-bounce transfer under the new contact, or use a second manual pull. Keep the contact checks. |
+| `real_motion` `spinning_drop_grazes_the_top_edge_of_the_pocket` | A steel and a plastic ball. The plastic ball's earlier bounces changed, so it is no longer at the edge at tick 17,918. | Search the deck delay again. Keep the 0.35 ratio check. |
+| `real_motion` `upper_deck_roll_off_is_a_ballistic_drop` | The plastic ball reaches the drop with different spin. One of four returns deflects +0.0053 m/s where a negative value is required. | Find a delay for that return. Keep the 0.0005 m/s threshold. |
+| `spec_7_1_soak` `sky_deck_multiball_replay_is_deterministic` | The 75 s scripted game diverges after the second captive hit and no longer starts multiball. | Sweep the rhythm period again. 285 reached two balls at tick 27,820 in a partial sweep and is not yet checked against the tests that share it. |
+
+Still open after those: the full gate with soaks on this batch, a run
+on a hardware GPU, and an independent verification.

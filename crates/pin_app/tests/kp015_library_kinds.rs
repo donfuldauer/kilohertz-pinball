@@ -67,13 +67,24 @@ fn check_bundle(dir: &'static std::path::Path) -> Vec<MaterialKind> {
         } else {
             expected_kind(&g.name).unwrap_or(MaterialKind::PlayfieldWood)
         };
-        let want = MaterialParams::from_gltf_factors(
+        let mut want = MaterialParams::from_gltf_factors(
             kind,
             g.base_color,
             Some(g.metallic),
             Some(g.roughness),
             g.emissive,
         );
+        // A flush lamp insert sits under the playfield's lacquer, so it
+        // carries the playfield's clear coat over its own kind. Every
+        // other mesh keeps its kind's values exactly.
+        if kind == MaterialKind::LightInsert
+            && !kind.is_transparent()
+            && m.name.starts_with("inserts[")
+        {
+            let wood = MaterialKind::PlayfieldWood.params();
+            want.clearcoat = wood.clearcoat;
+            want.clearcoat_roughness = wood.clearcoat_roughness;
+        }
         assert_eq!(vm.material, want, "mesh {} (material {})", m.name, g.name);
         assert_eq!(vm.transparent, kind.is_transparent(), "mesh {}", m.name);
         kinds.push(kind);
