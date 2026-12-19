@@ -83,6 +83,7 @@ pub use view::{
     TableRenderer, TableVisuals, VisualMesh, filter_pip_routes, load_scene_images, material_kind,
     routes_for_window, table_camera, vertex_normals,
 };
+pub use view::{BAT_SWEEP_COPIES, MAX_BAT_SWEEP_RAD, MIN_BAT_SWEEP_RAD, bat_sweep};
 pub use view::{
     CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
     MachineFrame, ScreenRotation,

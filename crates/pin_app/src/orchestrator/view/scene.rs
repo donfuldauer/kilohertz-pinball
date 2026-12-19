@@ -1329,6 +1329,9 @@ pub struct TableRenderer {
     flippers: Vec<FlipperOutline>,
     draws: Vec<DrawItem>,
     motion: Vec<MotionBall>,
+    /// The swept bat copies of the last built frame (draw index, sample
+    /// mask; [`PartDraws::push_bats`]).
+    sample_masks: Vec<(usize, u32)>,
     displays: DisplaySet,
     score: Option<ScoreDisplayModel>,
     /// The displays on the 3D backbox (#115 KP-034; empty when not shown).
@@ -1767,6 +1770,7 @@ impl TableRenderer {
             flippers: visuals.flippers.clone(),
             draws: Vec::new(),
             motion: Vec::new(),
+            sample_masks: Vec::new(),
             displays,
             score,
             backbox_displays,
@@ -2240,15 +2244,27 @@ impl TableRenderer {
             self.pbr.set_contact_spheres(&spheres[..self.balls.len()]);
         }
         // The bats last: details, then one body per flipper (`FlipperId`
-        // order), each at its published angle and zipper offset.
+        // order), each at its published angle and zipper offset. A bat
+        // turning during the balls' motion-blur exposure is drawn once per
+        // MSAA sample along its arc (4× MSAA only).
+        let blur = self.post.config().motion_blur;
+        let shutter = if blur.enabled && self.pbr.sample_masks_supported() {
+            blur.shutter_s
+        } else {
+            0.0
+        };
+        self.sample_masks.clear();
         self.parts.push_bats(
             snap,
             &self.lamps,
             &m,
             &self.flippers,
+            shutter,
             &mut self.draws,
             &mut self.frame_textures,
+            &mut self.sample_masks,
         );
+        self.pbr.set_sample_masks(&self.sample_masks);
     }
 
     /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
@@ -2442,6 +2458,15 @@ impl TableRenderer {
     /// flipper with a bat, `FlipperId` order; #108 KP-027).
     pub fn frame_draws(&self) -> &[DrawItem] {
         &self.draws
+    }
+
+    /// The swept bat copies of the last built frame, as (index into
+    /// [`frame_draws`](Self::frame_draws), MSAA sample mask): a bat turning
+    /// during the motion-blur exposure is drawn once per sample at the
+    /// angles of [`bat_sweep`](super::mechs::bat_sweep). Empty when no bat
+    /// turns, without motion blur, or without 4× MSAA.
+    pub fn frame_sample_masks(&self) -> &[(usize, u32)] {
+        &self.sample_masks
     }
 
     /// How many draws of the last built frame are textured (REQ-VIS-003,

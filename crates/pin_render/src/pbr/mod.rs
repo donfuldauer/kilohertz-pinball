@@ -431,3 +431,6 @@ mod shadows_soft_gpu_tests;
 
 #[cfg(all(test, feature = "gpu-tests"))]
 mod coat_reflection_gpu_tests;
+
+#[cfg(all(test, feature = "gpu-tests"))]
+mod swept_gpu_tests;

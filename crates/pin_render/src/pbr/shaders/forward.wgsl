@@ -51,7 +51,8 @@ struct Draw {
     // x: lamp emission level (0..1); y: reflection probe (0 = placeholder
     // environment, k + 1 = probe layer k, 5.2); z: motion coverage enabled; w: ball tag.
     emission: vec4<f32>,
-    // x: registered ball sphere, y: polar mark variance, zw: reserved.
+    // x: registered ball sphere, y: polar mark variance, z: sample mask of
+    // a swept copy (0: every sample), w: reserved.
     sphere: vec4<f32>,
     // Lit-insert hotspot: world centre xyz, radius w (InsertHotspot).
     insert: vec4<f32>,
@@ -1106,6 +1107,22 @@ fn fs_ball(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     return opaque(in, front, draw.sphere.xy);
 }
 
+// An opaque draw covering only the samples of its mask (draw.sphere.z,
+// PbrRenderer::set_sample_masks): one instant of a part swept over the
+// exposure.
+struct MaskedOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+};
+
+@fragment
+fn fs_opaque_masked(in: VsOut, @builtin(front_facing) front: bool) -> MaskedOut {
+    var out: MaskedOut;
+    out.color = opaque(in, front, vec2<f32>(0.0));
+    out.mask = u32(draw.sphere.z);
+    return out;
+}
+
 // Premultiplied output: blend with src One, dst OneMinusSrcAlpha.
 @fragment
 fn fs_blended(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -1314,6 +1331,16 @@ fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
 fn fs_opaque_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade_textured(in, front);
     return vec4<f32>(s.color, scene_alpha(in.view_depth));
+}
+
+// The textured fs_opaque_masked.
+@fragment
+fn fs_opaque_tex_masked(in: VsOutTex, @builtin(front_facing) front: bool) -> MaskedOut {
+    let s = shade_textured(in, front);
+    var out: MaskedOut;
+    out.color = vec4<f32>(s.color, scene_alpha(in.view_depth));
+    out.mask = u32(draw.sphere.z);
+    return out;
 }
 
 // Premultiplied output, as fs_blended.

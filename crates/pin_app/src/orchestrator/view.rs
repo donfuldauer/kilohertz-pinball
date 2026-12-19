@@ -86,6 +86,7 @@ pub use materials::{
 };
 // #108: the moving-parts API (re-exported from `orchestrator` by a later
 // unit; DECISIONS "#108 KP-027 — Moving parts bound by mesh index").
+pub use mechs::{BAT_SWEEP_COPIES, MAX_BAT_SWEEP_RAD, MIN_BAT_SWEEP_RAD, bat_sweep};
 #[allow(unused_imports)]
 pub use mechs::{
     BackboxAssets, BackboxBat, BackboxPlacement, GeneratedPart, Hole, HoleTracker, PartBinding,

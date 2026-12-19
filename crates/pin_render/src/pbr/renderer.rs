@@ -517,6 +517,9 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
 struct PipelineSet {
     opaque: Opaque,
     ball: Option<Opaque>,
+    /// Opaque draws that cover only the samples their mask names
+    /// ([`PbrRenderer::set_sample_masks`]); multisampled sets only.
+    masked: Option<Opaque>,
     blended: Blended,
     over_motion: Blended,
 }
@@ -547,6 +550,23 @@ impl Pipelines {
             &self.ccw
         }
     }
+}
+
+/// Every sample of a 4× multisampled pixel.
+const ALL_SAMPLES: u32 = 0xF;
+
+/// The sample mask of draw `i` of the last uploaded frame (0: all
+/// samples, an ordinary draw).
+fn sample_mask(draws: &[DrawUniform], i: usize) -> u32 {
+    draws.get(i).map_or(0, |d| d.sphere[2] as u32)
+}
+
+/// Whether draw `i` is drawn in a pass that cannot split samples (the
+/// shadow maps): every ordinary draw, and of a swept draw's copies only
+/// the one covering sample 0.
+fn casts_once(draws: &[DrawUniform], i: usize) -> bool {
+    let mask = sample_mask(draws, i);
+    mask == 0 || mask & 1 != 0
 }
 
 /// `true` when the upper 3×3 block of `model` has a negative determinant.
@@ -692,6 +712,21 @@ impl<'a> PipelineBuilder<'a> {
         pipelines.cw.ball = Some(self.opaque(wgpu::FrontFace::Cw, entry));
     }
 
+    /// Builds the sample-masked opaque pipelines of a multisampled set
+    /// once, when a frame first has swept draws.
+    fn ensure_masked(&self, pipelines: &mut Pipelines) {
+        if pipelines.ccw.masked.is_some() || self.samples == 1 || self.browser_depth() {
+            return;
+        }
+        let entry = if self.textured {
+            "fs_opaque_tex_masked"
+        } else {
+            "fs_opaque_masked"
+        };
+        pipelines.ccw.masked = Some(self.opaque(wgpu::FrontFace::Ccw, entry));
+        pipelines.cw.masked = Some(self.opaque(wgpu::FrontFace::Cw, entry));
+    }
+
     fn build(&self) -> Pipelines {
         let (fs_opaque, fs_blended) = match (self.browser_depth(), self.textured) {
             (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
@@ -718,6 +753,7 @@ impl<'a> PipelineBuilder<'a> {
         let set = |front: wgpu::FrontFace| PipelineSet {
             opaque: self.opaque(front, fs_opaque),
             ball: None,
+            masked: None,
             blended: blended(front, wgpu::ColorWrites::ALL),
             // Glass uses source alpha for colour blending, but the destination
             // alpha stores exact visibility tags/depth until the motion pass.
@@ -1463,6 +1499,9 @@ pub struct PbrRenderer {
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
     motion_draws: Vec<(usize, f32)>,
+    /// Draws that cover only some samples (draw index, sample mask), kept
+    /// until replaced ([`PbrRenderer::set_sample_masks`]).
+    sample_masks: Vec<(usize, u32)>,
     cabinet_lighting: bool,
     blend_order: Vec<(bool, f32, u32)>,
     stats: PbrStats,
@@ -1715,6 +1754,7 @@ impl PbrRenderer {
             light_list: LightList::new(),
             draw_data: Vec::new(),
             motion_draws: Vec::new(),
+            sample_masks: Vec::new(),
             cabinet_lighting: false,
             blend_order: Vec::new(),
             stats: PbrStats::default(),
@@ -1835,6 +1875,72 @@ impl PbrRenderer {
     /// way.
     pub fn set_shadow_focus(&mut self, focus: Option<([f32; 3], [f32; 3])>) {
         self.shadows.focus_box = focus;
+    }
+
+    /// Draws that cover only some samples of each pixel, as (index into
+    /// [`FrameDesc::draws`], mask of samples 0..=3), kept until replaced;
+    /// every other draw covers all samples. A part moving during the
+    /// exposure is drawn once per instant of the exposure, each copy on
+    /// its own sample, so the resolved pixel averages the instants with
+    /// the depth test of each: motion blur that stays exact where the part
+    /// passes in front of or behind other geometry. With 4× MSAA
+    /// ([`sample_masks_supported`](Self::sample_masks_supported)) masked
+    /// draws use pipelines that write their mask; otherwise (one sample,
+    /// reflection probes) and in the shadow maps only the copy covering
+    /// sample 0 is drawn, as an ordinary draw. A copy with mask 0 covers
+    /// every sample. Copies of one draw at the same pose resolve to exactly
+    /// the image of a single draw.
+    /// The masked pipelines are built the first time masks are set with
+    /// 4× MSAA on.
+    pub fn set_sample_masks(&mut self, masks: &[(usize, u32)]) {
+        self.sample_masks.clear();
+        self.sample_masks
+            .extend(masks.iter().map(|&(i, m)| (i, m & ALL_SAMPLES)));
+        if !masks.is_empty() && self.sample_masks_supported() {
+            self.ensure_masked_pipelines();
+        }
+    }
+
+    /// Whether masked draws ([`set_sample_masks`](Self::set_sample_masks))
+    /// split samples: the main pass is 4× multisampled.
+    pub fn sample_masks_supported(&self) -> bool {
+        self.samples == 4 && self.msaa_pipelines.is_some()
+    }
+
+    /// Builds the masked pipelines of every multisampled family present.
+    fn ensure_masked_pipelines(&mut self) {
+        let builder = |vertex, textured| PipelineBuilder {
+            vertex,
+            textured,
+            ..PipelineBuilder::plain(
+                &self.device,
+                &self.pipeline_layout,
+                &self.module,
+                self.samples,
+            )
+        };
+        let families = [
+            (
+                &mut self.msaa_pipelines,
+                VertexLayout::PositionNormal,
+                false,
+            ),
+            (
+                &mut self.uv_msaa_pipelines,
+                VertexLayout::PositionNormalUvTangent,
+                false,
+            ),
+            (
+                &mut self.tex_msaa_pipelines,
+                VertexLayout::PositionNormalUvTangent,
+                true,
+            ),
+        ];
+        for (pipelines, vertex, textured) in families {
+            if let Some(p) = pipelines {
+                builder(vertex, textured).ensure_masked(p);
+            }
+        }
     }
 
     /// Whether glossy coats (clear-coated materials) mirror the balls:
@@ -2729,6 +2835,11 @@ impl PbrRenderer {
                 insert,
             });
         }
+        for &(index, mask) in &self.sample_masks {
+            if let Some(draw) = self.draw_data.get_mut(index) {
+                draw.sphere[2] = (mask & ALL_SAMPLES) as f32;
+            }
+        }
         if coverage {
             for (index, tag) in self.motion_draws.drain(..) {
                 if let Some(draw) = self.draw_data.get_mut(index) {
@@ -2884,6 +2995,7 @@ impl PbrRenderer {
         // whether it is textured (`None`: unknown mesh, or no pipelines for
         // its layout; the draw is skipped).
         let meshes = &self.meshes;
+        let draw_data = &self.draw_data;
         let family = |i: usize, d: &DrawItem| -> Option<&Pipelines> {
             let layout = meshes.get(d.mesh.0 as usize)?.layout;
             match (layout, material_of(i).is_some()) {
@@ -2980,11 +3092,21 @@ impl PbrRenderer {
                     continue;
                 }
                 let set = family.for_model(&d.model);
-                let opaque = set
-                    .ball
-                    .as_ref()
-                    .filter(|_| meshes[d.mesh.0 as usize].ball_mark_variance.is_some())
-                    .unwrap_or(&set.opaque);
+                let mask = sample_mask(draw_data, i);
+                let opaque = if mask != 0 {
+                    match &set.masked {
+                        Some(masked) => masked,
+                        // One copy stands for the swept draw where samples
+                        // cannot be split (probes, one sample).
+                        None if mask & 1 != 0 => &set.opaque,
+                        None => continue,
+                    }
+                } else {
+                    set.ball
+                        .as_ref()
+                        .filter(|_| meshes[d.mesh.0 as usize].ball_mark_variance.is_some())
+                        .unwrap_or(&set.opaque)
+                };
                 let pipeline = if d.double_sided {
                     &opaque.double_sided
                 } else {
@@ -3054,7 +3176,7 @@ impl PbrRenderer {
         pass.set_bind_group(0, &self.shadows.pass_bind, &[]);
         let mut bound: Option<VertexLayout> = None;
         for (i, d) in frame.draws.iter().enumerate() {
-            if d.transparent {
+            if d.transparent || !casts_once(&self.draw_data, i) {
                 continue;
             }
             let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
@@ -3150,7 +3272,7 @@ impl PbrRenderer {
             let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
                 continue;
             };
-            if !keep(d, mesh) {
+            if !keep(d, mesh) || !casts_once(&self.draw_data, i) {
                 continue;
             }
             if bound != Some(mesh.layout) {
