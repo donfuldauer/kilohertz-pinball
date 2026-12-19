@@ -1,5 +1,6 @@
 //! GPU side: the clustered forward renderer drawing into a linear HDR target.
 
+use super::MAX_LIGHTS;
 use super::cluster::{ClusterAssignment, ClusterGrids, DEFAULT_CLUSTER_DIMS, assign_lights};
 use super::insert::InsertHotspot;
 use super::light::{LightList, PointLight};
@@ -14,7 +15,6 @@ use super::texture::{
     MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
     generate_mips, validate_rgba8, validate_set_scalars,
 };
-use super::{FORWARD_SOURCE, MAX_LIGHTS};
 use crate::gpu::{GpuContext, GpuError};
 use wgpu::util::DeviceExt;
 
@@ -795,6 +795,12 @@ fn clustered(device: &wgpu::Device) -> bool {
     device.limits().max_storage_buffers_per_shader_stage >= 2
 }
 
+/// Group 0 binds the focus map's float view at 9 for the blocker search
+/// ([`super::uses_focus_texels`]).
+fn focus_texels(device: &wgpu::Device) -> bool {
+    super::uses_focus_texels(device.adapter_info().backend, clustered(device))
+}
+
 /// The placeholder is sampled as a D2 array. Even a storage-capable GL
 /// adapter treats a single layer as D2, so reserve a second 1×1 layer.
 fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
@@ -1526,11 +1532,7 @@ impl PbrRenderer {
             ctx,
             width,
             height,
-            if clustered(ctx.device()) {
-                FORWARD_SOURCE
-            } else {
-                super::FORWARD_GL_SOURCE
-            },
+            super::forward_source_for(ctx.adapter_info().backend, clustered(ctx.device())),
         )
     }
 
@@ -1587,7 +1589,17 @@ impl PbrRenderer {
             count: None,
         };
         let light_bytes = (MAX_LIGHTS * core::mem::size_of::<PointLight>()) as u64;
-        let mut entries = arrayvec::ArrayVec::from([
+        let focus_texels = focus_texels(device);
+        if focus_texels
+            && device.limits().max_sampled_textures_per_shader_stage < FRAGMENT_SAMPLED_TEXTURES + 1
+        {
+            return Err(GpuError::InvalidArgument(format!(
+                "the device allows {} sampled textures per shader stage; the PBR pass needs {}",
+                device.limits().max_sampled_textures_per_shader_stage,
+                FRAGMENT_SAMPLED_TEXTURES + 1
+            )));
+        }
+        let mut entries: arrayvec::ArrayVec<wgpu::BindGroupLayoutEntry, 10> = [
             uniform(0, core::mem::size_of::<FrameUniform>() as u64),
             uniform(1, light_bytes),
             storage(2, 8),
@@ -1640,7 +1652,22 @@ impl PbrRenderer {
                 },
                 count: None,
             },
-        ]);
+        ]
+        .into_iter()
+        .collect();
+        if focus_texels {
+            // The focus map's float view for the GL blocker search.
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 9,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+        }
         if !clustered(device) {
             entries.retain(|e| !matches!(e.binding, 2 | 3));
         }
@@ -1771,7 +1798,7 @@ impl PbrRenderer {
         indices: &wgpu::Buffer,
         shadows: &ShadowResources,
     ) -> wgpu::BindGroup {
-        let mut entries = arrayvec::ArrayVec::from([
+        let mut entries: arrayvec::ArrayVec<wgpu::BindGroupEntry<'_>, 10> = [
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: frame.as_entire_binding(),
@@ -1808,7 +1835,15 @@ impl PbrRenderer {
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(shadows.bound_transmit_view()),
             },
-        ]);
+        ]
+        .into_iter()
+        .collect();
+        if focus_texels(device) {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(shadows.bound_focus_view()),
+            });
+        }
         if !clustered(device) {
             entries.retain(|e| !matches!(e.binding, 2 | 3));
         }

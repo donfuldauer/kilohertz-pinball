@@ -64,7 +64,10 @@
 //! # Bind groups
 //! * 0 — frame: frame uniform, lights, cluster ranges, cluster indices;
 //!   4 the shadow uniform, 5 the shadow map (`texture_depth_2d`, a 1×1
-//!   dummy while shadows are off), 6 its comparison sampler (#96 KP-016).
+//!   dummy while shadows are off), 6 its comparison sampler (#96 KP-016);
+//!   7 the playfield focus map, 8 the transmittance map, and on devices
+//!   that read the focus map through its float view
+//!   ([`uses_focus_texels`]: GL, or no storage buffers) 9 that view.
 //! * 1 — draw: the per-draw uniform (dynamic offset).
 //! * 2 — reflection source ([`PbrRenderer::reflection_layout`], 5.2).
 //! * 3 — material textures: 0 base-colour texture, 1 its sampler, 2
@@ -185,6 +188,52 @@ pub(crate) const FORWARD_GL_SOURCE: &str = shader_text!(concat!(
     include_str!("shaders/forward.wgsl"),
     include_str!("shaders/browser_depth.wgsl")
 ));
+
+/// The clustered forward module for GL devices that have storage buffers
+/// (native GL / GLES 3.1+): clustered light lists as in [`FORWARD_SOURCE`],
+/// but the contact-hardening blocker search reads the focus map's float
+/// view, because GLSL cannot load raw depth from a depth texture.
+pub(crate) const FORWARD_CLUSTERED_GL_SOURCE: &str = shader_text!(concat!(
+    include_str!("shaders/brdf.wgsl"),
+    "\n",
+    include_str!("shaders/reflection.wgsl"),
+    "\n",
+    include_str!("shaders/clustered.wgsl"),
+    include_str!("shaders/soft_search_gl.wgsl"),
+    include_str!("shaders/forward.wgsl"),
+    include_str!("shaders/browser_depth.wgsl")
+));
+
+/// Whether a device on `backend` reads the focus map through its float
+/// view (group 0 binding 9) for the blocker search. GL always does (its
+/// shading language cannot load raw depth); so does every device without
+/// two storage buffers per stage, which uses the WebGL2-shaped module.
+pub fn uses_focus_texels(backend: wgpu::Backend, clustered: bool) -> bool {
+    backend == wgpu::Backend::Gl || !clustered
+}
+
+/// The forward module the renderer compiles for a device on `backend`
+/// with (`clustered`) or without two storage buffers per fragment stage.
+/// Only non-GL devices with storage buffers get the module whose blocker
+/// search loads depth directly.
+pub fn forward_source_for(backend: wgpu::Backend, clustered: bool) -> &'static str {
+    match (clustered, uses_focus_texels(backend, clustered)) {
+        (true, false) => FORWARD_SOURCE,
+        (true, true) => FORWARD_CLUSTERED_GL_SOURCE,
+        (false, _) => FORWARD_GL_SOURCE,
+    }
+}
+
+/// `(name, WGSL source)` of every forward module variant the renderer can
+/// select with [`forward_source_for`].
+pub fn forward_variants() -> &'static [(&'static str, &'static str)] {
+    static VARIANTS: [(&str, &str); 3] = [
+        ("pbr_forward", FORWARD_SOURCE),
+        ("pbr_forward_clustered_gl", FORWARD_CLUSTERED_GL_SOURCE),
+        ("pbr_forward_gl", FORWARD_GL_SOURCE),
+    ];
+    &VARIANTS
+}
 
 /// `(name, WGSL source)` of every shader module, each complete on its own
 /// (for naga validation and translation).
