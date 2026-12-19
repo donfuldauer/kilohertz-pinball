@@ -82,6 +82,14 @@ const POINT_SHADOW_REACH: f32 = 0.15;
 const SHADOW_KEY_LIGHT: u32 = 1u;
 const SHADOW_MAP: u32 = 2u;
 const SHADOW_CONTACT: u32 = 4u;
+// Playfield detail (pin_render::pbr::shadows::soft): the focus map,
+// contact hardening on it, the transmittance map.
+const SHADOW_FOCUS: u32 = 8u;
+const SHADOW_SOFT: u32 = 16u;
+const SHADOW_TRANSMIT: u32 = 32u;
+const MAX_PENUMBRA_TEXELS: f32 = 24.0;
+const TRANSMIT_BIAS: f32 = 0.003;
+const POOL_SOURCE_RADIUS: f32 = 0.012;
 
 struct ShadowUniform {
     // World -> light clip (x, y in -1..1 over the footprint, depth 0..1).
@@ -104,11 +112,21 @@ struct ShadowUniform {
     flags: vec4<u32>,
     // xyz: ball centre, w: radius (metres).
     spheres: array<vec4<f32>, 16>,
+    // World -> focus map clip (same depth row as light_view_proj).
+    focus_view_proj: mat4x4<f32>,
+    // x: texel edge (m), y: texel edge in uv, z: light size (tan of its
+    // angular radius), w: blocker search radius (m).
+    focus: vec4<f32>,
+    // xy: the focus box's clip-depth slab (outside: the room map).
+    focus_depth: vec4<f32>,
 };
 
 @group(0) @binding(4) var<uniform> shadow: ShadowUniform;
 @group(0) @binding(5) var shadow_map: texture_depth_2d;
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
+@group(0) @binding(7) var shadow_focus: texture_depth_2d;
+// RGB: product of the transmissive faces; A: depth of the farthest one.
+@group(0) @binding(8) var shadow_transmit: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> draw: Draw;
 
 struct VsIn {
@@ -450,6 +468,29 @@ fn sphere_point_occlusion(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, sph: vec
     return cover * overlap * point_shadow_reach(p, n, sph);
 }
 
+// The same for a glowing source of radius `source` (a lamp's pool).
+fn sphere_area_occlusion(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, sph: vec4<f32>, source: f32) -> f32 {
+    let r = sph.w;
+    let pc = sph.xyz - p;
+    let pl = light - p;
+    let dl = length(pl);
+    let dc2 = dot(pc, pc);
+    if (!(dl > 1e-6) || !(dc2 > r * r)) {
+        return 0.0;
+    }
+    let t = dot(pc, pl) / dl;
+    if (!(t > 0.0) || !(t < dl)) {
+        return 0.0;
+    }
+    let dc = sqrt(dc2);
+    let apart = atan2(sqrt(max(dc2 - t * t, 0.0)), t);
+    let ball = asin(min(r / dc, 1.0));
+    let bulb = atan(source / dl);
+    let cover = min(1.0, (ball * ball) / (bulb * bulb));
+    let overlap = 1.0 - smoothstep(abs(ball - bulb), ball + bulb, apart);
+    return cover * overlap * point_shadow_reach(p, n, sph);
+}
+
 // Sphere ambient occlusion (0..1): (r^2 / d^2) max(n . dir_to_centre, 0),
 // faded by contact_window(d).
 fn sphere_ambient_occlusion(p: vec3<f32>, n: vec3<f32>, sph: vec4<f32>) -> f32 {
@@ -462,6 +503,80 @@ fn sphere_ambient_occlusion(p: vec3<f32>, n: vec3<f32>, sph: vec4<f32>) -> f32 {
     let d = sqrt(d2);
     let cosine = max(dot(n, pc) / d, 0.0);
     return clamp((r * r / d2) * cosine * contact_window(d, r), 0.0, 1.0);
+}
+
+// The light-space grid turned by 23 degrees (no steps along edges).
+fn turn(o: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(0.9205 * o.x - 0.3907 * o.y, 0.3907 * o.x + 0.9205 * o.y);
+}
+
+// Focus-map visibility of `p` (receiver slopes `g`, normal . forward
+// `nd`), or -1 outside the map. Soft: the nearest blocker gives the
+// penumbra half width light size x depth difference (contact
+// hardening), clamped to 1..MAX_PENUMBRA_TEXELS texels; otherwise the
+// room map's box kernel. (2k + 1)^2 comparison taps either way.
+fn focus_visibility(p: vec3<f32>, g: vec2<f32>, nd: f32) -> f32 {
+    let c = shadow.focus_view_proj * vec4<f32>(p, 1.0);
+    let uv = vec2<f32>(0.5 + 0.5 * c.x, 0.5 - 0.5 * c.y);
+    let texel = shadow.focus.x;
+    let scale = shadow.map.x;
+    let base = c.z + (shadow.params.y * nd - shadow.params.x - (abs(g.x) + abs(g.y)) * texel) * scale;
+    let soft = (shadow.flags.x & SHADOW_SOFT) != 0u;
+    let k = max(i32(shadow.map.z), select(0, 1, soft));
+    let search = min(shadow.focus.w / max(texel, 1e-9), MAX_PENUMBRA_TEXELS);
+    let reach = (select(f32(k), max(search, f32(k)), soft) + 1.0) * shadow.focus.y;
+    if (any(abs(uv - vec2<f32>(0.5)) > vec2<f32>(0.5 - reach)) || !in_focus_slab(c.z)) {
+        return -1.0;
+    }
+    var step = 1.0;
+    if (soft) {
+        let b = blocker_search(uv, base, g, texel, scale, k, search);
+        step = clamp(shadow.focus.z * b / max(texel, 1e-9), 1.0, MAX_PENUMBRA_TEXELS) / f32(k);
+    }
+    var sum = 0.0;
+    for (var j = -k; j <= k; j = j + 1) {
+        for (var i = -k; i <= k; i = i + 1) {
+            var o = vec2<f32>(f32(i), f32(j)) * step;
+            if (soft) {
+                o = turn(o);
+            }
+            let ref_depth = base + (g.x * o.x - g.y * o.y) * texel * scale;
+            sum += textureSampleCompareLevel(shadow_focus, shadow_sampler, uv + o * shadow.focus.y, ref_depth);
+        }
+    }
+    let side = f32(2 * k + 1);
+    return sum / (side * side);
+}
+
+fn in_focus_slab(z: f32) -> bool {
+    return z >= shadow.focus_depth.x && z <= shadow.focus_depth.y;
+}
+
+// Key light let through by the transmissive casters in front of `p`
+// (bilinear over four texels; a texel tints only when p lies more than
+// TRANSMIT_BIAS behind its farthest transmissive face). Transmissive
+// receivers (the sheets themselves) are never tinted.
+fn key_transmittance(p: vec3<f32>) -> vec3<f32> {
+    let c = shadow.focus_view_proj * vec4<f32>(p, 1.0);
+    let uv = vec2<f32>(0.5 + 0.5 * c.x, 0.5 - 0.5 * c.y);
+    if (any(abs(uv - vec2<f32>(0.5)) > vec2<f32>(0.5)) || !in_focus_slab(c.z) || draw.extra.x > 0.5) {
+        return vec3<f32>(1.0);
+    }
+    let size = vec2<f32>(textureDimensions(shadow_transmit));
+    let x = uv * size - 0.5;
+    let i0 = floor(x);
+    let f = x - i0;
+    let z = c.z - TRANSMIT_BIAS * shadow.map.x;
+    let a = transmit_tap(i0, size, z);
+    let b = transmit_tap(i0 + vec2<f32>(1.0, 0.0), size, z);
+    let d = transmit_tap(i0 + vec2<f32>(0.0, 1.0), size, z);
+    let e = transmit_tap(i0 + vec2<f32>(1.0, 1.0), size, z);
+    return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+
+fn transmit_tap(t: vec2<f32>, size: vec2<f32>, z: f32) -> vec3<f32> {
+    let q = textureLoad(shadow_transmit, vec2<i32>(clamp(t, vec2<f32>(0.0), size - 1.0)), 0);
+    return select(vec3<f32>(1.0), clamp(q.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), z > q.a);
 }
 
 // Shadow-map visibility (0..1) of receiver `p` with unit geometric normal
@@ -494,6 +609,11 @@ fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     // penumbra there than on the playfield. Spread the existing taps,
     // rotating the kernel to avoid steps along the edges of the case.
     let floor = frame.env_sky.w > 0.5 && p.z < 0.001 && n.z > 0.95;
+    var direct = -1.0;
+    if ((shadow.flags.x & SHADOW_FOCUS) != 0u) {
+        direct = focus_visibility(p, g, nd);
+    }
+    if (direct < 0.0) {
     var sum = 0.0;
     for (var j = -k; j <= k; j = j + 1) {
         for (var i = -k; i <= k; i = i + 1) {
@@ -513,7 +633,8 @@ fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
         }
     }
     let side = f32(2 * k + 1);
-    let direct = sum / (side * side);
+    direct = sum / (side * side);
+    }
     // The floor receives the direct projected shadow only. The cabinet
     // deck starts at 0.80 m, well above the legs.
     if (frame.env_sky.w < 0.5 || p.z < 0.45 || n.z < 0.72 || draw.extra.x > 0.5) {
@@ -749,7 +870,13 @@ fn shade_surface(
             let fade = 0.0016 / (0.0016 + d2);
             let scatter = light.color_intensity.rgb * (light.color_intensity.w * 145.0 * edge * w * w);
             let exposure = 0.13 + 0.87 * smoothstep(-0.55, 0.30, dot(n, l));
-            color += scatter * (fade * fade * exposure * iso) * (vec3<f32>(0.46) + diffuse * 2.2);
+            // A ball between the receiver and the glow shadows the pool.
+            var pool = 0.0;
+            for (var j = 0u; j < near_count; j = j + 1u) {
+                pool = max(pool, sphere_area_occlusion(in.world_pos, n_geo, light.position_range.xyz, near[j], POOL_SOURCE_RADIUS));
+            }
+            let pool_vis = min(iso, 1.0 - strength * pool);
+            color += scatter * (fade * fade * exposure * pool_vis) * (vec3<f32>(0.46) + diffuse * 2.2);
         }
     }
 
@@ -792,7 +919,11 @@ fn shade_surface(
                 let height = 1.0 - smoothstep(0.15, 0.8, centre.z - p.z);
                 response *= 0.12 + 0.88 * height * cone;
             }
-            color = color + response * (max(shadow.key_radiance.rgb, vec3<f32>(0.0)) * vis);
+            var key_rad = max(shadow.key_radiance.rgb, vec3<f32>(0.0)) * vis;
+            if ((shadow_bits & SHADOW_TRANSMIT) != 0u) {
+                key_rad *= key_transmittance(p);
+            }
+            color = color + response * key_rad;
         }
     }
 

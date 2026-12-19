@@ -135,7 +135,9 @@ pub use cluster::{
 };
 pub use external_texture::ReflectedPanel;
 pub use insert::{INSERT_RIM, InsertHotspot, insert_profile};
-pub use light::{LIGHT_OFF_LEVEL, LampLight, LightList, PointLight, build_light_list};
+pub use light::{
+    LIGHT_OFF_LEVEL, LampLight, LightList, PointLight, build_light_list, lamp_pool_radiance,
+};
 pub use material::{MaterialKind, MaterialParams};
 pub use math::PbrCamera;
 pub use mesh::{MeshGeometry, generate_tangents};
@@ -143,7 +145,9 @@ pub use renderer::{
     DEPTH_FORMAT, DrawItem, Environment, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MeshId,
     NO_PROBE, PbrRenderer, PbrStats, ReflectionBinding, model_view_proj,
 };
-pub use shadows::{KeyLight, MAX_SHADOW_SPHERES, ShadowFilter, ShadowSettings, ShadowSphere};
+pub use shadows::{
+    KeyLight, MAX_SHADOW_SPHERES, ShadowDetail, ShadowFilter, ShadowSettings, ShadowSphere,
+};
 pub use texture::{
     MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap, generate_mips,
 };
@@ -166,6 +170,7 @@ pub(crate) const FORWARD_SOURCE: &str = shader_text!(concat!(
     include_str!("shaders/reflection.wgsl"),
     "\n",
     include_str!("shaders/clustered.wgsl"),
+    include_str!("shaders/soft_search.wgsl"),
     include_str!("shaders/forward.wgsl"),
     include_str!("shaders/browser_depth.wgsl")
 ));
@@ -176,6 +181,7 @@ pub(crate) const FORWARD_GL_SOURCE: &str = shader_text!(concat!(
     include_str!("shaders/reflection.wgsl"),
     "\n",
     include_str!("shaders/all_lights.wgsl"),
+    include_str!("shaders/soft_search_gl.wgsl"),
     include_str!("shaders/forward.wgsl"),
     include_str!("shaders/browser_depth.wgsl")
 ));
@@ -293,8 +299,9 @@ mod tests {
 
     /// REQ-VIS-004 (#96 KP-016): group 0 of the forward module is the old
     /// four bindings (frame, lights, cluster ranges, cluster indices) plus
-    /// the shadow uniform (4), the depth shadow map (5) and the comparison
-    /// sampler (6); the shadow module validates with its `vs_shadow`.
+    /// the shadow uniform (4), the depth shadow map (5), the comparison
+    /// sampler (6), the playfield focus map (7) and the transmittance map
+    /// (8); the shadow module validates with its `vs_shadow`.
     #[test]
     fn req_vis_004_group_0_adds_the_shadow_bindings() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -343,15 +350,21 @@ mod tests {
                 "shadow: Uniform",
                 "shadow_map: depth_2d",
                 "shadow_sampler: sampler(comparison=true)",
+                "shadow_focus: depth_2d",
+                "shadow_transmit: Handle",
             ]
         );
         assert_eq!(
             group0.iter().map(|(b, _)| *b).collect::<Vec<_>>(),
-            [0, 1, 2, 3, 4, 5, 6]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8]
         );
         let shadow = parse(shadow_gpu::SHADOW_SOURCE);
-        assert_eq!(shadow.entry_points.len(), 1);
-        assert_eq!(shadow.entry_points[0].name, "vs_shadow");
+        let entries: Vec<&str> = shadow
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(entries, ["vs_shadow", "fs_transmit"]);
         assert!(shader_sources().iter().any(|(n, _)| *n == "pbr_shadow"));
     }
 
@@ -393,8 +406,10 @@ mod tests {
             Err(GpuError::InvalidArgument(_))
         ));
         // #96 KP-016: the shadow map and its comparison sampler add one
-        // sampled texture and one sampler to the fragment stage.
-        assert_eq!(renderer::FRAGMENT_SAMPLED_TEXTURES, 7);
+        // sampled texture and one sampler to the fragment stage; the
+        // playfield focus map and the transmittance map two more textures
+        // (they share the comparison sampler or are loaded unfiltered).
+        assert_eq!(renderer::FRAGMENT_SAMPLED_TEXTURES, 9);
         assert_eq!(renderer::FRAGMENT_SAMPLERS, 7);
     }
 }
@@ -410,3 +425,6 @@ mod shadows_off_gpu_tests;
 
 #[cfg(all(test, feature = "gpu-tests"))]
 mod shadows_gpu_tests;
+
+#[cfg(all(test, feature = "gpu-tests"))]
+mod shadows_soft_gpu_tests;

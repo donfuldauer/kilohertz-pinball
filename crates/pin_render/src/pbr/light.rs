@@ -162,9 +162,77 @@ pub fn build_light_list(lamps: &[LampLight], bank: &LampBank, gi: [f32; 4], out:
     }
 }
 
+/// Radiance (linear, white light of unit colour) of a lamp's diffuse pool
+/// on a receiver at `distance` (m) from a light of `intensity` and
+/// `range`, its normal at `n_dot_l` to the light, with diffuse albedo
+/// `diffuse`: the CPU reference of the pool term the forward shader adds
+/// for each small light (range at most 0.65 m, within 0.145 m) in cabinet
+/// lighting before any ball shadow. The lamp and its diffuser (an insert's
+/// lens, a bulb's reflector and plastics) light the surface around it even
+/// at grazing incidence, unlike the bare point source:
+/// `I · 145 · edge · w² · fade² · exposure · (0.46 + 2.2 · diffuse)`, with
+/// `edge = 1 − smoothstep(0.045, 0.145, d)`, `w` the range window,
+/// `fade = 0.0016 / (0.0016 + d²)` and `exposure = 0.13 + 0.87 ·
+/// smoothstep(−0.55, 0.30, n_dot_l)`. 0 outside that reach or for
+/// non-finite input.
+pub fn lamp_pool_radiance(
+    intensity: f32,
+    range: f32,
+    distance: f32,
+    n_dot_l: f32,
+    diffuse: f32,
+) -> f32 {
+    let smooth = |e0: f32, e1: f32, x: f32| {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let d = distance;
+    if !((1e-6..0.145).contains(&d) && d < range && range <= 0.65)
+        || ![intensity, n_dot_l, diffuse].iter().all(|x| x.is_finite())
+    {
+        return 0.0;
+    }
+    let ratio = d / range;
+    let w = (1.0 - ratio * ratio * ratio * ratio).clamp(0.0, 1.0);
+    let edge = 1.0 - smooth(0.045, 0.145, d);
+    let fade = 0.0016 / (0.0016 + d * d);
+    let exposure = 0.13 + 0.87 * smooth(-0.55, 0.30, n_dot_l);
+    intensity.max(0.0)
+        * 145.0
+        * edge
+        * w
+        * w
+        * fade
+        * fade
+        * exposure
+        * (0.46 + 2.2 * diffuse.max(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The CPU pool mirrors the forward shader's terms.
+    #[test]
+    fn pool_mirrors_forward_shader() {
+        let src = include_str!("shaders/forward.wgsl");
+        for needle in [
+            "if (cabinet && r <= 0.65 && d < 0.145 && transmission < 0.5) {",
+            "let edge = 1.0 - smoothstep(0.045, 0.145, d);",
+            "let fade = 0.0016 / (0.0016 + d2);",
+            "let scatter = light.color_intensity.rgb * (light.color_intensity.w * 145.0 * edge * w * w);",
+            "let exposure = 0.13 + 0.87 * smoothstep(-0.55, 0.30, dot(n, l));",
+            "color += scatter * (fade * fade * exposure * pool_vis) * (vec3<f32>(0.46) + diffuse * 2.2);",
+        ] {
+            assert!(src.contains(needle), "forward.wgsl lacks `{needle}`");
+        }
+        assert_eq!(lamp_pool_radiance(1.0, 0.25, 0.2, 1.0, 0.5), 0.0);
+        assert_eq!(lamp_pool_radiance(1.0, 1.0, 0.05, 1.0, 0.5), 0.0);
+        assert_eq!(lamp_pool_radiance(f32::NAN, 0.25, 0.05, 1.0, 0.5), 0.0);
+        let near = lamp_pool_radiance(0.003, 0.25, 0.02, 0.2, 0.4);
+        let far = lamp_pool_radiance(0.003, 0.25, 0.08, 0.05, 0.4);
+        assert!(near > far && far > 0.0);
+    }
 
     #[test]
     fn list_rejects_past_capacity() {
