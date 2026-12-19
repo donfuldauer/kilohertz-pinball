@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        table: [apex_circuit, feature_lab, sky_deck]
+        table: [apex_circuit, deep_current, feature_lab, sky_deck]
     env:
       # Gate reports must be fresh. Cache only this sibling build tree.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/a3-cargo

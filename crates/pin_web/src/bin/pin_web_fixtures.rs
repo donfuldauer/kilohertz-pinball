@@ -90,12 +90,12 @@ fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
     let sim = engine.sim_mut();
     let mut rec = pin_sim::replay::Recording::new(1, sim.table_hash());
     rec.ticks = 10000;
-    let lower_shot = 4206;
+    let lower_shot = 3940;
     let buttons = [
         (1, CabinetInput::Start),
         (500, CabinetInput::Launch),
         (650, CabinetInput::Action),
-        (2676, CabinetInput::RightFlipper),
+        (2508, CabinetInput::RightFlipper),
         (lower_shot, CabinetInput::RightFlipper),
     ];
     let mut frame = pin_core::FrameStateSnapshot::default();

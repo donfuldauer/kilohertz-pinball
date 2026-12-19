@@ -49,7 +49,7 @@ fn stock_pivots_are_clear_through_the_stroke() {
         ("sky_deck", &[4]),
         ("feature_lab", &[5, 6]),
         ("generations/bell_garden", &[6, 7]),
-        ("generations/deep_current", &[6, 7]),
+        ("generations/deep_current", &[]),
         ("generations/night_post", &[6, 7]),
         ("generations/solar_relay", &[6, 7]),
         ("generations/penny_fair", &[]),

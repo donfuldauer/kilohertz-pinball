@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from run import (Gate, PNG, ROOT, TABLES, SOAK_TABLES, check_latency, check_set,
+from run import (A2_REQUIRED, Gate, PNG, ROOT, TABLES, SOAK_TABLES, check_latency, check_set,
                  check_readiness, collect, complete_sky, shard, soak_parameters, table_builder, verify_partial)
 
 
@@ -94,9 +94,9 @@ class Evidence(unittest.TestCase):
         self.assertEqual(status["steps"][-1]["exit"], 37)
 
     def test_all_shipped_views_and_independent_soak_roster(self):
-        self.assertEqual(SOAK_TABLES, ("apex_circuit", "feature_lab", "sky_deck"))
+        self.assertEqual(SOAK_TABLES, ("apex_circuit", "deep_current", "feature_lab", "sky_deck"))
         self.assertCountEqual(TABLES, ("greybox", *SOAK_TABLES, "penny_fair", "bell_garden",
-                                      "solar_relay", "night_post", "deep_current"))
+                                      "solar_relay", "night_post"))
         self.write_views(self.out)
         self.assertEqual(check_set(self.out), 117)
         extra = self.out / "extra.png"
@@ -195,7 +195,7 @@ class Evidence(unittest.TestCase):
             (path / table / "build.rc").write_text("0\n")
             (path / "revision").write_text("sha")
             (path / "readiness.tsv").write_text(table)
-            missing = ", ".join(t for t in SOAK_TABLES if t != table)
+            missing = ", ".join(t for t in A2_REQUIRED if t != table)
             partial = "GATE A2 INCOMPLETE: tables not run: " + missing
             (path / "gate_a2_verdict.txt").write_text(partial)
             run = ("dry=0\ngames=1000\nreplays=20\nseed=1\nthreads=3\nreplay_threads=1\n"
@@ -211,7 +211,8 @@ class Evidence(unittest.TestCase):
         out = self.out / "assembled"
         collect(self.out, out, "sha")
         self.assertEqual((out / "readiness.tsv").read_text(), "sky_deck")
-        self.assertIn("tables=apex_circuit feature_lab sky_deck", (out / "gate_a2_run.txt").read_text())
+        self.assertIn("tables=apex_circuit deep_current feature_lab sky_deck",
+                      (out / "gate_a2_run.txt").read_text())
         with self.assertRaisesRegex(ValueError, "wrong revision"):
             verify_partial(path, table, "stale")
         self.assertIn("record_games=1", (out / "gate_a2_run.txt").read_text().splitlines())
