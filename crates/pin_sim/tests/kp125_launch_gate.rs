@@ -113,23 +113,26 @@ fn game_on_the_tip(dir: &Path) -> Simulation {
     s
 }
 
+/// Ticks between the launch press and the probe: the lane gate is a flap
+/// that its coil lifts in 20 ms, sweeping the playfield side next to it,
+/// so the probe starts once the flap the press may have lifted is up.
+const PULL_IN_TICKS: u64 = 40;
+
 /// Spawns a probe ball where a bumper kick sent balls up the right into the
 /// lane gap (6.4-a2-gate): 16 mm inside the wall, now (524, 973) mm
 /// after the widebody conversion, at (+0.24, -0.42) m/s. With
-/// `launch` presses the launch button in the same tick. Returns the largest
-/// x (m) the probe centre reaches in 3 s.
+/// `launch` presses the launch button (for 30 ms) [`PULL_IN_TICKS`] ticks
+/// before. Returns the largest x (m) the probe centre reaches in 3 s.
 fn probe_max_x(s: &mut Simulation, launch: bool) -> f32 {
+    if launch {
+        press(s, "launch", 30);
+        s.advance(PULL_IN_TICKS - 30);
+    }
     let h: BallHandle = s
         .spawn_ball("standard_steel", mm(524.0, 973.0), [0.24, -0.42, 0.0])
         .expect("spawn probe");
-    if launch {
-        s.set_switch("launch", true).expect("launch");
-    }
     let mut x = f32::MIN;
-    for t in 0..3000 {
-        if launch && t == 30 {
-            s.release_switch("launch").expect("launch");
-        }
+    for _ in 0..3000 {
         s.advance(1);
         let Some(b) = s.ball(h) else { break };
         x = max_f32(x, b.position_m[0]);
