@@ -1442,6 +1442,7 @@ impl TableRenderer {
             pbr.set_shadow_settings(opts.shadows);
             if let Some(q) = quality {
                 pbr.set_shadow_detail(q.shadow_detail);
+                pbr.set_coat_reflections(q.coat_reflections);
             }
             pbr.set_shadow_focus(playfield_shadow_focus(plan, &room_from_table));
         }

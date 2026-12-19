@@ -23,6 +23,8 @@ pub(crate) const FLAG_FOCUS: u32 = 8;
 pub(crate) const FLAG_SOFT: u32 = 16;
 /// The transmittance map is bound ([`ShadowDetail::transmissive`]).
 pub(crate) const FLAG_TRANSMIT: u32 = 32;
+/// Glossy coats reflect the contact spheres (the balls).
+pub(crate) const FLAG_REFLECT: u32 = 64;
 
 /// Format of the transmittance map: RGB the product of the transmissive
 /// faces in front of the opaque focus map, A the light-space clip depth of
@@ -164,6 +166,15 @@ pub(crate) fn build_frame(
         uniform: u,
         pass,
         focus: None,
+    }
+}
+
+/// Turns on the balls' reflections in glossy coats ([`FLAG_REFLECT`])
+/// when `on` and the frame carries contact spheres (the main pass with
+/// contact shadows): the forward shader mirrors exactly those spheres.
+pub(crate) fn add_reflections(frame: &mut ShadowFrame, on: bool) {
+    if on && frame.uniform.flags[0] & FLAG_CONTACT != 0 {
+        frame.uniform.flags[0] |= FLAG_REFLECT;
     }
 }
 
@@ -383,6 +394,8 @@ pub(crate) struct ShadowResources {
     /// Playfield detail (clamped) and the focus box it is fitted to.
     pub(crate) detail: ShadowDetail,
     pub(crate) focus_box: Option<([f32; 3], [f32; 3])>,
+    /// Glossy coats reflect the balls ([`add_reflections`]).
+    pub(crate) reflections: bool,
     /// The focus map (same size as the room map) while `detail.focus`.
     pub(crate) focus_map: Option<ShadowMap>,
     /// The transmittance map ([`TRANSMIT_FORMAT`], same size) while
@@ -519,6 +532,7 @@ impl ShadowResources {
             pass_bind,
             pipelines: None,
             detail: ShadowDetail::OFF,
+            reflections: false,
             focus_box: None,
             focus_map: None,
             transmit: None,
@@ -728,6 +742,42 @@ mod tests {
     /// REQ-VIS-004: the key light alone is an unshadowed directional
     /// light; enabled with a map adds the map; spheres add the contact
     /// term (main pass only); probe faces get the unshadowed key light.
+    /// Coat reflections need the contact spheres: the flag is set only
+    /// when asked for and the frame carries spheres (the main pass with
+    /// contact shadows), and it adds nothing else.
+    #[test]
+    fn coat_reflections_follow_the_contact_spheres() {
+        let k = key();
+        let on = ShadowSettings {
+            enabled: true,
+            ..ShadowSettings::OFF
+        };
+        let ball = ShadowSphere {
+            center: [0.0, 0.0, 0.01],
+            radius: 0.01,
+        };
+        let bounds = Some(([-0.5, -0.5, 0.0], [0.5, 0.5, 0.1]));
+        let with = build_frame(&on, Some(&k), &[ball], true, 1024, bounds);
+        assert_ne!(with.uniform.flags[0] & FLAG_CONTACT, 0);
+        let mut f = with;
+        add_reflections(&mut f, false);
+        assert_eq!(f, with);
+        add_reflections(&mut f, true);
+        assert_eq!(f.uniform.flags[0], with.uniform.flags[0] | FLAG_REFLECT);
+        f.uniform.flags[0] &= !FLAG_REFLECT;
+        assert_eq!(f, with);
+        for spheres in [&[][..], &[ball][..]] {
+            for (main, settings) in [(true, ShadowSettings::OFF), (false, on)] {
+                let mut f = build_frame(&settings, Some(&k), spheres, main, 1024, bounds);
+                add_reflections(&mut f, true);
+                assert_eq!(f.uniform.flags[0] & FLAG_REFLECT, 0);
+            }
+        }
+        let mut f = build_frame(&on, Some(&k), &[], true, 1024, bounds);
+        add_reflections(&mut f, true);
+        assert_eq!(f.uniform.flags[0] & FLAG_REFLECT, 0);
+    }
+
     #[test]
     fn req_vis_004_flags_follow_settings() {
         let k = key();

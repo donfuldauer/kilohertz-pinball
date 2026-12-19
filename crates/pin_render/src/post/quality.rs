@@ -28,6 +28,8 @@ pub struct QualitySettings {
     /// tinted shadows of transmissive casters (off on Low, whose budget
     /// has no room for the extra passes).
     pub shadow_detail: ShadowDetail,
+    /// Glossy coats (the playfield lacquer) mirror the balls (off on Low).
+    pub coat_reflections: bool,
     /// Capture per-ball reflections rather than the room environment.
     pub probe_captures: bool,
     /// Longest side of material images on the GPU, in pixels.
@@ -79,6 +81,7 @@ impl RenderQuality {
                 transmissive: self != Self::Low,
                 ..ShadowDetail::OFF
             },
+            coat_reflections: self != Self::Low,
             probe_captures: self != Self::Low,
             texture_cap,
             display_cap,
@@ -109,6 +112,8 @@ mod tests {
         assert_eq!(medium.post.motion_blur.samples, 8);
         assert_eq!(high.post.motion_blur.samples, 16);
         assert!(medium.probe_captures && high.probe_captures);
+        // The balls mirrored in the playfield lacquer on Medium and High.
+        assert!(!low.coat_reflections && medium.coat_reflections && high.coat_reflections);
         assert_eq!(high.post.aa, AaMode::Msaa4);
         assert_eq!(high.post.aa.samples(), 4);
         // The automatic preset on real GPUs gets the post filter (one PBR

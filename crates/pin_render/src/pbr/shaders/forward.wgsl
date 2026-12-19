@@ -87,6 +87,10 @@ const SHADOW_CONTACT: u32 = 4u;
 const SHADOW_FOCUS: u32 = 8u;
 const SHADOW_SOFT: u32 = 16u;
 const SHADOW_TRANSMIT: u32 = 32u;
+// Glossy coats reflect the balls (the contact spheres).
+const SHADOW_REFLECT: u32 = 64u;
+// Normal-incidence reflectance of a steel ball (linear RGB).
+const BALL_F0: vec3<f32> = vec3<f32>(0.530, 0.513, 0.494);
 const MAX_PENUMBRA_TEXELS: f32 = 24.0;
 const TRANSMIT_BIAS: f32 = 0.003;
 const POOL_SOURCE_RADIUS: f32 = 0.012;
@@ -294,6 +298,61 @@ fn sphere_environment(dir: vec3<f32>, pixel: f32, normal: vec3<f32>, view: vec3<
     let room = env_radiance(dir) * (0.24 + 0.76 * band);
     let table = mix(room, env_irradiance(dir), smoothstep(0.3, 0.8, -dir.z));
     return table + (stripe + lines.y * 0.5) * tint * 1.25;
+}
+
+// The room as a polished steel ball reflects it when no probe is bound:
+// the low tier's model of sphere_environment at a fixed edge blur.
+fn room_in_ball(dir: vec3<f32>, blur: f32) -> vec3<f32> {
+    let b = vec2<f32>(blur);
+    let u = vec2<f32>(abs(dir.x) - 0.56, dir.z + 0.19);
+    let lines = smoothstep(-b, b, u + 0.045) - smoothstep(-b, b, u - 0.045);
+    let stripe = lines.x * smoothstep(0.04, 0.26, dir.z);
+    let tint = mix(vec3<f32>(1.0, 0.64, 0.31), vec3<f32>(0.26, 0.65, 1.0),
+                   smoothstep(-0.36, 0.36, dir.x));
+    let band = 1.0 - smoothstep(0.0, 0.21, abs(dir.z - 0.33));
+    let room = env_radiance(dir) * (0.24 + 0.76 * band);
+    let table = mix(room, env_irradiance(dir), smoothstep(0.3, 0.8, -dir.z));
+    return table + (stripe + lines.y * 0.5) * tint * 1.25;
+}
+
+// The nearest ball a mirror ray from `p` along unit `ray` meets: rgb the
+// radiance the steel sends back along the ray, a its coverage. The rim is
+// spread over the ray's footprint there: the pixel's angle `pixel` times
+// the length of the folded path from the eye (`eye` + the distance along
+// the ray), plus `spread` (the coat lobe's angular radius) times the
+// distance along the ray, so a reflection neither aliases nor crawls.
+fn balls_in_mirror(p: vec3<f32>, ray: vec3<f32>, eye: f32, pixel: f32, spread: f32) -> vec4<f32> {
+    var seen = vec4<f32>(0.0);
+    var nearest = 3.4e38;
+    let count = min(shadow.flags.w, MAX_SHADOW_SPHERES);
+    for (var k = 0u; k < count; k = k + 1u) {
+        let sph = shadow.spheres[k];
+        let r = sph.w;
+        let oc = sph.xyz - p;
+        let t = dot(oc, ray);
+        if (r <= 0.0 || t <= 0.0 || t >= nearest) {
+            continue;
+        }
+        let d = sqrt(max(dot(oc, oc) - t * t, 0.0));
+        let width = max(pixel * (eye + t) + spread * t, 1e-6);
+        let cover = 1.0 - smoothstep(-width, width, d - r);
+        if (cover <= 0.0) {
+            continue;
+        }
+        // The point the ray meets, or past the rim the rim point nearest
+        // to the ray.
+        let inside = sqrt(max(r * r - d * d, 0.0));
+        let to_rim = p + ray * t - sph.xyz;
+        var ns = (p + ray * (t - inside) - sph.xyz) / r;
+        if (d >= r) {
+            ns = to_rim / max(length(to_rim), 1e-9);
+        }
+        let cos_i = clamp(-dot(ray, ns), 0.0, 1.0);
+        let f = BALL_F0 + (vec3<f32>(1.0) - BALL_F0) * pow(1.0 - cos_i, 5.0);
+        seen = vec4<f32>(f * room_in_ball(reflect(ray, ns), 0.05 + spread), cover);
+        nearest = t;
+    }
+    return seen;
 }
 
 // Cluster of a fragment (pixel position, view depth); same formulas as
@@ -934,6 +993,15 @@ fn shade_surface(
         mirrored = sphere_environment(refl, footprint, n, v);
     } else {
         mirrored = mirror_radiance(refl);
+    }
+    // A glossy coat mirrors the balls above it: the ray the coat reflects
+    // towards the eye meets a ball instead of the room. A draw with its
+    // own reflection map (a traced clear coat) already sees them there.
+    if ((shadow_bits & SHADOW_REFLECT) != 0u && ball.x == 0.0 && clearcoat > 0.0
+        && draw.emission.y < 0.5) {
+        let pixel = 2.0 * frame.screen.w / max(abs(frame.proj[1].y), 1e-6);
+        let seen = balls_in_mirror(in.world_pos, refl, length(to_eye), pixel, 2.0 * cc_alpha);
+        mirrored = mix(mirrored, seen.rgb, seen.a);
     }
     let sx = dpdx(in.world_normal);
     let sy = dpdy(in.world_normal);

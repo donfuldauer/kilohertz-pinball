@@ -6,7 +6,9 @@ use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
 use super::mesh::{MeshGeometry, generate_tangents, validate_mesh, validate_uv_mesh};
-use super::shadow_gpu::{SHADOW_UNIFORM_BYTES, ShadowResources, add_focus, build_frame};
+use super::shadow_gpu::{
+    SHADOW_UNIFORM_BYTES, ShadowResources, add_focus, add_reflections, build_frame,
+};
 use super::shadows::{KeyLight, ShadowDetail, ShadowSettings, ShadowSphere};
 use super::texture::{
     MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
@@ -1835,6 +1837,23 @@ impl PbrRenderer {
         self.shadows.focus_box = focus;
     }
 
+    /// Whether glossy coats (clear-coated materials) mirror the balls:
+    /// the contact spheres ([`set_contact_spheres`](Self::set_contact_spheres)),
+    /// so only with contact shadows on and only in the main pass. Each
+    /// coated fragment traces its reflected ray against the spheres and
+    /// sees the nearest ball's steel, the room it reflects, instead of the
+    /// environment, its rim spread over the ray's pixel footprint and the
+    /// coat's lobe. Off by default (the shading is then unchanged).
+    pub fn set_coat_reflections(&mut self, on: bool) {
+        self.shadows.reflections = on;
+    }
+
+    /// Whether glossy coats mirror the balls
+    /// ([`set_coat_reflections`](Self::set_coat_reflections)).
+    pub fn coat_reflections(&self) -> bool {
+        self.shadows.reflections
+    }
+
     /// Whether transparent draws of `mesh` cast tinted key-light shadows
     /// (default `true`). A sheet whose attenuation is already part of the
     /// key light's calibration, such as the cover glass over the whole
@@ -2774,6 +2793,7 @@ impl PbrRenderer {
             self.shadows.focus_box,
             focus_size,
         );
+        add_reflections(&mut shadow_frame, self.shadows.reflections);
         self.queue.write_buffer(
             &self.shadows.buffer,
             0,
