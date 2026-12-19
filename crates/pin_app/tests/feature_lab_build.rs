@@ -12,7 +12,7 @@ use feature_lab_support::*;
 use pin_app::orchestrator::load_validated;
 use pin_assets::{Vfs, load_gltf, load_table};
 use pin_core::schema::table::{FlipperShapeDef, FlipperStagingDef, MechKind, TableManifest};
-use pin_sim::SimConfig;
+use pin_sim::{SimConfig, Simulation};
 use pin_tablegen::backbox::{BackboxFrame, generate_backbox, parse_backbox_layout};
 use pin_tablegen::clearance::validate_bundle;
 use pin_tablegen::layout::parse_layout;
@@ -517,7 +517,9 @@ fn widebody_with_both_returns_and_backbox() {
 }
 
 /// REQ-VIS-002. The open and closed slots supplied to the renderer use
-/// the same hinge as the collider tested by feature_lab_a2_gate.
+/// the same hinge as the collider tested by feature_lab_a2_gate: the slot
+/// turns the flap about the simulated pin and axis by the simulated flap
+/// angle, which the coil lifts open during the pulse.
 #[test]
 fn shooter_gate_is_drawn_open_only_during_the_pulse() {
     on_big_stack(|| {
@@ -533,11 +535,34 @@ fn shooter_gate_is_drawn_open_only_during_the_pulse() {
         assert!((closed.position_m[0] - 0.54).abs() < 1e-6);
         assert!((closed.position_m[1] - 0.965).abs() < 1e-6);
         assert_eq!(closed.orientation, [0.0, 0.0, 0.0, 1.0]);
+        // The slot turns the flap about the simulated pin and axis by the
+        // simulated flap angle.
+        let drawn_as_simulated = |sim: &Simulation| {
+            let slot = sim.snapshot().dynamic_meshes[idx];
+            let (angle, _) = sim.mech_set().gate_state(idx).expect("a simulated flap");
+            let (pin, axis) = sim.mech_set().gate_pivot_axis(idx).expect("its pin");
+            assert_eq!(slot.position_m, [pin.x, pin.y, pin.z]);
+            assert_eq!(slot.position_m, closed.position_m);
+            let (s, c) = (0.5 * angle).sin_cos();
+            let want = [axis.x * s, axis.y * s, axis.z * s, c];
+            for k in 0..4 {
+                assert!(
+                    (slot.orientation[k] - want[k]).abs() < 1e-6,
+                    "{:?} vs {want:?}",
+                    slot.orientation
+                );
+            }
+            angle
+        };
         press(&mut sim, "launch", 30);
-        let open = sim.snapshot().dynamic_meshes[idx];
-        assert_eq!(open.position_m, closed.position_m);
-        assert!((open.orientation[3] - 30.0_f32.to_radians().cos()).abs() < 1e-6);
-        sim.advance(1500);
+        let open = drawn_as_simulated(&sim);
+        assert!(open > 60f32.to_radians(), "the coil lifts the flap: {open}");
+        // The coil drops 1.5 s after the pulse; the flap then falls shut
+        // under gravity within 0.2 s, drawn where it is on the way.
+        sim.advance(1530);
+        let falling = drawn_as_simulated(&sim);
+        assert!(falling < open, "falling: {falling}");
+        sim.advance(300);
         assert_eq!(sim.snapshot().dynamic_meshes[idx], closed);
     });
 }
