@@ -412,9 +412,12 @@ impl Simulation {
     /// * sling, kickback, plunger: `u · MechSet::slider_state.0` (plunger
     ///   negative = pulled back), identity;
     /// * spinner: the pivot, rotated by the spinner angle about its axis;
-    /// * gate, diverter: the hinge (mech position), rotated about
-    ///   `−(z × u)` by [`GATE_OPEN_ANGLE_RAD`] / [`DIVERTER_ON_ANGLE_RAD`]
-    ///   while open / active, else identity;
+    /// * gate with a simulated flap: the pin
+    ///   (`MechSet::gate_pivot_axis`), rotated about the hinge axis by the
+    ///   flap angle (`MechSet::gate_state`);
+    /// * gate without a flap, diverter: the hinge (mech position), rotated
+    ///   about `−(z × u)` by [`GATE_OPEN_ANGLE_RAD`] /
+    ///   [`DIVERTER_ON_ANGLE_RAD`] while open / active, else identity;
     /// * newton_ball: the mech position, rotated about `−(z × u)` by
     ///   [`newton_swing_rad`] of the captive ball's displacement;
     /// * bumper (ring kick not modelled) and VUK: zero offset, identity.
@@ -527,9 +530,22 @@ impl Simulation {
                 (plan.position, axis_angle_quat(plan.axis, a))
             }
             SlotSource::Gate(g) => {
-                let open = self.gates.get(g).is_some_and(|g| g.open);
-                let a = if open { GATE_OPEN_ANGLE_RAD } else { 0.0 };
-                (plan.position, axis_angle_quat(plan.axis, a))
+                // A simulated flap: its own angle about its own pin and
+                // axis (a ball swinging it, the coil's pull-in, the fall
+                // back). Otherwise the coil binding's open flag.
+                match (
+                    self.mechs.gate_state(index),
+                    self.mechs.gate_pivot_axis(index),
+                ) {
+                    (Some((a, _)), Some((pivot, axis))) if a.is_finite() && pivot.is_finite() => {
+                        (pivot, axis_angle_quat(axis, a))
+                    }
+                    _ => {
+                        let open = self.gates.get(g).is_some_and(|g| g.open);
+                        let a = if open { GATE_OPEN_ANGLE_RAD } else { 0.0 };
+                        (plan.position, axis_angle_quat(plan.axis, a))
+                    }
+                }
             }
             SlotSource::Diverter(d) => {
                 let on = self.diverters.get(d).is_some_and(|d| d.active);
