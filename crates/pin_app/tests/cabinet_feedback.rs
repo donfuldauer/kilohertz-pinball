@@ -6,7 +6,8 @@
 //!   forces a full state and the listener converges.
 //! * Rumble with a mock output: a session restarted within one second has no
 //!   leftover envelope.
-//! * The DOF bridge lifecycle with a stand-in bridge (Unix).
+//! * The DOF bridge lifecycle with a stand-in bridge (a script on Unix, a
+//!   compiled executable on Windows).
 //! * The sim thread's tick with telemetry and rumble attached makes no heap
 //!   allocation (R4), including a forced full state.
 //! * The new `config.toml` keys survive bounded random bytes (R11).
@@ -14,7 +15,9 @@
 //! Time is simulated: ticks are fed in a loop. The only waits are for the
 //! loopback listener thread to catch up (bounded, never asserted on).
 
-#[cfg(unix)]
+#[cfg(windows)]
+mod fake_dof_bridge;
+#[cfg(any(unix, windows))]
 mod private_tmp;
 mod support;
 
@@ -435,6 +438,61 @@ fn spec_3_5_kp006_dof_bridge_started_on_load_and_stopped_on_exit() {
             .unwrap()
             .success()
     };
+    assert!(
+        DofBridge::start_for_table_on(false, &table, &cfg)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        DofBridge::start_for_table_on(true, &no_dof, &cfg)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!starts.exists(), "nothing spawned");
+    // Load.
+    let mut bridge = DofBridge::start_for_table_on(true, &table, &cfg)
+        .unwrap()
+        .expect("bridge started");
+    let pid = bridge.id();
+    let map_file = bridge.map_file().to_path_buf();
+    assert!(map_file.exists());
+    assert!(alive(pid));
+    assert!(bridge.try_wait().unwrap().is_none(), "running while loaded");
+    // Exit.
+    let status = bridge.stop().wait().expect("exit status");
+    assert!(status.success(), "{status:?}");
+    assert!(!alive(pid));
+    assert!(!map_file.exists());
+    let args = std::fs::read_to_string(&starts).unwrap();
+    assert_eq!(args.lines().count(), 1, "started once: {args}");
+    assert!(args.contains("--port 35120") && args.contains("--exit-on-stdin-eof"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The DOF bridge (a stand-in executable) is started on table load and
+/// stopped on exit, through the launcher's Windows process path; with the
+/// platform unsupported or a table without `[dof]` nothing is spawned.
+#[cfg(windows)]
+#[test]
+fn spec_3_5_kp006_dof_bridge_started_on_load_and_stopped_on_exit() {
+    use pin_app::dof::{DofBridge, DofLaunchConfig};
+    use pin_core::schema::table::TableManifest;
+    let table = TableManifest::from_toml_str(include_str!(
+        "../../../tools/dof_bridge/tests/fixtures/table.toml"
+    ))
+    .unwrap();
+    let mut no_dof = table.clone();
+    no_dof.dof = None;
+    let dir = private_tmp::create("khz-kp006-dof");
+    let starts = dir.join("starts");
+    let exe = fake_dof_bridge::install(
+        &dir,
+        "bridge",
+        &format!("append-args-line {}\nwait-eof\nexit 0\n", starts.display()),
+    );
+    let mut cfg = DofLaunchConfig::new(&exe, 35120);
+    cfg.map_dir = dir.clone();
+    let alive = fake_dof_bridge::alive;
     assert!(
         DofBridge::start_for_table_on(false, &table, &cfg)
             .unwrap()

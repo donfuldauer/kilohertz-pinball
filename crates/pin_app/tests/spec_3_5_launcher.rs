@@ -20,6 +20,9 @@ use pin_core::schema::table::{DofElementType, TableManifest};
 
 mod private_tmp;
 
+#[cfg(windows)]
+mod fake_dof_bridge;
+
 /// A unique, exclusively created, owner-only directory under the OS temp
 /// dir (never a pre-existing one), removed on drop.
 struct TempDir(PathBuf);
@@ -757,6 +760,52 @@ fn start_for_table_is_a_no_op_on_linux_and_macos() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+/// On Windows `start_for_table` starts the bridge for a table with `[dof]`:
+/// the mapping file is written to `map_dir`, the bridge runs with it, and a
+/// stop ends it and removes the file. A missing executable or a `[dof]` that
+/// does not resolve is an error and leaves nothing behind.
+#[cfg(windows)]
+#[test]
+fn start_for_table_starts_the_bridge_on_windows() {
+    let dir = TempDir::new("start");
+    let out = TempDir::new("start_out");
+    let run = out.path().join("run");
+    let mut cfg = DofLaunchConfig::new(fake_bridge::path(), 35120);
+    cfg.map_dir = dir.path().to_path_buf();
+    cfg.extra_args = os(&["--spec-out", run.to_str().unwrap()]);
+    let bridge = DofBridge::start_for_table(&full_manifest(), &cfg)
+        .expect("no error")
+        .expect("started on Windows");
+    let map_file = bridge.map_file().to_path_buf();
+    assert_eq!(
+        std::fs::read_to_string(&map_file).unwrap(),
+        resolved().to_json()
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    let args = fake_bridge::recorded_args(&run);
+    assert_eq!(args[1], map_file.to_str().unwrap());
+    let status = bridge.stop().wait().expect("exit status");
+    assert!(status.success(), "{status:?}");
+    assert!(fake_bridge::done(&run), "asked to stop, not killed");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let mut cfg = DofLaunchConfig::new(dir.path().join("does_not_exist.exe"), 35120);
+    cfg.map_dir = dir.path().to_path_buf();
+    assert!(matches!(
+        DofBridge::start_for_table(&full_manifest(), &cfg),
+        Err(DofError::Spawn(_))
+    ));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let bad = manifest(
+        "\n[dof]\nrom_name = \"x\"\nmap = [ { coil = \"nope\", type = \"S\", number = 1 } ]\n",
+    );
+    assert!(matches!(
+        DofBridge::start_for_table(&bad, &cfg),
+        Err(DofError::UnknownName { .. })
+    ));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn spawn_with_a_missing_executable_is_an_error_and_leaves_no_file() {
     let dir = TempDir::new("missing");
@@ -773,12 +822,14 @@ fn spawn_with_a_missing_executable_is_an_error_and_leaves_no_file() {
 }
 
 // ---------------------------------------------------------------------------
-// Process lifecycle against a fake bridge executable (Unix shell script)
+// Process lifecycle against a fake bridge executable (a Unix shell script, or
+// a compiled stand-in on Windows: `fake_dof_bridge`)
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod fake_bridge {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::OnceLock;
     use std::time::Instant;
@@ -787,6 +838,7 @@ mod fake_bridge {
     /// `<--spec-out>.args`, then (mode `eof`) waits for stdin to close, writes
     /// `<--spec-out>.done` and exits 0; mode `stubborn` ignores stdin and
     /// never exits on its own.
+    #[cfg(unix)]
     const SCRIPT: &str = r#"#!/bin/sh
 out=""
 mode="eof"
@@ -808,6 +860,7 @@ exit 0
 
     /// The script is written once, before any test spawns a process (a file
     /// still open for writing cannot be executed).
+    #[cfg(unix)]
     pub fn path() -> PathBuf {
         static PATH: OnceLock<PathBuf> = OnceLock::new();
         PATH.get_or_init(|| {
@@ -818,6 +871,26 @@ exit 0
             std::fs::write(&p, SCRIPT).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p
+        })
+        .clone()
+    }
+
+    /// The same stand-in on Windows: the compiled executable with the plan
+    /// of `SCRIPT`, installed once in a private directory.
+    #[cfg(windows)]
+    pub fn path() -> PathBuf {
+        static PATH: OnceLock<PathBuf> = OnceLock::new();
+        PATH.get_or_init(|| {
+            let dir = super::private_tmp::create("spec_3_5_fake");
+            super::fake_dof_bridge::install(
+                &dir,
+                "fake_bridge",
+                "write-args {spec-out}.args\n\
+                 if-mode stubborn sleep 120\n\
+                 wait-eof\n\
+                 touch {spec-out}.done\n\
+                 exit 0\n",
+            )
         })
         .clone()
     }
@@ -855,6 +928,22 @@ exit 0
         }
     }
 
+    #[cfg(windows)]
+    fn alive(pid: u32) -> bool {
+        super::fake_dof_bridge::alive(pid)
+    }
+
+    /// Kills `pid` at once (`kill -9`).
+    fn kill_now(pid: u32) {
+        #[cfg(unix)]
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+        #[cfg(windows)]
+        super::fake_dof_bridge::kill(pid);
+    }
+
+    #[cfg(unix)]
     fn alive(pid: u32) -> bool {
         // A zombie still has a /proc entry on Linux; `kill -0` works on macOS too.
         std::process::Command::new("kill")
@@ -865,7 +954,7 @@ exit 0
             .unwrap_or(false)
     }
 
-    fn recorded_args(out: &Path) -> Vec<String> {
+    pub fn recorded_args(out: &Path) -> Vec<String> {
         let p = PathBuf::from(format!("{}.args", out.display()));
         wait_until("the fake bridge to record its arguments", || p.is_file());
         std::fs::read_to_string(p)
@@ -875,7 +964,7 @@ exit 0
             .collect()
     }
 
-    fn done(out: &Path) -> bool {
+    pub fn done(out: &Path) -> bool {
         PathBuf::from(format!("{}.done", out.display())).is_file()
     }
 
@@ -1001,9 +1090,7 @@ exit 0
             );
             assert!(alive(pid), "the child is given its grace period");
             // Clean up without waiting out the grace period.
-            let _ = std::process::Command::new("kill")
-                .args(["-9", &pid.to_string()])
-                .status();
+            kill_now(pid);
             if let Some(h) = handle {
                 let status = h.wait().expect("exit status");
                 assert!(!status.success());
