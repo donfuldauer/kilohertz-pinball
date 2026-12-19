@@ -47,12 +47,16 @@ points = [[310.0, 150.0], [295.0, 10.0]]
 material = "wood"
 
 # Three-sided diving bell. Wall 8 is the solenoid-operated entrance.
+# The back of the bell is a single 18.4 degree slope, so a ball dropping
+# onto it from above always rolls off. A face square to the slope would
+# hold it in exact balance, and a symmetric peak would balance it on the
+# ridge.
 [[walls]]
 points = [[213.0, 287.0], [279.0, 287.0]]
 material = "steel"
 
 [[walls]]
-points = [[213.0, 287.0], [213.0, 353.0], [279.0, 353.0], [279.0, 287.0]]
+points = [[213.0, 287.0], [213.0, 353.0], [279.0, 375.0], [279.0, 287.0]]
 material = "steel"
 
 # The far end of the lower floor is 95.2 mm below its near edge.

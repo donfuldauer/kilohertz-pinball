@@ -32,6 +32,11 @@ in the table frame. The 17% grade reverses the main 6.5° pitch. The
 entrance skirt dissipates a direct high-speed shot. Overlapping guide
 panels extend the chamber walls to within 0.5 mm of the window underside.
 
+The back of the diving bell slopes at 18.4°, so a ball that falls onto
+it from above rolls off. If no playfield switch closes for 6 s during a
+game, the rules search for the ball: they index the tower every 2 s
+until a playfield switch closes. The cabinet buttons do not count.
+
 The clearance tool verifies the switch-operated vertical up-kicker (VUK)
 as the chamber's exit. A second transition zone would bypass the lift.
 
