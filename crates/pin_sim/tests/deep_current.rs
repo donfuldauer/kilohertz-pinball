@@ -458,3 +458,50 @@ fn findings_name_the_tower_and_the_disc() {
     assert!(subject.starts_with("current @"), "{subject}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The apron rails below the bats stay clear of each bat through its whole
+/// stroke in plan, and start close enough to the pivot that no ball fits
+/// between a rail and the bat's heel.
+#[test]
+fn apron_rails_clear_the_bats_and_close_the_heel() {
+    use pin_core::schema::table::FlipperShapeDef;
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/generations/deep_current");
+    let table =
+        TableManifest::from_toml_str(&fs::read_to_string(src.join("table.toml")).unwrap()).unwrap();
+    let layout =
+        pin_tablegen::layout::parse_layout(&fs::read_to_string(src.join("layout.toml")).unwrap())
+            .unwrap();
+    for (wall, bat) in [(6, 0), (7, 1)] {
+        let f = &table.flippers[bat];
+        let FlipperShapeDef::StraightCapsule {
+            length,
+            base_radius,
+            tip_radius,
+        } = f.shape
+        else {
+            panic!("bat {bat} is not a straight capsule");
+        };
+        let pts = &layout.walls[wall].points;
+        let [a, b] = [pts[0], pts[1]].map(|p| [f64::from(p[0]), f64::from(p[1])]);
+        let pivot = [f64::from(f.base_position[0]), f64::from(f.base_position[1])];
+        let mut gap = f64::INFINITY;
+        for i in 0..=100 {
+            let angle =
+                f64::from(f.rest_angle_deg) + f64::from(f.sweep_angle_deg) * f64::from(i) / 100.;
+            let (s, c) = libm::sincos(angle.to_radians());
+            for j in 0..=200 {
+                let t = f64::from(j) / 200.;
+                let along = f64::from(length) * t;
+                let r = f64::from(base_radius) + f64::from(tip_radius - base_radius) * t;
+                let p = [pivot[0] + c * along, pivot[1] + s * along];
+                gap = pin_core::fmath::min_f64(gap, segment_distance(p, a, b) - r);
+            }
+        }
+        assert!(gap > 0.5, "walls[{wall}] is {gap} mm from bat {bat}");
+        let heel = libm::hypot(a[0] - pivot[0], a[1] - pivot[1]) - f64::from(base_radius);
+        assert!(
+            heel < 2. * BALL_RADIUS_MM,
+            "walls[{wall}] leaves {heel} mm at the heel of bat {bat}"
+        );
+    }
+}

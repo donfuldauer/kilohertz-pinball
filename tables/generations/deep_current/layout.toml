@@ -29,7 +29,9 @@ material = "wood"
 
 # The inlane guides run from the outlane dividers to the pivot shoulders.
 # The short apron rails split the centre drain from the outlane floors;
-# all three lead to the trough beneath the bats.
+# all three lead to the trough beneath the bats. Each rail starts 17 mm
+# below its pivot, clear of the swinging bat; a ball cannot pass between
+# the rail and the bat's heel.
 
 [[walls]]
 points = [[40.0, 332.3], [155.0, 172.0]]
@@ -40,11 +42,11 @@ points = [[434.0, 337.8], [315.0, 172.0]]
 material = "wood"
 
 [[walls]]
-points = [[160.0, 150.0], [166.0, 94.0]]
+points = [[161.81, 133.1], [166.0, 94.0]]
 material = "wood"
 
 [[walls]]
-points = [[310.0, 150.0], [304.0, 94.0]]
+points = [[308.19, 133.1], [304.0, 94.0]]
 material = "wood"
 
 # Three-sided diving bell. Wall 8 is the solenoid-operated entrance.
