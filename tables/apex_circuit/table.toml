@@ -842,22 +842,26 @@ angle_deg = 90.0
 auto_pull = 0.9
 
 # The right orbit's one-way gate (#118 fix round 2; layout.toml walls[24],
-# across the corridor's top below the Powerball detector). Closed (solid) by
-# default; open while orbit_gate_coil is held. The rules hold it from
-# `right_orbit_entry` until GATE_AFTER ms after the detector opto closes
-# (the ball is then above it), at most GATE_OPEN ms, so a ball that falls
-# back from the top lands on it and rolls on, over the enclosure's top, into
-# the shooter lane, where it is relaunched round the left orbit (docs/
-# DECISIONS.md "#118 KP-037 — Upper-playfield redesign for 100 % exits (fix
-# round 2)").
+# across the corridor's top below the Powerball detector): a 63 mm flap
+# hanging from an overhead pin 64 mm up, its hem 1 mm above the playfield,
+# which replaces the wall. A ball coming up the orbit swings it open and
+# passes; a ball that falls back from the top lands on the shut flap and
+# rolls on, over the enclosure's top, into the shooter lane, where it is
+# relaunched round the left orbit (docs/DECISIONS.md "#118 KP-037 —
+# Upper-playfield redesign for 100 % exits (fix round 2)"). The rules also hold orbit_gate_coil from `right_orbit_entry`
+# until GATE_AFTER ms after the detector opto closes (at most GATE_OPEN
+# ms); the coil lifts the flap clear, so the orbit ball does not have to.
 [[mechs]]
 id = "walls[24]"
 kind = "gate"
 coil = "orbit_gate_coil"
-# Overhead pin parallel to the sloping gate, normal pointing up the orbit.
+# Overhead pin parallel to the sloping gate, normal pointing up the orbit
+# (the direction the flap lets a ball through).
 position = [402.5, 961.0, 64.0]
 angle_deg = 75.06858
 length = 46.572525
+radius = 63.0
+height = 0.0
 
 # --- Coverage declarations (2.9 soak harness, Gate A2) ---------------------------
 
