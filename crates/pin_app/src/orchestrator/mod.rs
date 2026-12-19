@@ -10,6 +10,8 @@
 //! * [`spawn_threads`] / [`Threads`]: the sim, render, audio and I/O
 //!   threads. The main thread stays the SDL pump (D6).
 //! * [`HybridTimer`]: sleep + spin wait used on the real-time sim path.
+//! * [`sched`]: the priorities of the input, sim and audio threads and the
+//!   sim thread's wake-lateness report.
 //! * [`load_validated`] / [`TableSim`] (Subphase 6.0): a table bundle
 //!   validated (manifests, 2.8 clearance for every ball profile) and loaded
 //!   into the real [`pin_sim::Simulation`], driven by the sim thread instead
@@ -43,6 +45,7 @@ mod nudges;
 pub use nudges::TimedNudges;
 mod present;
 mod presenter;
+pub mod sched;
 mod table;
 mod threads;
 pub mod trace;

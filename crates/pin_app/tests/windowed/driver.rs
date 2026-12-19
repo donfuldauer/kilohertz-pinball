@@ -54,6 +54,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// The native Windows driver (real desktop, Direct3D 12, `SendInput`, GDI
+/// capture), which reuses this module's plan, runner and artifact handling.
+#[cfg(windows)]
+pub mod win;
+
 /// lavapipe worker threads when `LP_NUM_THREADS` is not set (DECISIONS
 /// "#82 — LP_NUM_THREADS cap").
 pub const DEFAULT_LP_NUM_THREADS: &str = "2";
@@ -61,8 +66,10 @@ pub const DEFAULT_LP_NUM_THREADS: &str = "2";
 pub const DEFAULT_SEED: u64 = 0x4b50_3030_3220_4c41;
 /// X keycode of Shift_L (left flipper) in Xvfb's default keymap. The
 /// keysym `Shift_R` makes xdotool also press Shift_L, so keycodes are used.
+#[cfg(not(windows))]
 pub const KEY_LEFT: &str = "50";
 /// X keycode of Shift_R (right flipper).
+#[cfg(not(windows))]
 pub const KEY_RIGHT: &str = "62";
 /// Stop pressing this long before the run's end.
 pub const PRESS_END_MARGIN: Duration = Duration::from_millis(1500);
@@ -79,6 +86,7 @@ pub const EXIT_MARGIN: Duration = Duration::from_secs(60);
 /// Deadline of one helper process (xdotool, xwd, convert).
 pub const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longest wait for Xvfb to report its display.
+#[cfg(not(windows))]
 pub const XVFB_TIMEOUT: Duration = Duration::from_secs(10);
 /// The frame interval press holds are sized for when
 /// `KP_WINDOWED_FRAME_MS` is not set: a conservative 8 frames per second
@@ -169,6 +177,10 @@ pub struct RunOutput {
     pub stderr: String,
     pub trace: String,
     pub injected_presses: usize,
+    /// Key-downs sent per key (`[left, right]`).
+    pub injected_keys: [usize; 2],
+    /// The shortest hold and gap of the plan the run followed.
+    pub limits: crate::hygiene::PlanLimits,
     pub exit: ExitStatus,
     pub screenshots: Vec<PathBuf>,
 }
@@ -209,6 +221,7 @@ pub enum Key {
 
 impl Key {
     /// The X keycode xdotool sends.
+    #[cfg(not(windows))]
     pub fn keycode(self) -> &'static str {
         match self {
             Key::Left => KEY_LEFT,
@@ -353,6 +366,7 @@ impl Drop for Reaper {
     }
 }
 
+#[cfg(not(windows))]
 fn have(tool: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(tool).is_file()))
@@ -452,6 +466,7 @@ fn wait_bounded(child: &mut Child, deadline: Instant, what: &str) -> Result<Exit
 ///
 /// # Errors
 /// Any of those checks failed.
+#[cfg(not(windows))]
 pub fn self_check_bounded_runner() -> Result<(), String> {
     let e = run_bounded(Command::new("sleep").arg("30"), Duration::from_millis(300))
         .err()
@@ -513,6 +528,7 @@ pub fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<HelperOutput,
 /// chooses a free display and writes its number to its stdout
 /// (`-displayfd 1`) once it accepts connections; the number is read with a
 /// bounded wait. Returns the display name (`:N`) and the reaper.
+#[cfg(not(windows))]
 fn start_xvfb() -> Result<(String, Reaper), String> {
     let child = Command::new("nice")
         .args(xvfb_args())
@@ -564,11 +580,13 @@ pub fn xvfb_args() -> Vec<&'static str> {
     ]
 }
 
+#[cfg(not(windows))]
 fn xdotool(display: &str, args: &[&str]) -> Result<String, String> {
     xdotool_within(display, args, HELPER_TIMEOUT)
 }
 
 /// [`xdotool`] bounded by `timeout` instead of [`HELPER_TIMEOUT`].
+#[cfg(not(windows))]
 fn xdotool_within(display: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
     let out = run_bounded(
         Command::new("xdotool").args(args).env("DISPLAY", display),
@@ -603,6 +621,7 @@ pub fn screenshot_argv(display: &str, path: &Path) -> [Vec<OsString>; 2] {
     ]
 }
 
+#[cfg(not(windows))]
 fn screenshot(display: &str, path: &Path) -> Result<(), String> {
     let [xwd_args, convert_args] = screenshot_argv(display, path);
     let deadline = Instant::now() + HELPER_TIMEOUT;
@@ -742,8 +761,11 @@ fn clean_artifacts(dir: &Path) -> Result<(), String> {
 }
 
 /// What [`drive`] did before the app exited.
+#[cfg(not(windows))]
 struct Driven {
     injected: usize,
+    injected_keys: [usize; 2],
+    limits: crate::hygiene::PlanLimits,
     shots: Vec<PathBuf>,
     exit: ExitStatus,
 }
@@ -894,6 +916,8 @@ pub struct PlanReport {
     pub planned: usize,
     /// Key-downs not sent; always `injected + skipped == planned`.
     pub skipped: usize,
+    /// Key-downs sent per key (`[left, right]`; they sum to `injected`).
+    pub injected_keys: [usize; 2],
 }
 
 /// The driver's log line for a finished plan, `windowed: ` prefix included.
@@ -949,6 +973,7 @@ pub fn run_plan(
                     key_down(held, k, |k| exec(Step::Down(k)))
                         .map_err(|e| format!("key injection: {e}"))?;
                     report.injected += 1;
+                    report.injected_keys[usize::from(k == Key::Right)] += 1;
                 } else {
                     skip_until[usize::from(k == Key::Right)] = Some(up.unwrap_or(i));
                 }
@@ -978,6 +1003,7 @@ pub fn run_plan(
 
 /// Steps 1 to 4 of a run, after the app started: first frame, window,
 /// presses, exit. Errors leave the app to the caller (killed there).
+#[cfg(not(windows))]
 fn drive(
     cfg: &DriverConfig,
     display: &str,
@@ -1085,6 +1111,8 @@ fn drive(
         },
     );
     let injected = report.as_ref().map_or(0, |r| r.injected);
+    let injected_keys = report.as_ref().map_or([0; 2], |r| r.injected_keys);
+    let limits = crate::hygiene::plan_limits(&plan);
     let injection = report.as_ref().map(drop).map_err(Clone::clone);
     let release_start = Instant::now();
     let failed = release_held(
@@ -1108,6 +1136,8 @@ fn drive(
             app.0 = None;
             return Ok(Driven {
                 injected,
+                injected_keys,
+                limits,
                 shots,
                 exit: st,
             });
@@ -1481,6 +1511,7 @@ pub fn with_log_write<T>(
 /// stderr tail. A failure to write `pin_app_stderr.log` is itself an error
 /// naming the path ([`with_log_write`]; after a failed drive it follows the
 /// drive failure).
+#[cfg(not(windows))]
 pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
     // One display choice for the preflight and the launch.
     let choice = DisplayChoice::from_env(std::env::var("DISPLAY").ok().as_deref());
@@ -1550,6 +1581,8 @@ pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
         stderr,
         trace,
         injected_presses: d.injected,
+        injected_keys: d.injected_keys,
+        limits: d.limits,
         exit: d.exit,
         screenshots: d.shots,
     })
@@ -1703,6 +1736,7 @@ mod run_plan_tests {
             injected: 163,
             planned: 164,
             skipped: 1,
+            injected_keys: [82, 81],
         };
         assert_eq!(
             press_summary(&r),

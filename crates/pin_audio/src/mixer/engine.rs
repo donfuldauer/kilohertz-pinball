@@ -370,6 +370,13 @@ impl Mixer {
         self.clock
     }
 
+    /// Sound commands the next [`render`](Self::render) consumes first
+    /// ([`SoundReceiver::pending_immediate`]); for timing reports
+    /// ([`crate::report::MixTiming`]).
+    pub fn pending_immediate(&self) -> usize {
+        self.triggers.pending_immediate()
+    }
+
     fn drain(&mut self) {
         for _ in 0..self.triggers.capacity().min(256) {
             let Some(cue) = self.triggers.motion() else {

@@ -164,6 +164,13 @@ impl SoundReceiver {
     pub fn is_empty(&self) -> bool {
         self.rx.is_empty()
     }
+
+    /// Pending commands the next render consumes at once: direct triggers
+    /// plus mechanical cues (scheduled scene commands wait for their tick
+    /// and are not counted). For timing reports only.
+    pub fn pending_immediate(&self) -> usize {
+        self.rx.len() + self.motion.len()
+    }
 }
 
 #[cfg(test)]
@@ -188,6 +195,25 @@ mod tests {
         assert_eq!(tx.capacity(), 2);
         assert_eq!(rx.capacity(), 2);
         assert_eq!(trigger_ring(0).0.capacity(), 1);
+    }
+
+    /// Audio timing reports: direct triggers and mechanical cues are the
+    /// commands the next render consumes at once; scene track commands are
+    /// not counted.
+    #[test]
+    fn pending_immediate_counts_triggers_and_cues() {
+        let (mut tx, mut rx) = trigger_ring(4);
+        assert_eq!(rx.pending_immediate(), 0);
+        assert!(tx.send(SoundTrigger {
+            sound: SoundId(1),
+            gain: 1.0,
+        }));
+        assert!(tx.send_mechanical(crate::mechanics::Cue::roll(1, 2)));
+        assert!(tx.send_mechanical(crate::mechanics::Cue::roll(3, 4)));
+        assert_eq!(rx.pending_immediate(), 3);
+        rx.pop();
+        rx.motion();
+        assert_eq!(rx.pending_immediate(), 1);
     }
 
     #[test]

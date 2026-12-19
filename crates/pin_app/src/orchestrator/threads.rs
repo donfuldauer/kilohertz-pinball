@@ -608,6 +608,8 @@ pub struct OrchestratorStats {
     audio_mixer_frames: AtomicU64,
     audio_mixer_voices: AtomicU64,
     audio_mixer_peak: AtomicU64,
+    /// The sim thread's wake and batch timing.
+    sim_wake: super::sched::SimWakeStats,
 }
 
 /// A copy of [`OrchestratorStats`].
@@ -695,6 +697,7 @@ impl Default for OrchestratorStats {
             audio_mixer_frames: AtomicU64::new(0),
             audio_mixer_voices: AtomicU64::new(0),
             audio_mixer_peak: AtomicU64::new(0),
+            sim_wake: super::sched::SimWakeStats::default(),
         }
     }
 }
@@ -1072,6 +1075,11 @@ impl Threads {
         self.stats.audio()
     }
 
+    /// The sim thread's wake and batch timing so far.
+    pub fn sim_wake(&self) -> super::sched::SimWakeSnapshot {
+        self.stats.sim_wake.snapshot()
+    }
+
     /// Names of the running threads (sim, render, audio, io).
     pub fn names(&self) -> Vec<&'static str> {
         self.handles.iter().map(|(n, _)| *n).collect()
@@ -1132,9 +1140,12 @@ impl Drop for Threads {
 /// encodes no telemetry: the sim thread's feed and the sender thread are the
 /// one telemetry path, #216); the 3.3 mixer drains the sim's sound triggers;
 /// each block (the mixer's stereo on FL/FR plus the SSF channels) goes to
-/// the sink. Unpaced sinks get one block per `period`; a device sink is
-/// kept a few blocks ahead. Allocates its buffers once, before the loop.
+/// the sink. Unpaced sinks get one block per `period`; a paced (device)
+/// sink decides when it wants a block and how long the thread sleeps
+/// before it asks again ([`AudioSink::wait_hint`]: a precise sleep, at
+/// most `period`). Allocates its buffers once, before the loop.
 fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorStats) {
+    let _scheduling = super::sched::prepare_thread(super::sched::RealtimeThread::Audio);
     let AudioConfig {
         mut haptics,
         ssf,
@@ -1167,13 +1178,18 @@ fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorSta
                     .fetch_add(received, Ordering::Relaxed);
             }
         }
+        // Reporting only: the commands waiting at this wake.
+        sink.woke(engine.mixer().pending_immediate());
         let blocks = if sink.paced() { MAX_BLOCKS_PER_WAKE } else { 1 };
         for _ in 0..blocks {
             if sink.paced() && !sink.wants_block() {
                 break;
             }
+            // Reporting only: the commands this render consumes.
+            let commands = engine.mixer().pending_immediate();
             let block = engine.render_block();
             sink.write(block, CHANNELS);
+            sink.mixed(commands);
             stats
                 .audio_frames
                 .fetch_add(AUDIO_BLOCK_FRAMES as u64, Ordering::Relaxed);
@@ -1187,7 +1203,14 @@ fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorSta
                 .audio_mixer_peak
                 .store(engine.peak_voices() as u64, Ordering::Relaxed);
         }
-        std::thread::park_timeout(period);
+        match sink.wait_hint() {
+            Some(wait) => {
+                if !wait.is_zero() {
+                    std::thread::sleep(wait.min(period));
+                }
+            }
+            None => std::thread::park_timeout(period),
+        }
     }
 }
 
@@ -1226,13 +1249,17 @@ fn sim_thread<S: SimStep>(
     shutdown: &AtomicBool,
     stats: &OrchestratorStats,
 ) {
+    let _scheduling = super::sched::prepare_thread(super::sched::RealtimeThread::Sim);
     let start = now_ns();
     let mut clock = SimClock::new(start);
     sim_loop.set_epoch_ns(start);
     let stop = || shutdown.load(Ordering::Acquire);
+    // How late the last wait woke after its deadline (0 before any).
+    let mut late = 0u64;
     while !stop() {
         let dropped_before = clock.dropped_ticks();
-        let due = clock.advance(now_ns());
+        let woke = now_ns();
+        let due = clock.advance(woke);
         let newly_dropped = clock.dropped_ticks() - dropped_before;
         if newly_dropped > 0 {
             sim_loop.skip_ticks(newly_dropped);
@@ -1250,8 +1277,13 @@ fn sim_thread<S: SimStep>(
             stats
                 .sim_ticks_due
                 .store(clock.ticks_due_total(), Ordering::Relaxed);
+            let ran = now_ns().saturating_sub(woke);
+            stats.sim_wake.record(woke.saturating_sub(start), late, ran);
         }
-        timer.wait_until(clock.next_due_ns(), now_ns, stop);
+        let deadline = clock.next_due_ns();
+        late = timer
+            .wait_until(deadline, now_ns, stop)
+            .saturating_sub(deadline);
     }
 }
 
@@ -3830,5 +3862,151 @@ mod tests {
             let reason = ctx.device_lost_reason().unwrap_or_default();
             assert!(reason.starts_with("Destroyed"), "loss reason {reason:?}");
         }
+    }
+
+    /// Audio timing reports: the audio thread tells its sink how many sound
+    /// commands each render consumed (the direct triggers and mechanical
+    /// cues pending before the render); later renders consumed none.
+    #[test]
+    fn audio_thread_reports_the_commands_each_render_consumed() {
+        struct Recorder(Arc<Mutex<Vec<usize>>>);
+        impl AudioSink for Recorder {
+            fn name(&self) -> &'static str {
+                "recorder"
+            }
+            fn write(&mut self, _: &[f32], _: usize) {}
+            fn mixed(&mut self, commands: usize) {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(commands);
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (mut tx, rx) = pin_audio::mixer::trigger_ring(8);
+        for _ in 0..2 {
+            assert!(tx.send(pin_audio::mixer::SoundTrigger {
+                sound: pin_core::SoundId(0),
+                gain: 1.0,
+            }));
+        }
+        assert!(tx.send_mechanical(pin_audio::mechanics::Cue::roll(1, 2)));
+        let cfg = AudioConfig {
+            sounds: Some(rx),
+            sink: Some(Box::new(Recorder(Arc::clone(&seen)))),
+            ..AudioConfig::default()
+        };
+        let shutdown = AtomicBool::new(false);
+        let stats = OrchestratorStats::default();
+        std::thread::scope(|s| {
+            s.spawn(|| audio_thread(cfg, &shutdown, &stats));
+            // No clock: wait until three blocks were reported.
+            while seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len()
+                < 3
+            {
+                std::thread::yield_now();
+            }
+            shutdown.store(true, Ordering::Release);
+        });
+        let seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(seen[0], 3, "{seen:?}");
+        assert!(seen[1..].iter().all(|&c| c == 0), "{seen:?}");
+    }
+
+    /// A paced sink drives the loop: a block is rendered only when it
+    /// wants one, every wake reports the commands pending first, and the
+    /// sink's wait hint replaces the park (a zero hint checks again at
+    /// once, so this runs on no clock).
+    #[test]
+    fn audio_thread_follows_a_paced_sink_and_reports_each_wake() {
+        #[derive(Default)]
+        struct Log {
+            /// `w<pending>` per wake, `b` per block written.
+            events: Vec<String>,
+        }
+        struct Paced {
+            log: Arc<Mutex<Log>>,
+            /// wants_block answers, in order (then `false`).
+            script: std::collections::VecDeque<bool>,
+        }
+        impl AudioSink for Paced {
+            fn name(&self) -> &'static str {
+                "paced"
+            }
+            fn paced(&self) -> bool {
+                true
+            }
+            fn wants_block(&mut self) -> bool {
+                self.script.pop_front().unwrap_or(false)
+            }
+            fn write(&mut self, _: &[f32], _: usize) {
+                self.log
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .events
+                    .push("b".into());
+            }
+            fn woke(&mut self, pending: usize) {
+                self.log
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .events
+                    .push(format!("w{pending}"));
+            }
+            fn wait_hint(&mut self) -> Option<Duration> {
+                Some(Duration::ZERO)
+            }
+        }
+        let log = Arc::new(Mutex::new(Log::default()));
+        let (mut tx, rx) = pin_audio::mixer::trigger_ring(8);
+        assert!(tx.send(pin_audio::mixer::SoundTrigger {
+            sound: pin_core::SoundId(0),
+            gain: 1.0,
+        }));
+        // Wake 1: two blocks then no; wake 2: no; wake 3: one block then no.
+        let script = [true, true, false, false, true, false]
+            .into_iter()
+            .collect();
+        let cfg = AudioConfig {
+            sounds: Some(rx),
+            sink: Some(Box::new(Paced {
+                log: Arc::clone(&log),
+                script,
+            })),
+            // A hint of zero must not fall back to this park.
+            period: Duration::from_secs(3600),
+            ..AudioConfig::default()
+        };
+        let shutdown = AtomicBool::new(false);
+        let stats = OrchestratorStats::default();
+        let wakes = |l: &Log| l.events.iter().filter(|e| e.starts_with('w')).count();
+        std::thread::scope(|s| {
+            s.spawn(|| audio_thread(cfg, &shutdown, &stats));
+            while wakes(
+                &log.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ) < 5
+            {
+                std::thread::yield_now();
+            }
+            shutdown.store(true, Ordering::Release);
+        });
+        let events = log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .events
+            .clone();
+        assert_eq!(
+            events[..7],
+            ["w1", "b", "b", "w0", "w0", "b", "w0"],
+            "{events:?}"
+        );
+        assert_eq!(stats.audio().frames, 3 * AUDIO_BLOCK_FRAMES as u64);
     }
 }

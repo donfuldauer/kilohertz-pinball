@@ -7,10 +7,15 @@
 //!   `windowed_latency_60s` is `#[ignore]`d: it needs Xvfb, a release
 //!   binary and a minute of wall time, and is run by the `windowed`
 //!   workflow with `cargo test --release -p pin_app --test windowed --
-//!   --ignored` (`scripts/windowed/run.sh`).
+//!   --ignored` (`scripts/windowed/run.sh`). On Windows the same test runs
+//!   `driver::win` on the real desktop (Direct3D 12, `SendInput`, GDI
+//!   capture) at the render quality `KP_WINDOWED_QUALITY` names
+//!   (`scripts/windowed/run.ps1`).
 //! * Property, allocation and CLI tests of the trace on the public API.
 
+mod desktop_captures;
 mod driver;
+mod hygiene;
 mod verdict;
 
 use pin_app::orchestrator::INPUT_BUFFER_CAPACITY;
@@ -4152,7 +4157,14 @@ fn req_lat_003_check_d_frame_rows_match_the_shutdown_count() {
 /// line. Artifacts (trace, stderr, screenshots, summary) go to
 /// `KP_WINDOWED_OUT` (default `<target>/windowed`).
 #[test]
-#[ignore = "60 s windowed run: needs Xvfb, lavapipe and a release build (windowed.yml, scripts/windowed/run.sh)"]
+#[cfg_attr(
+    not(windows),
+    ignore = "60 s windowed run: needs Xvfb, lavapipe and a release build (windowed.yml, scripts/windowed/run.sh)"
+)]
+#[cfg_attr(
+    windows,
+    ignore = "60 s windowed run: needs the Windows desktop and a release build (scripts/windowed/run.ps1)"
+)]
 fn windowed_latency_60s() {
     // `driver::run` starts with `driver::prepare`: the preflight clears the
     // previous run's artifacts, then the bounded runner's real-process
@@ -4160,13 +4172,63 @@ fn windowed_latency_60s() {
     // never in the headless suite, R6); a failed self-check leaves a fresh
     // failure summary.
     let cfg = driver::DriverConfig::from_env();
-    let out = driver::run(&cfg).unwrap_or_else(|e| panic!("windowed driver failed: {e}"));
-    let p = Params {
-        expected_ticks: cfg.run_ms,
-        injected_presses: Some(out.injected_presses),
-        ..Params::default()
+    clear_contaminated_attempts(&cfg.out_dir);
+    // A run whose trace holds key events the driver's plan could not
+    // produce (another program's input on the shared desktop) is INVALID:
+    // its artifacts move to `contaminated_<n>/` and the run is repeated, at
+    // most `CONTAMINATED_RUN_ATTEMPTS` runs in all. The checks and their
+    // limits are the same for every attempt.
+    let mut contaminated = Vec::new();
+    let (out, verdict) = loop {
+        let attempt = contaminated.len() + 1;
+        #[cfg(not(windows))]
+        let out = driver::run(&cfg).unwrap_or_else(|e| panic!("windowed driver failed: {e}"));
+        // Windows: the real desktop on Direct3D 12 at `KP_WINDOWED_QUALITY`
+        // (`driver::win`); no Xvfb, xdotool or lavapipe.
+        #[cfg(windows)]
+        let out = driver::win::run(&cfg).unwrap_or_else(|e| panic!("windowed driver failed: {e}"));
+        let p = Params {
+            expected_ticks: cfg.run_ms,
+            injected_presses: Some(out.injected_presses),
+            ..Params::default()
+        };
+        let verdict = verdict::evaluate_text(&out.trace, &out.stderr, &p);
+        // An unreadable trace is the checks' failure, not contamination.
+        let hygiene = verdict::parse_trace(&out.trace)
+            .map(|t| hygiene::check_input(&t.rows, out.limits, out.injected_keys))
+            .unwrap_or_default();
+        let passed = verdict.as_ref().is_ok_and(verdict::Verdict::passed) && out.exit.success();
+        if hygiene::outcome(&hygiene, passed) != hygiene::RunOutcome::Invalid {
+            break (out, verdict);
+        }
+        let report = format!(
+            "attempt {attempt} of {}: injected {} (left {}, right {}), plan's shortest hold \
+             {:.2} ms and gap {:.2} ms\n{}",
+            hygiene::CONTAMINATED_RUN_ATTEMPTS,
+            out.injected_presses,
+            out.injected_keys[0],
+            out.injected_keys[1],
+            out.limits.min_hold_ns as f64 / 1e6,
+            out.limits.min_gap_ns as f64 / 1e6,
+            hygiene.report()
+        );
+        eprintln!("windowed: run INVALID, contaminated input\n{report}");
+        let kept = keep_contaminated_attempt(&cfg.out_dir, attempt, &report)
+            .unwrap_or_else(|e| panic!("keeping the contaminated attempt failed: {e}"));
+        contaminated.push(format!("{}\n{report}", kept.display()));
+        if contaminated.len() >= hygiene::CONTAMINATED_RUN_ATTEMPTS {
+            let summary = format!(
+                "verdict: FAIL (contaminated input: every one of {} runs traced key events the \
+                 driver did not send; the desktop is not quiet)\n{}",
+                contaminated.len(),
+                contaminated.join("\n")
+            );
+            println!("{summary}");
+            write_summary(&cfg.out_dir, &summary)
+                .unwrap_or_else(|e| panic!("summary not saved: {e}"));
+            panic!("contaminated input:\n{summary}");
+        }
     };
-    let verdict = verdict::evaluate_text(&out.trace, &out.stderr, &p);
     let report = match &verdict {
         Ok(v) => v.report(),
         Err(e) => format!("verdict: FAIL (unreadable output: {e})\n"),
@@ -4175,9 +4237,17 @@ fn windowed_latency_60s() {
     // say, so the artifact and the job agree (gate 30, M5).
     let exit_failure = (!out.exit.success()).then(|| out.exit.to_string());
     let report = verdict::overall_report(&report, exit_failure.as_deref());
+    let retried = if contaminated.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "after {} contaminated run(s), kept in contaminated_<n>/\n",
+            contaminated.len()
+        )
+    };
     let summary = format!(
         "LP_NUM_THREADS={} seed={} run_ms={} frame_interval_ms={} injected={} app exit {}\n\
-         screenshots: {:?}\n{report}",
+         {retried}screenshots: {:?}\n{report}",
         cfg.lp_num_threads,
         cfg.seed,
         cfg.run_ms,
@@ -4185,6 +4255,11 @@ fn windowed_latency_60s() {
         out.injected_presses,
         out.exit,
         out.screenshots
+    );
+    #[cfg(windows)]
+    let summary = format!(
+        "{}{summary}",
+        driver::win::summary_header(driver::win::quality_from_env().unwrap_or("?"))
     );
     println!("{summary}");
     write_summary(&cfg.out_dir, &summary).unwrap_or_else(|e| panic!("summary not saved: {e}"));
@@ -4197,6 +4272,184 @@ fn windowed_latency_60s() {
     assert!(
         verdict.as_ref().is_ok_and(verdict::Verdict::passed),
         "windowed latency checks failed:\n{report}"
+    );
+}
+
+/// The directory a contaminated attempt's artifacts move to.
+fn contaminated_dir(out_dir: &std::path::Path, attempt: usize) -> std::path::PathBuf {
+    out_dir.join(format!("contaminated_{attempt}"))
+}
+
+/// Removes the contaminated attempts a previous run left in `out_dir`.
+fn clear_contaminated_attempts(out_dir: &std::path::Path) {
+    for attempt in 1..=hygiene::CONTAMINATED_RUN_ATTEMPTS {
+        let _ = std::fs::remove_dir_all(contaminated_dir(out_dir, attempt));
+    }
+}
+
+/// Moves attempt `attempt`'s artifacts (trace, stderr, screenshots) from
+/// `out_dir` into its `contaminated_<attempt>/` directory and writes its
+/// INVALID `report` there as `summary.txt`. Returns the directory.
+fn keep_contaminated_attempt(
+    out_dir: &std::path::Path,
+    attempt: usize,
+    report: &str,
+) -> Result<std::path::PathBuf, String> {
+    let dir = contaminated_dir(out_dir, attempt);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let entries = std::fs::read_dir(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let n = name.to_string_lossy();
+        let artifact = driver::ARTIFACTS.contains(&n.as_ref())
+            || (n.starts_with("frame_") && n.ends_with(".png"));
+        if artifact && n != "summary.txt" {
+            let to = dir.join(&name);
+            std::fs::rename(entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    write_summary(
+        &dir,
+        &format!("verdict: INVALID (contaminated input)\n{report}"),
+    )?;
+    Ok(dir)
+}
+
+/// A contaminated attempt's artifacts move out of the run directory into
+/// `contaminated_<n>/` with its INVALID summary, and a later run's
+/// cleanup removes them.
+#[test]
+fn contaminated_attempts_are_kept_apart_and_cleared() {
+    let dir = driver_dir("contaminated");
+    std::fs::create_dir_all(&dir).expect("dir");
+    for name in [
+        "latency_trace.csv",
+        "pin_app_stderr.log",
+        "frame_0_rest.png",
+        "other.txt",
+    ] {
+        std::fs::write(dir.join(name), name).expect("write");
+    }
+    let kept = keep_contaminated_attempt(&dir, 2, "the offending events").expect("kept");
+    assert_eq!(kept, dir.join("contaminated_2"));
+    for name in [
+        "latency_trace.csv",
+        "pin_app_stderr.log",
+        "frame_0_rest.png",
+    ] {
+        assert!(
+            !dir.join(name).exists(),
+            "{name} still in the run directory"
+        );
+        assert_eq!(std::fs::read_to_string(kept.join(name)).expect(name), name);
+    }
+    assert!(dir.join("other.txt").exists(), "only artifacts move");
+    let summary = std::fs::read_to_string(kept.join("summary.txt")).expect("summary");
+    assert!(
+        summary.starts_with("verdict: INVALID (contaminated input)")
+            && summary.contains("the offending events"),
+        "{summary}"
+    );
+    clear_contaminated_attempts(&dir);
+    assert!(!kept.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Windows key timestamps (the platform's Raw Input keyboard hint): a real
+/// SDL window in the foreground receives 40 scan-code Left Shift presses
+/// and releases sent with `SendInput`; every key event's SDL timestamp is
+/// at most 1 ms before the moment the pump returned it and never after it.
+/// Without the hint SDL stamps keys with the 15.6 ms message tick, so most
+/// events would be several milliseconds early. Each event is waited for
+/// with the platform's 1 ms pump timeout, as the app's main thread does.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs the Windows desktop and the foreground (scripts/windowed/run.ps1)"]
+fn windows_key_timestamps_are_within_1ms_of_receipt() {
+    use driver::win::{dpi_aware, focus, send_key, windows_of};
+    use pin_app::platform::{PUMP_TIMEOUT, PlatformConfig, apply_hints};
+    use sdl3::event::Event;
+    use sdl3::keyboard::Scancode;
+    use std::time::{Duration, Instant};
+
+    dpi_aware();
+    apply_hints(&PlatformConfig { headless: false });
+    let sdl = sdl3::init().expect("SDL init");
+    let video = sdl.video().expect("SDL video");
+    let _window = video
+        .window("kp key timestamps", 320, 240)
+        .position_centered()
+        .build()
+        .expect("window");
+    let mut pump = sdl.event_pump().expect("event pump");
+    let pid = std::process::id();
+    let shown = Instant::now() + Duration::from_secs(10);
+    let hwnd = loop {
+        for _ in pump.poll_iter() {}
+        if let Some(&h) = windows_of(pid).first() {
+            break h;
+        }
+        assert!(Instant::now() < shown, "the test window never appeared");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    focus(hwnd, pid).expect("focus");
+    // Let focus events settle, then drop everything queued.
+    let settle = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < settle {
+        for _ in pump.poll_iter() {}
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut rng = driver::Schedule::new(0x6b65_7973);
+    let mut early_ns = Vec::new();
+    for i in 0..40 {
+        let up = i % 2 == 1;
+        send_key(driver::Key::Left, up).expect("SendInput");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stamp = loop {
+            assert!(
+                Instant::now() < deadline,
+                "event {i} (up {up}) never arrived"
+            );
+            let Some(ev) = pump.wait_event_timeout(PUMP_TIMEOUT) else {
+                continue;
+            };
+            match ev {
+                Event::KeyDown {
+                    timestamp,
+                    scancode: Some(Scancode::LShift),
+                    repeat: false,
+                    ..
+                } if !up => break timestamp,
+                Event::KeyUp {
+                    timestamp,
+                    scancode: Some(Scancode::LShift),
+                    ..
+                } if up => break timestamp,
+                _ => {}
+            }
+        };
+        // SAFETY: SDL_GetTicksNS has no preconditions.
+        let received = unsafe { sdl3::sys::timer::SDL_GetTicksNS() };
+        assert!(
+            stamp <= received,
+            "event {i}: timestamp {stamp} after receipt {received}"
+        );
+        early_ns.push(received - stamp);
+        // 20 to 60 ms between events, never on a whole millisecond.
+        std::thread::sleep(rng.duration(20, 60));
+    }
+    let max = early_ns.iter().copied().max().unwrap_or(0);
+    let mut sorted = early_ns.clone();
+    sorted.sort_unstable();
+    println!(
+        "key timestamp to receipt over {} events: p50 {} ns, max {} ns",
+        sorted.len(),
+        sorted[sorted.len() / 2],
+        max
+    );
+    assert!(
+        max <= 1_000_000,
+        "a key timestamp was {max} ns before its receipt (at most 1 ms): {early_ns:?}"
     );
 }
 
@@ -4498,7 +4751,8 @@ fn kp094_spec_up_pending_past_press_end() {
         PlanReport {
             injected: 2,
             planned: 3,
-            skipped: 1
+            skipped: 1,
+            injected_keys: [1, 1]
         }
     );
     assert_eq!(held, [false, false]);
@@ -4551,7 +4805,8 @@ fn kp094_spec_skipped_hold_takes_its_shot() {
         Ok(PlanReport {
             injected: 0,
             planned: 1,
-            skipped: 1
+            skipped: 1,
+            injected_keys: [0, 0]
         })
     );
     assert!(s.log.is_empty(), "{:?}", s.log);
@@ -4568,7 +4823,8 @@ fn kp094_spec_skipped_hold_takes_its_shot() {
         Ok(PlanReport {
             injected: 1,
             planned: 1,
-            skipped: 0
+            skipped: 0,
+            injected_keys: [1, 0]
         })
     );
     let steps: Vec<Step> = s.log.iter().map(|(_, s)| *s).collect();
@@ -4584,7 +4840,8 @@ fn kp094_spec_skipped_hold_takes_its_shot() {
         Ok(PlanReport {
             injected: 0,
             planned: 1,
-            skipped: 1
+            skipped: 1,
+            injected_keys: [0, 0]
         })
     );
     assert!(s.log.is_empty());
@@ -4630,7 +4887,8 @@ fn kp094_spec_press_summary() {
         driver::press_summary(&PlanReport {
             injected: 163,
             planned: 164,
-            skipped: 1
+            skipped: 1,
+            injected_keys: [82, 81]
         }),
         "windowed: injected 163 of 164 planned presses (1 skipped)"
     );

@@ -108,6 +108,7 @@
 //! and if one never does, exit without destroying it.
 
 use pin_app::dof::{BRIDGE_EXE_NAME, DofBridge, DofLaunchConfig, platform_supported};
+use pin_app::orchestrator::sched;
 use pin_app::orchestrator::trace::{
     CollectedTrace, FlipperBindings, TraceCollector, latency_trace, summary_line,
 };
@@ -223,6 +224,8 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--list-displays") {
         return list_displays(args.iter().any(|a| a == "--headless"));
     }
+    // The main thread is the SDL pump that timestamps and forwards input.
+    let _scheduling = sched::prepare_thread(sched::RealtimeThread::Input);
     match run_app(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -244,7 +247,11 @@ fn audio_output(
         return (None, Box::new(NullSink::default()));
     }
     match DeviceStream::open(platform.audio(), mixer.sample_rate) {
-        Ok((owner, sink)) => (Some(owner), Box::new(sink)),
+        Ok((owner, sink)) => {
+            eprintln!("pin_app: {}", owner.report().line());
+            eprintln!("pin_app: {}", sink.pacing_line());
+            (Some(owner), Box::new(sink))
+        }
         Err(e) => {
             eprintln!("pin_app: no audio output device ({e}); audio goes to the null sink");
             (None, Box::new(NullSink::default()))
@@ -2025,6 +2032,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     //    (No threads: a table swap already joined them; a failed one
     //    recorded the failure, one cancelled by a pending close kept the
     //    final counters.)
+    let sim_wake = threads.as_ref().map(Threads::sim_wake);
     let (report, join_error) = match threads.take().map(Threads::shutdown_with_audio) {
         Some(Ok(done)) => (Some(done), None),
         Some(Err(e)) => {
@@ -2067,7 +2075,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
         .map(|dest| summary_line(&dest, &collected)),
         _ => None,
     };
-    // The audio thread is joined: the device stream can go.
+    // The audio thread is joined: report its timing, then the device stream
+    // can go.
+    if let Some(device) = &audio_device {
+        eprintln!("pin_app: {}", device.timing_line());
+    }
     drop(audio_device);
     // The main thread's own guards: from here only a detached presenter can
     // still hold a window.
@@ -2082,6 +2094,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
             audio.haptic_events
         );
         eprintln!("{}", stats.render_diagnostics());
+        if let Some(wake) = sim_wake {
+            eprintln!("pin_app: {}", wake.line(&sched::scheduling_line()));
+        }
         if let Some(reader) = profiler.as_ref().filter(|_| options.profiler_hud) {
             for line in hud_lines(&reader.snapshot()) {
                 eprintln!("pin_app: profiler: {line}");
