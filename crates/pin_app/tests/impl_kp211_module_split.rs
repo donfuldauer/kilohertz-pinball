@@ -690,3 +690,72 @@ proptest! {
         }
     }
 }
+
+// ---- T4 (acceptance 2): the drawn tab bar ---------------------------------
+
+/// Every text of one egui output.
+fn drawn_texts(out: &pin_render::ui::egui::FullOutput) -> Vec<String> {
+    use pin_render::ui::egui;
+    fn walk(s: &egui::Shape, v: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => v.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(xs) => xs.iter().for_each(|x| walk(x, v)),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut v);
+    }
+    v
+}
+
+/// Acceptance 2 (analytic): the drawn tab bar of every panel shows exactly
+/// the tabs Tables, Display and Input, in that order, and no registered
+/// hidden panel title appears anywhere in the frame; each panel's body draws
+/// through the `Panel` trait (its first row label or filter box is present).
+#[test]
+fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
+    use pin_app::ui::MenuView;
+    use pin_render::ui::{egui, overlay_style, raw_input};
+    for panel in Panel::ALL {
+        let mut m = MenuState::default();
+        m.apply(MenuInput::Toggle);
+        m.apply(MenuInput::ShowPanel(panel));
+        let ctx = egui::Context::default();
+        overlay_style(&ctx);
+        let mut view = MenuView::new();
+        let mut last = None;
+        for f in 0..3 {
+            let raw = raw_input([1024, 768], 1.0, Vec::new(), Some(f as f64 / 60.0));
+            let out = view.run_frame(&ctx, raw, &mut m).0;
+            if let Some(prev) = last.replace(out) {
+                let prev: egui::FullOutput = prev;
+                prev.drop_without_applying_deltas();
+            }
+        }
+        let last = last.unwrap();
+        let texts = drawn_texts(&last);
+        last.drop_without_applying_deltas();
+        let tabs: Vec<_> = texts
+            .iter()
+            .filter(|t| ["Tables", "Display", "Input"].contains(&t.as_str()))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(tabs, ["Tables", "Display", "Input"], "{panel:?}");
+        for hidden in [
+            "Game", "Physics", "Graphics", "Audio", "Controls", "Cabinet",
+        ] {
+            assert!(!texts.iter().any(|t| t == hidden), "{panel:?}: {hidden}");
+        }
+        let body = match panel {
+            Panel::Tables => "Filter:",
+            Panel::Display => "Monitors",
+            Panel::Input => "Input profile",
+        };
+        assert!(
+            texts.iter().any(|t| t == body),
+            "{panel:?}: {body} in {texts:?}"
+        );
+    }
+}
