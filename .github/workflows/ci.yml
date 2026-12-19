@@ -237,7 +237,7 @@ jobs:
       - name: cargo test --doc (GPU-free crates)
         run: cargo test --doc --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
 
-      - name: Translate browser shaders to GLSL ES 3.00 (REQ-WEB-013)
+      - name: Translate browser shaders to GLSL ES 3.00
         run: cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300
 
       - name: Disk report after workspace tests (#347)

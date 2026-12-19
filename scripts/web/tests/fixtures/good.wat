@@ -1,4 +1,4 @@
-;; #178 KP-084 AC6 (REQ-WEB-011): a valid minimal module that check_module.sh must PASS:
+;; #178 KP-084 AC6: a valid minimal module that check_module.sh must PASS:
 ;; imports only from the wasm-bindgen glue module, legacy exception handling (try/catch_all),
 ;; one simd128 instruction.
 (module

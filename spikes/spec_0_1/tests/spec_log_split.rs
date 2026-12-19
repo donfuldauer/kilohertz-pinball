@@ -16,7 +16,7 @@ const LAST_FROZEN: &str = "w7pre-ci-main-no-cancel — main push runs are not ca
 
 /// Heading prefix of the markers that introduce each merged per-unit decision
 /// file (they hold the file's title and preamble, not a decision).
-const IMPORTED: &str = "Imported — docs/decisions/";
+const IMPORTED: &str = "Imported — records/";
 
 /// The kinds of `[P8 <kind>]` queue items (PROCESS.md P8).
 const P8_KINDS: [&str; 6] = ["spec", "hardware", "assets", "release", "legal", "setting"];
@@ -291,7 +291,7 @@ fn entry_check_accepts_each_label_style() {
 fn queue_check_accepts_p8_and_struck_lines() {
     let text = "# Human Queue\n\nIntro text.\n\n- [P8 hardware] [3.2] Check the plunger.\n\
                 - ~~[3.2] old text~~ Kept open as the P8 line below.\n  - ~~sub item~~ Resolved: x\n\
-                - ~~[ ] [a-1] open then~~ Decided: DECISIONS.md \"a-1 — topic\"\n\
+                - ~~[ ] [a-1] open then~~ Decided: decision log \"a-1 — topic\"\n\
                 - ~~[x] [a-2] done~~ Resolved: y\n- [P8 setting] [#12] Make it required.\n";
     assert_eq!(check_queue(text), Ok(2));
 }

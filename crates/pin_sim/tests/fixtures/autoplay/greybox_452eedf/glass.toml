@@ -1,5 +1,5 @@
-# Grey-box playfield glass (Gate A1 zero-escape fix, docs/DECISIONS.md
-# "a1-glass-height — grey-box walls to the glass"). pin_sim reads this
+# Grey-box playfield glass (Gate A1 zero-escape fix,
+# a1-glass-height: grey-box walls to the glass). pin_sim reads this
 # optional bundle file (pin_core GlassManifest, CR-007); height is the glass
 # underside above the playfield surface, mm, and must be at least the table
 # geometry's max z.

@@ -334,7 +334,7 @@ points = [[425.0, 595.0, -6.0], [425.0, 650.0, 0.0], [425.0, 705.0, 8.0], [425.0
 
 # Side rails of the wire (layer 2, wall_height walls whose bottom edge runs
 # 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 405.5 and
-# 444.5; #279, REQ-VIS-006: on the walls' line they passed over them in
+# 444.5; #279: on the walls' line they passed over them in
 # plan): they keep the ball over the rails from the entry zone to the top.
 [[splines]]
 id = "ramp_side_left"
@@ -368,7 +368,7 @@ kind = "guide"
 layer = 1
 points = [[460.0, 1000.0, 50.0], [460.0, 935.0, 50.0], [460.0, 870.0, 50.0]]
 
-# #279 (REQ-VIS-006): the deck's top-right corner is cut along x + y = 1460,
+# #279: the deck's top-right corner is cut along x + y = 1460,
 # 10 mm inside the corner wall (layout walls[2], x + y = 1470), so neither
 # the deck nor a rail passes over that wall; this rail closes the cut.
 [[splines]]
@@ -530,7 +530,7 @@ position = [257.0, 810.0, 0.0]
 
 # Scoop on the left of the playfield; ejects the ball onto the upper deck
 # (layer 1, top right). Exit x offset 265 mm (Gate A1 endless-ball fix, was
-# 270; docs/DECISIONS.md "a1-endless-table — loop 1: VUK exit offset"):
+# 270; a1-endless-table, loop 1: VUK exit offset):
 # from 270 an ejected steel ball followed a fixed path off the deck, round
 # the right side and back into the scoop, for ever. Knife-edge relief
 # only: +-2 mm on the exit x can restore the loop.

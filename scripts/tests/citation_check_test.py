@@ -125,24 +125,81 @@ class CitationCheckTest(unittest.TestCase):
         self.assertNotIn("a.md:1:", out)
         self.assertIn("2 citation(s)", err)
 
-    def test_allow_listed_file_line_and_data_path(self):
+    def test_former_exemptions_are_flagged(self):
+        """#554: the files and lines the allow-list exempted before are violations now."""
+        files = {
+            "tests/spec_ci/tests/spec_spikes_yml.rs": '"docs/DECISIONS.md",\n',
+            "spikes/spec_0_1/tests/spec_log_split.rs": 'const IMPORTED: &str = "Imported docs/decisions/";\n',
+            "crates/pin_web/tests/browser/floors.test.mjs": "test('REQ-WEB-014 floors', () => {});\n",
+            "scripts/web/tests/serve.test.cjs": "test('REQ-WEB-010: serve', () => {});\n",
+            "physics_defaults.toml": "# PLAN.md Appendix C\n",
+            "tables/apex_circuit/table.toml": "# REQ-TBL-002\n",
+            "tables/greybox/rules.lua": "-- REQ-TBL-002\n",
+            "crates/pin_core/data/materials.toml": "# SPEC Appendix A.5\n",
+            "crates/pin_input/profiles/xarcade_keyboard.toml": "# DECISIONS.md\n",
+            "crates/pin_sim/tests/fixtures/replay_table/layout.toml": "# PLAN.md Appendix A.3\n",
+            "crates/pin_tablegen/tests/fixtures/mech_kit/main_nodes.digests": "# REQ-VIS-006\n",
+            "crates/pin_script/tests/spec_fixtures/kp073/format_a_expected.txt": "# REQ-WEB-005\n",
+            "scripts/web/tests/fixtures/good.wat": ";; (REQ-WEB-011)\n",
+            "scripts/web/engines/adv/nop.wat": ";; REQ-WEB-024\n",
+            "scripts/web/tools.lock": "# REQ-WEB-026\n",
+            ".github/workflows/web.yml": "      - name: Size report (REQ-WEB-012 brotli budgets)\n",
+            "tests/spec_ci/tests/spec_web_yml.rs": '"- name: Size report (REQ-WEB-012 brotli budgets)"\n',
+            "crates/pin_app/tests/windowed/verdict.rs": '("a", "key to coil (REQ-LAT-004)", &self.a),\n',
+            "crates/pin_tablegen/src/parts/validate.rs": '"below the mm REQ-VIS-006 requires"\n',
+            "crates/pin_tablegen/src/parts/tests.rs": 'line.contains("REQ-VIS-006")\n',
+            "crates/pin_web_audio/tests/spec_kp086/page/index.html": "<title>REQ-WEB-022</title>\n",
+            "third_party/lua-src/khz-wasm/spec/kp073/gen_format_fixture.sh": 'echo "# KP-073 (#167) REQ-WEB-005, D10"\n',
+        }
+        r = self.repo(files)
+        code, out, err = r.run("--list")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(sorted(out.strip().splitlines()), sorted(
+            "%s:1: %s" % (path, text.strip()) for path, text in files.items()
+        ))
+        self.assertNotIn("allowed (", out)
+        self.assertIn("%d citation(s)" % len(files), err)
+        self.assertIn(", 0 allow-listed", err)
+
+    def test_only_the_guard_list_of_deleted_files_is_allowed(self):
+        """#554: the guard's own list (citation-guard job, its spec_ci test) is the one exception,
+        and only on its own lines."""
         r = self.repo(
             {
-                "tests/spec_ci/tests/spec_spikes_yml.rs": '"docs/DECISIONS.md",\n',
-                "crates/pin_web/tests/browser/floors.test.mjs": "test('REQ-WEB-014 floors', () => {});\n",
-                "physics_defaults.toml": "# PLAN.md Appendix C\n",
-                "tables/apex_circuit/table.toml": "# REQ-TBL-002\n",
-                "scripts/other.py": "# REQ-WEB-011\n",
+                ".github/workflows/ci.yml": "        run: |\n"
+                "          for f in docs/SPEC.md docs/HUMAN_QUEUE.md docs/HUMAN_ACCEPTANCE.md docs/DECISIONS.md docs/RUN_LOG.md; do\n"
+                "      - name: Lint (REQ-WEB-013)\n",
+                "tests/spec_ci/tests/spec_ci_yml.rs": '    for f in [\n        "docs/SPEC.md",\n        "docs/RUN_LOG.md",\n    ] {}\n'
+                '    .find(|s| s.contains("docs/SPEC.md"))\n'
+                '    // see docs/DECISIONS.md\n',
             }
         )
         code, out, _ = r.run()
         self.assertEqual(code, 1, out)
-        self.assertEqual(out.strip().splitlines(), ["scripts/other.py:1: # REQ-WEB-011"])
+        self.assertEqual(
+            out.strip().splitlines(),
+            [".github/workflows/ci.yml:3: - name: Lint (REQ-WEB-013)", "tests/spec_ci/tests/spec_ci_yml.rs:6: // see docs/DECISIONS.md"],
+        )
         code, out, _ = r.run("--list")
-        self.assertIn("allowed (asserts the spikes workflow filters", out)
-        self.assertIn("allowed (node test title with a requirement id)", out)
-        self.assertIn("allowed (embedded (include_str!) and hashed", out)
-        self.assertIn("allowed (table source copied verbatim", out)
+        self.assertIn(".github/workflows/ci.yml:2: allowed (the citation-guard job's list of the deleted files)", out)
+        self.assertIn("tests/spec_ci/tests/spec_ci_yml.rs:2: allowed (the citation-guard test's list of the deleted files)", out)
+        self.assertIn("tests/spec_ci/tests/spec_ci_yml.rs:3: allowed (the citation-guard test's list of the deleted files)", out)
+        self.assertIn("tests/spec_ci/tests/spec_ci_yml.rs:5: allowed (the citation-guard test finds the file-check step)", out)
+
+    def test_the_allow_list_is_the_guard_list_only(self):
+        """#554: no whole-file or data-path exemption is left, and every line entry is the
+        guard's list (the CI job's file check or its spec_ci test)."""
+        self.assertFalse(hasattr(cc, "ALLOW_FILES"))
+        self.assertFalse(hasattr(cc, "ALLOW_DATA_PATHS"))
+        self.assertEqual(cc.SELF, {"scripts/citation_check.py", "scripts/tests/citation_check_test.py"})
+        self.assertEqual(
+            [(p, reason) for p, _, reason in cc.ALLOW_LINES],
+            [
+                (r"^\.github/workflows/ci\.yml$", "the citation-guard job's list of the deleted files"),
+                (r"^tests/spec_ci/tests/spec_ci_yml\.rs$", "the citation-guard test's list of the deleted files"),
+                (r"^tests/spec_ci/tests/spec_ci_yml\.rs$", "the citation-guard test finds the file-check step"),
+            ],
+        )
 
     def test_vendored_files_and_the_transition_note_are_no_longer_exempt(self):
         r = self.repo(
@@ -156,14 +213,14 @@ class CitationCheckTest(unittest.TestCase):
         self.assertIn("third_party/lua-src/src/lib.rs:1:", out)
         self.assertIn("docs/PROCESS.md:1:", out)
 
-    def test_a_node_test_title_pattern_does_not_exempt_other_lines(self):
+    def test_node_test_titles_are_not_exempt(self):
         r = self.repo(
             {"x/loader.test.mjs": "test('REQ-WEB-013 title', () => {});\n// REQ-WEB-013 in a comment\n"}
         )
         code, out, _ = r.run()
         self.assertEqual(code, 1)
+        self.assertIn("x/loader.test.mjs:1:", out)
         self.assertIn("x/loader.test.mjs:2:", out)
-        self.assertNotIn("x/loader.test.mjs:1:", out)
 
     def test_the_checker_and_its_test_spell_the_patterns(self):
         r = self.repo(
@@ -185,8 +242,15 @@ class CitationCheckTest(unittest.TestCase):
             os.path.join(REPO, ".git")
         ):
             self.skipTest("not a git checkout")
-        bad = [h for h in cc.scan_repo(REPO) if h[3] is None]
+        hits = cc.scan_repo(REPO)
+        bad = [h for h in hits if h[3] is None]
         self.assertEqual(bad, [], "\n".join("%s:%d: %s" % (p, n, l.strip()[:120]) for p, n, l, _ in bad))
+        # #554: every allowed hit is the checker, its test or the guard's list of deleted files.
+        allowed_paths = {p for p, _, _, reason in hits if reason is not None}
+        self.assertLessEqual(
+            allowed_paths,
+            cc.SELF | {".github/workflows/ci.yml", "tests/spec_ci/tests/spec_ci_yml.rs"},
+        )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Subphase 2.5 replay fixture: a small flat-walled table (PLAN.md Appendix A.3).
+# Subphase 2.5 replay fixture: a small flat-walled table (the example layout).
 # Regenerate playfield.glb and the generated part of table.toml with
 #   pin_tablegen layout.toml --table table.toml --out . --force
 schema_version = 1

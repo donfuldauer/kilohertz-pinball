@@ -1,4 +1,4 @@
-# #177 KP-083 (REQ-WEB-007): the 33-file hostile zip corpus (make_zip_corpus.py) and the
+# #177 KP-083: the 33-file hostile zip corpus (make_zip_corpus.py) and the
 # outcome of pin_web::loader::zip_check under WEB_ZIP_LIMITS, after the 32 MiB File.size
 # check. Columns (tab-separated): file, the prefix the zip_check line must start with, and
 # the intended outcome from the spike's docs/spikes/web/S4/zipcorpus/CORPUS_LISTING.md

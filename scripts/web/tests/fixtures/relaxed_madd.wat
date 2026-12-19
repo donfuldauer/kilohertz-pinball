@@ -1,4 +1,4 @@
-;; #178 KP-084 AC6(c) (REQ-WEB-011): relaxed fused multiply-add (FMA on some engines, not on
+;; #178 KP-084 AC6(c): relaxed fused multiply-add (FMA on some engines, not on
 ;; others); check_module.sh must FAIL (relaxed-simd).
 (module
   (import "./pin_web_bg.js" "__wbg_log_0123456789abcdef" (func (param i32)))

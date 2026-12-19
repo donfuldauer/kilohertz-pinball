@@ -1366,9 +1366,9 @@ impl Verdict {
     pub fn report(&self) -> String {
         let mut out = String::new();
         for (name, title, c) in [
-            ("a", "key to coil (REQ-LAT-004)", &self.a),
-            ("b", "key to photon in frames (REQ-LAT-001)", &self.b),
-            ("c", "real time (REQ-LAT-002)", &self.c),
+            ("a", "key to coil", &self.a),
+            ("b", "key to photon in frames", &self.b),
+            ("c", "real time", &self.c),
             ("d", "trace complete", &self.d),
         ] {
             let _ = writeln!(

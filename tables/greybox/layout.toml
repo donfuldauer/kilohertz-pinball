@@ -4,8 +4,8 @@
 schema_version = 1
 
 # Walls and posts 90 mm tall under the playfield glass at 112 mm (Gate A1
-# zero-escape fix, docs/DECISIONS.md "a1-glass-height — grey-box walls to
-# the glass"; was 50 mm walls under the default glass, geometry max z +
+# zero-escape fix, a1-glass-height: grey-box walls to
+# the glass; was 50 mm walls under the default glass, geometry max z +
 # 50 mm). The glass height lives in glass.toml (a1-glass-height — sim reads
 # glass.toml); see there for the seal rule (gap under one ball diameter).
 # wall_height is also the height of the guides (ramp side rails, deck
@@ -56,8 +56,8 @@ points = [[470.0, 140.0], [325.0, 0.0]]
 material = "wood"
 
 # Orbit: from the left side up and around the top (switches orbit_entry,
-# orbit_top). Gate A1 play-length fix (docs/DECISIONS.md "6.0 fix —
-# grey-box play length (Gate A1 median)"): the lower end bends right and
+# orbit_top). Gate A1 play-length fix (6.0 fix:
+# grey-box play length, Gate A1 median): the lower end bends right and
 # ends at (85, 615), above and left of the upper-left flipper (pivot
 # (130, 560)), instead of running straight down the left side to y 420.
 # Every plunge rides the orbit top first; it now comes out towards the
@@ -68,15 +68,15 @@ points = [[85.0, 615.0], [55.0, 650.0], [38.0, 700.0], [36.0, 780.0], [45.0, 880
 width = 40.0
 
 # Wireform ramp (spline `ramp_wire`, layer 2) up the right side onto the
-# upper deck (Gate A1 fix, docs/DECISIONS.md "6.0 fix — Gate A1 grey-box
-# geometry"). Entry lane x 405..445, the wire on its axis (x 425). The
+# upper deck (Gate A1 fix, 6.0 fix: Gate A1 grey-box
+# geometry). Entry lane x 405..445, the wire on its axis (x 425). The
 # right wall reaches down to y 430 and the left wall starts at y 545 with a
 # funnel wall below it, so the mouth takes a ball rolling straight up beside
 # the right inlane as well as the left flipper's shots (about 25..35 degrees
 # right of straight up), which glance off the right wall. The generated
 # 0 -> 2 entry zone (entry_width 40: from the rails' start along the wire,
-# x 405..445, y 595..635) spans the lane exactly. #279 (REQ-VIS-006,
-# docs/DECISIONS.md "#279 — Ramp entry lanes: no roof under the ramp"): no
+# x 405..445, y 595..635) spans the lane exactly. #279 (ramp entry
+# lanes: no roof under the ramp): no
 # layer-0 wall crosses under the ramp, so the old roof across the lane top
 # is gone. Only its right part (y 652..660, sloping down to the left from
 # the shooter-lane wall) is kept, on the right wall, and closes the alcove
@@ -128,7 +128,7 @@ material = "acrylic"
 # Upper deck (layer 1, top right): fed by the VUK and the ramp, rails
 # (layer-1 guides in table.toml) on three sides, drains back to the
 # playfield over its lower edge (transition `deck_exit`). At z 50 mm (Gate A1
-# fix, was 60): the ramp climbs 10 mm less. #279 (REQ-VIS-006): its
+# fix, was 60): the ramp climbs 10 mm less. #279: its
 # top-right corner is cut along x + y = 1460, 10 mm inside the corner wall
 # (walls[2], x + y = 1470), which it used to cover (rail `deck_rail_corner`
 # in table.toml).
@@ -141,8 +141,8 @@ material = "acrylic"
 # Gate A1 play-length fix: guide below the upper deck's lower edge. A ball
 # dropping off the deck (or coming down the right side above the ramp
 # entry) rolls down it to the left and drops onto bumper_2 (324, 720)
-# instead of straight down the right side onto the right inlane. #279
-# (REQ-VIS-006): it stops at x 402, left of the wireform ramp's plan
+# instead of straight down the right side onto the right inlane. #279:
+# it stops at x 402, left of the wireform ramp's plan
 # footprint (cover x 403..447); its right-hand piece is the last wall below.
 # A ball dropping off the deck over the ramp (x 402..448) runs under the
 # ramp and down its entry lane.
@@ -158,8 +158,8 @@ material = "wood"
 points = [[470.0, 395.0], [445.0, 430.0]]
 material = "wood"
 
-# Gate A1 endless-ball fix (docs/DECISIONS.md "a1-endless-table — loop 2:
-# fill outside the orbit's right rail"): a fill on the playfield side of
+# Gate A1 endless-ball fix (a1-endless-table, loop 2:
+# fill outside the orbit's right rail): a fill on the playfield side of
 # the orbit's right rail (`tablegen:lanes[0].right`), from the rail's
 # through-point (73.5, 658.2) out to (111.5, 724) and back to the rail at
 # (55.7, 752.3). The rail's outer face there pointed up and right, so a
@@ -172,8 +172,8 @@ material = "wood"
 points = [[73.53804, 658.2306], [111.5, 724.0], [55.695015, 752.3393]]
 material = "wood"
 
-# Gate A1 endless-ball fix (docs/DECISIONS.md "a1-endless-table — loop 3:
-# guard behind the left sling"): a guard 2 mm behind the back of sling_left
+# Gate A1 endless-ball fix (a1-endless-table, loop 3:
+# guard behind the left sling): a guard 2 mm behind the back of sling_left
 # (centre (100, 290), kick direction 35 degrees, 100 x 10 mm rubber box),
 # over its length plus 3 mm at each end. A ball rolling down the left
 # inlane touched the sling's back, which closed the sling switch; the
@@ -185,8 +185,8 @@ material = "wood"
 points = [[65.85, 329.65], [63.87, 329.40], [124.67, 242.57]]
 material = "wood"
 
-# Gate A1 endless-ball fix (docs/DECISIONS.md "a1-endless-table — orbit
-# top dead spot"): a ramp on the orbit's lower (right) rail at its right
+# Gate A1 endless-ball fix (a1-endless-table, orbit
+# top dead spot): a ramp on the orbit's lower (right) rail at its right
 # end, from the rail's through-point (221.7, 1024.5) up to (262, 1034).
 # The rail's last 20 mm rise under 2 degrees, flat enough for a slow ball to
 # stop there for good (StuckBall at (254, 1039) in a novice soak). On the
@@ -197,7 +197,7 @@ material = "wood"
 points = [[221.73027, 1024.4989], [262.0, 1034.0]]
 material = "wood"
 
-# #279 (REQ-VIS-006): the right-hand piece of the guide below the upper
+# #279: the right-hand piece of the guide below the upper
 # deck's lower edge (walls[9]), right of the wireform ramp. walls[9] stops
 # at x 402 and this piece starts at x 448, clear of the ramp's plan
 # footprint (cover x 403..447): no layer-0 wall passes under the ramp.

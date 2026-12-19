@@ -118,7 +118,7 @@ material = "wood"
 # grey-box: the inlane is 75.6 mm wide at the guard's top (45.6 mm before),
 # so two balls arriving together (the magnet comparison balls) no longer
 # wedge across the mouth (Gate A2 run 1 StuckBall,
-# docs/decisions/2026-11-19-6.4-a2fix.md "6.4-a2-inlane").
+# the 6.4-a2-inlane fix).
 [[walls]]
 # A short bevel feeds slow returns into the lane without moving the long face.
 points = [[87.47, 350.45], [85.49, 350.20], [146.29, 263.37]]

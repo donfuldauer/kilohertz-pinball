@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {HID,profiles,zone,switches,cabinetControl,sideGuide,inputs} from '../../www/input.js';
 
-test('REQ-TBL-004 pre-flipper cabinet nudges and action',()=>{
+test('pre-flipper cabinet nudges and action',()=>{
   for(const side of ['left','right']){
     const pad=side+'_flipper';
     assert.equal(cabinetControl(pad,false),'nudge_'+side);
@@ -11,7 +11,7 @@ test('REQ-TBL-004 pre-flipper cabinet nudges and action',()=>{
   for(const pad of ['action','launch','start'])assert.equal(cabinetControl(pad,false),pad);
 });
 
-test('REQ-WEB-021 physical keys for both profiles',()=>{
+test('physical keys for both profiles',()=>{
   assert.deepEqual(Object.values(HID),[225,229,224,228,44,40,88,30,4,23,6,34,226,22,80,79,82,92,94,96]);
   assert.equal(profiles[0][HID.KeyA],'action');
   assert.equal(profiles[1][HID.KeyA],'right_upper');
@@ -21,7 +21,7 @@ test('REQ-WEB-021 physical keys for both profiles',()=>{
     assert.equal(p[HID.Enter],'launch');
   }
 });
-test('REQ-WEB-019 timestamps survive multi-source holds and cancellation',()=>{
+test('timestamps survive multi-source holds and cancellation',()=>{
   const out=[];
   const {edge,clear}=switches((...args)=>out.push(args));
   edge('key','left_flipper',true,11.125);
@@ -33,7 +33,7 @@ test('REQ-WEB-019 timestamps survive multi-source holds and cancellation',()=>{
   assert.deepEqual(out,[['left_flipper',true,11.125],['right_flipper',true,12.001],
     ['right_flipper',false,13],['left_flipper',false,13.75]]);
 });
-test('REQ-WEB-023 portrait and landscape touch zones',()=>{
+test('portrait and landscape touch zones',()=>{
   for(const [w,h] of [[412,915],[390,844],[915,412],[844,390]]) {
     assert.equal(zone(8,h/2,w,h),null);
     assert.equal(zone(.22*w,.63*h,w,h),'left_flipper');
@@ -42,7 +42,7 @@ test('REQ-WEB-023 portrait and landscape touch zones',()=>{
   }
 });
 
-test('REQ-WEB-021 focused pad release is independent of pointer and profile bindings',t=>{
+test('focused pad release is independent of pointer and profile bindings',t=>{
   class Button {
     constructor(pad){this.dataset={pad};}
     closest(){return this;}
@@ -93,7 +93,7 @@ test('REQ-WEB-021 focused pad release is independent of pointer and profile bind
   ]);
 });
 
-test('REQ-WEB-021 flipper guidance follows the cabinet and keyboard profile',()=>{
+test('flipper guidance follows the cabinet and keyboard profile',()=>{
   for(const profile of [0,1]){
     const guide=id=>sideGuide(id,true,profile);
     assert.match(guide('apex_circuit'),/left button moves both left flippers/);

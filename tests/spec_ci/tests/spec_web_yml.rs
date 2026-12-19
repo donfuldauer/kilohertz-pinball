@@ -1650,7 +1650,7 @@ fn mutation_macos_bash_or_reorder_is_detected() {
     let m = mutate(&t, "        shell: sh\n", "        shell: bash\n");
     assert!(check_macos_steps(&m).is_err());
     // size_report before the Node parity step.
-    let size = "      - name: Size report (REQ-WEB-012 brotli budgets)\n        run: /bin/sh scripts/web/size_report.sh target/web/dist\n\n";
+    let size = "      - name: Size report (brotli budgets)\n        run: /bin/sh scripts/web/size_report.sh target/web/dist\n\n";
     let m = mutate(&t, size, "");
     let m = mutate(
         &m,

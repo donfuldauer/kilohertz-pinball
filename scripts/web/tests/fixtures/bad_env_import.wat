@@ -1,4 +1,4 @@
-;; #178 KP-084 AC6(a) (REQ-WEB-011): an undefined C symbol becomes a silent env import;
+;; #178 KP-084 AC6(a): an undefined C symbol becomes a silent env import;
 ;; check_module.sh must FAIL (imports).
 (module
   (import "./pin_web_bg.js" "__wbg_log_0123456789abcdef" (func (param i32)))

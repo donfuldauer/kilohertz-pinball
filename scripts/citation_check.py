@@ -18,16 +18,15 @@ Exit status: 0 when nothing is cited, 1 when at least one citation is found, 2 o
 A violation prints as `path:line: text`. `--list` also prints the allow-listed hits with the
 reason each is exempt, so a reviewer can see what the allow-list covers.
 
-Allow-list (kept small; every entry names its reason):
+Allow-list (only the guard itself; every entry names its reason):
 
 * this script and its test (they spell the patterns);
-* files that name a removed file on purpose or hold data that a test asserts byte for byte:
-  the spikes workflow-filter test (it asserts the removed files stay out of the path filters), the
-  spike log-split test data, and the data fixtures listed in `ALLOW_FILES`;
-* bundled, embedded and pinned data files (`ALLOW_DATA_PATHS`): a comment edit moves a digest;
-* the guard's own list of the five deleted files (the `citation-guard` job and its spec_ci test);
-* single lines whose text a test asserts (`ALLOW_LINES`): test titles that embed a requirement id
-  (renaming them would change test ids and filters), and strings another test compares.
+* the guard's own list of the five deleted files: the file-check step of the `citation-guard`
+  job in .github/workflows/ci.yml and the spec_ci test that asserts that list
+  (tests/spec_ci/tests/spec_ci_yml.rs).
+
+Nothing else is exempt: tables, embedded data, fixtures, goldens, test titles and workflow step
+names carry no citation.
 
 The CI job `citation-guard` (.github/workflows/ci.yml) runs this script on every pull request and
 also fails when any of the five deleted files exists again.
@@ -54,69 +53,17 @@ PATTERNS = [
 
 SELF = {"scripts/citation_check.py", "scripts/tests/citation_check_test.py"}
 
-# Whole files that name a removed file or cite a requirement on purpose, with the reason.
-ALLOW_FILES = {
-    "tests/spec_ci/tests/spec_spikes_yml.rs": "asserts the spikes workflow filters do not list the removed files",
-    "spikes/spec_0_1/tests/spec_log_split.rs": "spike test data: a frozen log layout the splitter reads",
-    "crates/pin_sim/tests/fixtures/autoplay/greybox_452eedf/glass.toml": "data fixture (replay and autoplay input)",
-    "crates/pin_sim/tests/fixtures/autoplay/greybox_452eedf/layout.toml": "data fixture (replay and autoplay input)",
-    "crates/pin_sim/tests/fixtures/replay_table/layout.toml": "data fixture (replay hash input)",
-    "crates/pin_tablegen/tests/fixtures/apex_layout.toml": "data fixture (verbatim layout)",
-    "crates/pin_tablegen/tests/fixtures/mech_kit/main_nodes.digests": "golden digests file",
-    "crates/pin_web/tests/fixtures/zipcorpus/expected.txt": "golden corpus listing",
-    "crates/pin_script/tests/spec_fixtures/kp073/dump_digests.txt": "golden digests file",
-    "crates/pin_script/tests/spec_fixtures/kp073/format_a_expected.txt": "golden expected text",
-    "crates/pin_script/tests/spec_fixtures/kp073/glibc_wrong_subnormal_vectors.txt": "golden vectors",
-}
-for _name in (
-    "bad_env_import",
-    "bad_other_module",
-    "bad_wasi_import",
-    "eh_mixed",
-    "eh_try_table",
-    "good",
-    "invalid_type",
-    "relaxed_madd",
-    "relaxed_trunc",
-):
-    ALLOW_FILES["scripts/web/tests/fixtures/%s.wat" % _name] = "wasm fixture module text"
-
-# Data files whose bytes are bundled, embedded or pinned: tests compare the bundles byte for byte
-# against goldens (tables), the build embeds the files (`include_str!`), or scripts read the pins.
-# A comment edit in them moves a digest, so they stay as they are (path regex, reason).
-ALLOW_DATA_PATHS = [
-    (r"^tables/[^/]+/[^/]+\.(?:toml|lua)$", "table source copied verbatim into the bundles the digest tests pin"),
-    (r"^crates/pin_core/data/[^/]+\.toml$", "embedded data file (include_str!)"),
-    (r"^physics_defaults\.toml$", "embedded (include_str!) and hashed into the web bundle stamp and the table bundle digests"),
-    (r"^crates/pin_input/profiles/[^/]+\.toml$", "embedded input profile (include_str!)"),
-    (r"^scripts/web/engines/adv/[^/]+\.(?:wat|lua)$", "engine test input whose digests the per-tick budget cases pin"),
-    (r"^scripts/web/(?:engines/engines|tools)\.lock$", "pin files read by the web scripts and used as cache keys"),
-]
-
-# Single lines a test asserts, or test titles that embed a requirement id (path regex, line regex).
+# The guard's own list of the deleted files: single lines (path regex, line regex, reason).
 ALLOW_LINES = [
-    (r"\.test\.(?:mjs|cjs|js)$", r"^\s*test\(\s*['\"]REQ-", "node test title with a requirement id"),
-    (r"^\.github/workflows/(?:ci|web)\.yml$", r"^\s*- name: .*\(REQ-WEB-0", "workflow step name asserted by tests/spec_ci"),
-    (r"^tests/spec_ci/tests/spec_web_yml\.rs$", r"Size report \(REQ-WEB-012", "the step name the workflow test asserts"),
-    (r"^crates/pin_app/tests/windowed/(?:main|verdict)\.rs$", r"\(REQ-LAT-00[124]\)", "verdict check names the windowed tests compare"),
-    (r"^crates/pin_tablegen/src/parts/validate\.rs$", r"REQ-VIS-006 requires", "message that tests.rs asserts contains the id"),
-    (r"^crates/pin_tablegen/src/parts/tests\.rs$", r'contains\("REQ-VIS-006"\)', "asserts the validator message above"),
-    (r"^crates/pin_web_audio/tests/spec_kp086/page/index\.html$", r"REQ-WEB-022", "browser test page title"),
     (r"^\.github/workflows/ci\.yml$", r"^\s*for f in docs/SPEC\.md ", "the citation-guard job's list of the deleted files"),
     (r"^tests/spec_ci/tests/spec_ci_yml\.rs$", r'^\s*"docs/(?:SPEC|HUMAN_QUEUE|HUMAN_ACCEPTANCE|DECISIONS|RUN_LOG)\.md",$', "the citation-guard test's list of the deleted files"),
     (r"^tests/spec_ci/tests/spec_ci_yml\.rs$", r'contains\("docs/SPEC\.md"\)', "the citation-guard test finds the file-check step"),
-    (r"^third_party/lua-src/khz-wasm/spec/kp073/gen_format_fixture\.sh$", r"echo \"# KP-073 \(#167\) REQ-WEB-005", "header line that must equal the first line of the golden format_a_expected.txt it regenerates"),
 ]
 
 def allow_reason(path: str, line: str) -> str | None:
     """Why the hit at `path:n` is exempt, or None when it is a violation."""
     if path in SELF:
         return "the checker and its test spell the patterns"
-    if path in ALLOW_FILES:
-        return ALLOW_FILES[path]
-    for path_re, reason in ALLOW_DATA_PATHS:
-        if re.search(path_re, path):
-            return reason
     for path_re, line_re, reason in ALLOW_LINES:
         if re.search(path_re, path) and re.search(line_re, line):
             return reason
