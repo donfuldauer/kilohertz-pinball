@@ -1,174 +1,443 @@
 schema_version = 1
 hardware = "em"
 duration_ms = 3400
-background = "#452714"
+background = "#3a160f"
+font = "slab"
 
 [[layers]]
 kind = "rect"
-x = 0.023
-y = 0.043
-w = 0.954
-h = 0.014
-color = "#b78343"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 0.24
+color = "#af3629"
 
 [[layers]]
 kind = "rect"
-x = 0.023
-y = 0.943
-w = 0.954
-h = 0.014
-color = "#b78343"
+x = 0.03
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
 
 [[layers]]
 kind = "rect"
-x = 0.022
-y = 0.043
-w = 0.008
-h = 0.914
-color = "#b78343"
+x = 0.03
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
 
 [[layers]]
 kind = "rect"
-x = 0.97
-y = 0.043
-w = 0.008
-h = 0.914
-color = "#b78343"
+x = 0.0927
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.0927
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.1554
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.1554
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.2181
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.2181
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.2808
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.2808
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.3435
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.3435
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.4062
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.4062
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.4689
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.4689
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.5316
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.5316
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.5943
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.5943
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.657
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.657
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.7197
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.7197
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.7824
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.7824
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.8451
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.8451
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.9078
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.9078
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.9705
+y = 0.025
+w = 0.012
+h = 0.021
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.9705
+y = 0.195
+w = 0.012
+h = 0.021
+color = "#d9a441"
 
 [[layers]]
 kind = "text"
 text = "PENNY FAIR"
-x = 0.382
-y = 0.176
-w = 0.61
-size = 0.102
-color = "#feebae"
+x = 0.5
+y = 0.12
+w = 0.8
+size = 0.105
+color = "#f8da94"
+
+[[layers]]
+kind = "rect"
+x = 0.04
+y = 0.3
+w = 0.15
+h = 0.4
+color = "#d9a441"
+
+[[layers]]
+kind = "rect"
+x = 0.046
+y = 0.311
+w = 0.138
+h = 0.378
+color = "#2a0f08"
 
 [[layers]]
 kind = "text"
 text = "BALL"
-x = 0.748
-y = 0.176
-w = 0.144
-size = 0.067
-color = "#feebae"
+x = 0.115
+y = 0.37
+w = 0.14
+size = 0.066
+color = "#f8da94"
 
 [[layers]]
 kind = "tally"
-x = 0.826
-y = 0.083
-w = 0.102
-h = 0.182
-digits = 1
 text = "{persist:ball}"
-color = "#feebae"
+digits = 1
+x = 0.07
+y = 0.44
+w = 0.09
+h = 0.16
+color = "#f8da94"
 
 [[layers]]
 kind = "rect"
-x = 0.09
-y = 0.295
-w = 0.82
-h = 0.39
-color = "#b78343"
+x = 0.22
+y = 0.3
+w = 0.74
+h = 0.4
+color = "#d9a441"
 
 [[layers]]
 kind = "rect"
-x = 0.096
-y = 0.307
-w = 0.808
-h = 0.366
-color = "#0b0a0a"
+x = 0.226
+y = 0.311
+w = 0.728
+h = 0.378
+color = "#2a0f08"
 
 [[layers]]
 kind = "tally"
-x = 0.116
-y = 0.325
-w = 0.768
-h = 0.33
 digits = 4
-color = "#feebae"
+x = 0.24
+y = 0.325
+w = 0.7
+h = 0.35
+color = "#f8da94"
 
 [[layers]]
 kind = "rect"
-x = 0.062
-y = 0.729
-w = 0.282
-h = 0.153
-color = "#b78343"
+x = 0.035
+y = 0.76
+w = 0.3
+h = 0.16
+color = "#5e1c14"
 
 [[layers]]
 kind = "rect"
-x = 0.068
-y = 0.74
-w = 0.27
-h = 0.131
-color = "#130d0a"
-alpha = 1.0
+x = 0.027
+y = 0.815
+w = 0.016
+h = 0.05
+color = "#3a160f"
+
+[[layers]]
+kind = "rect"
+x = 0.327
+y = 0.815
+w = 0.016
+h = 0.05
+color = "#3a160f"
 
 [[layers]]
 kind = "text"
 text = "START"
-x = 0.203
-y = 0.806
-w = 0.26
-size = 0.066
-color = "#feebae"
-alpha = 0.5
+x = 0.185
+y = 0.84
+w = 0.29
+size = 0.068
+color = "#f8da94"
+alpha = 0.6
 
 [[layers]]
 kind = "rect"
-x = 0.359
-y = 0.729
-w = 0.282
-h = 0.153
-color = "#b78343"
+x = 0.35
+y = 0.76
+w = 0.3
+h = 0.16
+color = "#5e1c14"
 
 [[layers]]
 kind = "rect"
-x = 0.365
-y = 0.74
-w = 0.27
-h = 0.131
-color = "#130d0a"
-alpha = 1.0
+x = 0.342
+y = 0.815
+w = 0.016
+h = 0.05
+color = "#3a160f"
+
+[[layers]]
+kind = "rect"
+x = 0.642
+y = 0.815
+w = 0.016
+h = 0.05
+color = "#3a160f"
 
 [[layers]]
 kind = "text"
 text = "CHANNEL"
 x = 0.5
-y = 0.806
-w = 0.26
-size = 0.066
-color = "#feebae"
-alpha = 0.5
+y = 0.84
+w = 0.29
+size = 0.068
+color = "#f8da94"
+alpha = 0.6
 
 [[layers]]
 kind = "rect"
-x = 0.656
-y = 0.729
-w = 0.282
-h = 0.153
-color = "#b78343"
+x = 0.665
+y = 0.76
+w = 0.3
+h = 0.16
+color = "#f8da94"
 
 [[layers]]
 kind = "rect"
-x = 0.662
-y = 0.74
-w = 0.27
-h = 0.131
-color = "#feebae"
-alpha = 0.93
+x = 0.657
+y = 0.815
+w = 0.016
+h = 0.05
+color = "#3a160f"
+
+[[layers]]
+kind = "rect"
+x = 0.957
+y = 0.815
+w = 0.016
+h = 0.05
+color = "#3a160f"
 
 [[layers]]
 kind = "text"
 text = "GAME OVER"
-x = 0.797
-y = 0.806
-w = 0.26
-size = 0.066
-color = "#16100e"
+x = 0.815
+y = 0.84
+w = 0.29
+size = 0.068
+color = "#2a0f08"
 alpha = 1.0
-
 [[audio]]
 sound = "sfx_click"
 track = 1

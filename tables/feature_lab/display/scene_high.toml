@@ -2,6 +2,7 @@ schema_version = 1
 hardware = "dmd"
 duration_ms = 4000
 background = "#000000"
+font = "readout"
 
 [[layers]]
 kind = "video"
@@ -10,27 +11,420 @@ x = 0.0
 y = 0.0
 w = 1.0
 h = 1.0
+color = "#3cff6e"
+
+[[layers]]
+kind = "rect"
+x = 0.28125
+y = 0.0
+w = 0.71875
+h = 1.0
+color = "#000000"
+
+[[layers]]
+kind = "rect"
+x = 0.28125
+y = 0
+w = 0.71875
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.28125
+y = 0.96875
+w = 0.71875
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.28125
+y = 0
+w = 0.007812
+h = 1.0
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.992188
+y = 0
+w = 0.007812
+h = 1.0
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.34375
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.34375
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.40625
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.40625
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.46875
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.46875
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.53125
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.53125
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.59375
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.59375
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.65625
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.65625
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.71875
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.71875
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.78125
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.78125
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.84375
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.84375
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.90625
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.90625
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.96875
+y = 0.03125
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.96875
+y = 0.90625
+w = 0.007812
+h = 0.0625
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.3125
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.34375
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.375
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.40625
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.4375
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.46875
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.5
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.53125
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.5625
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.59375
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.625
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.65625
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.6875
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.71875
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.75
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.78125
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.8125
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.84375
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.875
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.90625
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.9375
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
+
+[[layers]]
+kind = "rect"
+x = 0.96875
+y = 0.5
+w = 0.015625
+h = 0.03125
+color = "#0d3d1c"
 
 [[layers]]
 kind = "text"
 text = "NEW RECORD"
-x = 0.655
-y = 0.33
-size = 0.24
-color = "#ffffff"
-start_ms = 0
+x = 0.640625
+y = 0.265625
+w = 0.6875
+size = 0.32
+color = "#a8ffbc"
 fade_in_ms = 120
 
 [[layers]]
 kind = "text"
 text = "ID {persist:player_id}"
-x = 0.655
-y = 0.6799999999999999
-size = 0.24
-color = "#ffba67"
+x = 0.640625
+y = 0.734375
+w = 0.6875
+size = 0.17
+color = "#4fd873"
 start_ms = 145
 fade_in_ms = 120
-
 [[audio]]
 sound = "sfx_award"
 track = 1

@@ -79,7 +79,11 @@ pub(crate) use texture::{MIP_LINEAR_WGSL, MIP_WGSL};
 pub use video::{VideoClip, VideoFrame};
 
 #[cfg(test)]
+mod face_tests;
+#[cfg(test)]
 mod identity_tests;
+#[cfg(test)]
+mod look_tests;
 #[cfg(test)]
 mod tests;
 

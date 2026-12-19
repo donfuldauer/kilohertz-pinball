@@ -2,6 +2,7 @@ schema_version = 1
 hardware = "modern"
 duration_ms = 1500
 background = "#050b24"
+font = "stencil"
 
 [[layers]]
 kind = "video"
@@ -12,33 +13,274 @@ w = 1.0
 h = 1.0
 
 [[layers]]
+kind = "rect"
+x = 0.584
+y = 0.08
+w = 0.402
+h = 0.84
+color = "#050b24"
+
+[[layers]]
+kind = "rect"
+x = 0.584
+y = 0.08
+w = 0.045
+h = 0.006
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.584
+y = 0.08
+w = 0.003375
+h = 0.08
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.941
+y = 0.08
+w = 0.045
+h = 0.006
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.982625
+y = 0.08
+w = 0.003375
+h = 0.08
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.584
+y = 0.914
+w = 0.045
+h = 0.006
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.584
+y = 0.84
+w = 0.003375
+h = 0.08
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.941
+y = 0.914
+w = 0.045
+h = 0.006
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.982625
+y = 0.84
+w = 0.003375
+h = 0.08
+color = "#68efff"
+
+[[layers]]
+kind = "rect"
+x = 0.61
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.646
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.682
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.718
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.754
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.79
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.826
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.862
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.898
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.934
+y = 0.115
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.61
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.646
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.682
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.718
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.754
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.79
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.826
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.862
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.898
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
+kind = "rect"
+x = 0.934
+y = 0.855
+w = 0.018
+h = 0.03
+color = "#ffcc33"
+
+[[layers]]
 kind = "text"
 text = "FLIGHT BONUS"
 x = 0.785
-w = 0.386
-y = 0.238
-size = 0.057
+y = 0.24
+w = 0.39
+size = 0.066
 color = "#68efff"
 fade_in_ms = 110
+
+[[layers]]
+kind = "rect"
+x = 0.65
+y = 0.3
+w = 0.27
+h = 0.004
+color = "#68efff"
+alpha = 0.6
 
 [[layers]]
 kind = "text"
 text = "+{persist:last_bonus}"
 x = 0.785
-w = 0.386
-y = 0.457
-size = 0.073
+y = 0.41
+w = 0.39
+size = 0.1
 color = "#ffffff"
-from = [0.785, 0.526]
+from = [0.785, 0.47]
 move_ms = 190
 
 [[layers]]
 kind = "text"
 text = "TOTAL"
 x = 0.785
-w = 0.386
-y = 0.649
-size = 0.074
+y = 0.61
+w = 0.39
+size = 0.066
 color = "#ffcf73"
 start_ms = 440
 
@@ -46,12 +288,11 @@ start_ms = 440
 kind = "text"
 text = "{score}"
 x = 0.785
-w = 0.386
-y = 0.742
-size = 0.059
-color = "#ffcf73"
+y = 0.73
+w = 0.39
+size = 0.066
+color = "#ffffff"
 start_ms = 650
-
 [[audio]]
 sound = "sfx_award"
 track = 1
