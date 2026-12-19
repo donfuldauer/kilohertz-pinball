@@ -132,15 +132,17 @@ fn a_flap_bound_to_a_wall_blocks_a_ball_from_its_other_side() {
         sim.advance(200);
         // On the pitched table the flap hangs a little open down the slope.
         let rest = sim.mech_set().gate_state(gate_index(&sim)).unwrap().0;
-        // Up the table at the flap: the ball pushes it shut against its stop.
+        // Up the table at the flap: the ball pushes it shut against its stop
+        // and bounces back; released, the flap swings back past its rest
+        // angle by as much as the stop held it shut, no further.
         let (_, hi, closed, angle) = roll(&mut sim, 0.70, 1.0, 200);
         assert!(
             hi < 0.760 - 0.0135,
             "the ball got through the flap: highest y {hi}"
         );
         assert!(
-            angle <= rest,
-            "the ball opened the flap: {angle} > {rest} rad"
+            angle <= 2.0 * rest + 1.0e-3,
+            "the ball opened the flap: {angle} rad (rest {rest} rad)"
         );
         assert_eq!(closed, 0, "the switch closed with the flap shut");
     });
