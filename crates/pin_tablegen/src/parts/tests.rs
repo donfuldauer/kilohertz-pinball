@@ -763,8 +763,9 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
             (178_948, 0x36b7_f868_2872_8bf9),
-            // The raised gate changes only the manifest in collider-only output.
-            (23_693, 0x83b3_befe_a951_de84),
+            // The raised gate changes only the manifest in collider-only output;
+            // so does the flap radius and pin height of the one-way gate.
+            (23_720, 0xeb1c_0812_114b_50d2),
         ),
         (
             "sky_deck",
@@ -773,11 +774,12 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // Plain generation does not read the optional model file.
             (21_938, 0xc887_bc98_77c5_007e),
         ),
-        // Pin the raised gate before the backbox entries are merged.
+        // Pin the raised gate before the backbox entries are merged; the
+        // manifest includes its flap radius and pin height.
         (
             "feature_lab",
             (70_976, 0x98a5_65b1_736a_ebee),
-            (16_408, 0xca13_0e5c_0758_e19a),
+            (16_435, 0xc110_fb76_cc91_585c),
         ),
     ];
     for (name, glb, toml) in shipped {

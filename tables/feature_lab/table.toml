@@ -502,13 +502,14 @@ angle_deg = 90.0
 auto_pull = 0.9
 
 # The shooter-lane gate: layout.toml walls[16], across the gap between the
-# lane wall's top (540, 930) and the corner wall (540, 1000). Closed (solid)
-# by default; open while lane_gate_coil is energised. The rules pulse the
-# coil for 1.5 s with each plunger pulse, so the plunged ball passes (it
-# crosses y 964..981 within 1.5 s); a ball kicked up the right side by the
-# bumpers cannot re-enter the lane from the top and be relaunched (Gate A2
+# lane wall's top (540, 930) and the corner wall (540, 1000): a 63 mm flap
+# hanging from an overhead pin 64 mm up, its hem 1 mm above the playfield,
+# which replaces the wall. The plunged ball leaving the lane swings it open towards the orbit and
+# passes; a ball kicked up the right side by the bumpers meets the shut
+# flap and cannot re-enter the lane from the top and be relaunched (Gate A2
 # run 1 EndlessBall, docs/decisions/2026-11-19-6.4-a2fix.md
-# "6.4-a2-gate").
+# "6.4-a2-gate"). The rules also pulse lane_gate_coil for 1.5 s with each
+# plunger pulse; the coil lifts the flap clear of the plunged ball.
 [[mechs]]
 id = "walls[16]"
 kind = "gate"
@@ -517,6 +518,8 @@ coil = "lane_gate_coil"
 position = [540.0, 965.0, 64.0]
 angle_deg = 180.0
 length = 70.0
+radius = 63.0
+height = 0.0
 
 # --- Coverage declarations (2.9 soak harness) ----------------------------------
 

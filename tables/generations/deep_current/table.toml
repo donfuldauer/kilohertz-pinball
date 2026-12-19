@@ -404,15 +404,21 @@ eos_angle_fraction = 0.92
 shape = { type = "StraightCapsule", length = 73.0, base_radius = 11.0, tip_radius = 6.5 }
 staging = { type = "DedicatedButton", input = "right_flipper" }
 
-# At rest the gate seals the mouth. A ball clears the lip before changing layer.
+# At rest the gate seals the mouth: a 63 mm flap hanging from a raised pin
+# 64 mm up, its hem 1 mm above the playfield, which replaces the wall. A shot from the flippers meets the
+# shut flap; the energised coil lifts it clear, towards the flippers, and a
+# ball clears the lip before changing layer. A ball rolling down from the
+# mouth swings the unpowered flap open and passes.
 [[mechs]]
 id = "walls[8]"
 kind = "gate"
 coil = "gate"
-# A raised hinge swings the flap back over the diving bell.
+# The flap lets a ball through down the table only.
 position = [246.0, 287.0, 64.0]
-angle_deg = 90.0
+angle_deg = 270.0
 length = 66.0
+radius = 63.0
+height = 0.0
 
 [[layer_transitions]]
 id = "diving_bell"

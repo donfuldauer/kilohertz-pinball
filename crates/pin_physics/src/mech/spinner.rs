@@ -31,6 +31,33 @@
 //! `|γ(φ)|·dt` is itself smaller than `REST_OMEGA`, so snapping there would
 //! freeze the flap upside down; kept, the speed grows until the flap falls
 //! over and settles hanging.
+//!
+//! # Prediction for a ball (paper, checked in `tests/mech_spinner_fidelity.rs`)
+//!
+//! With the defaults (pivot 42 mm, flap 28 mm, `I` 8e-7 kg·m²) a steel ball
+//! (`M` 80 g, centre 13.5 mm up) meets the hanging flap at its free edge,
+//! `ρ` = 28 mm from the pivot, where the flap's effective mass is
+//! `m_e = I/ρ²` = 1.02 g. A one-shot steel-on-steel impact (`e` 0.60)
+//! leaves the ball `(M − e·m_e)/(M + m_e)` = 0.980 of its speed (measured
+//! 0.9799) and spins the flap at `(1 + e)·M/(M + m_e)·v/ρ` = 56.4·`v`
+//! rad/s (measured 55.9·`v`: friction and damping act over the rest of the
+//! impact tick). The ball loses the flap's `½·I·ω²` plus the contact's
+//! `½·μ_r·(1 − e²)·v²` (`μ_r` the reduced mass; within 6 %), and the
+//! angular momentum about the axis balances to 1.5e-5. Without gravity
+//! the spin-down is `ω(t) = (ω₀ + c/d)·e^{−d·t} − c/d` until
+//! `t* = ln(1 + d·ω₀/c)/d`; the per-tick scheme stays within `c·dt` of it
+//! (rotation within 0.3 %). The spin count then follows from the impact
+//! `ω₀`: 6, 12, 18, 34 and 50 pulses for a ball at 1, 1.5, 2, 3 and 4 m/s
+//! on a 6.5° table (the later pushes of the passing ball add 0–2 to the
+//! first impact's spin-down).
+//!
+//! For comparison, the air drag of a 40 × 28 mm plate spinning about its
+//! edge is quadratic, `τ = ρ_air·C_d·w·L⁴·ω²/8` = 4.4e-9·`ω²` N·m
+//! (`C_d` ≈ 1.2): 55 rad/s² at 100 rad/s and 220 at 200 rad/s for this
+//! `I`, against the model's `d·ω + c` = 140 and 220 rad/s². The model's
+//! linear law is of the same size over the speeds a ball gives the flap
+//! (1–4 m/s: 55–225 rad/s); a different `I` or bearing would need a
+//! measured flap (mass and spin-down), which this model does not have.
 
 use glam::Vec3;
 
