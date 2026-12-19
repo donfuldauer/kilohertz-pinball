@@ -27,8 +27,9 @@ tilt = 8
 
 [theme]
 title = "Penny Fair"
-palette = ["#532519", "#f8da94", "#af3629"]
+palette = ["#532519", "#f8da94", "#af3629", "#d9a441", "#f2b233", "#e0503a", "#fff1c9"]
 motif = "penny_fair"
+fonts = { title = "Kilohertz Tuscan", label = "Kilohertz Tuscan", card = "Handbill" }
 
 [[lamps]]
 id = "backglass_logo"

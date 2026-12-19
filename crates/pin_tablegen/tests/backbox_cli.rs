@@ -11,6 +11,10 @@
 //! `art/playfield.png`).
 //! Keep checking those bytes with the historical gate. The current gate
 //! moves the bracket and its manifest entry, covered separately below.
+//! The per-table looks re-recorded the generated art lines (`art/**`,
+//! `backglass/**`, `assets.toml`) and both `table.toml` lines: Feature
+//! Lab's `[theme] fonts` now name its own lettering, label and card look,
+//! which redraws its print art; every geometry file kept its bytes.
 
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::backbox::{

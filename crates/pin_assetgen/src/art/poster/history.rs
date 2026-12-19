@@ -1,6 +1,7 @@
 //! Original period-appropriate screen prints for the generation tables.
 //! A single plate supplies the backglass, side panels and insert surrounds.
 use super::*;
+use pin_core::fmath::max_f64;
 
 #[derive(Copy, Clone, PartialEq)]
 pub(crate) enum Era {
@@ -60,6 +61,21 @@ impl Plate {
     fn caption(&mut self, s: &str, x: i64, y: i64, k: u32, c: Ink, bg: Ink) {
         let d = self.density();
         let (x, y, k) = (x * d, y * d, k * d as u32);
+        if self.look.label != Hand::Legacy {
+            let text = self.look.label.cased(s, true);
+            let cap = 7.0 * f64::from(k) * 0.95;
+            super::lettering::hand_caption(
+                &mut self.img,
+                self.look.label,
+                &text,
+                [x, y],
+                cap,
+                cap * text.chars().count() as f64,
+                c,
+                Some((bg, max_f64(cap / 9.0, 1.0) as i64)),
+            );
+            return;
+        }
         let f = crate::fonts::FONT_5X7;
         let w = i64::from(f.text_width(s) * k);
         if d > 1
@@ -417,7 +433,7 @@ impl Plate {
             self.sky(p.dark, p.shade, 1070);
         }
         let d = self.density();
-        let mut stamp_art = Plate::scaled(p, 384, d as u32);
+        let mut stamp_art = Plate::scaled(p, 384, d as u32).with(self.look);
         stamp_art.vignette(era);
         // Upper panel is deliberately quiet behind the score band.
         for s in [-1, 1] {

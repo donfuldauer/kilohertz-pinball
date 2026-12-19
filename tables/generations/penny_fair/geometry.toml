@@ -64,16 +64,19 @@ kind = "autoplunger"
 id = "lamp01"
 number = 41
 kind = "insert"
+color = "#f2b233"
 
 [[lamps]]
 id = "lamp02"
 number = 42
 kind = "insert"
+color = "#e0503a"
 
 [[lamps]]
 id = "lamp03"
 number = 43
 kind = "insert"
+color = "#fff1c9"
 
 [[dispensers]]
 id = "feed"

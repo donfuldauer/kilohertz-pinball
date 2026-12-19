@@ -37,8 +37,9 @@ tilt = 8
 
 [theme]
 title = "Deep Current"
-palette = ["#040e2a", "#39ead8", "#ff613e"]
+palette = ["#040e2a", "#39ead8", "#ff613e", "#d8a24a", "#ffd98b"]
 motif = "deep_current"
+fonts = { title = "Kilohertz Ripple", label = "Kilohertz Ripple", card = "Chart Legend" }
 
 [[lamps]]
 id = "backglass_logo"

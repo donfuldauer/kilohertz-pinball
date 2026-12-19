@@ -24,7 +24,7 @@ palette = ["#091532", "#203973", "#58e7ff", "#ae8cff", "#ffcc66"]
 title = "Sky Deck"
 palette = ["#091532", "#203973", "#58e7ff", "#ae8cff", "#ffcc66"]
 motif = "dots"
-fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
+fonts = { title = "Kilohertz Stencil", label = "Kilohertz Stencil", card = "Flight Checklist" }
 
 [balls]
 profiles = ["standard_steel", "uv_globall"]

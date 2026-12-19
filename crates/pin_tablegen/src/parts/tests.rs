@@ -749,6 +749,8 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     }
     let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     type Digest = (usize, u64);
+    // The themed tables' manifest digests moved when their `[theme] fonts`
+    // entries named each table's own look; the colliders did not.
     let shipped: [(&str, Digest, Digest); 4] = [
         (
             "greybox",
@@ -765,21 +767,21 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             (178_948, 0x36b7_f868_2872_8bf9),
             // The raised gate changes only the manifest in collider-only output;
             // so does the flap radius and pin height of the one-way gate.
-            (23_720, 0xeb1c_0812_114b_50d2),
+            (23_744, 0xc883_c62b_b81e_696a),
         ),
         (
             "sky_deck",
             (185_040, 0x7f58_0552_0eef_b985),
             // The Falcon adds one target switch to the 2694c433 manifest.
             // Plain generation does not read the optional model file.
-            (21_938, 0xc887_bc98_77c5_007e),
+            (21_970, 0x8653_b10e_a77b_4cd1),
         ),
         // Pin the raised gate before the backbox entries are merged; the
         // manifest includes its flap radius and pin height.
         (
             "feature_lab",
             (70_976, 0x98a5_65b1_736a_ebee),
-            (16_435, 0xc110_fb76_cc91_585c),
+            (16_469, 0xad4a_f5d8_d54f_4177),
         ),
     ];
     for (name, glb, toml) in shipped {

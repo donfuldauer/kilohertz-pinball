@@ -26,6 +26,7 @@
 //! visible text area, an insert outline of at most 7 points, one lane's
 //! offset rails).
 
+use super::look::pen::Mask;
 use super::{BLACK, Image, WHITE, fit_scale, mix, palette_color, readable};
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, blit_text};
@@ -556,7 +557,13 @@ fn insert_min_y(shape: InsertShape, c: [f64; 2], size: f64) -> f64 {
 
 /// Lamp colour (`#rrggbb`) of `lamp` in `table`, white when the lamp is
 /// missing or has no (valid) colour: the colour of the insert's mesh.
+#[cfg(test)]
 fn lamp_rgb(table: &TableManifest, lamp: &str) -> [u8; 3] {
+    lamp_color(table, lamp).unwrap_or(WHITE)
+}
+
+/// The lamp's own colour, if it has a valid one.
+fn lamp_color(table: &TableManifest, lamp: &str) -> Option<[u8; 3]> {
     let parse = |s: &str| -> Option<[u8; 3]> {
         let h = s.strip_prefix('#')?;
         if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -571,7 +578,6 @@ fn lamp_rgb(table: &TableManifest, lamp: &str) -> [u8; 3] {
         .find(|l| l.id == lamp)
         .and_then(|l| l.color.as_deref())
         .and_then(parse)
-        .unwrap_or(WHITE)
 }
 
 /// d: one insert, filled and outlined outward.
@@ -695,7 +701,14 @@ fn label_text(lamp: &str) -> String {
 
 // Registration marks outside the live lens. Draw under the exact lane
 // strokes, inserts and captions. Bound work even on user-authored layouts.
-fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
+fn bezel(
+    img: &mut Image,
+    f: Frame,
+    c: [f64; 2],
+    size: f64,
+    ink: [u8; 3],
+    house: Option<super::look::Hand>,
+) {
     let [x, y] = f.px(c);
     let radius = 0.5 * size * f.s;
     let k = max_f64(1., f.s);
@@ -706,6 +719,10 @@ fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
         return;
     }
     let (x, y, r) = (x as i64, y as i64, libm::ceil(radius) as i64);
+    if let Some(house) = house {
+        super::look::trim::bezel(img, house, x, y, r, k, ink);
+        return;
+    }
     let edge = mix(ink, WHITE, 112);
     // The shaded metal dial and tick marks sit behind the lens. Reserve
     // the full lamp colour for its luminous outline, even under a label.
@@ -729,22 +746,123 @@ fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
     }
 }
 
-/// e: an insert's label, centred on `cx` (mm) below `bottom_mm` (the
-/// lowest `y` of its outline). A label that would overlap one already in
-/// `placed` (pixel boxes `[x0, y0, x1, y1)`) moves down a line, at most
-/// [`LABEL_STAGGER_LINES`] times.
-#[allow(clippy::too_many_arguments)]
-fn label(
-    img: &mut Image,
-    f: Frame,
+/// Size of one printed insert label of a table with a house style, in
+/// millimetres on the playfield.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelSize {
+    /// The text as printed (after the hand's case rule).
+    pub text: String,
+    /// Cap height.
+    pub cap_mm: f64,
+    /// Height of the lower-case letters (the cap height when the text has
+    /// none).
+    pub x_height_mm: f64,
+    /// Width of a full stroke.
+    pub stroke_mm: f64,
+    /// Width of the thinnest line drawn.
+    pub hairline_mm: f64,
+}
+
+/// The size of every insert label the high-density playfield of `table`
+/// prints in its house style, in insert order; empty when the table's
+/// theme has no house style or its motif no print.
+pub fn label_sizes(layout: &LayoutManifest, table: &TableManifest) -> Vec<LabelSize> {
+    let theme = table.effective_theme();
+    let look = super::look::Look::of(&theme);
+    let (Some(house), Some(_)) = (look.house(), super::poster::Print::for_motif(&theme.motif))
+    else {
+        return Vec::new();
+    };
+    let hand = if look.label == super::look::Hand::Legacy {
+        house
+    } else {
+        look.label
+    };
+    // The high-density drawing scale, 4 pixels per millimetre.
+    let s = 4.0;
+    let f = Frame { s, length: 0.0 };
+    let strokes = super::look::specimen::strokes(hand);
+    layout
+        .inserts
+        .iter()
+        .filter_map(|ins| {
+            let caption = insert_caption(&theme.motif, &ins.lamp);
+            let (t, _, _, w, h, k, scale) = label_box(f, caption, 0.0, 0.0, Some(ins.shape))?;
+            let text = super::look::tags::label_case(hand, &t);
+            let (shape, _) =
+                super::look::tags::label_shape(house, hand, &text, [w, h], k, label_gap(scale));
+            let cap = shape.cap / s;
+            let lower = text.chars().any(char::is_lowercase);
+            Some(LabelSize {
+                cap_mm: cap,
+                x_height_mm: if lower { cap * strokes.x_height } else { cap },
+                stroke_mm: cap * strokes.stroke,
+                hairline_mm: cap * strokes.hairline,
+                text,
+            })
+        })
+        .collect()
+}
+
+/// One insert label as an illustrated playfield prints it at 4 pixels per
+/// millimetre: `text` under a round insert lit in `stroke`, on black.
+pub(crate) fn label_specimen(
     meta: &TableMeta,
+    look: super::look::Look,
+    text: &str,
+    stroke: [u8; 3],
+) -> Image {
+    let f = Frame {
+        s: 4.0,
+        length: 40.0,
+    };
+    let mut img = Image::new(800, 160, ColorType::Rgb);
+    label(
+        &mut img,
+        f,
+        meta,
+        text,
+        100.0,
+        36.0,
+        stroke,
+        &mut Vec::new(),
+        Some(InsertShape::Circle),
+        look,
+        None,
+    );
+    img
+}
+
+/// The name printed under the insert of `lamp` on a table of `motif`.
+fn insert_caption<'a>(motif: &str, lamp: &'a str) -> &'a str {
+    let labels = match motif {
+        "penny_fair" => ["10", "25", "50"],
+        "bell_garden" => ["BELL 1", "BELL 2", "BELL 3"],
+        "solar_relay" => ["A", "B", "C"],
+        "night_post" => ["DEPOT", "LINE", "POST"],
+        _ => ["", "", ""],
+    };
+    match (lamp, labels[0].is_empty()) {
+        ("starboard", _) if motif == "deep_current" => "R",
+        ("port", _) if motif == "deep_current" => "L",
+        ("lamp01", false) => labels[0],
+        ("lamp02", false) => labels[1],
+        ("lamp03", false) => labels[2],
+        _ => lamp,
+    }
+}
+
+/// The text of an insert's label and its box: the text, the box's left
+/// and top pixel, its width and height, pixels per millimetre (at least 1)
+/// and the text's bitmap scale. `None` when there is nothing to print.
+#[allow(clippy::type_complexity)]
+fn label_box(
+    f: Frame,
     lamp: &str,
     cx: f64,
     bottom_mm: f64,
-    stroke: [u8; 3],
-    placed: &mut Vec<[i64; 4]>,
     illustration: Option<InsertShape>,
-) {
+) -> Option<(String, i64, i64, i64, i64, i64, u32)> {
     let illustrated = illustration.is_some();
     let right_edge = illustration == Some(InsertShape::Triangle);
     // The printed lens already conveys whether it is an arrow or lamp.
@@ -758,18 +876,8 @@ fn label(
     };
     let t = label_text(caption);
     if t.is_empty() {
-        return;
+        return None;
     }
-    let mut fg = readable(palette_color(meta, 1), BLACK);
-    if fg == stroke {
-        let towards = if super::luma(stroke) >= 128 {
-            BLACK
-        } else {
-            WHITE
-        };
-        fg = mix(stroke, towards, 96);
-    }
-    let outline = if stroke == BLACK { [24, 24, 24] } else { BLACK };
     // Top of the glyphs: the gap in mm below the outline, plus the text's
     // one-pixel outline and one pixel of rounding.
     let top = f.px([cx, bottom_mm - INSERT_LABEL_GAP_MM]);
@@ -786,11 +894,48 @@ fn label(
     // to the left of that centreline to clear the following arrow.
     let x = libm::round(top[0] - if right_edge { tw } else { 0.5 * tw });
     let to_i = |v: f64| -> Option<i64> { (v.is_finite() && v.abs() < 1.0e15).then_some(v as i64) };
-    if let (Some(x), Some(mut y)) = (to_i(x), to_i(y)) {
-        let (w, h) = (
-            i64::from(FONT_5X7.text_width(&t) * scale) + 2 * k,
-            i64::from(FONT_5X7.height() * scale) + 2 * k,
-        );
+    let (x, y) = (to_i(x)?, to_i(y)?);
+    let (w, h) = (
+        i64::from(FONT_5X7.text_width(&t) * scale) + 2 * k,
+        i64::from(FONT_5X7.height() * scale) + 2 * k,
+    );
+    Some((t, x, y, w, h, k, scale))
+}
+
+/// e: an insert's label, centred on `cx` (mm) below `bottom_mm` (the
+/// lowest `y` of its outline). A label that would overlap one already in
+/// `placed` (pixel boxes `[x0, y0, x1, y1)`) moves down a line, at most
+/// [`LABEL_STAGGER_LINES`] times.
+#[allow(clippy::too_many_arguments)]
+fn label(
+    img: &mut Image,
+    f: Frame,
+    meta: &TableMeta,
+    lamp: &str,
+    cx: f64,
+    bottom_mm: f64,
+    stroke: [u8; 3],
+    placed: &mut Vec<[i64; 4]>,
+    illustration: Option<InsertShape>,
+    look: super::look::Look,
+    probe: Option<&mut Vec<LabelProbe>>,
+) {
+    let illustrated = illustration.is_some();
+    let Some((t, x, mut y, w, h, k, scale)) = label_box(f, lamp, cx, bottom_mm, illustration)
+    else {
+        return;
+    };
+    let mut fg = readable(palette_color(meta, 1), BLACK);
+    if fg == stroke {
+        let towards = if super::luma(stroke) >= 128 {
+            BLACK
+        } else {
+            WHITE
+        };
+        fg = mix(stroke, towards, 96);
+    }
+    let outline = if stroke == BLACK { [24, 24, 24] } else { BLACK };
+    {
         let hits = |y: i64, placed: &[[i64; 4]]| {
             let b = [x - k, y - k, x - k + w, y - k + h];
             placed
@@ -802,6 +947,44 @@ fn label(
                 break;
             }
             y += h;
+        }
+        if let (true, Some(house)) = (illustrated, look.house()) {
+            let hand = if look.label == super::look::Hand::Legacy {
+                house
+            } else {
+                look.label
+            };
+            let (b, lines) = super::look::pen::record(|| {
+                super::look::tags::tag(
+                    img,
+                    house,
+                    hand,
+                    &t,
+                    [x, y, w, h],
+                    k,
+                    stroke,
+                    label_gap(scale),
+                )
+            });
+            placed.push(b);
+            if let (Some(v), Some(line)) = (probe, lines.last()) {
+                let region = grown(b, 2 * k, img);
+                let (masks, at) = super::look::pen::glyph_inks(line);
+                let glyphs = masks
+                    .iter()
+                    .zip(&line.shape.space_before)
+                    .map(|(m, &sp)| (reframe(m, at, region), sp))
+                    .collect();
+                v.push(LabelProbe {
+                    text: t,
+                    styled: true,
+                    px_per_mm: f.s,
+                    region,
+                    pixels: crop(img, region),
+                    glyphs,
+                });
+            }
+            return;
         }
         placed.push([x - k, y - k, x - k + w, y - k + h]);
         if illustrated {
@@ -825,7 +1008,143 @@ fn label(
         if k == 1 || !super::poster::caption(img, &t, [x, y], scale, fg, outline) {
             text_clipped(img, FONT_5X7, &t, x, y, scale, fg, outline);
         }
+        if let Some(v) = probe {
+            let b = if illustrated {
+                [x - 6 * k, y - 3 * k, x + w + 4 * k, y + h + 2 * k]
+            } else {
+                [x - k, y - k, x - k + w, y - k + h]
+            };
+            let region = grown(b, 2 * k, img);
+            let mut glyphs = Vec::new();
+            let mut space = false;
+            for (i, c) in t.chars().enumerate() {
+                if c == ' ' {
+                    space = true;
+                    continue;
+                }
+                let mut one = Image::new(
+                    (region[2] - region[0]).max(1) as u32,
+                    (region[3] - region[1]).max(1) as u32,
+                    ColorType::Rgb,
+                );
+                let c = c.to_string();
+                let (gx, gy) = (x - region[0], y - region[1]);
+                let cell = 6 * i64::from(scale) * i as i64;
+                if k == 1
+                    || !super::poster::caption(&mut one, &c, [gx + cell, gy], scale, WHITE, BLACK)
+                {
+                    let prefix: String = t.chars().take(i).collect();
+                    let at = gx + i64::from(FONT_5X7.text_width(&prefix) * scale);
+                    text_clipped(&mut one, FONT_5X7, &c, at, gy, scale, WHITE, BLACK);
+                }
+                let mut m = Mask::new(one.width, one.height);
+                for (d, px) in m.data.iter_mut().zip(one.data.chunks_exact(3)) {
+                    *d = px[0];
+                }
+                glyphs.push((m, space));
+                space = false;
+            }
+            v.push(LabelProbe {
+                text: t,
+                styled: false,
+                px_per_mm: f.s,
+                region,
+                pixels: crop(img, region),
+                glyphs,
+            });
+        }
     }
+}
+
+/// The smallest clear gap, pixels, between the letters of a styled label
+/// whose plain label is set at bitmap `scale`: the plain label's one-dot
+/// gap, plus a pixel for the anti-aliased edges either side.
+fn label_gap(scale: u32) -> f64 {
+    f64::from(scale) + 1.0
+}
+
+/// `b` grown by `by` pixels on every side, clamped to `img`.
+fn grown(b: [i64; 4], by: i64, img: &Image) -> [i64; 4] {
+    let (w, h) = (i64::from(img.width), i64::from(img.height));
+    [
+        (b[0] - by).clamp(0, w),
+        (b[1] - by).clamp(0, h),
+        (b[2] + by).clamp(0, w),
+        (b[3] + by).clamp(0, h),
+    ]
+}
+
+/// The pixels of `img` inside `region`.
+fn crop(img: &Image, region: [i64; 4]) -> Image {
+    let mut out = Image::new(
+        (region[2] - region[0]).max(1) as u32,
+        (region[3] - region[1]).max(1) as u32,
+        img.color,
+    );
+    let ch = img.data.len() / (img.width as usize * img.height as usize).max(1);
+    for y in region[1]..region[3] {
+        for x in region[0]..region[2] {
+            let src = (y as usize * img.width as usize + x as usize) * ch;
+            let dst =
+                ((y - region[1]) as usize * out.width as usize + (x - region[0]) as usize) * ch;
+            out.data[dst..dst + ch].copy_from_slice(&img.data[src..src + ch]);
+        }
+    }
+    out
+}
+
+/// `m` (origin `at`) redrawn over `region`.
+fn reframe(m: &Mask, at: [i64; 2], region: [i64; 4]) -> Mask {
+    let mut out = Mask::new(
+        (region[2] - region[0]).max(1) as u32,
+        (region[3] - region[1]).max(1) as u32,
+    );
+    for y in 0..i64::from(out.h) {
+        for x in 0..i64::from(out.w) {
+            out.data[(y * i64::from(out.w) + x) as usize] =
+                m.at(x + region[0] - at[0], y + region[1] - at[1]);
+        }
+    }
+    out
+}
+
+/// One insert label as drawn on the high-density playfield, for measuring
+/// how it reads.
+#[derive(Clone, Debug)]
+pub struct LabelProbe {
+    /// The label's text.
+    pub text: String,
+    /// Whether it is drawn in the table's own look (else the plain label).
+    pub styled: bool,
+    /// Drawing pixels per playfield millimetre.
+    pub px_per_mm: f64,
+    /// The region `[x0, y0, x1, y1)` around the label, drawing pixels.
+    pub region: [i64; 4],
+    /// The finished pixels of `region` right after the label was drawn.
+    pub pixels: Image,
+    /// The ink of each glyph alone, as a coverage mask over `region`, and
+    /// whether a word space comes before it.
+    pub glyphs: Vec<(Mask, bool)>,
+}
+
+/// Every insert label of `table`'s high-density playfield as drawn, in
+/// insert order (the same drawing as [`playfield_from_layout_hd`]); empty
+/// when the table's motif has no illustrated print or the layout is too
+/// big for the high-density drawing.
+pub fn label_probes(
+    meta: &TableMeta,
+    layout: &LayoutManifest,
+    table: &TableManifest,
+) -> Vec<LabelProbe> {
+    let (w, h) = playfield_mm(layout);
+    if super::poster::Print::for_motif(&table.effective_theme().motif).is_none()
+        || max_f32(w, h) >= PLAYFIELD_MAX_SIDE_PX as f32
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    draw(meta, layout, table, 4, Some(&mut out));
+    out
 }
 
 /// f: the title band (black at [`TITLE_BAND_ALPHA`]) and `title`
@@ -882,7 +1201,7 @@ pub fn playfield_from_layout(
     layout: &LayoutManifest,
     table: &TableManifest,
 ) -> Image {
-    draw(meta, layout, table, 1)
+    draw(meta, layout, table, 1, None)
 }
 
 /// Render an illustrated kit at up to 2 px/mm and 2048 px on the long
@@ -900,7 +1219,7 @@ pub fn playfield_from_layout_hd(
     {
         return playfield_from_layout(meta, layout, table);
     }
-    let img = draw(meta, layout, table, 4);
+    let img = draw(meta, layout, table, 4, None);
     let mut out = Image::new(img.width / 2, img.height / 2, ColorType::Rgb);
     let stride = img.width as usize * 3;
     for (row, dst) in img
@@ -922,7 +1241,13 @@ pub fn playfield_from_layout_hd(
     out
 }
 
-fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, density: u32) -> Image {
+fn draw(
+    meta: &TableMeta,
+    layout: &LayoutManifest,
+    table: &TableManifest,
+    density: u32,
+    mut probes: Option<&mut Vec<LabelProbe>>,
+) -> Image {
     let (width, length) = playfield_mm(layout);
     let ((w, h), s) = if density == 1 {
         (playfield_size_px(layout), playfield_px_per_mm(layout))
@@ -936,6 +1261,8 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
         length: f64::from(length),
     };
     let theme = table.effective_theme();
+    let look = super::look::Look::of(&theme);
+    let house = look.house();
     let motif = theme.motif;
     let mut rng = Pcg32::new(layout_seed(meta, &motif), STREAM_LAYOUT_PLAYFIELD);
     let mut img = Image::new(w, h, ColorType::Rgb);
@@ -948,14 +1275,25 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
             palette: theme.palette.clone(),
             ..meta.clone()
         };
-        print.playfield(&mut img, &ink, layout, density);
+        print.playfield(&mut img, &ink, layout, density, look);
     }
     let mut bufs = LaneBufs::default();
     let lane_colors = (palette_color(meta, 1), palette_color(meta, 2));
-    let shapes = layout.inserts.iter().filter_map(|ins| {
+    // A themed table draws an uncoloured lamp's insert in its own
+    // palette (entries after the ground colour, in insert order).
+    let ink_of = |i: usize, lamp: &str| -> [u8; 3] {
+        match (house, lamp_color(table, lamp)) {
+            (_, Some(c)) => c,
+            (Some(_), None) if theme.palette.len() > 1 => {
+                theme.palette[1 + i % (theme.palette.len() - 1)]
+            }
+            _ => WHITE,
+        }
+    };
+    let shapes = layout.inserts.iter().enumerate().filter_map(|(i, ins)| {
         let c = finite2(ins.position)?;
         let size = f64::from(ins.size);
-        (size.is_finite() && size > 0.0).then_some((ins, c, size))
+        (size.is_finite() && size > 0.0).then_some((ins, c, size, ink_of(i, &ins.lamp)))
     });
     // Route stripes terminate behind the dial. A stripe sharing the
     // lamp colour must never visually extend the arrow into its lane.
@@ -963,39 +1301,23 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
         lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
     }
     if print.is_some() {
-        for (ins, c, size) in shapes.clone() {
+        for (ins, c, size, rgb) in shapes.clone() {
             // A triangular insert is specified at its centroid. Its visible
             // bounding box is higher by one sixth of its full height.
             let mut socket = c;
             if ins.shape == InsertShape::Triangle {
                 socket[1] += size * libm::sqrt(0.75) / 6.;
             }
-            bezel(&mut img, f, socket, size, lamp_rgb(table, &ins.lamp));
+            bezel(&mut img, f, socket, size, rgb, house);
         }
     }
-    for (ins, c, size) in shapes.clone() {
-        let rgb = lamp_rgb(table, &ins.lamp);
+    for (ins, c, size, rgb) in shapes.clone() {
         insert(&mut img, f, ins.shape, c, size, rgb, &mut bufs);
     }
     let mut placed = Vec::new();
-    for (ins, c, size) in shapes {
-        let rgb = lamp_rgb(table, &ins.lamp);
+    for (ins, c, size, rgb) in shapes {
         let bottom = insert_min_y(ins.shape, c, size) - INSERT_STROKE_MM;
-        let labels = match motif.as_str() {
-            "penny_fair" => ["10", "25", "50"],
-            "bell_garden" => ["BELL 1", "BELL 2", "BELL 3"],
-            "solar_relay" => ["A", "B", "C"],
-            "night_post" => ["DEPOT", "LINE", "POST"],
-            _ => ["", "", ""],
-        };
-        let caption = match (ins.lamp.as_str(), labels[0].is_empty()) {
-            ("starboard", _) if motif == "deep_current" => "R",
-            ("port", _) if motif == "deep_current" => "L",
-            ("lamp01", false) => labels[0],
-            ("lamp02", false) => labels[1],
-            ("lamp03", false) => labels[2],
-            _ => &ins.lamp,
-        };
+        let caption = insert_caption(&motif, &ins.lamp);
         let side_tag = print.is_some() && ins.shape == InsertShape::Triangle;
         label(
             &mut img,
@@ -1007,6 +1329,8 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
             rgb,
             &mut placed,
             print.map(|_| ins.shape),
+            look,
+            probes.as_deref_mut(),
         );
     }
     let band = title_band_mm(layout);
@@ -1014,7 +1338,7 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
         let top = f.px([0.0, f64::from(band[3])])[1];
         let bottom = f.px([0.0, f64::from(band[1])])[1];
         let (r0, r1) = centre_range(top, bottom, img.height);
-        print.mark(&mut img, meta, &theme.title, [r0, r1], density);
+        print.mark(&mut img, meta, &theme.title, [r0, r1], density, look);
     } else {
         title_band(&mut img, f, meta, &theme.title, band);
     }

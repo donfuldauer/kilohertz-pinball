@@ -170,6 +170,30 @@ fn surface_mm(cab: &CabinetGeometry, surface: Surface) -> (f64, f64) {
     }
 }
 
+/// The coin door's box `[x0, y0, x1, y1]` on the cabinet front image
+/// (`w` x `h` pixels at `s` px/mm): centred on the body's centre line at
+/// the door's `x` offset, its `z` measured up from the body bottom.
+fn door_px(cab: &CabinetGeometry, w: u32, h: u32, s: f64) -> [i64; 4] {
+    let cd = &cab.controls.coin_door;
+    let f = f64::from;
+    let (w, h) = (f64::from(w), f64::from(h));
+    let px = |v: f64, hi: f64| -> i64 {
+        if v.is_finite() {
+            libm::round(v.clamp(0.0, hi)) as i64
+        } else {
+            0
+        }
+    };
+    let (cx, cz) = (f(cd.centre[0]) * s + w / 2.0, f(cd.centre[2]) * s);
+    let (hw, hh) = (f(cd.width) * s / 2.0, f(cd.height) * s / 2.0);
+    [
+        px(cx - hw, w),
+        px(h - (cz + hh), h),
+        px(cx + hw, w),
+        px(h - (cz - hh), h),
+    ]
+}
+
 /// Pixel size and px/mm scale of a `w_mm` × `h_mm` surface.
 fn pixel_size(w_mm: f64, h_mm: f64) -> (u32, u32, f64) {
     let cap = f64::from(PLAYFIELD_MAX_SIDE_PX);
@@ -278,6 +302,25 @@ pub(crate) fn cabinet_print(
     let (w_mm, h_mm) = surface_mm(cabinet, surf);
     let (w, h, s) = pixel_size(w_mm, h_mm);
     let title = display_text_cut(&theme.title);
+    let look = super::look::Look::of(theme);
+    // The styled hands apply their own case rule to the theme's title.
+    let mark_title = if look.title == super::look::Hand::Legacy {
+        title.as_str()
+    } else {
+        theme.title.as_str()
+    };
+    let trim = |img: &mut Image, p: Pal| match look.house() {
+        Some(house) => super::look::trim::frame(img, house, [p.c0, p.c1, p.c2]),
+        None => frame(img, p),
+    };
+    let score = matches!(surf, Surface::ApronScore);
+    if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
+        && let Some(mut print) =
+            cards::styled_proof(&title, &theme.motif, look.card, score, w, h, high)
+    {
+        trim(&mut print, pal(meta));
+        return Some(print);
+    }
     if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
         && let Some(mut print) = cards::proof(
             &title,
@@ -307,13 +350,24 @@ pub(crate) fn cabinet_print(
                 dim(f64::from(b.rear_height)),
             );
             if let Some(print) = print {
-                print.side(&mut img, meta, &title, side == Side::Left);
+                print.side(&mut img, meta, mark_title, side == Side::Left, look);
             } else {
                 cabinet_side(&mut img, &mut rng, p, &title, side, fh * s, rh * s);
             }
         }
-        Surface::CabinetFront => cabinet_front(&mut img, &mut rng, p, &title),
-        Surface::BackboxSide(side) => backbox_side(&mut img, &mut rng, p, &title, side),
+        Surface::CabinetFront => match (print, look.house()) {
+            (Some(print), Some(_)) => {
+                let door = door_px(cabinet, w, h, s);
+                print.front(&mut img, meta, mark_title, look, door)
+            }
+            _ => cabinet_front(&mut img, &mut rng, p, &title),
+        },
+        Surface::BackboxSide(side) => match (print, look.house()) {
+            (Some(print), Some(_)) => {
+                print.backbox(&mut img, meta, mark_title, side == Side::Left, look)
+            }
+            _ => backbox_side(&mut img, &mut rng, p, &title, side),
+        },
         Surface::SpeakerPanel if print.is_some() => {
             // The cones and grille rings are physical parts. Keep the ink
             // between them clear of trompe-l'oeil copies.
@@ -347,7 +401,7 @@ pub(crate) fn cabinet_print(
             APRON_INSTRUCTION_LINES,
         ),
     }
-    frame(&mut img, p);
+    trim(&mut img, p);
     Some(img)
 }
 

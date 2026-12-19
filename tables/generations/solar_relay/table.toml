@@ -27,8 +27,9 @@ tilt = 8
 
 [theme]
 title = "Solar Relay"
-palette = ["#301540", "#ffb418", "#fe3425"]
+palette = ["#301540", "#ffb418", "#fe3425", "#c9a7ff", "#ff7a1a", "#8a4dff"]
 motif = "solar_relay"
+fonts = { title = "Kilohertz Inline", label = "Kilohertz Inline", card = "Orbit Card" }
 
 [[lamps]]
 id = "backglass_logo"

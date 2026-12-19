@@ -33,6 +33,9 @@
 # digests here. Every recorded collider node stayed byte-identical.
 # The same two manifest lines moved again when both gates gained a flap
 # radius and pin height (one-way flap gates); the nodes are unchanged.
+# Per-table looks (constants only): the apex_circuit, feature_lab and sky_deck table.toml
+# lines re-baselined from the same (unchanged) generator after their [theme] fonts entries
+# named each table's own lettering, label and card look; every node is unchanged.
 mech_kit table.toml 4763 feb12471452fc3db
 mech_kit node 0 floor 0187673fd508dc00
 mech_kit node 1 walls[0] 7b4a4eb3314b51dd
@@ -70,7 +73,7 @@ mech_kit node 32 visual:flipper:lower_left#shaft 274d1cdba0a16a14
 mech_kit node 33 visual:flipper:lower_right a15ab9ff85c39ef7
 mech_kit node 34 visual:flipper:lower_right#rubber 45dc4c006758deac
 mech_kit node 35 visual:flipper:lower_right#shaft 3077d65cb9bee1b0
-apex_circuit table.toml 23720 eb1c0812114b50d2
+apex_circuit table.toml 23744 c883c62bb81e696a
 apex_circuit node 0 floor 0187673fd508dc00
 apex_circuit node 1 decks[0] 0f71c30d151b8aae
 apex_circuit node 2 decks[1] 004083a97ce28cb2
@@ -176,7 +179,7 @@ apex_circuit node 101 visual:flipper:right_flipper#shaft b15e4bc7e29e61bf
 apex_circuit node 102 visual:flipper:left_upper 7b36b3688003adc1
 apex_circuit node 103 visual:flipper:left_upper#rubber c6b07b39aa427ab5
 apex_circuit node 104 visual:flipper:left_upper#shaft 8bdfc4097ed41e9b
-feature_lab table.toml 16435 c110fb76cc91585c
+feature_lab table.toml 16469 ad4af5d8d54f4177
 feature_lab node 0 floor 98a9a0eceeb81b94
 feature_lab node 1 walls[0] 0a5dce692b4a5c4d
 feature_lab node 2 walls[1] 79cff0f019ac4f04
@@ -309,7 +312,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 21938 c887bc9877c5007e
+sky_deck table.toml 21970 8653b10ea77b4cd1
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] dbdeb3804366ee25
 sky_deck node 2 decks[1] 6263a7881dd9e7d4

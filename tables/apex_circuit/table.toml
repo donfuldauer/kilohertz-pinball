@@ -22,7 +22,7 @@ palette = ["#0b132b", "#1c2541", "#ff6b35"]
 title = "Apex Circuit"
 palette = ["#0b132b", "#1c2541", "#ff6b35", "#40c0ff", "#ffd040"]
 motif = "circuit"
-fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
+fonts = { title = "Kilohertz Speed", label = "Kilohertz Speed", card = "Timing Sheet" }
 
 [balls]
 profiles = ["standard_steel", "ceramic_powerball"]
