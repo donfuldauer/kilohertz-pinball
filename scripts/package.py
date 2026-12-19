@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Release packaging for Kilohertz Pinball (PLAN 7.2).
+"""Release packaging for Kilohertz Pinball.
 
 Builds one platform package: the engine executable (renamed
 ``kilohertz-pinball[.exe]``), all shipped tables as deterministic ``.pinbundle``
 zip archives in ``tables/`` beside the executable, the licences, the README
 and, for Windows only, the DOF
-bridge in ``dof_bridge/`` marked "unverified on hardware" (D33).
+bridge in ``dof_bridge/`` marked "unverified on hardware".
 
 Usage::
 
@@ -33,7 +33,7 @@ Beside the package directory the script writes the archive, a
 ``<archive base>.sha256`` file (``<hex>  <name>``) and ``PACKAGE_MANIFEST.json``
 (every file of the package directory with size and SHA-256, sorted by path).
 Everything is byte-reproducible: sorted entries, fixed timestamps and modes,
-no host paths (D9).
+no host paths.
 
 Inputs are prebuilt (``--exe``, ``--bundle-dir``, ``--dof-bridge``) or built
 here: ``cargo build --release -p pin_app --target <triple>`` (macOS: both
@@ -708,7 +708,7 @@ def parse_args(argv):
     """Parses the fixed CLI (A); argparse exits 2 on usage errors."""
     p = _Parser(
         prog="package.py",
-        description="Build a Kilohertz Pinball release package for one target (PLAN 7.2). "
+        description="Build a Kilohertz Pinball release package for one target (Subphase 7.2). "
         "Never signs (except an ad-hoc macOS codesign), notarizes, uploads, tags or pushes.",
     )
     p.add_argument("--target", required=True, choices=TARGETS,
@@ -989,7 +989,7 @@ MACHO_MAGICS = (
 
 
 def _check_macho_only(rels, problems):
-    """Rejects non-Mach-O files under Contents/MacOS (#141, SPEC 7.2).
+    """Rejects non-Mach-O files under Contents/MacOS (#141).
 
     codesign treats them as nested code and keeps their signature in extended
     attributes, which the deterministic zip does not store. Only the engine

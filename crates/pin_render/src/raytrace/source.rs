@@ -219,8 +219,7 @@ struct StaticMesh {
 /// with `"device lost"`) and never runs the inner probes on the dead
 /// device. An application that learns of a loss another way can forward
 /// it to one source with [`mark_device_lost`](Self::mark_device_lost).
-/// Rebuilding the context and the renderers is the application's job
-/// (SPEC §4 Subphase 5.4 item 4).
+/// Rebuilding the context and the renderers is the application's job.
 ///
 /// [`fallback_reason`]: Self::fallback_reason
 pub struct RayQueryReflections {

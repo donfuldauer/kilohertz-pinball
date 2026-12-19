@@ -1,7 +1,7 @@
 //! `pin_script`: Table scripting backends: Lua 5.4 and WebAssembly.
 //!
 //! * [`lua`]: the Lua 5.4 backend (Subphase 4.2): sandbox, memory cap,
-//!   instruction budget and hot reload (PLAN.md §3.4, D10, D11, D25).
+//!   instruction budget and hot reload.
 //! * [`wasm`]: the WebAssembly backend (Subphase 4.5): wasmtime with fuel
 //!   metering, a memory cap and the same host API and fault semantics as Lua.
 //!   Rules written in Rust use the `pin_guest_sdk` crate
@@ -12,9 +12,9 @@
 //! * Engine-neutral modules, built with every feature set: [`config`] (the
 //!   backend limits), [`rng`] (the random helpers both backends draw
 //!   through) and [`budget`] (the per-tick budget shared by a tick's
-//!   callbacks, D45).
+//!   callbacks).
 //!
-//! # Features (D10, REQ-WEB-001)
+//! # Features
 //!
 //! * `lua` (default): the Lua 5.4 backend (mlua, libm).
 //! * `wasmtime` (default): the native Wasm backend (wasmtime), WAT text
@@ -104,7 +104,7 @@ impl NameTables {
     }
 }
 
-/// Builds the rules backend named by the extension of `script_entry` (§3.4)
+/// Builds the rules backend named by the extension of `script_entry`
 /// with the default limits: `.lua` → [`lua::LuaScriptBackend`] with
 /// [`lua::LuaConfig::default`]; `.wasm` → [`wasm::WasmScriptBackend`] with
 /// [`wasm::WasmConfig::default`]; anything else → `Err(UnsupportedBackend)`.
@@ -171,7 +171,7 @@ fn not_built_in(script_entry: &str, ext: &str, feature: &str) -> ScriptError {
 mod tests {
     use super::*;
 
-    /// REQ-WEB-001: unknown or missing extensions are refused under every
+    /// Unknown or missing extensions are refused under every
     /// feature set.
     #[test]
     fn unknown_extension_is_unsupported_req_web_001() {
@@ -185,7 +185,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-001: with the `lua` feature off, a `.lua` entry (any case) is
+    /// With the `lua` feature off, a `.lua` entry (any case) is
     /// `UnsupportedBackend` naming the feature, never a panic.
     #[cfg(not(feature = "lua"))]
     #[test]
@@ -204,7 +204,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-001: with the `wasmtime` feature off, a `.wasm` entry (any
+    /// With the `wasmtime` feature off, a `.wasm` entry (any
     /// case) is `UnsupportedBackend` naming the feature, never a panic.
     #[cfg(not(feature = "wasmtime"))]
     #[test]

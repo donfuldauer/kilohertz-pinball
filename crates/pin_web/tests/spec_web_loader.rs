@@ -1,5 +1,5 @@
-//! #177 KP-083 Independent Tester: REQ-WEB-007, SPEC §3.5 (web additions),
-//! D25, R11. The web loader's limits are the SPEC's (64 MiB total, 32 MiB
+//! #177 KP-083 Independent Tester: (web additions), R11. The web loader's limits are the SPEC's
+//! (64 MiB total, 32 MiB
 //! per file, ratio 100, 10 000 entries; `File.size` ≤ 32 MiB), every hostile
 //! zip is refused with exactly the text native `Vfs::from_zip_bytes` gives
 //! under those limits, a refused bundle leaves the engine usable, and random
@@ -48,11 +48,11 @@ fn assert_valid_loads(after: &str) {
     assert_eq!(
         web_refusal(zip),
         None,
-        "REQ-WEB-007: a valid bundle must load after the refused {after}"
+        "a valid bundle must load after the refused {after}"
     );
 }
 
-/// REQ-WEB-007, SPEC §3.5: the web zip limits and the file size cap.
+/// The web zip limits and the file size cap.
 #[test]
 fn req_web_007_web_zip_limits_and_file_size_cap() {
     let l: ZipLimits = WEB_ZIP_LIMITS;
@@ -72,7 +72,7 @@ fn req_web_007_web_zip_limits_and_file_size_cap() {
     }
 }
 
-/// REQ-WEB-007: `load_bundle` refuses more than 32 MiB of bytes by size
+/// `load_bundle` refuses more than 32 MiB of bytes by size
 /// alone (the pages of the zeroed buffer are never touched by a copy), and
 /// exactly 32 MiB is not refused for its size.
 #[test]
@@ -91,7 +91,7 @@ fn req_web_007_load_bundle_checks_the_size_first() {
     big_stack(|| assert_valid_loads("32 MiB + 1 file"));
 }
 
-/// REQ-WEB-007, SPEC §3.5, R11: every hostile zip is refused by
+/// R11: every hostile zip is refused by
 /// `load_bundle` (and `zip_check`) with exactly the native
 /// `Vfs::from_zip_bytes(.., WEB_ZIP_LIMITS)` text; each case hits the
 /// limit it is built for; the engine loads a valid bundle after each one.
@@ -110,7 +110,7 @@ fn req_web_007_hostile_zips_refused_with_native_texts() {
             let web = match load_bundle(bytes.clone()) {
                 Err(LoadError::Zip(e)) => e,
                 Err(e) => panic!("{name}: refused, but not as a zip error: {e}"),
-                Ok(_) => panic!("{name}: REQ-WEB-007 hostile zip loaded"),
+                Ok(_) => panic!("{name}: hostile zip loaded"),
             };
             assert_eq!(
                 web.to_string(),
@@ -132,7 +132,7 @@ fn req_web_007_hostile_zips_refused_with_native_texts() {
     });
 }
 
-/// REQ-WEB-007: the per-file and total caps are the web's, not the
+/// The per-file and total caps are the web's, not the
 /// desktop's: the desktop default limits open the same two archives.
 #[test]
 fn req_web_007_size_cases_open_under_desktop_limits() {
@@ -146,7 +146,7 @@ fn req_web_007_size_cases_open_under_desktop_limits() {
     }
 }
 
-/// REQ-WEB-007: a zip with no root marker (`table.toml`) opens but is not a
+/// A zip with no root marker (`table.toml`) opens but is not a
 /// table; `load_bundle` refuses it with the native load text, and the
 /// engine stays usable.
 #[test]
@@ -157,7 +157,7 @@ fn req_web_007_no_root_marker_refused_with_native_text() {
             .stored("rules.lua", b"-- x");
         let bytes = z.finish();
         let native = native_refusal(&bytes).expect("native refuses a bundle without table.toml");
-        let web = web_refusal(&bytes).expect("REQ-WEB-007: a bundle without a root marker loaded");
+        let web = web_refusal(&bytes).expect("a bundle without a root marker loaded");
         assert_eq!(web, native);
         assert!(
             Vfs::from_zip_bytes(bytes.clone(), WEB_ZIP_LIMITS).is_ok(),
@@ -167,7 +167,7 @@ fn req_web_007_no_root_marker_refused_with_native_text() {
     });
 }
 
-/// REQ-WEB-001/007: every included table loads through `load_bundle` with
+/// Every included table loads through `load_bundle` with
 /// both backends, and `zip_check` lists it as `ok <files>`.
 #[test]
 fn req_web_007_included_bundles_load_and_zip_check_ok() {
@@ -183,7 +183,7 @@ fn req_web_007_included_bundles_load_and_zip_check_ok() {
     });
 }
 
-/// REQ-WEB-007, R11: Python's own zip writer: every hostile case is refused
+/// R11: Python's own zip writer: every hostile case is refused
 /// with the native text, the valid (deflated, and wrapped in one folder)
 /// bundles load. Skipped with a message when python3 is not installed.
 #[test]
@@ -222,7 +222,7 @@ fn req_web_007_python_written_hostile_zips() {
             if name.starts_with("ok_") {
                 assert_eq!(web, None, "{name} must load");
             } else {
-                assert!(web.is_some(), "{name}: REQ-WEB-007 hostile zip loaded");
+                assert!(web.is_some(), "{name}: hostile zip loaded");
                 assert_valid_loads(&name);
             }
         }

@@ -1,6 +1,5 @@
 //! #133 (KP-052): GPU device loss and rebuild in the real windowed app
-//! (SPEC §4 Subphase 6.0 deliverable 1, SPEC §4 Subphase 1.4 deliverable 1,
-//! SPEC §4 Subphase 5.4 item 4, D19; the R12 windowed evidence).
+//! (the R12 windowed evidence).
 //!
 //! An SDL playfield window gets a wgpu surface; the orchestrator's render
 //! thread draws the grey-box table into it. The test forces a device loss
@@ -21,7 +20,7 @@
 //! #232 (KP-110) adds two scenarios to the same run (one SDL video subsystem,
 //! scenarios in sequence, each with its own windows, threads and guards):
 //!
-//! * **Presenter-thread windows** (D19, SPEC §4 Subphase 6.0 deliverable 1):
+//! * **Presenter-thread windows**:
 //!   a playfield, a backglass and a score window with
 //!   `SurfaceOptions::force_presenter_thread` (the `presenter_thread_window`
 //!   configuration), so both secondary windows are drawn through presenter
@@ -34,8 +33,7 @@
 //!   score window has risen by at least `FRAMES_AFTER_LOSS` beyond its value
 //!   when the loss was counted, so one window that stays dark fails the run.
 //!   Pure self-checks of that predicate run first, before any window exists.
-//! * **Debug presenter with GPU frame timing** (SPEC §4 Subphase 1.4
-//!   deliverable 1, SPEC §4 Subphase 7.1 deliverable 1): the render thread
+//! * **Debug presenter with GPU frame timing**: the render thread
 //!   with no table (the debug view), a present profiler and the profiler HUD.
 //!   After each of two forced losses the debug view presents again within the
 //!   bound and the profiler's GPU-timed frame count rises again by more than
@@ -77,10 +75,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use support::{greybox_bundle, on_big_stack};
 
 /// Hang guard and start-up budget: counter polls (a `yield_now` and an SDL
-/// pump each) for any one wait. It is a count (D8), not a requirement and
+/// pump each) for any one wait. It is a count, not a requirement and
 /// NOT a wall-clock bound. Sized so the slowest observed WARP render
 /// start-up (about 1.8 s, 70-100 % of the former 5_000_000 guard) fits with
-/// ample margin; see DECISIONS.md `#384 KP-162`.
+/// ample margin; see `#384 KP-162`.
 const MAX_POLLS: u64 = 50_000_000;
 
 /// Frames presented before the first forced loss.
@@ -220,7 +218,7 @@ fn force_loss_and_recover(
     .1
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): every role in `roles` has
+/// #313: every role in `roles` has
 /// presented at least `need` more frames in `now` than in `lost` (the stats
 /// when the loss was counted), and no role's count went down. `Err` names the
 /// first dark (or regressed) role with its counts at the loss and after.
@@ -247,7 +245,7 @@ fn roles_advanced(
     Ok(())
 }
 
-/// [`roles_advanced`] for all three window roles (D19: playfield, backglass
+/// [`roles_advanced`] for all three window roles (playfield, backglass
 /// and score window each present again after a loss).
 fn every_window_advanced(
     now: &StatsSnapshot,
@@ -264,7 +262,7 @@ const ALL_ROLES: [SurfaceRole; 3] = [
     SurfaceRole::Score,
 ];
 
-/// SPEC §4 Subphase 6.0 deliverable 1 (#313): no role's presented count is
+/// #313: no role's presented count is
 /// lower in `now` than in `prev` (a rebuild never resets it).
 fn assert_monotonic(prev: &StatsSnapshot, now: &StatsSnapshot, what: &str) {
     for role in ALL_ROLES {
@@ -323,7 +321,7 @@ fn timestamp_query_expectation_self_checks() {
     println!("[device_loss_window] TIMESTAMP_QUERY guard self-checks ok");
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): the pure predicate rejects
+/// #313: the pure predicate rejects
 /// a window that stays dark (shows the test's power, before any window is
 /// created), accepts exactly `need` more on every window, and rejects a
 /// count that went down.
@@ -448,8 +446,7 @@ fn main() {
     pin_testmain::libtest_main("device_loss_window", run)
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1, SPEC §4 Subphase 1.4 deliverable 1,
-/// SPEC §4 Subphase 5.4 item 4: after a forced device loss the windowed app
+/// After a forced device loss the windowed app
 /// rebuilds and presents again within a bounded number of render
 /// iterations, twice, and shuts down cleanly.
 fn run() -> pin_testmain::Outcome {
@@ -533,7 +530,7 @@ fn run() -> pin_testmain::Outcome {
     assert!(keeper.is_empty(), "window not destroyed after the guards");
     println!("[device_loss_window] playfield-only scenario ok");
 
-    // e. #232: presenter-thread windows (D19).
+    // e. #232: presenter-thread windows.
     presenter_thread_windows(&video, &mut pump, false);
     // #405: repeat the full recovery checks without waiting at destroy.
     presenter_thread_windows(&video, &mut pump, true);
@@ -563,8 +560,7 @@ fn assert_guards_held(guards: &[WindowGuard], what: &str) {
     }
 }
 
-/// #232, D19 and SPEC §4 Subphase 6.0 deliverable 1 (with SPEC §4 Subphase
-/// 1.4 deliverable 1): a table presenter with a playfield window and two
+/// #232: a table presenter with a playfield window and two
 /// secondary windows forced onto presenter threads (the
 /// `presenter_thread_window` configuration) recovers from two forced device
 /// losses on the same run: each loss is counted once and rebuilt once with no
@@ -674,7 +670,7 @@ fn presenter_thread_windows(
             "frames, presenter-thread hand-offs and per-window presents",
             |_| {},
             |s, lost| {
-                // SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): each window
+                // #313: each window
                 // (playfield, backglass, score) presents `FRAMES_AFTER_LOSS`
                 // more frames after the loss was counted. A presenter thread
                 // has at most `HANDOFF_SLOTS` (3) frames queued from before the
@@ -736,8 +732,7 @@ fn gpu_samples(reader: &ProfilerReader) -> u64 {
     reader.snapshot().gpu_frame.count
 }
 
-/// #232, SPEC §4 Subphase 1.4 deliverable 1 and SPEC §4 Subphase 7.1
-/// deliverable 1 (#318 corrected the citation):
+/// #232, (#318 corrected the citation):
 /// the render thread's debug presenter (no table) with a present profiler and
 /// the profiler HUD (the `profiler_debug_view_window` part 2 configuration)
 /// recovers from two forced device losses on the same run: each loss is
@@ -846,7 +841,7 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
             "loss {n}: the surface lost its guard"
         );
         if !timed {
-            // SPEC §4 Subphase 7.1 deliverable 1: without TIMESTAMP_QUERY the
+            // Without TIMESTAMP_QUERY the
             // timer is never built, nothing is recorded and the HUD keeps `--`.
             println!("{tag} branch: no TIMESTAMP_QUERY; expecting no samples");
             let settled = wait_for(

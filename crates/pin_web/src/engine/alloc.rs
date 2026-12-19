@@ -1,4 +1,4 @@
-//! The module's global allocator (wasm32 only; D5, R4, REQ-WEB-003).
+//! The module's global allocator (wasm32 only; R4).
 //!
 //! [`HeapStatsAlloc`] forwards every call to `pin_sim`'s
 //! [`CountingAlloc`] (so the allocation guard and its exempt scopes work

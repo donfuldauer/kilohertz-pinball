@@ -1,4 +1,4 @@
-// pin_web_audio browser test page script (REQ-WEB-022). Served under the
+// pin_web_audio browser test page script. Served under the
 // strict CSP by wa_run.cjs; driven through page.evaluate.
 import { createWebAudio, logLatency, resumeOnGesture } from '/www/audio.js';
 

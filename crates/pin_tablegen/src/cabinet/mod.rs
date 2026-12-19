@@ -1,5 +1,5 @@
 //! Cabinet model generator: `cabinet.glb` from a resolved `cabinet.toml`
-//! geometry (SPEC §7, REQ-CAB-001, REQ-CAB-003, REQ-CAB-007).
+//! geometry.
 //!
 //! Owners: KP-029 (#110, body, legs, trim and controls) and KP-030 (#111,
 //! backbox and art blades).
@@ -14,13 +14,13 @@
 //! translite opening, the backglass sheet behind it, the score-display quad
 //! and the hinge brackets); and the two inside art blades on the side walls
 //! above the playfield. Every dimension comes from the geometry; nothing
-//! about the cabinet is hard-coded (REQ-CAB-003). The same geometry always
+//! about the cabinet is hard-coded. The same geometry always
 //! gives the same bytes; an invalid one is a [`GenError`] naming its
 //! `cabinet.toml` key, never a panic.
 //!
 //! # Frame and units
 //!
-//! Metres. The cabinet frame of SPEC Appendix A.4: `x` across from the body
+//! Metres. The cabinet frame: `x` across from the body
 //! centreline (player's right positive), `y` along the cabinet from the
 //! body's front face (`y = 0`, player side) toward the rear, `z` up, with
 //! **`z` the height above the floor plane** (the floor is `z = 0`). A
@@ -91,7 +91,7 @@
 //!
 //! Twenty-four named materials, in this order: `cabinet.body` (bottom, rear),
 //! `cabinet.side_left`, `cabinet.side_right`, `cabinet.front` (the art
-//! surfaces, swapped by asset ID, D32), `cabinet.trim_metal` (rails and
+//! surfaces, swapped by asset ID), `cabinet.trim_metal` (rails and
 //! lockdown bar: `trim.rail_colour` tint, `trim.metal_finish`),
 //! `cabinet.glass` (alpha-blended), `cabinet.coin_door`, `cabinet.leveler`,
 //! `cabinet.leg.<leg>` for each leg (shaft and bracket: `leg.colour`
@@ -527,8 +527,8 @@ fn check_nodes(nodes: &[glb::Node]) -> Result<(), GenError> {
     }
 }
 
-/// Generates `cabinet.glb` from a resolved cabinet geometry (REQ-CAB-001,
-/// REQ-CAB-003, REQ-CAB-007). See the module docs for the frame, the node
+/// Generates `cabinet.glb` from a resolved cabinet geometry. See the module docs for the frame,
+/// the node
 /// and material lists and the guarantees.
 ///
 /// Errors: a non-finite, non-positive (or beyond ±[`MAX_DIMENSION_MM`]) size

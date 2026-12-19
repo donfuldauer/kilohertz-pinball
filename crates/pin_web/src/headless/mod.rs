@@ -1,4 +1,4 @@
-//! Headless replay (REQ-WEB-002, REQ-WEB-003, D9): the same Rust code
+//! Headless replay: the same Rust code
 //! natively (`pin_web_headless`, the tests) and inside the wasm32 module
 //! (the Node parity check).
 //!
@@ -14,13 +14,11 @@
 //! operations applied between ticks) or an input-event [`Recording`]. Either
 //! may start with a [`SpawnPrelude`] block (balls put on the table through
 //! the simulation's spawn API before given ticks), which is how the
-//! multiball fixture puts 8 balls in play: neither production format can
-//! (DECISIONS "#177 KP-083 — mb8 spawn prelude").
+//! multiball fixture puts 8 balls in play: neither production format can.
 //!
 //! The replay does not compare the recording's table hash with the bundle:
 //! one recording is replayed against a table's Lua bundle and its
-//! `rules.wasm` bundle, whose hashes differ (DECISIONS "#177 KP-083 —
-//! headless replay ignores the table hash").
+//! `rules.wasm` bundle, whose hashes differ.
 //!
 //! Also here: [`alloc_check`] (0 allocations in `step_1ms`, R4), the Lua
 //! per-step stream check ([`stream_check`]) and the corpora of
@@ -164,8 +162,8 @@ impl From<ReplayError> for HeadlessError {
     }
 }
 
-/// S1's supplementary hash over everything the simulation publishes
-/// (REQ-WEB-002): FNV-1a 64, little-endian writes, floats as exact bits
+/// S1's supplementary hash over everything the simulation publishes: FNV-1a 64, little-endian
+/// writes, floats as exact bits
 /// through `Fnv64::write_f32` (NaN canonical, KP-067). In order:
 /// `state_hash`; the snapshot's tick and ball count; per ball position,
 /// velocity, angular velocity, orientation, profile and layer; per flipper
@@ -283,8 +281,7 @@ fn hash_queue_part(h: &mut Fnv64, q: &HostCommandQueue) {
 /// lamps (u16 id, f32 bits); GI tint `1` + 4 f32 bits or `0`; scores (u8
 /// player, i64); scenes (u16); sounds (u16 id, f32 bits); persistent
 /// writes (u16 key, i64). The field names are `HostCommandQueue`'s; the
-/// GI tint is `[r, g, b, intensity]`, so all four of its values are written
-/// (DECISIONS "#177 KP-083 — queue_hash GI tint").
+/// GI tint is `[r, g, b, intensity]`, so all four of its values are written.
 pub fn encode_queue(q: &HostCommandQueue, out: &mut Vec<u8>) {
     fn n(out: &mut Vec<u8>, len: usize) {
         let len = u16::try_from(len).unwrap_or(u16::MAX);
@@ -294,7 +291,7 @@ pub fn encode_queue(q: &HostCommandQueue, out: &mut Vec<u8>) {
         out.extend_from_slice(&v.to_le_bytes());
     }
     fn f(out: &mut Vec<u8>, v: f32) {
-        // D9: every NaN is the canonical pattern, as `Fnv64::write_f32`
+        // Every NaN is the canonical pattern, as `Fnv64::write_f32`
         // (its constant is private to `pin_sim`).
         let bits = if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() };
         out.extend_from_slice(&bits.to_le_bytes());
@@ -755,7 +752,7 @@ pub fn replay(
 /// Replays `recording` with every `step_1ms` inside the allocation guard
 /// (`pin_sim::alloc_guard::count_allocs_split`) and returns `ticks=<N>
 /// allocs=<M>`: `M` counts the allocations made inside `step_1ms` over the
-/// whole recording, outside the Lua arena's exempt scopes (R4, REQ-WEB-003;
+/// whole recording, outside the Lua arena's exempt scopes (R4;
 /// must be 0). Needs `pin_sim`'s counting allocator installed (the module's
 /// global allocator wraps it; a native test binary installs it itself).
 ///
@@ -808,14 +805,14 @@ mod tests {
         q
     }
 
-    /// REQ-WEB-002: an empty queue hashes to the FNV offset basis.
+    /// An empty queue hashes to the FNV offset basis.
     #[test]
     fn empty_queue_hash_is_offset_basis_req_web_002() {
         assert_eq!(queue_hash(&HostCommandQueue::default()), EMPTY_QUEUE_HASH);
         assert_eq!(EMPTY_QUEUE_HASH, 0xcbf2_9ce4_8422_2325);
     }
 
-    /// REQ-WEB-002: the encoding has the documented byte layout and every
+    /// The encoding has the documented byte layout and every
     /// field of every list changes the hash.
     #[test]
     fn queue_hash_covers_every_field_req_web_002() {
@@ -857,7 +854,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-002: the digest text format.
+    /// The digest text format.
     #[test]
     fn format_digests_lines_req_web_002() {
         let d = [

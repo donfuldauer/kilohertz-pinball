@@ -211,8 +211,7 @@ impl QuadDraw {
 
 /// Slots of a [`UniformPool`]: distinct uniform contents (viewports /
 /// target sizes) one renderer can draw within one submit before the pool is
-/// replaced by a fresh buffer (DECISIONS "#132 — Persistent display
-/// buffers").
+/// replaced by a fresh buffer.
 pub(super) const UNIFORM_SLOTS: usize = 16;
 
 /// Persistent uniform storage for one renderer: one buffer of
@@ -310,7 +309,7 @@ pub(super) const RING_MAX: usize = 16_384;
 /// this many initialised [`QuadInstance`]s (the real ones, then padding
 /// that is never drawn).
 ///
-/// Why (#312 / #430 KP-183, SPEC §4 Subphase 1.4 deliverable 1, D19): the
+/// Why (#312 / #430 KP-183): the
 /// Khronos validation layer 1.3.275 (synchronization validation) sizes the
 /// read of an instance-rate binding as `vertexCount × stride` from the
 /// binding offset (here `6 ×` the instance stride, the quad's six
@@ -470,7 +469,7 @@ impl RingCursor {
 /// at increasing offsets (`queue.write_buffer`), so the encodes between two
 /// submits each keep their own region. It grows (up to [`RING_MAX`]) until
 /// it holds at least four encodes of the largest draw list seen; a list of
-/// more than `RING_MAX / 4` instances (untrusted scene content, D25) uses a
+/// more than `RING_MAX / 4` instances (untrusted scene content) uses a
 /// per-encode buffer. An encode whose instances equal the previous one's
 /// reuses that region without writing. Every region (and an owned buffer)
 /// holds at least [`MIN_BOUND_INSTANCES`] initialised instances.
@@ -964,7 +963,7 @@ impl QuadRenderer {
     }
 
     /// Replaces the vector-font atlas with the glyphs of `font` (the
-    /// table's 5×7 font, D32). The upload uses the renderer's own queue.
+    /// table's 5×7 font). The upload uses the renderer's own queue.
     pub(super) fn set_font(&mut self, font: &BitmapFont) {
         let (aw, ah, atlas) = font_atlas(font);
         let tex = upload_rgba8(
@@ -1211,7 +1210,7 @@ mod tests {
         assert!(c.capacity() as u64 * SIZE - a >= 6 * SIZE);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): every list reserves
+    /// #430: every list reserves
     /// `max(n, 6)` slots: 0, 1, 5 → 6; 6 → 6; 7 → 7.
     #[test]
     fn reserved_slots_pad_short_lists_to_six() {
@@ -1221,7 +1220,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): slot byte ranges
+    /// #430: slot byte ranges
     /// are whole instances from the slot offset.
     #[test]
     fn slot_bytes_are_instance_strides() {
@@ -1230,7 +1229,7 @@ mod tests {
         assert_eq!(slot_bytes(10, 7), (640, 17 * 64));
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a short list is
+    /// #430: a short list is
     /// written as six instances, the real ones first and zeroed padding
     /// after; a list of six or more needs no block.
     #[test]
@@ -1246,7 +1245,7 @@ mod tests {
         assert!(short_list_block(&list(7)).is_none());
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): an owned buffer's
+    /// #430: an owned buffer's
     /// contents hold at least six instances (the real ones unchanged, then
     /// zeroes); a long list is used as it is, without a copy.
     #[test]
@@ -1264,7 +1263,7 @@ mod tests {
         ));
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): consecutive writes
+    /// #430: consecutive writes
     /// of 0/1/5/6/7 instances reserve `max(n, 6)` slots each, back to back
     /// from slot 0, every region binding at least six instances.
     #[test]
@@ -1283,7 +1282,7 @@ mod tests {
         assert_eq!(c.capacity(), RING_INITIAL, "capacity unchanged");
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a list that would
+    /// #430: a list that would
     /// leave fewer than six slots before the buffer's end wraps to slot 0,
     /// so no region (short or long) ends past the buffer.
     #[test]
@@ -1307,7 +1306,7 @@ mod tests {
         assert_bound_six(&c, (at, slots), 1);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the same list again
+    /// #430: the same list again
     /// reuses its region without a write, still binding six slots, for
     /// every length 0/1/5/6/7, including a region that ends at the buffer's
     /// end.
@@ -1349,7 +1348,7 @@ mod tests {
         assert!(matches!(c.plan(&list(3)), RingPlan::Write { .. }));
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): capacity grows as
+    /// #430: capacity grows as
     /// before (four lists of `n`, power of two, at most `RING_MAX`),
     /// restarting at slot 0 in a fresh buffer; more than `RING_MAX / 4`
     /// instances take an owned buffer and leave the ring unchanged.

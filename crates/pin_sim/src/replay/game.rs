@@ -11,7 +11,7 @@
 //! exactly those operations instead ([`GameOp`]), each with the tick it was
 //! applied before, and [`replay_game`] applies the same operations through
 //! the same calls at the same tick boundaries, then advances one tick, with
-//! no bot running. Same binary and machine (D9) gives the same final
+//! no bot running. Same binary and machine gives the same final
 //! [`state_hash`](Simulation::state_hash) and score as the bot game.
 //!
 //! The format is a sibling of the [`Recording`](super::Recording) file

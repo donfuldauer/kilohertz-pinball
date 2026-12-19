@@ -1,4 +1,4 @@
-//! Issue #382 (KP-161), SPEC §7.4 REQ-VIS-001: the generated wireform tubes
+//! Issue #382 (KP-161): the generated wireform tubes
 //! follow the physics rails. For every wireform whose ring count was not
 //! capped by the vertex budget, every ring centre and every chord midpoint
 //! between consecutive ring centres of both tubes is within 0.5 mm of the
@@ -14,7 +14,7 @@ use pin_tablegen::parts::{
 };
 use proptest::prelude::*;
 
-/// The fixed check tolerance, metres (REQ-VIS-001: 0.5 mm).
+/// The fixed check tolerance, metres (0.5 mm).
 const TOL: f64 = 0.5e-3;
 
 fn scene() -> KitScene {
@@ -201,7 +201,7 @@ fn check(def: &SplineDef, radius_mm: f32, sides: u32) -> Result<bool, String> {
     Ok(uncapped)
 }
 
-/// REQ-VIS-001 (SPEC §7.4), issue #382: the minimal failing input from CI run
+/// Issue #382: the minimal failing input from CI run
 /// 47606664659 (chord midpoint of ring 75 was 0.511 mm off) now follows the
 /// rails within 0.5 mm.
 #[test]
@@ -306,7 +306,7 @@ fn def_of(
 }
 
 proptest! {
-    /// REQ-VIS-001 (SPEC §7.4), issue #382: random valid wireforms, ring
+    /// Issue #382: random valid wireforms, ring
     /// centres, chord midpoints (when uncapped) and vertices follow the
     /// rails within 0.5 mm; deterministic; at most 3000 vertices.
     #[test]
@@ -319,7 +319,7 @@ proptest! {
         }
     }
 
-    /// REQ-VIS-001 (SPEC §7.4), issue #382: `rail_params` at 2e-4 m, when it
+    /// Issue #382: `rail_params` at 2e-4 m, when it
     /// fits, is strictly increasing from 0 to `max_t` within the cap; when
     /// 4.5e-4 m fits, rail 0 has at least two rings.
     #[test]
@@ -345,7 +345,7 @@ proptest! {
     }
 }
 
-/// REQ-VIS-001 (SPEC §7.4), issue #382: a fixed grid of tightly rolled
+/// Issue #382: a fixed grid of tightly rolled
 /// curves, all within 0.5 mm; at least half stay within the ring budget so
 /// the chord check is not vacuous.
 #[test]

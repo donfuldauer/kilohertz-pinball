@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(l.specular, 0.0);
     }
 
-    /// The 13 kinds in `ALL` order (REQ-VIS-004, #95 KP-015).
+    /// The 13 kinds in `ALL` order (#95 KP-015).
     const KINDS_KP015: [(MaterialKind, &str); 13] = [
         (MaterialKind::ChromeSteel, "pbr_chrome_steel"),
         (MaterialKind::CeramicPearl, "pbr_ceramic_pearl"),
@@ -376,7 +376,7 @@ mod tests {
         (MaterialKind::Lens, "pbr_lens"),
     ];
 
-    /// REQ-VIS-004 (#95 KP-015): `ALL` order, exact shader names (round
+    /// #95 KP-015: `ALL` order, exact shader names (round
     /// trip, exact matching) and the blended kinds.
     #[test]
     fn req_vis_004_kp015_all_names_and_transparency() {
@@ -405,7 +405,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIS-004 (#95 KP-015): the six 5.1 kinds keep their parameters
+    /// #95 KP-015: the six 5.1 kinds keep their parameters
     /// bit for bit.
     #[test]
     fn req_vis_004_kp015_old_kinds_unchanged() {
@@ -460,7 +460,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004 (#95 KP-015): every constraint of the brief's item 2 on
+    /// #95 KP-015: every constraint of the brief's item 2 on
     /// the seven new kinds.
     #[test]
     fn req_vis_004_kp015_new_kind_constraints() {
@@ -510,7 +510,7 @@ mod tests {
         assert!(l.roughness <= 0.2);
     }
 
-    /// REQ-VIS-004 (#95 KP-015): every kind's parameters are finite and in
+    /// #95 KP-015: every kind's parameters are finite and in
     /// range, and the 64-byte GPU layout round-trips through `Pod`.
     #[test]
     fn req_vis_004_kp015_params_pod_valid() {
@@ -541,7 +541,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// REQ-VIS-004 (#95 KP-015): `from_gltf_factors` clamps any input
+        /// #95 KP-015: `from_gltf_factors` clamps any input
         /// (NaN, ±inf, out of range) for every kind, the new ones included.
         #[test]
         fn req_vis_004_kp015_gltf_factors_clamp(

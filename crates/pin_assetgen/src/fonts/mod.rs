@@ -8,10 +8,10 @@
 //!   the usual "large" DMD style and keeps both sizes visually consistent.
 //!   The derivation smears the dense glyphs `# * @ M N W` (their 5×7 columns
 //!   touch), so those six are hand-tuned 8×16 bitmaps instead
-//!   ([`HAND_TUNED_8X16`]; DECISIONS "#132 — Hand-tuned 8x16 glyphs").
+//!   ([`HAND_TUNED_8X16`]).
 //!
 //! A table bundle can replace either font by asset id (`font_dmd_5x7`,
-//! `font_dmd_8x16`, D32): [`BitmapFont::from_sheet_png`] reads the glyph
+//! `font_dmd_8x16`): [`BitmapFont::from_sheet_png`] reads the glyph
 //! sheet format the kit writes (`art::font_sheet`, [`sheet_size`]).
 //!
 //! Characters outside 32–126 have no glyph ([`BitmapFont::glyph`] returns
@@ -180,8 +180,8 @@ const fn all_5x7() -> [Rows; 95] {
     out
 }
 
-/// The hand-tuned 8×16 glyphs `(char, rows)` that replace the derived ones
-/// (DECISIONS "#132 — Hand-tuned 8x16 glyphs"). Capitals use rows 1..=14
+/// The hand-tuned 8×16 glyphs `(char, rows)` that replace the derived ones. Capitals use rows
+/// 1..=14
 /// like the derived capitals. `M`, `W`, `#` and `*` are left-right mirror
 /// symmetric, `N` is 180°-rotation symmetric, and `M`, `N` and `W` have
 /// stems exactly two pixels wide (columns 0–1 and 6–7) on at least 10 rows.
@@ -461,7 +461,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 4.6: every 8×16 glyph except the six hand-tuned ones
+    /// Every 8×16 glyph except the six hand-tuned ones
     /// (`# * @ M N W`, #132) is the 5×7 derivation.
     #[test]
     fn big_font_matches_small_font() {
@@ -490,7 +490,7 @@ mod tests {
         r.reverse_bits()
     }
 
-    /// SPEC §4 4.6 (#132): the six hand-tuned 8×16 glyphs `# * @ M N W`
+    /// #132: the six hand-tuned 8×16 glyphs `# * @ M N W`
     /// replace the derived rows, stay in the cell, are non-blank, differ
     /// from the derivation and from every other glyph and the fallback;
     /// M, W, # and * mirror; N is 180° symmetric; M, N, W have 2-pixel stems.

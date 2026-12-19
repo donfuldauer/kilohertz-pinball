@@ -1,8 +1,7 @@
 //! #282 (KP-131) implementer tests: a stand-up target is a `[[mechs]]`
 //! entry of kind `standup_target` (CR-017) with a collider the ball hits
 //! and a switch, and its mesh is generated from the same parameters with
-//! the face as the moving node `mech:<id>.face` (SPEC §7.4 REQ-VIS-001,
-//! REQ-VIS-002, REQ-VIS-006). End to end on the `fixtures/kp131` table:
+//! the face as the moving node `mech:<id>.face`. End to end on the `fixtures/kp131` table:
 //! generate, write, `load_table`, build a `MechSet`, strike the face.
 
 #[path = "mech_kit_common.rs"]
@@ -64,7 +63,7 @@ fn solver(pitch_deg: f32) -> BallSolver {
     BallSolver::new(cfg, &builtin_profiles().collect::<Vec<_>>())
 }
 
-/// REQ-VIS-001, REQ-VIS-002 (issue #282 acceptance 1): the fixture's
+/// Issue #282 acceptance 1: the fixture's
 /// stand-up target loads through `load_table` with its switch, is drawn
 /// as `mech:<id>.face` + `visual:mech:<id>#base` whose face bounds equal
 /// the collider footprint (the generator's and the solver's `MechSet`)
@@ -75,7 +74,7 @@ fn req_vis_001_fixture_face_matches_the_collider_footprint() {
     let i = t.manifest.mechs.iter().position(|m| m.id == ID).unwrap();
     let def = &t.manifest.mechs[i];
     assert_eq!(def.kind, MechKind::StandupTarget);
-    // Slot convention (REQ-VIS-002): the loader keeps manifest order, one
+    // Slot convention: the loader keeps manifest order, one
     // mech per `[[mechs]]` entry.
     assert_eq!(t.mechs.len(), t.manifest.mechs.len());
     assert_eq!(t.mechs[i].name, ID);
@@ -122,10 +121,10 @@ fn req_vis_001_fixture_face_matches_the_collider_footprint() {
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-001 (issue #282 acceptance 1, "the ball striking it closes its
-/// switch"): the loaded fixture builds a `MechSet`; a ball rolled into the
+/// Issue #282 acceptance 1, "the ball striking it closes its
+/// switch": the loaded fixture builds a `MechSet`; a ball rolled into the
 /// face and a ball dropped onto the footprint each close the switch, and
-/// neither ends inside the box (REQ-VIS-006).
+/// neither ends inside the box.
 #[test]
 fn req_vis_001_fixture_strike_closes_the_switch() {
     let (_b, t, _) = kp131_bundle("kp131_strike");
@@ -173,7 +172,7 @@ fn req_vis_001_fixture_strike_closes_the_switch() {
     }
 }
 
-/// REQ-VIS-001 (issue #282 acceptance 2): an undrawn stand-up target is an
+/// Issue #282 acceptance 2: an undrawn stand-up target is an
 /// UndrawnCollider naming `mech:<id>`; a sensor `target` switch with a
 /// position (no collider) gets no finding.
 #[test]

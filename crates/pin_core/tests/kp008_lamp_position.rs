@@ -1,5 +1,5 @@
-//! KP-008 (#88): optional `[[lamps]]` `position` / `radius` (REQ-VIS-004) and the
-//! `dynamic_meshes` slot convention (REQ-VIS-002).
+//! KP-008 (#88): optional `[[lamps]]` `position` / `radius` and the
+//! `dynamic_meshes` slot convention.
 
 use core::mem::{offset_of, size_of};
 use pin_core::snapshot::{
@@ -232,7 +232,7 @@ fn req_vis_004_existing_table_files_parse_unchanged() {
     assert_eq!(fx, again);
 }
 
-/// REQ-VIS-004: a discovered table that uses lamp `position` and `radius` (as a production
+/// A discovered table that uses lamp `position` and `radius` (as a production
 /// table may) parses, round-trips and is accepted by the discovery check; the same text under
 /// a frozen legacy path is still rejected, so the legacy check keeps its strength.
 #[test]

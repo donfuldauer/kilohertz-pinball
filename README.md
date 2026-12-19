@@ -47,12 +47,12 @@ The engine was built by autonomous coding agents in 10 waves (0 to 9), with one 
 | `physics_defaults.toml` | Global physics tunables; data-only tuning happens here. |
 | `versions.toml` | Dependency pins and toolchain version produced by the Subphase 0.1 spikes. |
 | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/`, `.claude/` | Agent instructions, custom subagents, skills and Claude Code settings for both Claude Code and Gemini / Antigravity (see [Development process](#development-process)). |
-| `docs/` | Process, development guide, decision and run logs, authoring guide, protocol and threat model (see [Development process](#development-process)). |
+| `docs/` | Process, development guide, authoring guide, protocol and threat model (see [Development process](#development-process)). |
 | `.github/` | Workflows (`ci.yml`, `release.yml`, `rules-wasm.yml`, `soak.yml`, `spikes.yml`; see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) "CI"), the `work-unit` issue template and the pull request template. |
 
 ## Implemented
 
-Source: [`docs/RUN_LOG.md`](docs/RUN_LOG.md) (reviewer and verifier pass rows, wave gate rows), the git history and the code in `crates/`. The wave-by-wave record is the run log.
+Source: the git history and the code in `crates/`.
 
 | Wave | Subphases | Status |
 |---|---|---|
@@ -71,7 +71,7 @@ Source: [`docs/RUN_LOG.md`](docs/RUN_LOG.md) (reviewer and verifier pass rows, w
 
 Post-wave fixes recorded in the run log (all merged to `main`):
 
-- **w7pre process and docs:** decision and queue entries become one file per unit under `docs/decisions/` and `docs/queue/` (D41, superseded on 2026-11-20 by one decision log and a P8-only human queue, `docs/PROCESS.md` P1); main-branch CI runs are no longer cancelled; the Fable-allowance ask rule (D42); [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) with accepted risk TM-1 (fix-13, PR #47); telemetry session-id deferral in [`docs/TELEMETRY_PROTOCOL.md`](docs/TELEMETRY_PROTOCOL.md) (fix-12, PR #46).
+- **w7pre process and docs:** main-branch CI runs are no longer cancelled; the Fable-allowance ask rule; [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) with accepted risk TM-1 (fix-13, PR #47); telemetry session-id deferral in [`docs/TELEMETRY_PROTOCOL.md`](docs/TELEMETRY_PROTOCOL.md) (fix-12, PR #46).
 - **w7pre tests and tables:** proptest/f32 workaround tripwire in `tests/spec_ci`; geometric Banana bat-pose test; grey-box below-deck catch gaps closed; queue rulings on VUK scatter, backbox escape box and ramp corner-clip limit.
 - **fix-10 (PR #50):** sRGB-correct display-layer blending through `LayerTarget` / `LayerCompositor` in `pin_render`, wired into the `pin_app` presenter.
 - **fix-11 (PR #49):** telemetry ring capacity clamped to a safe minimum with a best-effort warning.
@@ -254,8 +254,6 @@ The project is built by AI coding agents under [`docs/PROCESS.md`](docs/PROCESS.
 | [`docs/PROCESS.md`](docs/PROCESS.md) | How work is done: sources of truth, rules, model routing, agents, review and merge, failure policy. |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Toolchain, agent environment, workspace map, commands, CI, coverage floors, gate scripts, contract owners. |
 | [`docs/BRIEF_TEMPLATE.md`](docs/BRIEF_TEMPLATE.md) | The delegation brief every agent receives. |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Every decision an agent or the owner made, with rationale. |
-| [`docs/RUN_LOG.md`](docs/RUN_LOG.md) | Every work attempt, review round, gate result and merge. |
 | [`docs/CUSTOM_PARTS.md`](docs/CUSTOM_PARTS.md) | Customize parts, import models, compare surface, spring and multi-axis mounts, score hits, level the cabinet and tune the tilt bob with Sky Deck. |
 | [`docs/CAD.md`](docs/CAD.md) | Export the built playfield to DXF and inspect dimensions and spring travel in a CSV inventory. |
 | [`docs/AUTHORING.md`](docs/AUTHORING.md) | How to author tables with `layout.toml` and `pin_tablegen`. |

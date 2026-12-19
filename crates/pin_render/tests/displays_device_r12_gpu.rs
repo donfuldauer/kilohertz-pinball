@@ -1,5 +1,5 @@
 //! #163 gate round 12 (review 6076344934, findings 21 and 25), GPU tests of
-//! the display renderers (REQ-VIEW-002, SPEC §7.1; D25 untrusted bundles):
+//! the display renderers (untrusted bundles):
 //!
 //! * finding 21: a display renderer writes and submits with the queue of the
 //!   device that owns its textures, so a caller that passes another
@@ -9,10 +9,10 @@
 //!   repeated lamp ids and lamp-less layers, and allocates nothing on the
 //!   unchanged-frame path.
 //!
-//! D30: analytic pixel assertions only (no snapshots). This binary holds two
+//! Analytic pixel assertions only (no snapshots). This binary holds two
 //! contexts for its whole life, created one after the other on one thread
 //! and never dropped (a lavapipe device created or destroyed while another
-//! renders crashed the driver, DECISIONS "Wave 5 gate fix"); the tests run
+//! renders crashed the driver); the tests run
 //! one at a time under a lock.
 #![cfg(feature = "gpu-tests")]
 
@@ -214,7 +214,7 @@ const SECOND: [u8; 4] = [30, 170, 90, 255];
 
 // ---------- finding 21: owning queue ----------
 
-/// REQ-VIEW-002 / D25 (#163 round 12, finding 21): a `ScoreRenderer::Lcd`
+/// #163 round 12, finding 21: a `ScoreRenderer::Lcd`
 /// built on context A takes `set_image` and `update` with context B's
 /// arguments: no panic, no validation error on either device, `set_image`
 /// is `Ok` and marks the display changed, the image is drawn with exactly
@@ -271,7 +271,7 @@ fn req_view_002_lcd_image_upload_uses_owning_queue() {
             assert_eq!(
                 texel(&px, w, x, y),
                 colour,
-                "{step}: REQ-VIEW-002 texel ({x},{y}) is the uploaded image colour"
+                "{step}: texel ({x},{y}) is the uploaded image colour"
             );
         }
         if let ScoreRenderer::Lcd(l) = &r {
@@ -280,7 +280,7 @@ fn req_view_002_lcd_image_upload_uses_owning_queue() {
     }
 
     // A refused image through the foreign context leaves the previous one
-    // and the dirty flag alone (D25).
+    // and the dirty flag alone.
     no_validation_errors("refused", devices, || {
         let bad = RgbaImage {
             width: 4,
@@ -297,7 +297,7 @@ fn req_view_002_lcd_image_upload_uses_owning_queue() {
     assert_eq!(texel(&px, w, w / 2, h / 2), SECOND, "previous image stays");
 }
 
-/// REQ-VIEW-002 (#163 round 12, finding 21): a DMD `ScoreRenderer` built on
+/// #163 round 12, finding 21: a DMD `ScoreRenderer` built on
 /// context A takes frames through context B's queue: no panic, no
 /// validation error, and the lit dot centre shows the frame.
 #[test]
@@ -345,7 +345,7 @@ fn req_view_002_dmd_frame_upload_uses_owning_queue() {
     for c in 0..3 {
         assert!(
             (f32::from(got[c]) - want[c] * 255.0).abs() <= 2.0,
-            "REQ-VIEW-002 lit dot centre {got:?} vs {want:?}"
+            "lit dot centre {got:?} vs {want:?}"
         );
     }
     let dark = texel(&px, w, off[0] as u32, off[1] as u32);
@@ -355,7 +355,7 @@ fn req_view_002_dmd_frame_upload_uses_owning_queue() {
     );
 }
 
-/// REQ-VIEW-002 (#163 round 12, finding 21): a `ScoreTexture` (LCD) and a
+/// #163 round 12, finding 21: a `ScoreTexture` (LCD) and a
 /// `BackglassTexture` built on context A take `set_image` / `update` with
 /// context B: no panic, no validation error, and level 0 holds the uploaded
 /// image colour (the redraw is recorded and submitted on A).
@@ -375,7 +375,7 @@ fn req_view_002_display_textures_use_owning_queue() {
         assert!(t.update(b, &list), "a new image redraws");
     });
     let px = read_rgba8(a, t.texture(), w, h);
-    assert_eq!(texel(&px, w, w / 2, h / 2), SECOND, "REQ-VIEW-002 level 0");
+    assert_eq!(texel(&px, w, w / 2, h / 2), SECOND, "level 0");
     assert_eq!(t.redraw_count(), 2);
 
     let desc = BackglassDesc {
@@ -390,7 +390,7 @@ fn req_view_002_display_textures_use_owning_queue() {
         assert!(!bt.update(b, &[]), "unchanged lamps do not");
     });
     let px = read_rgba8(a, bt.texture(), 8, 6);
-    assert_eq!(texel(&px, 8, 4, 3), FIRST, "REQ-VIEW-002 translite level 0");
+    assert_eq!(texel(&px, 8, 4, 3), FIRST, "translite level 0");
 }
 
 // ---------- finding 25: needs_redraw without allocation ----------
@@ -416,7 +416,7 @@ fn target(ctx: &GpuContext, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView
     (tex, view)
 }
 
-/// REQ-VIEW-002 (#163 round 12, finding 25): layers `[plain, lamp 2,
+/// #163 round 12, finding 25: layers `[plain, lamp 2,
 /// lamp 0, plain, lamp 2]` depend on lamps `[2, 0, 2]` in layer order with
 /// the repeat kept; after a draw, `needs_redraw` compares each referenced
 /// lamp with the level it was drawn at (an order or de-duplication slip

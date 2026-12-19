@@ -1,4 +1,4 @@
-//! 6.2 T5, D5: the real Sky Deck simulation stepped through
+//! 6.2 T5: the real Sky Deck simulation stepped through
 //! `pin_app::orchestrator::SimLoop` makes no heap allocation per tick once
 //! warmed up: normal play with every flipper, the Sky Bridge opening and
 //! closing, and a Night Overdrive start (UV tint, scene, Glo-Ball spawn and

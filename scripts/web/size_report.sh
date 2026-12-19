@@ -1,8 +1,8 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# Size report of the browser engine modules (#178 KP-084; REQ-WEB-012, design W20): raw, gzip -9
+# Size report of the browser engine modules (#178 KP-084; design W20): raw, gzip -9
 # and brotli (quality 11, lgwin 24) through Node's zlib, against the brotli budgets of
-# REQ-WEB-012 (WebGPU 2.5 MiB, WebGL2 3.0 MiB). No python, no GNU du/stat.
+# (WebGPU 2.5 MiB, WebGL2 3.0 MiB). No python, no GNU du/stat.
 #
 # usage: sh scripts/web/size_report.sh [DIST_DIR]        (default <repo>/target/web/dist)
 #        sh scripts/web/size_report.sh NAME=FILE...        (explicit modules; NAME webgpu or

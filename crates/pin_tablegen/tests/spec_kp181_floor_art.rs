@@ -1,5 +1,5 @@
 //! KP-181 (#427): the playfield floor uses the `playfield_art` material.
-//! REQ-VIS-003 (SPEC §7, D32, Appendix F.3). Black-box structural tests.
+//! Black-box structural tests.
 
 mod spec_kp181_support;
 

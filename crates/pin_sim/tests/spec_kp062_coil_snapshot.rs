@@ -1,4 +1,4 @@
-//! KP-062 (#148), REQ-LAT-005 and REQ-LAT-004 (SPEC §7.5): the simulation
+//! KP-062 (#148): the simulation
 //! publishes `FlipperState::coil_energised` for every published flipper every
 //! tick. On the Subphase 2.5 fixture (two `DedicatedButton` flippers, the
 //! first bound to `left_flipper`, the second to `right_flipper`) a press
@@ -66,7 +66,7 @@ fn held(events: &[(u64, CabinetInput, bool)], input: CabinetInput, tick: u64) ->
         .is_some_and(|e| e.2)
 }
 
-/// REQ-LAT-005 / REQ-LAT-004: false before the press, true in the applying
+/// False before the press, true in the applying
 /// tick's snapshot and while held, false in the release's applying tick;
 /// the other flipper stays false throughout.
 #[test]
@@ -96,7 +96,7 @@ fn req_lat_005_press_and_release_flag_in_applying_ticks() {
     );
 }
 
-/// REQ-LAT-005: the same for the right flipper with the left one idle.
+/// The same for the right flipper with the left one idle.
 #[test]
 fn req_lat_005_right_flipper_flag_and_left_untouched() {
     let snaps = on_sim_thread(|| {
@@ -118,7 +118,7 @@ fn req_lat_005_right_flipper_flag_and_left_untouched() {
     }
 }
 
-/// REQ-LAT-005: two identical runs publish equal snapshots, flag included.
+/// Two identical runs publish equal snapshots, flag included.
 #[test]
 fn req_lat_005_two_identical_runs_publish_equal_snapshots() {
     let events = [
@@ -156,7 +156,7 @@ fn schedule() -> impl Strategy<Value = Vec<(u64, CabinetInput, bool)>> {
     })
 }
 
-/// REQ-LAT-005 (R7, property): over random press/release schedules of both
+/// R7, property: over random press/release schedules of both
 /// flippers, every tick's flag equals whether that flipper's button is held
 /// at that tick.
 #[test]
@@ -198,7 +198,7 @@ fn golden() -> u64 {
     parse_state_hash(&text).expect("golden has state_hash=<hex>")
 }
 
-/// REQ-LAT-005 / R3: the flag is not hashed: the replay fixture's 10 000-tick
+/// R3: the flag is not hashed: the replay fixture's 10 000-tick
 /// pattern (flippers pressed, so the flag is set and cleared many times)
 /// still ends at the golden hash, and an idle run (flag never set) is
 /// deterministic.

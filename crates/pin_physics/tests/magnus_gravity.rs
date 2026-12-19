@@ -1,23 +1,23 @@
-//! SPEC §4 Subphase 2.7 Verification 2, KP-053 (issue #134): Magnus
+//! Verification 2, KP-053 (issue #134): Magnus
 //! free-flight accuracy must not depend on the gravity the hook was
 //! registered with.
 //!
 //! Independent black-box tests. A spinning ball flies through an empty
 //! world (no contacts), so the only velocity changes per 1 ms tick are the
-//! solver's gravity `g·DT` and the Magnus hook (SPEC §4 2.2-S sub-step
+//! solver's gravity `g·DT` and the Magnus hook (S sub-step
 //! order: gravity, magnet force, external hooks). The measured lateral
 //! acceleration of one tick is
 //!
 //! `acc = (v_after − v_before)/DT − g_applied`
 //!
 //! with `g_applied = solver.config().gravity` (the gravity actually in force
-//! for that tick), and it must match the Magnus law (SPEC §3.2)
+//! for that tick), and it must match the Magnus law
 //!
 //! `expect = S_m (ω_before × v̄) / m`,  `v̄ = ½(v_before + v_after)`
 //!
 //! within `|acc − expect| ≤ 1 % · |expect| + FLOOR` on every tick, for any
 //! solver gravity, whether it was set before or after the hook was
-//! registered, and when it changes mid-run (D9: everything is simulated
+//! registered, and when it changes mid-run (everything is simulated
 //! time, no sleeps, no wall clock).
 
 use glam::{DVec3, Vec3};
@@ -41,7 +41,7 @@ const S_M: f32 = 3.011_375_2e-5;
 /// dominates the f32 floor. The per-tick rotation angle stays below 0.01 rad.
 const S_M_PROP: f32 = 10.0 * S_M;
 
-/// Relative accuracy bound of SPEC §4 Subphase 2.7 Verification 2.
+/// Relative accuracy bound of Verification 2.
 const REL: f64 = 0.01;
 
 /// Absolute f32-noise floor on the per-tick acceleration (m/s²).
@@ -65,7 +65,7 @@ const G_SIDE_X: Vec3 = Vec3::new(29.4, 0.0, 0.0);
 const G_SIDE_Y: Vec3 = Vec3::new(0.0, -29.4, 0.0);
 const G_DEFAULT: Vec3 = Vec3::new(0.0, 0.0, -9.81);
 
-/// The gravities exercised (SPEC §4 2.7 Verification 2 at any gravity).
+/// The gravities exercised (Verification 2 at any gravity).
 const GRAVITIES: [Vec3; 5] = [G_ZERO, G_MOON, G_SIDE_X, G_SIDE_Y, G_DEFAULT];
 
 fn globall_id() -> ProfileId {
@@ -173,7 +173,7 @@ impl Meter {
         }
     }
 
-    /// Steps `n` ticks and checks the SPEC §4 2.7 Verification 2 criterion
+    /// Steps `n` ticks and checks the Verification 2 criterion
     /// on each one.
     fn run(&mut self, s: &mut BallSolver, geo: &Geometry, h: BallHandle, n: usize) {
         let mut events = BallEvents::default();
@@ -210,7 +210,7 @@ impl Meter {
 
     fn check(&self, label: &str) {
         if let Some(f) = &self.failure {
-            panic!("{label}: SPEC §4 2.7 Verification 2 criterion broken at {f}");
+            panic!("{label}: Verification 2 criterion broken at {f}");
         }
         assert!(
             self.worst_rel_large <= REL,
@@ -267,21 +267,21 @@ fn deterministic_case(g: Vec3, label: &str) {
     }
 }
 
-/// SPEC §4 Subphase 2.7 Verification 2, KP-053: zero gravity set after
+/// Verification 2, KP-053: zero gravity set after
 /// registration, Glo-Ball defaults; max relative error ≤ 1 %.
 #[test]
 fn spec_2_7_v2_kp053_zero_gravity_set_after_registration() {
     deterministic_case(G_ZERO, "zero g");
 }
 
-/// SPEC §4 Subphase 2.7 Verification 2, KP-053: moon gravity set after
+/// Verification 2, KP-053: moon gravity set after
 /// registration, Glo-Ball defaults; max relative error ≤ 1 %.
 #[test]
 fn spec_2_7_v2_kp053_moon_gravity_set_after_registration() {
     deterministic_case(G_MOON, "moon g");
 }
 
-/// SPEC §4 Subphase 2.7 Verification 2, KP-053: 29.4 m/s² sideways gravity
+/// Verification 2, KP-053: 29.4 m/s² sideways gravity
 /// set after registration, Glo-Ball defaults; max relative error ≤ 1 %.
 #[test]
 fn spec_2_7_v2_kp053_sideways_gravity_set_after_registration() {
@@ -289,7 +289,7 @@ fn spec_2_7_v2_kp053_sideways_gravity_set_after_registration() {
     deterministic_case(G_SIDE_Y, "sideways -y 29.4");
 }
 
-/// SPEC §4 Subphase 2.7 Verification 2, KP-053: gravity changed mid-run
+/// Verification 2, KP-053: gravity changed mid-run
 /// (default → moon → 29.4 sideways); the criterion holds on every tick,
 /// including the first tick after each change, so the hook reads the
 /// gravity of the current sub-step instead of a cached one.
@@ -323,7 +323,7 @@ fn spec_2_7_v2_kp053_gravity_changed_mid_run() {
     }
 }
 
-/// SPEC §4 Subphase 2.7 Verification 2, KP-053 control: with
+/// Verification 2, KP-053 control: with
 /// `magnus_coeff = 0` the hook adds exactly nothing, so under any gravity
 /// (set after registration) every tick's velocity is bit-identical to a
 /// solver without the hook and the velocity change is exactly `g·DT`.
@@ -353,8 +353,7 @@ fn spec_2_7_v2_kp053_zero_coefficient_adds_nothing() {
                 );
                 // Δv is g·DT up to the solver's own f32 rounding of its
                 // gravity integration (the hookless solver above rounds the
-                // same way; see DECISIONS.md "#134 — Zero-coefficient
-                // control compares bits with a hookless solver"): at most
+                // same way): at most
                 // 2 ulp of the velocity component.
                 for i in 0..3 {
                     let ulp = f32::EPSILON * max_f32(v0[i].abs(), v1[i].abs());
@@ -395,7 +394,7 @@ fn not_parallel(w: Vec3, v: Vec3) -> bool {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// SPEC §4 Subphase 2.7 Verification 2, KP-053 property: for random
+    /// Verification 2, KP-053 property: for random
     /// spin and velocity, at zero, moon, 29.4 m/s² sideways (+x and −y) and
     /// default gravity, in both registration orders (built with the gravity
     /// then hooked; hooked at default gravity then `set_gravity`), with

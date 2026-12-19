@@ -4,7 +4,7 @@
 # Scan the captured stdout/stderr of a run under the Khronos Vulkan validation
 # layer (VK_LOADER_LAYERS_ENABLE='*validation*', VK_LAYER_REPORT_FLAGS=info,warn,error,
 # WGPU_VALIDATION=0) and fail on any error-level validation message.
-# Issue #312 / KP-141; SPEC §4 Subphase 1.4 deliverable 1; D19.
+# Issue #312 / KP-141.
 #
 # Exit codes:
 #   0  the layer loaded and the log has no error-level validation message
@@ -22,7 +22,7 @@
 #   SYNC-HAZARD-READ-AFTER-WRITE(ERROR / SPEC): msgNum: -455515022 - Validation Error: [ SYNC-HAZARD-READ-AFTER-WRITE ] Object 0: handle = 0x..., type = VK_OBJECT_TYPE_QUEUE; | MessageID = 0xe4d96472 | vkQueueSubmit():  Hazard READ_AFTER_WRITE ...
 #   <id>(WARNING / PERF): msgNum: N - Validation Performance Warning: [ <id> ] ...
 # A host that registers its own debug-report callback (vulkaninfo) prints:
-#   WARNING: [Validation] Code 0 : Validation Warning: [ UNASSIGNED-BestPractices-Error-Result ] ...
+#   WARNING: [Validation] Code 0: Validation Warning: [ UNASSIGNED-BestPractices-Error-Result ] ...
 # With VK_LOADER_DEBUG=layer the loader prints the load marker:
 #   INFO | LAYER:      Insert instance layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)
 # A clean run with only the #232 settings prints NO layer line at all, so the
@@ -37,7 +37,7 @@
 #     severity;
 #   - a layer line whose severity field is ERROR: the messenger form
 #     "<id>(ERROR / <TYPE>): msgNum: ..." and the older
-#     "ERROR : VALIDATION - Message Id Number: ..." form.
+#     "ERROR: VALIDATION - Message Id Number: ..." form.
 # Loader lines ("ERROR | LAYER: ...", "WARNING | LAYER: ...") and program
 # output such as "error: XDG_RUNTIME_DIR is invalid" are not validation
 # messages and are not errors here.

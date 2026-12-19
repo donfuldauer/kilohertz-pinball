@@ -1,4 +1,4 @@
-# KP-027 luma snapshots (D30 b)
+# KP-027 luma snapshots (b)
 
 Regression snapshots of the #108 KP-027 spec image tests
 (`spec_kp027_slots_gpu.rs`, `spec_kp027_balls_gpu.rs`): 4×4 box averages of
@@ -11,7 +11,7 @@ the Rec. 709 luma of the 8-bit frames, binary PGM (`P5`), one byte per pixel.
 | `held_<table>.pgm` | `req_vis_007_held_ball_is_hidden` | the location of a ball held 0.5 s in a VUK / scoop (200×200) |
 | `backglass_feature_lab_with_backbox.pgm` | `backbox_scene_is_composited_on_the_backglass` | Feature Lab's backglass route over the frame (320×320) |
 
-They are the second evidence of D30, never the only one: each test runs its
+They are the second evidence, never the only one: each test runs its
 analytic region checks on the same frames first and compares (or stores) no
 snapshot while one of them fails.
 

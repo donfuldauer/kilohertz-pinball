@@ -1,4 +1,4 @@
-// #177 KP-083 Node parity check (REQ-WEB-002, REQ-WEB-003; D9): the
+// #177 KP-083 Node parity check: the
 // combined wasm32 engine module (Lua with KHZ 1-38 and wasmi, one module)
 // equals the native headless run on every tick.
 //
@@ -7,10 +7,10 @@
 // soak: 20), the module's replay_digests text is compared line by line
 // with `pin_web_headless <bundle> <recording> <kind>`; the first difference
 // prints its tick and exits 1. Then, in the module: alloc_check is
-// `ticks=60000 allocs=0` for the three tables' bot60 with both backends
-// (REQ-WEB-003), and the Lua stream check passes on each table's pat60.
+// `ticks=60000 allocs=0` for the three tables' bot60 with both backends, and the Lua stream check passes on
+// each table's pat60.
 //
-// Golden mode (#184 KP-090, REQ-WEB-002; D9): with PIN_WEB_GOLDENS=<dir>
+// Golden mode (#184 KP-090): with PIN_WEB_GOLDENS=<dir>
 // (CI: crates/pin_web/tests/fixtures/goldens, produced by the Linux native
 // headless run) each case's module text is compared with the compact golden
 // <dir>/<case>.golden (ticks, last line, FNV-1a 64 of the whole text) and

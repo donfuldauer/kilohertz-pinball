@@ -1,8 +1,7 @@
 //! Parts kits I, II and III: generated visual meshes for the playfield
 //! parts, every mechanism, the ramps, wireforms, plastics, lamps and the
 //! apron, and the bundle validator rules that keep what is drawn equal to
-//! what is hit (SPEC §7.4, REQ-VIS-001, REQ-VIS-002, REQ-VIS-004,
-//! REQ-VIS-006, REQ-VIS-007).
+//! what is hit.
 //!
 //! Owners: #104 (KP-024, kit I), #106 (KP-025, kit II: mechs), #107
 //! (KP-026, kit III: ramps, wireforms, plastics, apron, lamps).
@@ -52,7 +51,7 @@
 //! | `gate` | `flap` | `bracket` | `flap`, when rest-set colliders are bound | flap: a copy of the glb colliders bound to it (`<id>`, `<id>.on`; all enabled at rest), else a flush plate `length` (default 40 mm) wide; bracket: flush feet |
 //! | `diverter` | `blade` | `hinge`, `base` | `blade`, when rest-set colliders are bound | blade: a copy of the colliders pin_sim enables at rest ([`rest_collider`]: `<id>.off` only; `<id>` and `<id>.on` are the active state and are not drawn), else a flush plate (the node is kept for slot binding); hinge and base: flush |
 //! | `newton_ball` | `cradle` | `rail`, `post` | — | all flush (no collider): a cradle ring where the ball rests, a rail along its path, a post disc at its end |
-//! | `vuk` (scoops, saucers) | — | `rim`, `cup` | — | rim: a flush ring around the hole; cup: the hole below the playfield, the capture radius wide and at least 30 mm deep (REQ-VIS-007) |
+//! | `vuk` (scoops, saucers) | — | `rim`, `cup` | — | rim: a flush ring around the hole; cup: the hole below the playfield, the capture radius wide and at least 30 mm deep |
 //! | `[[magnets]]` | — | `visual:magnet:<id>#cap` | — | a flush disc, [`MAGNET_CAP_RADIUS_MM`] in radius |
 //!
 //! ## Ramps, wireforms, plastics, lamps, apron (#107)
@@ -65,7 +64,7 @@
 //! |---|---|---|---|
 //! | `[[splines]]` of kind `wireform` (id not `tablegen:`), `[[splines]]` order | the spline id | the two rail tubes on the physics rails ([`wireform_visual`]; radius and sides of the bound `wireform` part, else 1.5 mm and 8; material the part's, else `chrome`) | `#support<k>` (a rod under the wire, only on a layer-0 post); with a bound `plastic_ramp` part (bound to the spline, or to the `ramps[i]` using it when the layout is known) `#floor` (between the rails, `width` wide, [`FLOOR_DROP_MM`] below the rail axes), `#wall_left`, `#wall_right` (`height` tall, `thickness` thick, at the floor's edges), `#flap` ([`FLAP_LENGTH_MM`] before the spline start, in the floor's plane) |
 //! | `[[lamps]]` with a `position`, `[[lamps]]` order | `lamp:<id>` (layer 0) | gi: a bulb of the bound `gi_bulb` part (default 10 × 20 mm); flasher: a dome of the bound `flasher_dome` part (default 38 × 30 mm), each whole only where no ball can reach it, else a flush lens disc ([`lamp_visual`]); insert: the bound `insert` part's lens `lift` above the position (no node without a bound part) | — |
-//! | `[[parts]]` of kind `plastic` or `decoration`, not bound, `[[parts]]` order | `part:<id>` (layer 0) | a plate of the style's shape, bottom face exactly at the declared `z`, placed per SPEC A.5 ([`plastic_visual`]) | — |
+//! | `[[parts]]` of kind `plastic` or `decoration`, not bound, `[[parts]]` order | `part:<id>` (layer 0) | a plate of the style's shape, bottom face exactly at the declared `z`, placed per ([`plastic_visual`]) | — |
 //! | the apron | `apron` (layer 0) | a box in front of the playfield's front edge ([`apron_visuals`]) | — |
 //! | the trough cover | `trough_cover` (layer 0) | a plate on the apron across the drain | — |
 //!
@@ -77,7 +76,7 @@
 //!
 //! Flush pieces lie at most [`FLUSH_MM`] above the mech's playfield (the
 //! `z` of its `position`); every other vertex lies within
-//! [`VISUAL_TOLERANCE_MM`] of the collider's solid (REQ-VIS-006). Each
+//! [`VISUAL_TOLERANCE_MM`] of the collider's solid. Each
 //! mech has at most [`MAX_MECH_VERTICES`] vertices. A mech the solver
 //! would refuse (non-finite, non-positive or over 0.5 m sizes, a layer
 //! above 7) is a generator error naming `mechs[i]`.
@@ -156,10 +155,8 @@
 //! drawn and checked like every mech above. A plain `[[switches]]` entry
 //! of kind `target` is a sensor with no collider, so nothing is drawn for
 //! it and the validator gives it no finding: drawing it would put a
-//! surface the ball passes through (REQ-VIS-006; DECISIONS.md "#282
-//! supersedes #106 — Stand-up targets are not drawn"). The REQ-VIS-006 guide-height
-//! recommendation (at least 1.2 ball diameters) is not enforced here
-//! (DECISIONS.md "#104 — Guide height of 1.2 ball diameters deferred").
+//! surface the ball passes through. The guide-height
+//! recommendation (at least 1.2 ball diameters) is not enforced here.
 
 mod flipper;
 pub(crate) mod kit;
@@ -197,8 +194,7 @@ use pin_assets::ValidationError;
 
 /// Name prefix of every visual node.
 pub const VISUAL_PREFIX: &str = "visual:";
-/// Largest disagreement between a visual surface and its collider, mm
-/// (REQ-VIS-001).
+/// Largest disagreement between a visual surface and its collider, mm.
 pub const VISUAL_TOLERANCE_MM: f32 = 0.5;
 /// Id prefix of the backbox's generated table entries (another unit's).
 pub const BACKBOX_PREFIX: &str = "tablegen:backbox.";
@@ -271,13 +267,12 @@ impl std::error::Error for PartsError {}
 /// The rule a [`VisualFinding`] breaks.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum VisualRule {
-    /// A collider of a covered kind has no visual node (REQ-VIS-001).
+    /// A collider of a covered kind has no visual node.
     UndrawnCollider,
-    /// A visual node and its collider disagree by more than 0.5 mm
-    /// (REQ-VIS-001).
+    /// A visual node and its collider disagree by more than 0.5 mm.
     ColliderVisualMismatch,
     /// A ramp, wireform or deck passes over a drawn wall with less than
-    /// one ball diameter above the wall's top (REQ-VIS-006).
+    /// one ball diameter above the wall's top.
     DrawnPassThrough,
 }
 

@@ -12,7 +12,7 @@
 //! back with [`HapticEvent::to_telemetry_event`].
 //!
 //! # Source ids
-//! Telemetry (Appendix B kind 5) and per-source settings identify an event by
+//! Telemetry (kind 5) and per-source settings identify an event by
 //! a `u16` source id, [`HapticEvent::source`]: the top four bits name the
 //! class ([`SOURCE_CLASS_COIL`] = 0, [`SOURCE_CLASS_EOS`] = 1,
 //! [`SOURCE_CLASS_BUMPER`] = 2, [`SOURCE_CLASS_BALL_DROP`] = 3,
@@ -147,7 +147,7 @@ impl HapticEvent {
         }
     }
 
-    /// The telemetry impulse for this event (Appendix B kind 5), or `None`
+    /// The telemetry impulse for this event (kind 5), or `None`
     /// for a continuous [`HapticKind::BallRoll`].
     pub fn to_telemetry_event(&self) -> Option<HapticsTelemetryEvent> {
         self.is_impulse().then(|| HapticsTelemetryEvent {

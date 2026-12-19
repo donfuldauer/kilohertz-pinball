@@ -1,8 +1,7 @@
 //! #115 KP-034 Implementer GPU tests: the backglass and the score display
-//! drawn on the 3D backbox (SPEC §7.1 REQ-VIEW-002, REQ-VIEW-003; R12 /
-//! D30).
+//! drawn on the 3D backbox (R12).
 //!
-//! D30 order: every test asserts analytic pixel properties first (pixels
+//! Order: every test asserts analytic pixel properties first (pixels
 //! outside a projected quad unchanged within 1/255, region mean radiance
 //! ratios against the texture's own ratio, quadrant orderings); only then
 //! are the images written as PNGs under `<target dir>/images/kp115/`
@@ -373,7 +372,7 @@ fn image_mean_linear(img: &RgbaImage) -> f64 {
     s / px.len() as f64
 }
 
-/// REQ-VIEW-002: the grey box shows both displays on its backbox by
+/// The grey box shows both displays on its backbox by
 /// default; nothing is on the backbox with `backbox_displays = false`, for
 /// a table without a cabinet, or with a `cabinet.glb` that lacks the two
 /// nodes (those quads then keep their glTF material and the PiPs stay).
@@ -416,7 +415,7 @@ fn kp115_impl_req_view_002_backbox_shows_displays() {
     assert_eq!(r.backbox_shows_displays(), (false, false));
 }
 
-/// REQ-VIEW-002 (the issue's first acceptance criterion): with the DMD
+/// The issue's first acceptance criterion: with the DMD
 /// all lit versus all off (content override), only pixels inside the
 /// projected `cabinet.backbox.display` quad change (outside: every channel
 /// within 1/255), and inside the mean linear radiance ratio lit / off
@@ -514,7 +513,7 @@ fn solid(w: u32, h: u32, px: [u8; 4]) -> RgbaImage {
     i
 }
 
-/// REQ-VIEW-002: a translite lamp toggle changes only pixels inside the
+/// A translite lamp toggle changes only pixels inside the
 /// projected translite (outside within 1/255), and inside the translite
 /// only the projected mask area (fractions 0.25..0.75 of the sheet) and a
 /// filter margin around it; the masked area brightens.
@@ -557,7 +556,7 @@ fn kp115_impl_req_view_002_translite_lamp_changes_only_its_mask() {
     save(&dark, "translite_lamp_off");
 }
 
-/// REQ-VIEW-002: the translite is upright and not mirrored: art bright in
+/// The translite is upright and not mirrored: art bright in
 /// its upper-left quadrant appears in the upper-left of the projected
 /// translite seen from the front (sample boxes at 35 % / 65 % of the sheet,
 /// inside the translite opening).
@@ -590,7 +589,7 @@ fn kp115_impl_req_view_002_translite_orientation() {
     save(&img, "translite_orientation");
 }
 
-/// REQ-VIS-004: probe faces sample the backbox before the main pass.
+/// Probe faces sample the backbox before the main pass.
 /// Verify ordering even on GPUs where the ball's small reflection
 /// rounds to the same byte with a stale display.
 #[test]
@@ -609,7 +608,7 @@ fn probes_see_the_current_backbox_before_the_main_pass() {
     }
 }
 
-/// REQ-VIEW-002: the textures redraw only when their content changes:
+/// The textures redraw only when their content changes:
 /// rendering the same snapshot again redraws neither; a lamp change of the
 /// translite's lamp redraws the translite only; a new score content
 /// redraws the score display only.
@@ -656,7 +655,7 @@ fn frame_of(v: &TableVisuals) -> MachineFrame {
     )
 }
 
-/// REQ-VIEW-003 and the byte-identity rule: with `backbox_displays = false`
+/// And the byte-identity rule: with `backbox_displays = false`
 /// (the app's multi-monitor cabinet mode) the playfield frame is
 /// byte-identical to the frame of the same table without any displays
 /// (nothing of the displays reaches the 3D scene); a table without a
@@ -752,7 +751,7 @@ fn kp115_impl_visual_checklist_images() {
     save(&img, "checklist_backbox_front");
 }
 
-/// REQ-VIEW-002: the app's surfaces take `show_pip` from the menu state
+/// The app's surfaces take `show_pip` from the menu state
 /// the render thread receives (live), default off.
 #[test]
 fn kp115_impl_req_view_002_surfaces_take_show_pip_from_the_menu_state() {
@@ -779,7 +778,7 @@ fn kp115_impl_req_view_002_surfaces_take_show_pip_from_the_menu_state() {
     assert!(!s.show_pip());
 }
 
-/// REQ-VIEW-001 / REQ-VIEW-002: in the player's Standard view of a
+/// In the player's Standard view of a
 /// 1280 × 720 window (the windowed script's Xvfb screen) the score display
 /// quad and the translite project inside the frame, the display's centre
 /// below the translite's. With `KP115_REGIONS=<file>` the projected boxes are written
@@ -863,7 +862,7 @@ fn dmd_pattern(v: &TableVisuals, on: impl Fn(u32, u32) -> bool) -> DmdFrame {
     f
 }
 
-/// #115 KP-034 fix 1, REQ-VIEW-002 (SPEC §7.1): the backbox display
+/// #115 KP-034 fix 1: the backbox display
 /// textures are built with linear-light mips, so a heavily minified DMD
 /// (Standard preset at 960 × 540: the quad is about 86 × 14 px for a
 /// 1024 × 256 texture, so the sampler reads high mip levels) keeps its
@@ -937,6 +936,6 @@ fn kp115_impl_req_view_002_minified_dmd_checkerboard_is_half_bright_in_linear_li
     );
     assert!(
         (q / 0.5 - 1.0).abs() <= 0.10,
-        "REQ-VIEW-002: Q {q:.4} is not within 10 % of 0.5 (linear-light mips)"
+        "Q {q:.4} is not within 10 % of 0.5 (linear-light mips)"
     );
 }

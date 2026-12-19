@@ -9,7 +9,7 @@
 //!
 //! The "window" is a mock whose `Drop` counts how often it ran and records
 //! whether a guarded body was still running at that moment. Stalls are
-//! released through `mpsc` channels (no sleeps, no wall clock, D8).
+//! released through `mpsc` channels (no sleeps, no wall clock).
 
 use pin_render::gpu::{SurfaceSource, WindowGuard, spawn_guarded};
 use proptest::prelude::*;

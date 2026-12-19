@@ -76,7 +76,7 @@ by a polling `/automation` job. The `run-plan` skill loops over every ready issu
   agent identity (`noreply@anthropic.com`, `[bot]` accounts). Keep the agent as author; never
   rewrite authorship to hide it, and never bypass the hook with `--no-verify`.
 - **Non-negotiables:** determinism (R3); no allocation, mutex or file I/O on the sim thread (R4);
-  untrusted tables stay untrusted (R11); evidence for what a player sees and touches: the D30
+  untrusted tables stay untrusted (R11); evidence for what a player sees and touches: the
   image-test order and the real windowed app, never headless only (R12). `pin_core` contracts
   change only through `contracts/CHANGE_REQUESTS.md` (R2).
 - The agent decides (R8): no decision is left for a person. Decide for the good of the game

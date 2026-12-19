@@ -1,11 +1,10 @@
-//! `pin_web`: the browser reference player using `pin_engine` (D43, SPEC §0, §1, §2.2; REQ-WEB-001,
-//! REQ-WEB-002, REQ-WEB-003, REQ-WEB-005, REQ-WEB-006, REQ-WEB-007).
+//! `pin_web`: the browser reference player using `pin_engine` (§1, §2.2).
 //!
 //! One `wasm32-unknown-unknown` module runs the same `pin_sim`,
 //! `pin_script` and `pin_assets` code as the desktop app:
 //!
 //! * [`loader`]: bundle bytes → [`pin_assets::Vfs`] under
-//!   [`loader::WEB_ZIP_LIMITS`] (SPEC §3.5 web additions), the 32 MiB file
+//!   [`loader::WEB_ZIP_LIMITS`] (web additions), the 32 MiB file
 //!   size check before any copy, and [`loader::load_bundle`].
 //! * [`engine`]: the loaded table ([`engine::Engine`], the boxed
 //!   `Simulation`), the rules backend chosen from `script_entry`
@@ -18,12 +17,11 @@
 //!   Node parity check compares with native.
 //! * `fixtures` (native only): builds the included tables' bundle zips and
 //!   the replay fixtures (tests and the `pin_web_fixtures` binary).
-//! * [`frame`]: the single-threaded web loop (D44; REQ-WEB-017,
-//!   REQ-WEB-018, REQ-WEB-019): due 1 ms ticks per animation frame (at
+//! * [`frame`]: the single-threaded web loop: due 1 ms ticks per animation frame (at
 //!   most 50, the rest dropped and counted), the hidden-tab pause, the 8 ms
 //!   frame guard and the "rules too slow" signal, inputs placed by
 //!   `event.timeStamp`, and the validated `f64` tick API.
-//! * [`selftest`]: the startup self-test (REQ-WEB-009): the embedded CI
+//! * [`selftest`]: the startup self-test: the embedded CI
 //!   fixture replay, the glam operation digests, Lua's deepest legal C
 //!   recursion and the no-JIT detection.
 //! * [`web`], [`input`], [`ui`]: browser lifecycle, input and presentation.

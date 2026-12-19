@@ -222,12 +222,11 @@ pub fn score_view_layout(state: &ScoreState) -> Vec<ScoreText> {
 }
 
 /// Most persist keys a [`PersistValues`] keeps (the `[persist] keys` a
-/// script can address, SPEC §3.4).
+/// script can address).
 pub const MAX_PERSIST_KEYS: usize = 64;
 
 /// The table's persist values by key name, for the `{persist:<key>}` scene
-/// text placeholder (SPEC §4 5.3; DECISIONS "#132 — Persist placeholder
-/// API"). Key index = position in `table.toml` `[persist] keys`; values
+/// text placeholder. Key index = position in `table.toml` `[persist] keys`; values
 /// follow the rules' `persist_writes` commands
 /// ([`apply_commands`](Self::apply_commands)) and start at 0.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -305,7 +304,7 @@ pub fn expand_text(text: &str, state: &ScoreState) -> String {
     expand_text_with(text, state, &PersistValues::default())
 }
 
-/// [`expand_text`] plus `{persist:NAME}` (SPEC §4 5.3): `NAME` is the text
+/// [`expand_text`] plus `{persist:NAME}`: `NAME` is the text
 /// between `persist:` and the first `}` (it may contain `:`), replaced by
 /// the [`format_score`] of the key's value when `persist` declares it;
 /// otherwise the whole `{persist:NAME}` stays as written. An unterminated

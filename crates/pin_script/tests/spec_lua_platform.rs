@@ -1,6 +1,6 @@
 #![cfg(all(feature = "lua", feature = "wasmtime"))]
-//! #168 KP-074 black-box spec test, REQ-WEB-005 (D25 amended; SPEC §3.4
-//! heap cap in logical LP64 sizes with a 2x real-byte backstop; KHZ 33, 35):
+//! #168 KP-074 black-box spec test (heap cap in logical LP64 sizes with a
+//! 2x real-byte backstop; KHZ 33, 35):
 //! the 14 S8 audit probes give the reference lines, the accounted heap is
 //! the logical one, string positions saturate, and a state that cannot be
 //! created under its cap is a load error.
@@ -94,14 +94,14 @@
 //! the 64-bit Lua 5.4 position rules (`posrelatI`, `getendpos`), which the
 //! reference build passes.
 //!
-//! # Per-tick budget (D45, #169 KP-075)
+//! # Per-tick budget (#169 KP-075)
 //!
-//! The goldens were recorded without a per-tick cap. Under D45 (SPEC §3.4)
+//! The goldens were recorded without a per-tick cap. With the per-tick budget
 //! one tick's callbacks share 200 000 units. No probe defines `on_switch`,
 //! so the edge costs nothing and every `on_tick` already has a tick of its
 //! own; what changes is that five probes' single `on_tick` needs more than
 //! 200 000 units ([`CAPPED`]): for them the tests check the reference's
-//! entries up to the cap and the D45 fault instead of the whole golden.
+//! entries up to the cap and the fault instead of the whole golden.
 //! The observer's hex encoding was made cheaper (`string.byte` and one
 //! `string.format` per 256 bytes instead of a `gsub` callback per byte,
 //! with the same closures created at load), and the reader retries with
@@ -347,7 +347,7 @@ end
 const MAXB: usize = 12_000;
 
 /// The smallest number of raw bytes per observer run. Reading costs budget
-/// units inside the probe's `on_tick` (about 2 per byte), and under D45 a
+/// units inside the probe's `on_tick` (about 2 per byte), and under the per-tick budget a
 /// tick's callbacks share 200 000 units, so when a run with `MAXB` bytes
 /// does not fire, the reader retries with a quarter of the bytes down to
 /// this size before concluding that there is no further line (#169 KP-075).
@@ -524,8 +524,8 @@ fn source(probe: &[u8]) -> Vec<u8> {
     s
 }
 
-/// Probes whose single `on_tick` needs more than the 200 000 units D45
-/// (SPEC §3.4) grants one tick's callbacks, with the number of `S8_OUT`
+/// Probes whose single `on_tick` needs more than the 200 000 units grants one tick's callbacks,
+/// with the number of `S8_OUT`
 /// entries of this build's `on_tick` the observer reads before the
 /// allowance runs out (measured for #169 KP-075 with a cut that only raises, so no observer
 /// cost: units to the end of the probe without the cap are a_unpack_engine
@@ -537,7 +537,7 @@ fn source(probe: &[u8]) -> Vec<u8> {
 /// sections are top-level statements of that one `on_tick`, so they cannot
 /// be run as separate callbacks; the goldens were recorded without a
 /// per-tick cap and stay the reference. For these probes the tests assert
-/// what D45 leaves checkable against them: the entries before the cap are
+/// what leaves checkable against them: the entries before the cap are
 /// the reference's first entries byte for byte, the run ends in a
 /// `BudgetExceeded` fault in the callback where the reference ran the
 /// probe's `on_tick` (callback 3, after `on_init` and the edge), and the
@@ -578,7 +578,7 @@ fn cmd_line(run: &str) -> (String, String, String) {
     (digest, faults, rng)
 }
 
-/// D45 checks of a [`CAPPED`] probe's run transcript against the reference
+/// Checks of a [`CAPPED`] probe's run transcript against the reference
 /// transcript `golden` (recorded without a per-tick cap):
 ///
 /// * `EVENTS`: the reference's first two outcomes (`on_init`, the edge),
@@ -610,7 +610,7 @@ fn capped_transcript_differences(name: &str, got: &str, golden: &str) -> Vec<Str
     let want_events = format!("EVENTS {}", compress_events(&["ok", "ok", "B"]));
     if got.lines().next() != Some(want_events.as_str()) {
         d.push(format!(
-            "{name}: {:?}, D45 wants {want_events:?}",
+            "{name}: {:?}, want {want_events:?}",
             got.lines().next()
         ));
     }
@@ -635,7 +635,7 @@ fn capped_transcript_differences(name: &str, got: &str, golden: &str) -> Vec<Str
         ));
     }
     if faults != "1" {
-        d.push(format!("{name}: faults={faults}, D45 wants 1"));
+        d.push(format!("{name}: faults={faults}, want 1"));
     }
     if ref_rng == fresh_rng && rng != ref_rng {
         d.push(format!("{name}: generator {rng}, reference {ref_rng}"));
@@ -646,9 +646,9 @@ fn capped_transcript_differences(name: &str, got: &str, golden: &str) -> Vec<Str
     d
 }
 
-/// REQ-WEB-005, KHZ 33/34/35/37 (brief item 1): every S8 audit probe's
+/// KHZ 33/34/35/37 (brief item 1): every S8 audit probe's
 /// output lines equal the reference build's byte for byte, and no probe
-/// produces a line more; for the [`CAPPED`] probes (D45, #169 KP-075) the
+/// produces a line more; for the [`CAPPED`] probes (#169 KP-075) the
 /// lines before the per-tick cap are the reference's first lines and the
 /// run then ends in `BudgetExceeded`.
 #[test]
@@ -661,7 +661,7 @@ fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
         dump(&format!("{name}.out"), &text);
         let _ = writeln!(counts, "{name} entries={} end={end:?}", lines.len());
         if let Some(n) = capped(name) {
-            // D45: the entries before the cap are the reference's first
+            // The entries before the cap are the reference's first
             // entries byte for byte, and the run then ends in the budget
             // fault (see `CAPPED`).
             if lines.len() != n {
@@ -678,9 +678,7 @@ fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
                 ));
             }
             if end != "B" {
-                all.push(format!(
-                    "{name}: the run ended with {end:?}, D45 wants \"B\""
-                ));
+                all.push(format!("{name}: the run ended with {end:?}, want \"B\""));
             }
             continue;
         }
@@ -714,10 +712,10 @@ fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
     );
 }
 
-/// REQ-WEB-005, KHZ 33 (brief item 1): every probe's run transcript
+/// KHZ 33 (brief item 1): every probe's run transcript
 /// (per-callback outcomes, command digest, fault count, host generator,
 /// accounted heap after the run) equals the reference build's; for the
-/// [`CAPPED`] probes (D45, #169 KP-075) see
+/// [`CAPPED`] probes (#169 KP-075) see
 /// [`capped_transcript_differences`].
 #[test]
 fn req_web_005_s8_audit_probes_run_transcripts_equal_reference() {
@@ -739,7 +737,7 @@ fn req_web_005_s8_audit_probes_run_transcripts_equal_reference() {
     assert!(all.is_empty(), "{}", all.join("\n"));
 }
 
-/// REQ-WEB-005, KHZ 33 (brief item 1): the accounted heap of
+/// KHZ 33 (brief item 1): the accounted heap of
 /// `b_memstep_engine` after each of its 801 callbacks (the GC schedule in
 /// logical bytes) equals the reference trace line by line.
 #[test]
@@ -923,7 +921,7 @@ fn expected_positions(i: i64, j: i64) -> [Option<i64>; 6] {
     ]
 }
 
-/// REQ-WEB-005, KHZ 35 (brief item 3, issue acceptance criterion):
+/// KHZ 35 (brief item 3, issue acceptance criterion):
 /// `string.sub("hello", 2^32)` is `""`, and the other positions at and past
 /// 2^31, 2^32 and 2^33 behave as in 64-bit Lua 5.4.
 #[test]
@@ -992,7 +990,7 @@ fn position() -> impl Strategy<Value = i64> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 192, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-005, KHZ 35 (brief item 3): over positions around 2^31, 2^32,
+    /// KHZ 35 (brief item 3): over positions around 2^31, 2^32,
     /// 2^33 and the integer extremes, `string.sub`, `string.byte` and
     /// `string.find` on "hello" give the 64-bit Lua 5.4 results (no wrap,
     /// no read outside the string).
@@ -1051,7 +1049,7 @@ fn tiny_heap(src: &str) -> (usize, usize, usize) {
     (a, a2, accounted_heap(&b))
 }
 
-/// REQ-WEB-005, KHZ 33 (brief item 4b): the accounted heap after load (and
+/// KHZ 33 (brief item 4b): the accounted heap after load (and
 /// after one tick) of small scripts is stable, independent of live Rust-side
 /// allocations made before construction, and equal to the reference's
 /// logical count.
@@ -1131,7 +1129,7 @@ fn run_bomb(name: &str, src: &str, cfg: LuaConfig) -> (u64, ScriptError, usize) 
     (t, e, heap)
 }
 
-/// REQ-WEB-005, D25, SPEC §3.4, KHZ 33 (brief items 4c, 4d): a script whose
+/// KHZ 33 (brief items 4c, 4d): a script whose
 /// heap grows without bound under a 2 MiB cap (with a per-callback budget
 /// large enough that only the heap can stop it) faults with `MemoryLimit`
 /// at the reference build's tick; the accounted heap never exceeds the cap
@@ -1190,7 +1188,7 @@ fn load_class(r: &Result<LuaScriptBackend, ScriptError>) -> String {
     }
 }
 
-/// REQ-WEB-005, D25, KHZ 33 (brief item 6): `LuaScriptBackend::new` with a
+/// KHZ 33 (brief item 6): `LuaScriptBackend::new` with a
 /// heap cap too small for the state and its libraries returns an error at
 /// exactly the caps where the reference build does (`load_limits.txt`: every
 /// cap up to 32 KiB fails, 48 KiB and 64 KiB load: the logical heap of the
@@ -1293,7 +1291,7 @@ fn run_untrusted(src: &[u8]) {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-005, D25 / R11 (brief item 7): random bytes as the Lua source
+    /// R11 (brief item 7): random bytes as the Lua source
     /// never panic: `new` returns an error, or the backend runs callbacks
     /// within its cap.
     #[test]
@@ -1301,7 +1299,7 @@ proptest! {
         run_untrusted(&src);
     }
 
-    /// REQ-WEB-005, D25 / R11 (brief item 7): random concatenations of Lua
+    /// R11 (brief item 7): random concatenations of Lua
     /// fragments (some parse, some recurse, loop or allocate) never panic.
     #[test]
     fn req_web_005_random_fragment_sources_never_panic(ix in proptest::collection::vec(0usize..16, 0..24)) {

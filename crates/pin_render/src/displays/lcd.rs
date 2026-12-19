@@ -185,7 +185,7 @@ impl LcdDrawList {
     }
 
     /// [`compose`](Self::compose) with `persist` values for the
-    /// `{persist:<key>}` text placeholder (SPEC §4 5.3).
+    /// `{persist:<key>}` text placeholder.
     pub fn compose_with(
         spec: &LcdSpec,
         scene: &Scene,
@@ -353,7 +353,7 @@ impl LcdRenderer {
     /// Uploads the image used by scene layers with `file = <file>` (setting
     /// the same file again replaces its texture in place). Marks the display
     /// changed. An invalid image, or one with a side above the device's
-    /// `max_texture_dimension_2d` (untrusted bundles, D25), is refused with
+    /// `max_texture_dimension_2d` (untrusted bundles), is refused with
     /// [`GpuError::InvalidArgument`]; a previous image of that file stays
     /// and the display is not marked changed.
     ///
@@ -381,7 +381,7 @@ impl LcdRenderer {
 
     /// Rebuilds the vector-font atlas from `fonts.font_5x7()` (the LCD's
     /// vector font is the 5×7 glyph set, so a bundle's `font_dmd_5x7` sheet
-    /// drives it; the 8×16 font is DMD-only, D32) and marks the display
+    /// drives it; the 8×16 font is DMD-only) and marks the display
     /// changed. Like [`set_image`](Self::set_image), the upload uses the
     /// queue of the context the renderer was created with.
     pub fn set_fonts(&mut self, ctx: &GpuContext, fonts: &DisplayFonts) {

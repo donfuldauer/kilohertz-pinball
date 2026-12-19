@@ -1,4 +1,4 @@
-// #178 KP-084 AC7 (REQ-WEB-010, D43): black-box tests of scripts/web/serve.cjs over real sockets
+// #178 KP-084 AC7: black-box tests of scripts/web/serve.cjs over real sockets
 // (port 0, 127.0.0.1): the exact CSP on 200/404/403/400/405/304 and HEAD responses, MIME types
 // (.wasm -> application/wasm), ETag and 304, no COOP/COEP by default (only with --coop), the
 // default bind address 127.0.0.1 (--host overrides), path traversal refused (encoded,

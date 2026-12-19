@@ -1,6 +1,6 @@
 //! KP-019 / #99 Independent Tester GPU-free spec tests: `TableVisuals`
 //! carries the table's playfield pitch (`meta.pitch_deg`, degrees) so the
-//! renderer can build the room frame (REQ-VIEW-001, docs/SPEC.md §7.1).
+//! renderer can build the room frame.
 //!
 //! The GPU side (the room frame itself, `set_camera`, the room) is in
 //! `spec_kp019_room_frame.rs` behind `gpu-tests`.

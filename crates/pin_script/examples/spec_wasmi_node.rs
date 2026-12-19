@@ -1,4 +1,4 @@
-//! #174 KP-080 spec fixture (Independent Tester), REQ-WEB-006 and spike S4
+//! #174 KP-080 spec fixture (Independent Tester), and spike S4
 //! §6.4: the wasm32 + Node check of the wasmi backend.
 //!
 //! Built as a `cdylib` for `wasm32-unknown-unknown` with

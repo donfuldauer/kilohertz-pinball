@@ -1,6 +1,6 @@
 name: web
 
-# #184 KP-090 (D43; REQ-WEB-002, REQ-WEB-003, REQ-WEB-011, REQ-WEB-012, REQ-WEB-024, REQ-WEB-026):
+# #184 KP-090:
 # the browser version's CI, outside `pr-checks` (ci.yml does not need any job of this file).
 #   web-build        Linux x86_64: pinned tools, both artifacts (WebGPU, WebGL2), check_module,
 #                    the brotli budgets; uploads target/web/dist (SHA256SUMS) and the build log.
@@ -379,7 +379,7 @@ jobs:
               grep -q '^== parity: 20/20 equal$' "$log" || { echo "::error::no '== parity: 20/20 equal' ($a, $mode)"; exit 1; }
               if grep -q 'SKIPPED' "$log"; then echo "::error::parity skipped ($a, $mode)"; exit 1; fi
             done
-            # Corpora, probes and the zip corpus (REQ-WEB-005..007), then the startup self-test (KP-085).
+            # Corpora, probes and the zip corpus, then the startup self-test (KP-085).
             log="$RUNNER_TEMP/probes_node_$a.log"
             PIN_WEB_PKG="$pkg" node crates/pin_web/node/probes_node.mjs 2>&1 | tee "$log"
             if grep -q 'SKIPPED' "$log"; then echo "::error::probes_node skipped ($a)"; exit 1; fi

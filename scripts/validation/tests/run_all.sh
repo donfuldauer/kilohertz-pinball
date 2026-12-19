@@ -1,6 +1,6 @@
 #!/bin/sh
 # Self-test for scripts/validation/vk_validation_check.sh (issue #312 / KP-141;
-# SPEC §4 Subphase 1.4 deliverable 1; D19; issue acceptance "The validation run
+# issue acceptance "The validation run
 # of both targets reports no error-level message").
 #
 # Runs the checker on fixture logs trimmed from real vulkan-validationlayers

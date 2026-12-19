@@ -1,11 +1,11 @@
 //! Subphase 5.5 spec tests (Independent Tester): a flipper on a 90°
 //! (vertical, backbox) plane produces the shot speed predicted from the
 //! horizontal case once gravity along the plane is accounted for
-//! (PLAN 5.5 verification criterion 1).
+//! (verification criterion 1).
 //!
 //! # Set-up
 //!
-//! The same left flipper (Appendix C defaults, 76 mm capsule, rest −30°,
+//! The same left flipper (defaults, 76 mm capsule, rest −30°,
 //! sweep +50°) with a standard ball at rest on the plane, touching the
 //! bat's sweep side `s` metres from the pivot ("cradled" on the resting
 //! bat, 0.5 mm off the rubber), is built twice:
@@ -196,7 +196,7 @@ fn resolution(v: &[f32]) -> f32 {
 #[test]
 fn vertical_shot_speed_matches_gravity_corrected_horizontal_prediction() {
     // Use absolute torques for the historical cases. 1.5 times the
-    // new 3 N·m default would exceed the Appendix C upper limit.
+    // new 3 N·m default would exceed the upper limit.
     let tau = pin_core::PhysicsDefaults::builtin()
         .resolve(None)
         .flipper_power_torque;

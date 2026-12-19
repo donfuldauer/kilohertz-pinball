@@ -1,7 +1,7 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# Fetch and verify the pinned browser build tools for this build host (#178 KP-084; D43,
-# REQ-WEB-026, design W20; build recipe step 2).
+# Fetch and verify the pinned browser build tools for this build host (#178 KP-084; design W20;
+# build recipe step 2).
 #
 # usage: sh scripts/web/fetch_tools.sh [--tools DIR] [--lock FILE] [--platform KEY] [--print]
 #                                      [--node] [--no-cargo] [--no-smoke]

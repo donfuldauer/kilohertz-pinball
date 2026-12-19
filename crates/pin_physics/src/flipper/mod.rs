@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 2.3. Stub created by Subphase 1.1.
 //!
-//! A flipper is a one-degree-of-freedom rigid body (PLAN.md §3.3): a bat
+//! A flipper is a one-degree-of-freedom rigid body: a bat
 //! turning about `surface_normal` through its pivot, driven by a dual-wound
 //! coil against a return spring between two end stops. [`FlipperSet`] holds
 //! every flipper of a table and is a [`MovingBodies`] set: the ball solver
@@ -1260,7 +1260,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4, KP-206. Loading diagnoses an immobile powered stroke
+    /// KP-206. Loading diagnoses an immobile powered stroke
     /// instead of changing the drive curve to make it move.
     #[test]
     fn kp206_nonpositive_starting_torque_is_diagnosed_at_load() {
@@ -1605,7 +1605,7 @@ mod tests {
         assert_eq!(s.coil_torque_nm(ID), 0.0);
     }
 
-    /// CR-014 / REQ-FEEL-001: the coil time constants come from the
+    /// CR-014 /: the coil time constants come from the
     /// resolved physics parameters (ms → s); the other fields are the model
     /// constants.
     #[test]
@@ -1648,7 +1648,7 @@ mod tests {
         assert_eq!(set().tuning(), &def);
     }
 
-    /// REQ-FEEL-001: the legacy 16 ms and 2 ms convert bit-identically to
+    /// The legacy 16 ms and 2 ms convert bit-identically to
     /// the previous literals, so replays are unchanged.
     #[test]
     fn legacy_coil_ms_convert_bit_identically() {

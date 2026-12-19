@@ -17,7 +17,7 @@ async function mix(forceFallback, timeline=false) {
   try {
     check(await audio.register(1, 2, 1, new Float32Array(768).fill(0.5)) === 0, 'register');
     if (timeline) {
-      // REQ-MEDIA-001. A looping modern sample, sought 17 ms into the
+      // A looping modern sample, sought 17 ms into the
       // timeline, followed by a conditional release from a previous owner.
       // Wrong ownership, ignored loop or a dropped packet leaves silence.
       const packet = new Uint8Array(80);
@@ -47,7 +47,7 @@ async function mix(forceFallback, timeline=false) {
 }
 
 async function test() {
-  // REQ-WEB-014: record the actual engine version and both supported floors
+  // Record the actual engine version and both supported floors
   // on the hosted runner. Older WebGL-only releases cannot establish U3.
   const {floors} = await import('./floors.mjs');
   report.floors = floors(report.ua);

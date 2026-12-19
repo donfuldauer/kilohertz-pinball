@@ -1,4 +1,4 @@
-//! Runtime flipper contract (PLAN.md §3.3, D16).
+//! Runtime flipper contract.
 //!
 //! The on-disk `[[flippers]]` entries of `table.toml` (mm, names) are
 //! [`schema::table::FlipperDef`](crate::schema::table::FlipperDef); they convert

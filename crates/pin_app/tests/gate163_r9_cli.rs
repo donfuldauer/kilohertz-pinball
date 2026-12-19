@@ -1,4 +1,4 @@
-//! Gate 163 round 9 #7 (review thread 4703749482, REQ-VIEW-006): the
+//! Gate 163 round 9 #7 (review thread 4703749482): the
 //! joined form `--table=<path>` is refused with one clear error and a
 //! failure exit status, on the headless path and on the app path, before
 //! anything is loaded (no SDL, no window, no table).

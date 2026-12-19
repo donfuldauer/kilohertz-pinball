@@ -1,5 +1,4 @@
-//! KP-020 / #100 Independent Tester: the ball-following camera rig
-//! (docs/SPEC.md §7.2, REQ-CAM-005): critically damped, frame-rate
+//! KP-020 / #100 Independent Tester: the ball-following camera rig: critically damped, frame-rate
 //! independent smoothing; tracks the lowest live ball; never loses it; moves
 //! at most 3 % of the frame height per 60 Hz frame on a recorded game.
 //!
@@ -62,7 +61,7 @@ fn ab(f: &MachineFrame) -> (BallState, BallState) {
     (ball_at(cx - 0.1, y), ball_at(cx - 0.1 + 0.24, y + 0.32))
 }
 
-/// REQ-CAM-005 (a): frame-rate independence. After a step of 0.4 m in the
+/// Frame-rate independence. After a step of 0.4 m in the
 /// held ball position, advancing to the same simulated time in steps of 1,
 /// 5, 16, 17 and 33 ms gives the same eye and view (within 1e-4; 1e-5 for
 /// 1 vs 5 ms), at several times during and after the motion, for every
@@ -89,7 +88,7 @@ fn req_cam_005_frame_rate_independent() {
     }
 }
 
-/// REQ-CAM-005 (b): critical damping. After a step in the held ball
+/// Critical damping. After a step in the held ball
 /// position, for every following preset the smoothed follow point approaches
 /// its settled value without overshoot (no axis of its error changes sign),
 /// and for Follow Close and Follow Wide the eye does too (no axis of the eye
@@ -144,7 +143,7 @@ fn req_cam_005_critically_damped_no_overshoot() {
             // Eye: no overshoot on any axis. Not checked for Flipper Zone:
             // its zoom depends on the smoothed follow point and its fit
             // distance is not monotone in it, so the eye path may rise past
-            // its settled value and fall back. REQ-CAM-005 constrains the
+            // its settled value and fall back. constrains the
             // smoothing (checked above), not the eye path.
             if p == CameraPreset::FlipperZone {
                 continue;
@@ -203,7 +202,7 @@ fn req_cam_005_critically_damped_no_overshoot() {
     }
 }
 
-/// REQ-CAM-005 (c): the rig tracks the lowest ball (smallest table y, the
+/// The rig tracks the lowest ball (smallest table y, the
 /// one nearest the flippers): with three balls it matches a rig fed only
 /// the lowest; a higher ball changes nothing; when the lowest ball changes
 /// the camera moves toward the new one smoothly (no teleport).
@@ -255,7 +254,7 @@ fn req_cam_005_tracks_lowest_ball() {
     }
 }
 
-/// REQ-CAM-005 (e): no balls. `update` with an empty slice never panics or
+/// No balls. `update` with an empty slice never panics or
 /// produces NaN; the camera stays finite and comes to a stable rest.
 #[test]
 fn req_cam_005_no_balls_is_finite_and_rests() {
@@ -364,8 +363,7 @@ fn captive_paths() -> Vec<([f32; 2], [f32; 2], f32)> {
 /// from the position to `position + direction * length`), and it is moving
 /// along that path (its velocity across the path and up off the playfield
 /// both at most 1e-4 m/s). A live ball crossing the path is not captive
-/// (REQ-CAM-005: the replay follows the lowest *live* ball; DECISIONS.md
-/// "#118 KP-037 — Captive-ball filter of the camera replay tests").
+/// (the replay follows the lowest *live* ball).
 /// The same rule as `camera_impl_replay.rs`.
 fn is_captive(paths: &[([f32; 2], [f32; 2], f32)], b: &BallState) -> bool {
     paths.iter().any(|(p, d, l)| {
@@ -390,7 +388,7 @@ struct Frame {
 /// The recorded grey-box game sampled at 60 Hz (16 and 17 tick frames
 /// alternating), recorded once per test binary through `pin_sim`'s
 /// `Recorder`; the snapshots are the simulation's `FrameStateSnapshot`s,
-/// with the captive (Newton) ball removed: REQ-CAM-005 tracks the lowest
+/// with the captive (Newton) ball removed: tracks the lowest
 /// *live* ball, and a captive ball is published as an ordinary `balls`
 /// entry (`pin_core::snapshot` docs).
 fn recorded_frames() -> &'static [Frame] {
@@ -474,7 +472,7 @@ fn pix(n: [f64; 2], aspect: f32) -> [f64; 2] {
     [n[0] * 540.0 * f64::from(aspect), n[1] * 540.0]
 }
 
-/// REQ-CAM-005 (d) on the recorded game for `preset` at `aspect`.
+/// (d) on the recorded game for `preset` at `aspect`.
 fn replay_check(preset: CameraPreset, aspect: f32, an: &str) {
     let f = greybox_frame();
     let frames = recorded_frames();
@@ -570,38 +568,38 @@ fn replay_check(preset: CameraPreset, aspect: f32, an: &str) {
     );
 }
 
-/// REQ-CAM-005 (d) / issue acceptance criterion 2: Flipper Zone at 16:9 on
+/// (d) / issue acceptance criterion 2: Flipper Zone at 16:9 on
 /// the recorded game.
 #[test]
 fn req_cam_005_replay_flipper_zone_16_9() {
     replay_check(CameraPreset::FlipperZone, 16.0 / 9.0, "16:9");
 }
 
-/// REQ-CAM-005 (d): Flipper Zone at 9:16 on the recorded game.
+/// Flipper Zone at 9:16 on the recorded game.
 #[test]
 fn req_cam_005_replay_flipper_zone_9_16() {
     replay_check(CameraPreset::FlipperZone, 9.0 / 16.0, "9:16");
 }
 
-/// REQ-CAM-005 (d): Follow Close at 16:9 on the recorded game.
+/// Follow Close at 16:9 on the recorded game.
 #[test]
 fn req_cam_005_replay_follow_close_16_9() {
     replay_check(CameraPreset::FollowClose, 16.0 / 9.0, "16:9");
 }
 
-/// REQ-CAM-005 (d): Follow Close at 9:16 on the recorded game.
+/// Follow Close at 9:16 on the recorded game.
 #[test]
 fn req_cam_005_replay_follow_close_9_16() {
     replay_check(CameraPreset::FollowClose, 9.0 / 16.0, "9:16");
 }
 
-/// REQ-CAM-005 (d): Follow Wide at 16:9 on the recorded game.
+/// Follow Wide at 16:9 on the recorded game.
 #[test]
 fn req_cam_005_replay_follow_wide_16_9() {
     replay_check(CameraPreset::FollowWide, 16.0 / 9.0, "16:9");
 }
 
-/// REQ-CAM-005 (d): Follow Wide at 9:16 on the recorded game.
+/// Follow Wide at 9:16 on the recorded game.
 #[test]
 fn req_cam_005_replay_follow_wide_9_16() {
     replay_check(CameraPreset::FollowWide, 9.0 / 16.0, "9:16");
@@ -619,7 +617,7 @@ fn moving_ball(p: [f32; 3], v: [f32; 3]) -> BallState {
     }
 }
 
-/// REQ-CAM-005 (the replay follows the lowest *live* ball): `is_captive` on
+/// The replay follows the lowest *live* ball: `is_captive` on
 /// the grey box's Newton mech (position (330, 450) mm, angle 90 degrees,
 /// length 50 mm, as on Apex Circuit). A live ball crossing (330.45, 406.78)
 /// mm at (1.125, -0.585) m/s, 43 mm below the path's start (the Apex v2
@@ -642,7 +640,7 @@ fn req_cam_005_is_captive_newton_path() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// REQ-CAM-005 property of `is_captive` (a numeric helper): on a path
+    /// Property of `is_captive` (a numeric helper): on a path
     /// of random position, direction and length, a ball on the path
     /// (along 0..=length, within 3 mm across) moving along it is captive;
     /// the same ball moving across the path, or placed more than 3 mm
@@ -673,7 +671,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// REQ-CAM-005 property: random step splits of a held-target advance
+    /// Property: random step splits of a held-target advance
     /// give the same camera as 1 ms steps (within 1e-4), for random target
     /// pairs in the plan and every following preset.
     #[test]
@@ -696,12 +694,12 @@ proptest! {
     }
 }
 
-// ------------------------------------------- re-target (#456, REQ-CAM-005)
+// ------------------------------------------- re-target (#456)
 
-/// REQ-CAM-005: the per-frame limit (3 % of the frame height at 60 Hz).
+/// The per-frame limit (3 % of the frame height at 60 Hz).
 const RETARGET_SHIFT_LIMIT: f64 = 0.03;
 
-/// REQ-CAM-005 kept area of the rig's hard guarantee (NDC; mirrors
+/// Kept area of the rig's hard guarantee (NDC; mirrors
 /// `BALL_GUARANTEE_NDC` of `crates/pin_app/src/orchestrator/view/camera.rs`).
 const RETARGET_KEPT_NDC: f64 = 0.975;
 
@@ -826,7 +824,7 @@ struct RetargetStats {
 /// Runs the re-target scenario on `preset` at `aspect`: settled with both
 /// balls (tracking the one at the flippers) for 3 s, the flipper ball
 /// drains at `t0 = 3000`, then 1.5 s of 60 Hz frames (alternating 16 and
-/// 17 ms). Asserts, per frame (REQ-CAM-005, #456):
+/// 17 ms). Asserts, per frame (#456):
 /// - the tracked (lowest) ball is inside NDC ±0.975 (the hard guarantee);
 /// - a frame is extreme only when the new tracked point is outside the
 ///   previous camera's kept area AND it is a change of tracked ball (moved
@@ -834,8 +832,7 @@ struct RetargetStats {
 ///   previous camera above 0.028 × 60 × interval);
 /// - every other frame moves at most 3 %;
 /// - an extreme frame moves at most the minimal correction plus 3 % (the
-///   bound recorded in DECISIONS.md "#118 KP-037 — Camera rig re-target
-///   absorbed from #456"); the only change of tracked ball is the drain
+///   bound recorded); the only change of tracked ball is the drain
 ///   frame, so any later extreme frame must be a fast one.
 fn retarget_check(
     f: &MachineFrame,
@@ -922,7 +919,7 @@ fn retarget_check(
     stats
 }
 
-/// REQ-CAM-005, #456 (KP-195): the tracked ball at the flippers drains and
+/// #456 (KP-195): the tracked ball at the flippers drains and
 /// the other ball, near the top, becomes the lowest. On every table, every
 /// following preset and at 16:9 and 9:16: the new tracked ball is inside
 /// NDC ±0.975 on every frame; no non-extreme frame moves more than 3 %;
@@ -952,7 +949,7 @@ fn req_cam_005_retarget_drain_to_far_ball() {
     assert!(extremes > 0, "no case exercised the extreme re-target");
 }
 
-/// REQ-CAM-005, #456: after the drain re-target leaves the far ball at or
+/// #456: after the drain re-target leaves the far ball at or
 /// near the edge of the kept area, the ball drifts outward (up the table,
 /// and up and to either side, 0.25 to 1 m/s), the case of the recorded
 /// frames that moved 3.2 % and 3.35 % before #456 (the in-frame correction
@@ -1013,7 +1010,7 @@ fn req_cam_005_retarget_slow_outward_drift_at_edge() {
     );
 }
 
-/// REQ-CAM-005 frame-rate independence over the #456 re-target: the same
+/// Frame-rate independence over the #456 re-target: the same
 /// held balls (both, then the far ball alone after the drain) fed at 1 ms
 /// steps and at 60 Hz (alternating 16 and 17 ms) give the same camera at
 /// every 60 Hz sample within 1e-4 (the tolerance of

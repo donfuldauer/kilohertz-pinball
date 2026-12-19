@@ -70,7 +70,7 @@ pub fn load_scene_images(
     out
 }
 
-/// The bundle's DMD fonts (D32: real assets replace the placeholders by
+/// The bundle's DMD fonts (real assets replace the placeholders by
 /// id). `read` returns a bundle file's bytes (the bundle VFS; nothing is
 /// opened here). The sheets of the asset ids `font_dmd_5x7` and
 /// `font_dmd_8x16` are found through `assets.toml` (`pin_assetgen`'s
@@ -104,13 +104,13 @@ pub fn persist_key_names(manifest: &pin_core::schema::table::TableManifest) -> V
 }
 
 /// The `cabinet.glb` node that shows the translite on the 3D backbox
-/// (#115 KP-034, REQ-VIEW-002): the backglass sheet behind the translite
+/// (#115 KP-034): the backglass sheet behind the translite
 /// opening, its front face UV-mapped `(0, 0)` = upper-left seen from the
 /// front.
 pub const BACKBOX_TRANSLITE_NODE: &str = "cabinet.backbox.translite";
 
 /// The `cabinet.glb` node that shows the score display (DMD or LCD) on the
-/// 3D backbox (#115 KP-034, REQ-VIEW-002): one quad in the speaker panel's
+/// 3D backbox (#115 KP-034): one quad in the speaker panel's
 /// window, UV-mapped like the translite.
 pub const BACKBOX_DISPLAY_NODE: &str = "cabinet.backbox.display";
 
@@ -120,8 +120,8 @@ pub const BACKBOX_DISPLAY_NODE: &str = "cabinet.backbox.display";
 /// long side, clamped to the device's `max_texture_dimension_2d`.
 pub const BACKBOX_TEXTURE_LONG_SIDE: u32 = 1024;
 
-/// Emissive scale of the backbox display quads (#115 KP-034,
-/// REQ-VIEW-002): the quad's emitted radiance is the display texture's
+/// Emissive scale of the backbox display quads (#115 KP-034): the quad's emitted radiance is the
+/// display texture's
 /// linear RGB times this. At 1.5 a fully lit translite or LCD white emits
 /// a linear radiance of 1.5 (it reaches the default bloom threshold of 1,
 /// as a backlit sheet does) and a lit DMD dot (orange, linear red 1) about
@@ -157,7 +157,7 @@ pub(crate) fn backbox_texture_size(
     })
 }
 
-/// The material of a backbox display quad (#115 KP-034, REQ-VIEW-002):
+/// The material of a backbox display quad (#115 KP-034):
 /// black, non-metallic, fully rough, no specular lobe, no clear coat,
 /// transmission, subsurface, GI or lamp emission; its only light is the
 /// display texture bound as emission (it lights no other geometry).
@@ -187,8 +187,8 @@ pub(crate) struct BackboxQuad<T> {
     pub(crate) material: MaterialTexturesId,
 }
 
-/// The backglass and score display drawn on the 3D backbox (#115 KP-034,
-/// REQ-VIEW-002): the 5.3 renderers' output as textures (redrawn only when
+/// The backglass and score display drawn on the 3D backbox (#115 KP-034): the 5.3 renderers'
+/// output as textures (redrawn only when
 /// their content changes) bound as emission on the backbox quads.
 #[derive(Default)]
 pub(crate) struct BackboxDisplays {
@@ -219,7 +219,7 @@ impl BackboxDisplays {
     /// `cabinet.glb` without it) binds nothing, silently; a texture,
     /// image or binding that cannot be created is one stderr line and that
     /// quad keeps its glTF material (never a panic, never an error: an
-    /// untrusted bundle degrades to "that quad is not shown", D25).
+    /// untrusted bundle degrades to "that quad is not shown").
     pub(crate) fn new(
         ctx: &GpuContext,
         pbr: &mut PbrRenderer,
@@ -446,7 +446,7 @@ pub fn routes_for_window(
         .collect()
 }
 
-/// The routes of a window that are drawn (#115 KP-034, REQ-VIEW-002): a
+/// The routes of a window that are drawn (#115 KP-034): a
 /// dedicated route (the window's own role) is always kept; a
 /// picture-in-picture route (`dedicated == false`) is kept when `show_pip`
 /// is on, or when its display is not on the 3D backbox, so no display is
@@ -521,7 +521,7 @@ mod kp115_impl_pip_filter_tests {
         }
     }
 
-    /// REQ-VIEW-002: the single-window default (PiP off) with both displays
+    /// The single-window default (PiP off) with both displays
     /// on the backbox draws no PiP; `show_pip` brings both back; a display
     /// that is not on the backbox keeps its PiP.
     #[test]
@@ -549,7 +549,7 @@ mod kp115_impl_pip_filter_tests {
         );
     }
 
-    /// REQ-VIEW-003: a cabinet-mode window's own (dedicated) route is never
+    /// A cabinet-mode window's own (dedicated) route is never
     /// dropped, whatever `show_pip` and the backbox say.
     #[test]
     fn kp115_impl_req_view_003_dedicated_routes_survive() {
@@ -563,7 +563,7 @@ mod kp115_impl_pip_filter_tests {
         }
     }
 
-    /// REQ-VIEW-002: the backbox quads' material emits only through its
+    /// The backbox quads' material emits only through its
     /// texture: black, no specular, no GI or lamp emission, opaque.
     #[test]
     fn kp115_impl_backbox_material_is_a_pure_emitter() {
@@ -577,7 +577,7 @@ mod kp115_impl_pip_filter_tests {
         assert!(s.is_finite() && s > 1.0, "a lit dot outshines the room");
     }
 
-    /// REQ-VIEW-002: texture sizes of typical quads, and refusals.
+    /// Texture sizes of typical quads, and refusals.
     #[test]
     fn kp115_impl_backbox_texture_sizes() {
         assert_eq!(backbox_texture_size(700.0, 500.0, 8192), Some((1024, 731)));
@@ -597,7 +597,7 @@ mod kp115_impl_pip_filter_tests {
     }
 
     proptest! {
-        /// REQ-VIEW-002: for any positive quad and device limit, the size
+        /// For any positive quad and device limit, the size
         /// fits the limit and 1024, has a long side of `min(1024, max)` on
         /// the quad's long axis, and keeps the aspect within a pixel.
         #[test]
@@ -618,7 +618,7 @@ mod kp115_impl_pip_filter_tests {
     }
 
     proptest! {
-        /// REQ-VIEW-002 / REQ-VIEW-003: over show_pip × backbox pair × role ×
+        /// Over show_pip × backbox pair × role ×
         /// dedicated, dedicated and Playfield routes are always kept, a PiP
         /// is kept iff `show_pip || !on_backbox`, and the kept routes keep
         /// their order.
@@ -716,7 +716,7 @@ mod tests {
         })
     }
 
-    /// D32 (i): assets.toml maps the ids to non-default paths; a modified
+    /// Assets.toml maps the ids to non-default paths; a modified
     /// 5x7 sheet there changes the 5x7 font, the 8x16 one equals the kit.
     #[test]
     fn d32_fonts_load_by_asset_id() {
@@ -736,7 +736,7 @@ mod tests {
         assert_eq!(fonts.font_8x16(), FONT_8X16);
     }
 
-    /// D32 (ii): without assets.toml (or with an unparsable one, or one
+    /// Ii: without assets.toml (or with an unparsable one, or one
     /// lacking the ids) the conventional kit paths are read.
     #[test]
     fn d32_fonts_fall_back_to_conventional_paths() {
@@ -761,7 +761,7 @@ mod tests {
         }
     }
 
-    /// D32 / R11 (iii): a missing, malformed, wrong-size or random sheet
+    /// R11 (iii): a missing, malformed, wrong-size or random sheet
     /// gives the built-in font for that sheet and exactly one warning; the
     /// other sheet is unaffected.
     #[test]
@@ -828,7 +828,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 5.3: the persist key names in manifest order, empty without
+    /// The persist key names in manifest order, empty without
     /// a `[persist]` section.
     #[test]
     fn persist_key_names_follow_the_manifest() {

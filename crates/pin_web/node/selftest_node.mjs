@@ -1,4 +1,4 @@
-// #179 KP-085 startup self-test in Node (REQ-WEB-009, S10 §8): what the
+// #179 KP-085 startup self-test in Node (S10 §8): what the
 // page runs once before it loads any bundle, run against the wasm32 engine
 // module.
 //   1. selftest_sim:    replays the embedded CI fixture (10 000 ticks) and
@@ -11,7 +11,7 @@
 //                       tables only).
 //   4. selftest_speed:  the time per tick tells a WebAssembly engine
 //                       without a JIT (unsupported).
-// Then the page-visible half of the f64 tick-count rule (REQ-WEB-017):
+// Then the page-visible half of the f64 tick-count rule:
 // frame_tick_count(-1) and (10001) are refused, (10000) is accepted.
 //
 // Prints one `selftest PASS|FAIL ...` line (the format of

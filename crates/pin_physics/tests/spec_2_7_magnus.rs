@@ -1,5 +1,5 @@
-//! Independent spec tests, Subphase 2.7, Magnus effect (PLAN.md §3.2:
-//! `F_magnus = S_m (ω × v)`, `S_m = magnus_coeff`; verification 2).
+//! Independent spec tests, Subphase 2.7, Magnus effect (`F_magnus = S_m (ω × v)`, `S_m =
+//! magnus_coeff`; verification 2).
 //!
 //! Black box: written from the brief, against `pin_physics::ball_ext` and the
 //! public `BallSolver` API. The reference is an `f64` integration of
@@ -280,8 +280,7 @@ fn v2_lateral_acceleration_scales_with_coefficient_and_mass() {
 /// work): a force with a fraction `α` of `S|ω × v|` along `v` changes `|v|²`
 /// by `2 α φ` per tick, so over 200 ticks it is caught when
 /// `α ⪆ N_sub ε / (400 φ)`: `α = 1e-3` fails 28 % of `prop_free_flight`'s
-/// inputs, `α = 1e-2` 91 % (GR-1 throwaway test, DECISIONS "2.7 — spec
-/// prop_free_flight bound counts sub-steps (GR-1)").
+/// inputs, `α = 1e-2` 91 % (GR-1 throwaway test).
 fn ke_bound(s_over_m: f64, w: f64, ticks: usize, n_sub: u64) -> f64 {
     let n = ticks as f64;
     let phi = s_over_m * w * f64::from(DT);
@@ -506,8 +505,7 @@ fn direct_force(p: &BallProfile, v: Vec3, w: Vec3, gravity: Option<Vec3>) -> Vec
 
 /// The velocity the hook's force acts on. The solver hands a hook the
 /// velocity after the sub-step's gravity kick, `v + g·h`; the hook takes the
-/// sub-step midpoint `v − g·h/2` of what it is given (Orchestrator ruling,
-/// DECISIONS "2.7 Magnus: which velocity the hook rotates"), `h` being the
+/// sub-step midpoint `v − g·h/2` of what it is given (Orchestrator ruling), `h` being the
 /// `dt` passed to the hook. With zero gravity that is `v` itself.
 fn midpoint(v: Vec3, gravity: Vec3) -> DVec3 {
     v.as_dvec3() - gravity.as_dvec3() * (0.5 * f64::from(DT))

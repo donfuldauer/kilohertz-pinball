@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #107 brief requirement 1), Independent
+//! (issue #107 brief requirement 1), Independent
 //! Tester, black box: the `visual:<id>` tubes of every wireform spline (the
 //! four shipped tables, the fixture and a synthetic sweep of 2 to 30
 //! points, curved and rolled, gauge 14 to 40 mm, tube radius and sides from
@@ -109,7 +109,7 @@ fn check_names(
     bad
 }
 
-/// REQ-VIS-001 (brief requirement 1a): on each shipped table, every
+/// Brief requirement 1a: on each shipped table, every
 /// wireform's `visual:<id>` tubes follow the physics rails (checks i-iii,
 /// 1.5 mm default tube) and its nodes follow the naming contract.
 #[test]
@@ -129,7 +129,7 @@ fn req_vis_001_shipped_wireform_tubes_follow_the_physics_rails() {
     assert!(bad.is_empty(), "shipped wireforms:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (brief requirement 1b): the fixture's four wireforms (a
+/// Brief requirement 1b: the fixture's four wireforms (a
 /// bound `wireform` style with a 2 mm tube, two plastic ramps, an unbound
 /// layer-2 wire) are drawn on the physics rails with their tube radius.
 #[test]
@@ -144,8 +144,8 @@ fn req_vis_001_fixture_wireform_tubes_follow_the_physics_rails() {
     assert!(bad.is_empty(), "fixture wireforms:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (contract 1 "Material: the part's material, else `chrome`
-/// for wires"): the bound `wire_a` tubes use the part's `brushed_steel`,
+/// Contract 1 "Material: the part's material, else `chrome`
+/// for wires": the bound `wire_a` tubes use the part's `brushed_steel`,
 /// the unbound `wire_d` tubes `chrome`.
 #[test]
 fn req_vis_001_wireform_tube_material() {
@@ -230,7 +230,7 @@ pub fn wire_part(id: &str, radius: Option<f32>, sides: Option<u32>) -> PartDef {
     }
 }
 
-/// REQ-VIS-001 (brief requirement 1b): a deterministic sweep of synthetic
+/// Brief requirement 1b: a deterministic sweep of synthetic
 /// wireforms, 2 to 30 points, straight and curved, rolled and not, gauge
 /// 14 to 40 mm, default and overridden tube radius (0.8 to 4 mm) and sides
 /// (3 to 64; 64 sides on a short wire, within the 3000-vertex budget of

@@ -2,18 +2,18 @@
 
 ## Scope
 
-Table bundles (`.pinbundle` zips and folder bundles) are untrusted downloads (PLAN.md D25, §3.5).
+Table bundles (`.pinbundle` zips and folder bundles) are untrusted downloads (§3.5).
 Every byte of bundle content is treated as hostile.
 
 Existing defences:
 
 - **Lua sandbox.** Scripts load only `base` (without `dofile`, `loadfile`, `load`), `string`,
-  `table`, `math` and `utf8`. `io`, `os`, `debug` and `package` are not loaded. (PLAN.md §3.4,
-  "Sandbox (D25)"; `crates/pin_script/src/lua/sandbox.rs`.)
+  `table`, `math` and `utf8`. `io`, `os`, `debug` and `package` are not loaded. ("Sandbox";
+  `crates/pin_script/src/lua/sandbox.rs`.)
 - **Instruction budget and memory cap.** A per-callback instruction budget and a memory cap abort
-  runaway scripts. An aborted script drops into a safe "tilt" state. (PLAN.md §3.4.)
+  runaway scripts. An aborted script drops into a safe "tilt" state.
 - **Hardened zip extraction.** Absolute paths, `..` components and symlinks are rejected. Caps apply
-  to total uncompressed size and to compression ratio. (PLAN.md §3.5; `crates/pin_assets/src/zip/mod.rs`.)
+  to total uncompressed size and to compression ratio. (`crates/pin_assets/src/zip/mod.rs`.)
 - **Folder-bundle VFS containment.** The VFS refuses any path whose canonical form leaves the
   canonical bundle root, and any path that goes through a symlinked folder. (`crates/pin_assets/src/vfs/mod.rs`,
   module doc and `resolve_dir`.)
@@ -25,7 +25,7 @@ ratio 100, 10 000 entries). Player bundles are never stored.
 
 ### Browser and portable rules safeguards
 
-- **Wasm rules sandbox (all platforms).** D25 pre-scan and proposal set; import allowlist (the 18
+- **Wasm rules sandbox (all platforms).** pre-scan and proposal set; import allowlist (the 18
   `pinball` functions) and export checks; then a load-time rewrite that enforces the per-callback fuel
   budget with wasmtime's cost model, a weighted call-depth limit (256 KiB of estimated frame bytes), the
   2 MiB memory and 65 536-element table maxima, and canonical NaN results. Native runs the rewritten
@@ -117,7 +117,7 @@ These guarantees apply to the browser build. Both targets share rules instrument
 | Rules | G2 instantiation cost; G3 memory cap (`grow` returns −1); G4 tables ≤ 4 × 65 536 | preserved | none measured | adversarial corpus exact |
 | Rules | G5 stack | preserved and deterministic (counter); natively the kill point moves from 5 453 to 2 338 frames | none | the counter trips before every engine's limit (S4 §5, S10 §6.2) |
 | Rules | G6 NaN | preserved (wasmi `deterministic`) | none | 9 NaN cases exact |
-| Rules | G7 proposals, G8 D25 compile limits, G9 imports (18 `pinball` functions), G10 exports, G11 argument validation, G12 tilt, G13 no reuse after a trap | preserved, shared code | none | corpus exact |
+| Rules | G7 proposals, G8 compile limits, G9 imports (18 `pinball` functions), G10 exports, G11 argument validation, G12 tilt, G13 no reuse after a trap | preserved, shared code | none | corpus exact |
 | Rules | G14 no host allocation per callback | preserved | none | 0 allocations over 60 000 ticks per table, with the value stack pre-sized (S4 §4) |
 | Rules | wasmi memory safety | new exposure | a wasmi bug could corrupt sim state inside the page | browser wasm sandbox; local hosting; TM-4 |
 | Both | per-callback budget | preserved | a hostile table slows its own game | **per-tick budget of 200 000 units** (S8 §6); 8 ms frame guard; TM-5 |

@@ -1,8 +1,7 @@
 //! Shared helpers for the Subphase 2.6 (Curved "Banana" flipper) spec tests,
 //! included with `#[path]` (an empty test crate on its own).
 //!
-//! Written black-box from the 2.6 brief and the published contract
-//! (DECISIONS "2.6 — Banana flipper public API"). The tests drive a
+//! Written black-box from the 2.6 brief and the published contract. The tests drive a
 //! `FlipperSet` built from `FlipperShape::CurvedBanana` configs through the
 //! public solver API only (`FlipperSet`, the 2.2-S `MovingBodies` trait,
 //! `BallSolver::step_with_bodies`). The 2.3 Tester's rig
@@ -56,7 +55,7 @@ impl Banana {
     }
 }
 
-/// The reference banana: the Appendix C bat length (76 mm chord), a
+/// The reference banana: the bat length (76 mm chord), a
 /// 120 mm arc radius (≈ 37° of arc, 6.3 mm sagitta) and an 8 mm tube.
 pub const BANANA: Banana = Banana {
     length_mm: 76.0,
@@ -64,7 +63,7 @@ pub const BANANA: Banana = Banana {
     tube_radius_mm: 8.0,
 };
 
-/// A flipper config with the Appendix C defaults and a banana bat.
+/// A flipper config with the defaults and a banana bat.
 pub fn banana_config(
     id: u16,
     base_mm: [f32; 3],

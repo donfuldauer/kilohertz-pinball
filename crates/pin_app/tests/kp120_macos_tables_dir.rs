@@ -1,4 +1,4 @@
-//! Issue #258 (KP-120, SPEC §4 Subphase 7.2, REQ-VIEW-006): the default tables
+//! Issue #258 (KP-120): the default tables
 //! folder follows the macOS packaging move. Inside a `.app` bundle it is
 //! `<Contents>/Resources/tables`; everywhere else `<exe dir>/tables`; a
 //! configured folder always wins. Pure path logic: every path below is

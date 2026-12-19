@@ -1,4 +1,4 @@
-//! Magnus force `F = S_m (ω × v)` (PLAN.md §3.2).
+//! Magnus force `F = S_m (ω × v)`.
 
 use glam::Vec3;
 use pin_core::BallProfile;
@@ -67,7 +67,7 @@ pub fn magnus_step_force(
 /// gravity from [`ForceContext::gravity`].
 pub const DEFAULT_GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -9.81);
 
-/// Magnus effect hook (PLAN.md §3.2): `F = S_m (ω × v)` with
+/// Magnus effect hook: `F = S_m (ω × v)` with
 /// `S_m = BallProfile::magnus_coeff`, integrated over each sub-step as an
 /// exact rotation of the velocity ([`magnus_step_force`]), so it bends
 /// the path without changing the speed.

@@ -1,4 +1,4 @@
-//! Live GPU textures as material emission (#115 KP-034, REQ-VIEW-002).
+//! Live GPU textures as material emission (#115 KP-034).
 //!
 //! [`PbrRenderer::create_material_textures`] uploads CPU images; the 3D
 //! backbox needs the display textures that the display renderers redraw on
@@ -16,8 +16,8 @@ use crate::gpu::GpuError;
 
 impl PbrRenderer {
     /// Creates the material textures of a textured draw whose emissive
-    /// texture is the live GPU texture behind `emissive` (#115 KP-034,
-    /// REQ-VIEW-002): its linear RGB × `emissive_scale` is added to the
+    /// texture is the live GPU texture behind `emissive` (#115 KP-034): its linear RGB ×
+    /// `emissive_scale` is added to the
     /// material's emissive radiance, exactly as the emissive image of
     /// [`create_material_textures`](Self::create_material_textures). The
     /// other slots are the 1×1 defaults (white base colour, flat normal,
@@ -220,7 +220,7 @@ mod gpu_tests {
         r.render_textured_to_image(ctx, &f, &[Some(id)]).unwrap()
     }
 
-    /// #115 KP-034, REQ-VIEW-002: a constant-colour texture bound through
+    /// #115 KP-034: a constant-colour texture bound through
     /// `create_material_textures_external_emissive` (an `Rgba8UnormSrgb`
     /// texture, and the sRGB view of an `Rgba8Unorm` texture as the display
     /// textures provide) renders the same pixels as

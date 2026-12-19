@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate A1 runner (PLAN Gate A1): runs every criterion on the grey-box and
+# Gate A1 runner: runs every criterion on the grey-box and
 # prints a per-criterion PASS/FAIL table. Exits non-zero when anything fails.
 #
 #   OUT=target/gate_a1 GAMES=1000 SEED=1 scripts/gate_a1.sh
@@ -16,7 +16,7 @@
 #        (rolling_107m_*), ball_criteria (ball_rolls_down_an_incline_at_five_sevenths_g_sin)
 #   1a rolling 5/7 g (sin - c cos) at the        pin_sim kp032_attitude_gravity,
 #        cabinet-derived pitch, 0.1 %; leveler    spec_kp032_attitude_gravity
-#        roll drift 1 % (REQ-CAB-008)
+#        roll drift 1 %
 #   1b drop-bounce height ratio = e^2 (2 %)     pin_physics a1_analytic
 #        (drop_bounce_height_ratio_is_restitution_squared), ball_criteria (drop_bounce_*)
 #   1c tilt bob period within 2 %               pin_physics mech_tilt

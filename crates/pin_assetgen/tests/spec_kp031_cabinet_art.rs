@@ -1,6 +1,5 @@
 //! #112 (KP-031) Independent Tester spec tests: cabinet and backbox art
-//! generated from the table theme (REQ-CAB-002, SPEC §7.3; Appendix F.3
-//! item 2; D32). Analytic pixel assertions; black box on the brief's API.
+//! generated from the table theme. Analytic pixel assertions; black box on the brief's API.
 
 mod spec_kp031_support;
 
@@ -40,7 +39,7 @@ const EXPECTED: [(&str, &str); 11] = [
     ("img_apron_instructions", "art/apron/instructions.png"),
 ];
 
-/// REQ-CAB-002 / D32: the id table is exactly the 11 surfaces, with unique
+/// The id table is exactly the 11 surfaces, with unique
 /// ids, unique valid bundle paths and valid id characters.
 #[test]
 fn req_cab_002_ids_and_paths() {
@@ -61,7 +60,7 @@ fn req_cab_002_ids_and_paths() {
     }
 }
 
-/// REQ-CAB-002: unknown ids give None.
+/// Unknown ids give None.
 #[test]
 fn req_cab_002_unknown_id_is_none() {
     let t = apex_theme();
@@ -79,7 +78,7 @@ fn req_cab_002_unknown_id_is_none() {
     }
 }
 
-/// REQ-CAB-002: sizes follow the mm -> px rule for every preset, and the
+/// Sizes follow the mm -> px rule for every preset, and the
 /// image has the right layout and a PNG that decodes to the same size.
 #[test]
 fn req_cab_002_sizes_per_preset() {
@@ -101,7 +100,7 @@ fn req_cab_002_sizes_per_preset() {
     }
 }
 
-/// REQ-CAB-002: the 2048 px cap on the longer side, hand-modified geometry.
+/// The 2048 px cap on the longer side, hand-modified geometry.
 #[test]
 fn req_cab_002_size_cap() {
     let t = apex_theme();
@@ -121,7 +120,7 @@ fn req_cab_002_size_cap() {
     }
 }
 
-/// REQ-CAB-002 (R11): degenerate geometry never panics and stays in 1..=2048.
+/// R11: degenerate geometry never panics and stays in 1..=2048.
 #[test]
 fn req_cab_002_degenerate_geometry() {
     let t = apex_theme();
@@ -162,7 +161,7 @@ fn req_cab_002_degenerate_geometry() {
     }
 }
 
-/// REQ-CAB-002 (non-uniform): luminance sd >= 10 and >= 8 colours for every
+/// Non-uniform: luminance sd >= 10 and >= 8 colours for every
 /// id x preset x theme (images >= 16 x 16).
 #[test]
 fn req_cab_002_non_uniform() {
@@ -183,7 +182,7 @@ fn req_cab_002_non_uniform() {
     }
 }
 
-/// REQ-CAB-002 / F.3 item 2 (theme palette): palette entries 0..3 occur as
+/// Theme palette: palette entries 0..3 occur as
 /// exact pixel values, including empty and one-colour palettes.
 #[test]
 fn req_cab_002_uses_theme_palette() {
@@ -213,7 +212,7 @@ fn req_cab_002_uses_theme_palette() {
     }
 }
 
-/// REQ-CAB-002 (stable hashes): equal inputs give identical PNG bytes and
+/// Stable hashes: equal inputs give identical PNG bytes and
 /// SHA-256, independent of call order.
 #[test]
 fn req_cab_002_deterministic_and_order_independent() {
@@ -242,7 +241,7 @@ fn differs(a: &TableMeta, ta: &Theme, b: &TableMeta, tb: &Theme, id: &str) -> bo
     png(a, ta, &c, id) != png(b, tb, &c, id)
 }
 
-/// REQ-CAB-002 / F.3 item 2: palette and motif changes change every image.
+/// Palette and motif changes change every image.
 #[test]
 fn req_cab_002_palette_and_motif_vary_every_image() {
     let t = apex_theme();
@@ -274,7 +273,7 @@ fn req_cab_002_palette_and_motif_vary_every_image() {
     }
 }
 
-/// REQ-CAB-002: the title shows on the 7 title surfaces; other surfaces
+/// The title shows on the 7 title surfaces; other surfaces
 /// still render fine.
 #[test]
 fn req_cab_002_title_varies_title_surfaces() {
@@ -294,8 +293,8 @@ fn req_cab_002_title_varies_title_surfaces() {
     }
 }
 
-/// REQ-CAB-002: the table seed varies the five side images (cabinet sides,
-/// front, backbox sides; see DECISIONS.md).
+/// The table seed varies the five side images (cabinet sides,
+/// front, backbox sides).
 #[test]
 fn req_cab_002_seed_varies_sides() {
     let t = apex_theme();
@@ -311,7 +310,7 @@ fn req_cab_002_seed_varies_sides() {
     }
 }
 
-/// REQ-CAB-002 (R11): an unknown motif id still renders every surface.
+/// R11: an unknown motif id still renders every surface.
 #[test]
 fn req_cab_002_unknown_motif_is_total() {
     let mut t = apex_theme();
@@ -323,7 +322,7 @@ fn req_cab_002_unknown_motif_is_total() {
     }
 }
 
-/// REQ-CAB-002 / D32: the 11 PNGs of one theme are pairwise different.
+/// The 11 PNGs of one theme are pairwise different.
 #[test]
 fn req_cab_002_images_pairwise_distinct() {
     for th in themes() {
@@ -358,7 +357,7 @@ fn geo_f32() -> impl Strategy<Value = f32> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    /// REQ-CAB-002 (R11): arbitrary titles, palettes, seeds and geometry never
+    /// R11: arbitrary titles, palettes, seeds and geometry never
     /// panic, always give Some for known ids and sizes within the rule.
     #[test]
     fn req_cab_002_robust_arbitrary_inputs(
@@ -425,7 +424,7 @@ fn check_kit(dir: &std::path::Path, man: &KitManifest) {
     }
 }
 
-/// REQ-CAB-002 / D32 (kit): both generators write the 11 files at the tail of
+/// Kit: both generators write the 11 files at the tail of
 /// the manifest, hashes match, output is byte-identical across runs, and the
 /// stable ids end with the 11 ids.
 #[test]
@@ -474,7 +473,7 @@ fn req_cab_002_kit() {
     }
 }
 
-/// REQ-CAB-002 (visual support, not an assertion): with `KP031_DUMP_DIR` set,
+/// Visual support, not an assertion: with `KP031_DUMP_DIR` set,
 /// writes the apex theme's 11 PNGs there for the verifier.
 #[test]
 fn req_cab_002_dump_images() {

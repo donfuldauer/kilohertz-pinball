@@ -1,4 +1,4 @@
-// D30, REQ-WEB-015/016. Run WebGPU first and WebGL2 second in one Node
+// Run WebGPU first and WebGL2 second in one Node
 // process. The two artifacts may use separate pages or browser contexts.
 const assert = require('node:assert/strict');
 const {readdirSync} = require('node:fs');

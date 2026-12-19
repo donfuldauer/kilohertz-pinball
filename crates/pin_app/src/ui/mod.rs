@@ -15,7 +15,7 @@
 //!   input sources per cabinet input (3.2 review N5);
 //! * [`view`]: builds the egui widgets of one menu frame from a
 //!   [`MenuState`] (CPU only; `pin_render::ui` paints the result);
-//! * [`app`]: the menu in the running app (REQ-VIEW-006, issue #84):
+//! * [`app`]: the menu in the running app (issue #84):
 //!   [`MenuController`] loads `config.toml` at start, executes the menu's
 //!   commands (releases to the simulation, atomic saves) and sits between
 //!   the input router and the input ring; [`MenuShare`] hands the state to
@@ -23,7 +23,7 @@
 //! * [`overlay`]: [`MenuOverlay`], the menu painted over the playfield on
 //!   the render thread.
 //!
-//! Camera (issue #101, SPEC §7.2 REQ-CAM-002): the Display panel's
+//! Camera (issue #101): the Display panel's
 //! "Camera" row cycles the fourteen [`CameraPreset`]s by name and "Camera
 //! (this table)" edits the current table's override
 //! ([`AppConfig::camera_overrides`]); the camera keys and buttons act on the

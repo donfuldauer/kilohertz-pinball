@@ -319,7 +319,7 @@ fn wav16(rate: u32, n: usize) -> Vec<u8> {
     buf
 }
 
-/// D25, DECISIONS "Human ruling - decoded-audio budget": releasing a sample
+/// Releasing a sample
 /// twice reports the second as an over-release and changes nothing.
 #[test]
 fn double_release_is_reported_and_changes_nothing() {
@@ -340,7 +340,7 @@ fn double_release_is_reported_and_changes_nothing() {
     assert_eq!(budget.used_bytes(), 0);
 }
 
-/// D25: an over-release larger than what is charged subtracts nothing (no
+/// An over-release larger than what is charged subtracts nothing (no
 /// partial subtraction, no saturation to zero).
 #[test]
 fn over_release_larger_than_used_changes_nothing() {
@@ -361,7 +361,7 @@ fn over_release_larger_than_used_changes_nothing() {
     assert_eq!(budget.used_bytes(), 0);
 }
 
-/// D25: `OverRelease` is a `std::error::Error` with a non-empty `Display`.
+/// `OverRelease` is a `std::error::Error` with a non-empty `Display`.
 #[test]
 fn over_release_is_an_error_with_display() {
     fn is_err<E: std::error::Error + Copy + Eq + 'static>(_: &E) {}
@@ -374,7 +374,7 @@ fn over_release_is_an_error_with_display() {
     assert!(!dynamic.to_string().is_empty());
 }
 
-/// D25: several threads decode and release against one shared budget; it
+/// Several threads decode and release against one shared budget; it
 /// ends at 0 and no release is refused (budget large enough that no decode
 /// fails, so the end state is deterministic).
 #[test]

@@ -1,4 +1,4 @@
-//! Browser presentation and asynchronous readback (D43).
+//! Browser presentation and asynchronous readback.
 use super::{GpuContext, GpuError, GpuOptions, pop_scope};
 use std::sync::{Arc, Mutex};
 use wasm_bindgen::JsCast;
@@ -176,7 +176,7 @@ pub async fn read_buffer_async(
     Ok(bytes)
 }
 
-/// REQ-WEB-015: validate browser WGSL independently of pipeline creation.
+/// Validate browser WGSL independently of pipeline creation.
 /// The optional ray-query source must be rejected by a WebGPU device.
 pub async fn check_shaders(device: &wgpu::Device) -> Result<(), GpuError> {
     let sources = super::app_shaders(false);

@@ -1,5 +1,5 @@
 //! Property and robustness tests for the cabinet generator (issue #110, KP-029):
-//! REQ-CAB-001, REQ-CAB-003, REQ-CAB-007 and R11 (a `cabinet.toml` is untrusted input).
+//! and R11 (a `cabinet.toml` is untrusted input).
 #![allow(dead_code)]
 
 use pin_assets::{GltfScene, MeshData, Vfs, load_gltf};
@@ -121,7 +121,7 @@ fn check_output(g: &CabinetGeometry) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
-    /// REQ-CAB-001 / REQ-CAB-003 / REQ-CAB-007: over valid overrides the output is
+    /// Over valid overrides the output is
     /// deterministic, loads, is finite, has the fixed node list, legs touch the floor and
     /// shafts equal their leg length.
     #[test]
@@ -142,7 +142,7 @@ proptest! {
     }
 }
 
-/// REQ-CAB-003: the property above is not vacuous: its corner values resolve and pass.
+/// The property above is not vacuous: its corner values resolve and pass.
 #[test]
 fn req_cab_003_property_inputs_are_not_all_rejected() {
     let mut accepted = 0;

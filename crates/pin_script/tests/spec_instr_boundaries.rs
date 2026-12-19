@@ -1,5 +1,5 @@
 //! #171 KP-077 spec tests: the instrumented module exhausts its fuel at
-//! exactly the point native wasmtime does (REQ-WEB-006, SPEC 3.4, D10, D45).
+//! exactly the point native wasmtime does.
 //!
 //! Boundary cases (modules from the spike's adversarial `m(..)` wrapper,
 //! 100 000 fuel per callback, switch id = loop count): the largest id that
@@ -106,17 +106,14 @@ fn boundary(bin: &[u8], want: u32, case: &str) {
         n, want,
         "{case}: native wasmtime last ok {n}, the issue says {want}"
     );
-    assert_eq!(
-        i, n,
-        "REQ-WEB-006 {case}: instrumented last ok {i} != wasmtime {n}"
-    );
+    assert_eq!(i, n, "{case}: instrumented last ok {i} != wasmtime {n}");
     let a = nat.call(Cb::Edge(want as i32, 1));
     let b = ins.call(Cb::Edge(want as i32, 1));
     assert!(
         matches!(a, Outcome::Ok(_)),
         "{case}: native at {want}: {a:?}"
     );
-    assert_eq!(b, a, "REQ-WEB-006 {case}: fuel used at {want}");
+    assert_eq!(b, a, "{case}: fuel used at {want}");
     assert_eq!(nat.take_log(), ins.take_log(), "{case}: host calls");
     for h in [&mut nat, &mut ins] {
         assert_eq!(
@@ -130,27 +127,27 @@ fn boundary(bin: &[u8], want: u32, case: &str) {
     assert!(ins.fuel_left() <= 0, "{case}: fuel left after exhaustion");
 }
 
-/// REQ-WEB-006, SPEC 3.4: random loop: last ok 9 091, first exhausted 9 092.
+/// Random loop: last ok 9 091, first exhausted 9 092.
 #[test]
 fn random_loop_boundary_9091_req_web_006() {
     boundary(&random_loop(), 9_091, "random loop");
 }
 
-/// REQ-WEB-006, SPEC 3.4: constant `memory.fill` of 100 bytes per
+/// Constant `memory.fill` of 100 bytes per
 /// iteration: last ok 893, first exhausted 894.
 #[test]
 fn constant_fill_boundary_893_req_web_006() {
     boundary(&const_fill_loop(), 893, "constant fill");
 }
 
-/// REQ-WEB-006, SPEC 3.4: the same size held in a local (run-time size,
+/// The same size held in a local (run-time size,
 /// charged after the fill): last ok 892, first exhausted 893.
 #[test]
 fn constant_via_local_boundary_892_req_web_006() {
     boundary(&const_via_local_loop(), 892, "constant via a local");
 }
 
-/// REQ-WEB-006, SPEC 3.4: `id_of` with a 60 000-byte name charges
+/// `id_of` with a 60 000-byte name charges
 /// `len + 1`: one call uses 60 018 fuel in total on both engines, a
 /// second call exhausts both.
 #[test]
@@ -172,7 +169,7 @@ fn id_of_long_name_60018_then_exhausts_req_web_006() {
     assert_eq!(last_ok(&mut ins), 1);
 }
 
-/// REQ-WEB-006, SPEC 3.4, D45: a 2 MiB `memory.fill` (run-time-sized after
+/// A 2 MiB `memory.fill` (run-time-sized after
 /// a grow to 32 pages) exhausts the 100 000 budget on both engines.
 #[test]
 fn deferred_2mib_fill_exhausts_req_web_006() {
@@ -192,7 +189,7 @@ fn deferred_2mib_fill_exhausts_req_web_006() {
     assert_eq!(nat.call(Cb::Init), ins.call(Cb::Init));
 }
 
-/// REQ-WEB-006: the exported fuel and why globals agree with the helper
+/// The exported fuel and why globals agree with the helper
 /// functions, and `begin` clears `why`.
 #[test]
 fn globals_match_helpers_req_web_006() {
@@ -376,7 +373,7 @@ fn same(nat: &mut Harness, ins: &mut Harness, cb: Cb, budget: u64) -> Outcome {
     ins.reseed(23);
     let a = nat.call_with(cb, budget);
     let b = ins.call_with(cb, budget);
-    assert_eq!(b, a, "REQ-WEB-006 {cb:?} budget {budget}");
+    assert_eq!(b, a, "{cb:?} budget {budget}");
     if matches!(a, Outcome::Ok(_)) {
         assert_eq!(nat.take_log(), ins.take_log(), "{cb:?} budget {budget}");
     } else {
@@ -397,7 +394,7 @@ fn used(nat: &mut Harness, ins: &mut Harness, cb: Cb) -> u64 {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-006, SPEC 3.4: random structured operator programs use the
+    /// Random structured operator programs use the
     /// same fuel instrumented as on wasmtime, and budgets just under, at
     /// and over that amount end the same way on both engines.
     #[test]
@@ -422,7 +419,7 @@ proptest! {
         same(&mut nat, &mut ins, Cb::Init, 1);
     }
 
-    /// REQ-WEB-006, SPEC 3.4: unreachable code costs nothing: the same
+    /// Unreachable code costs nothing: the same
     /// function with a dead tail after `return` (or after `br`, or inside a
     /// never-taken `unreachable` branch) uses exactly the same fuel, on
     /// both engines.
@@ -468,7 +465,7 @@ proptest! {
     }
 }
 
-/// REQ-WEB-006, SPEC 3.4: bulk operations with constant sizes 0, 1, 127,
+/// Bulk operations with constant sizes 0, 1, 127,
 /// 128 and 129 (and the same sizes at run time) use the same fuel on both
 /// engines: `memory.fill`, `memory.copy`, `table.fill`, `memory.grow`.
 #[test]
@@ -548,7 +545,7 @@ fn production() -> Vec<(&'static str, Vec<u8>)> {
         .collect()
 }
 
-/// REQ-WEB-006, R11: `instrument` is deterministic and its output is a
+/// R11: `instrument` is deterministic and its output is a
 /// valid module under the feature set of the original (the pre-scan's),
 /// for the production modules and the boundary modules.
 #[test]
@@ -569,7 +566,7 @@ fn instrument_is_deterministic_and_valid_req_web_006() {
     }
 }
 
-/// REQ-WEB-006, R11: every single-byte mutation at a stride over each
+/// R11: every single-byte mutation at a stride over each
 /// production module gives `Ok` or `Err`, never a panic.
 #[test]
 fn instrument_survives_mutated_production_modules_req_web_006() {
@@ -591,7 +588,7 @@ fn instrument_survives_mutated_production_modules_req_web_006() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2_000, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-006, R11: random bytes (up to 4 KiB, half behind a valid
+    /// R11: random bytes (up to 4 KiB, half behind a valid
     /// header) give `Ok` or `Err`, never a panic.
     #[test]
     fn instrument_survives_random_bytes_req_web_006(

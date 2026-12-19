@@ -1,6 +1,5 @@
 //! #114 KP-033 spec tests (Independent Tester): the app draws the whole
-//! machine, seen through the camera presets (SPEC §7.1 REQ-VIEW-001,
-//! REQ-VIEW-004; §7.3 REQ-CAB-001; §7.2 REQ-CAM-001), on a real adapter
+//! machine, seen through the camera presets (§7.3; §7.2), on a real adapter
 //! (gpu-tests; never skips: PIN_REQUIRE_GPU=1, lavapipe in CI).
 //!
 //! Black-box: the grey box is rendered through the public
@@ -14,7 +13,7 @@
 //! allowed placement, eroded by 2 px, so it holds only pixels the part
 //! covers and nothing in front of it hides.
 //!
-//! D30 order: the analytic assertions of each test come first; the images go
+//! Order: the analytic assertions of each test come first; the images go
 //! to `$KP033_IMAGE_DIR` (default `<target dir>/images/kp033_spec/`) for the
 //! verifier's visual checklist, and the low-resolution luma snapshots of
 //! presets 1, 3 and 10 (`spec_kp033_support/snapshots/`) are compared last.
@@ -46,7 +45,7 @@ fn preset_file_name(i: usize, p: CameraPreset) -> String {
     )
 }
 
-/// Every preset in the REQ-CAM-001 order, then Custom and Cabinet.
+/// Every preset in the order, then Custom and Cabinet.
 fn all_presets() -> Vec<CameraPreset> {
     CameraPreset::DESKTOP
         .iter()
@@ -86,7 +85,7 @@ fn checked_frame() -> MachineFrame {
     f
 }
 
-/// REQ-VIEW-001, REQ-CAB-001: from the player's position (Standard and
+/// From the player's position (Standard and
 /// Standard Low, at 960×540 and 1280×720) the lockdown bar and both side
 /// rails are drawn: over each part's region (its CPU-rasterised pixels under
 /// every allowed cabinet placement, nearer cabinet parts in front removed,
@@ -251,7 +250,7 @@ fn floor_beside(
     r.minus(&cabinet_px.dilate(3))
 }
 
-/// REQ-VIEW-001 (far view): in Full Machine (960×540) each of the four legs
+/// Far view: in Full Machine (960×540) each of the four legs
 /// (shaft, bracket and leveler) is lit, not black: its region's mean luma
 /// (linear light) is above 0.03 (a black void reads about 0), above the
 /// clear colour's and above the floor's right beside it, each by the margin
@@ -342,8 +341,7 @@ fn floor_in_frame(cam: &PbrCamera, w: u32, h: u32) -> bool {
     })
 }
 
-/// Analytic checks of one preset image (REQ-VIEW-004, REQ-CAM-001,
-/// REQ-VIEW-001); returns the failures.
+/// Analytic checks of one preset image; returns the failures.
 #[allow(clippy::too_many_arguments)]
 fn check_preset(
     img: &RgbaImage,
@@ -439,7 +437,7 @@ fn check_preset(
     fails
 }
 
-/// REQ-VIEW-004, REQ-CAM-001, REQ-VIEW-001: every preset (the twelve
+/// Every preset (the twelve
 /// desktop presets, Custom and Cabinet at their defaults) renders the grey
 /// box at 16:9 (960×540) with every pixel opaque, no 8×8 corner and not the
 /// image all clear colour, the backbox drawn in presets 1, 2, 3, 10, 11 and
@@ -463,7 +461,7 @@ fn req_view_004_req_cam_001_every_preset_draws_the_machine() {
         failures.extend(check_preset(&img, i, p, &cam, clear, cab, &moves));
         images.push((preset_file_name(i, p), img));
     }
-    // D30: the images only after the analytic checks ran (all are written,
+    // The images only after the analytic checks ran (all are written,
     // so a failing preset can be inspected too).
     for (name, img) in &images {
         save(img, name);
@@ -472,7 +470,7 @@ fn req_view_004_req_cam_001_every_preset_draws_the_machine() {
 }
 
 // ---------------------------------------------------------------------------
-// D30 (b): low-resolution luma snapshots of presets 1, 3 and 10
+// low-resolution luma snapshots of presets 1, 3 and 10
 // ---------------------------------------------------------------------------
 
 /// Snapshot size (luma, 8 bits).
@@ -483,8 +481,7 @@ const SNAP_H: u32 = 54;
 const SNAP_TOL_LAVAPIPE: f64 = 3.0;
 /// Mean absolute difference allowed on other backends (WARP, Metal on
 /// `main`): rasterisers differ at silhouettes and in the last bits of the
-/// shading; docs/DECISIONS.md "#114 KP-033 (tester) — Preset luma
-/// snapshots".
+/// shading.
 const SNAP_TOL_OTHER: f64 = 8.0;
 
 /// `img` (960×540) as a 96×54 luma image: Rec. 709 weights on the 8-bit
@@ -531,9 +528,9 @@ fn from_pgm(bytes: &[u8]) -> Vec<u8> {
     bytes[header.len()..].to_vec()
 }
 
-/// D30 (b) regression snapshots of presets 1 (Standard), 3 (Full Machine)
-/// and 10 (Left Three-Quarter) on the grey box (REQ-VIEW-001,
-/// REQ-CAM-001): the analytic preset checks run first on the same images;
+/// Regression snapshots of presets 1 (Standard), 3 (Full Machine)
+/// and 10 (Left Three-Quarter) on the grey box: the analytic preset checks run first on the same
+/// images;
 /// then each 96×54 luma reduction is within a mean absolute difference of
 /// 3/255 of the committed one (lavapipe; 8/255 on other backends).
 /// Regenerate on lavapipe with `KP033_BLESS=1` (see

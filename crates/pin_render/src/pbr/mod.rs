@@ -1,4 +1,4 @@
-//! PBR pipeline and pinball materials (PLAN §4 Subphase 5.1).
+//! PBR pipeline and pinball materials.
 //!
 //! A clustered forward renderer with up to [`MAX_LIGHTS`] dynamic point
 //! lights, drawing linear HDR radiance into an `Rgba16Float` target that the
@@ -37,7 +37,7 @@
 //!   into external targets for probe faces ([`ExternalTarget`],
 //!   [`PbrRenderer::encode_to_target`]) and MSAA
 //!   ([`PbrRenderer::set_msaa_samples`]).
-//! * Material textures (#93 KP-013, REQ-VIS-003, REQ-CAB-002):
+//! * Material textures (#93 KP-013):
 //!   [`TextureImage`] / [`TextureWrap`] (an 8-bit sRGB RGBA image and its
 //!   repeat or clamp sampler), [`PbrRenderer::create_material_textures`]
 //!   (base colour + emissive + emissive scale → [`MaterialTexturesId`]),
@@ -45,13 +45,13 @@
 //!   native `PbrRenderer::render_textured_to_image` (a `materials` slice
 //!   parallel to [`FrameDesc::draws`]; `None` = untextured). Textured draws
 //!   need a mesh from [`PbrRenderer::upload_mesh_data_uv`].
-//! * The full material texture set (#94 KP-014, REQ-VIS-004):
+//! * The full material texture set (#94 KP-014):
 //!   [`MaterialTextureSet`] and [`PbrRenderer::create_material_textures_pbr`]
 //!   add a tangent-space normal map, a glTF metallic-roughness texture and
 //!   an occlusion texture to base colour and emissive (same id type, same
 //!   `encode_textured`).
 //!
-//! * Shadows (#96 KP-016, REQ-VIS-004): [`KeyLight`] (one directional
+//! * Shadows (#96 KP-016): [`KeyLight`] (one directional
 //!   room key light, [`PbrRenderer::set_key_light`]), [`ShadowSettings`] /
 //!   [`ShadowFilter`] (the quality knobs and the off switch,
 //!   [`PbrRenderer::set_shadow_settings`]; [`ShadowSettings::OFF`] is the
@@ -205,7 +205,7 @@ mod tests {
         assert!(forward.starts_with(BRDF_SOURCE));
     }
 
-    /// REQ-VIS-004 (#94 KP-014): the forward module validates with naga,
+    /// #94 KP-014: the forward module validates with naga,
     /// has every entry point, and group 3 holds the five material textures
     /// (bindings 0, 2, 5, 7, 9), their samplers (1, 3, 6, 8, 10) and the
     /// uniform (4); `vs_main_tex` passes the world tangent at location 4.
@@ -286,7 +286,7 @@ mod tests {
         }));
     }
 
-    /// REQ-VIS-004 (#96 KP-016): group 0 of the forward module is the old
+    /// #96 KP-016: group 0 of the forward module is the old
     /// four bindings (frame, lights, cluster ranges, cluster indices) plus
     /// the shadow uniform (4), the depth shadow map (5) and the comparison
     /// sampler (6); the shadow module validates with its `vs_shadow`.
@@ -363,7 +363,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004: the per-stage texture / sampler counts fit the
+    /// The per-stage texture / sampler counts fit the
     /// downlevel defaults; fewer are refused.
     #[test]
     fn req_vis_004_stage_limits_checked() {

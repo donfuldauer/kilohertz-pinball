@@ -1,14 +1,13 @@
 //! #114 KP-033 Implementer GPU tests: the app draws the whole machine
-//! (SPEC §7.1 REQ-VIEW-001, REQ-VIEW-004, REQ-VIEW-005; §7.3 REQ-CAB-001,
-//! REQ-CAB-002; §7.4 REQ-VIS-003; R12 / D30).
+//! (R12).
 //!
-//! D30 order: every test asserts analytic pixel properties first (region
+//! Order: every test asserts analytic pixel properties first (region
 //! means against the measured clear colour, luma margins, region
 //! differences, texel albedo ratios); only then are the images written as
 //! PNGs under `<target dir>/images/kp033/` (never committed) for the
 //! visual checklist.
 //!
-//! Metric (REQ-VIEW-001 regions): a region is the set of pixels onto which
+//! Metric (regions): a region is the set of pixels onto which
 //! the centroids of a node's camera-facing triangles project (room frame,
 //! through the camera's `view_proj`). "Not the clear colour" means the
 //! largest per-channel distance between the region's mean RGB and the
@@ -255,7 +254,7 @@ fn not_clear(img: &RgbaImage, px: &[(u32, u32)], clear: [f64; 3], what: &str) {
     assert!(s >= 2.0, "{what}: region is uniform (luma spread {s})");
 }
 
-/// REQ-VIEW-001, REQ-CAB-001: in the Standard (player's) view the lockdown
+/// In the Standard (player's) view the lockdown
 /// bar's rows and both side rails' columns are drawn: their regions are
 /// not the clear colour and not uniform.
 #[test]
@@ -284,7 +283,7 @@ fn req_view_001_req_cab_001_standard_view_shows_bar_and_rails() {
     save(&img, "standard_bar_and_rails");
 }
 
-/// REQ-VIEW-001, REQ-VIEW-004: in Full Machine the four legs are lit: each
+/// In Full Machine the four legs are lit: each
 /// leg region's mean luma is above the clear colour's and above the
 /// adjacent floor's (the floor just outside the leg, at the same image
 /// row).
@@ -388,8 +387,8 @@ fn region_differs(a: &RgbaImage, b: &RgbaImage, r: (u32, u32, u32, u32)) -> u32 
     n
 }
 
-/// REQ-VIEW-005 (acceptance "a flipper press moves its button node in the
-/// same frame the bat moves"): one `render_to_image` of a snapshot whose
+/// Acceptance "a flipper press moves its button node in the
+/// same frame the bat moves": one `render_to_image` of a snapshot whose
 /// left flipper is energised with its bat moved differs from the rest
 /// frame in both the left bat's and the left button's pixel regions; the
 /// right bat and right button regions are unchanged; the drawn button node
@@ -499,7 +498,7 @@ fn req_view_005_left_button_and_bat_move_in_the_same_frame() {
     }
 }
 
-/// REQ-VIEW-005: the plunger rod pulls back with the plunger slot: the
+/// The plunger rod pulls back with the plunger slot: the
 /// drawn rod moved 50 mm along cabinet −y and its image region changed; the
 /// rod's knob moved on screen by the projected displacement (the best
 /// match of the rest region in the pulled image lies within 2 px of it).
@@ -637,7 +636,7 @@ fn panel_table(mesh: VisualMesh, images: Vec<ImageData>) -> TableVisuals {
     }
 }
 
-/// REQ-VIS-003, REQ-CAB-002: a material that carries a 2×2 sRGB base-colour
+/// A material that carries a 2×2 sRGB base-colour
 /// image is drawn with it: the centre of each quadrant renders like the
 /// untextured material whose base colour is that texel's decoded (linear)
 /// albedo, within 3 % (linear radiance); the same material without the
@@ -715,7 +714,7 @@ fn req_vis_003_req_cab_002_material_image_is_drawn() {
     save(&tex, "textured_panel");
 }
 
-/// REQ-CAB-002: the grey box's cabinet carries its kit art (the side art
+/// The grey box's cabinet carries its kit art (the side art
 /// surfaces are textured and not flat in Left Three-Quarter).
 #[test]
 fn req_cab_002_greybox_side_art_is_textured() {
@@ -756,7 +755,7 @@ fn req_cab_002_greybox_side_art_is_textured() {
     assert!(luma_spread(&img, &px) >= 20.0, "side art is flat");
 }
 
-/// The fourteen presets of REQ-CAM-001 on the grey box: every frame is
+/// The fourteen presets on the grey box: every frame is
 /// drawn (not one flat colour), and where the backbox's front face centre
 /// is in the image its region is not the clear colour. Images:
 /// `<target>/images/kp033/<NN>_<preset>.png`.

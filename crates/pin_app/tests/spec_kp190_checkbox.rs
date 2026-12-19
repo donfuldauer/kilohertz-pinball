@@ -1,4 +1,4 @@
-//! REQ-VIEW-002. Click the checkbox's text, where a stepper would be inert.
+//! Click the checkbox's text, where a stepper would be inert.
 use pin_app::ui::{MenuInput, MenuState, MenuView, Panel, SettingChange, SettingRow};
 use pin_render::ui::{egui, overlay_style, raw_input};
 

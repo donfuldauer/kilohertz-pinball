@@ -5,8 +5,7 @@
 //! * `map.json` — `ResolvedDofMap::resolve(table.toml).to_json()`;
 //! * `<name>.datagrams.bin` — records `u32 LE length` + datagram bytes;
 //! * `<name>.expected.txt` — `<record index> <type> <number> <value>` per
-//!   forwarded update, from the reference model below (the forwarding rules
-//!   of DECISIONS.md "3.5 — DOF bridge public API").
+//!   forwarded update, from the reference model below.
 //!
 //! The test regenerates everything in memory and fails if a checked-in file
 //! differs; `KHZ_REGEN_DOF_FIXTURES=1` rewrites the files instead.

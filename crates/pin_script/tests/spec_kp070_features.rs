@@ -1,4 +1,4 @@
-//! REQ-WEB-001: the backend feature flags of pin_script (text checks of the manifest).
+//! The backend feature flags of pin_script (text checks of the manifest).
 
 fn manifest() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap()

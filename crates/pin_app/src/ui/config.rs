@@ -5,7 +5,7 @@
 //!   file gives the defaults plus a [`ConfigWarning`]; a well-formed file with
 //!   out-of-range values keeps the rest and resets each bad value to its
 //!   default, with one warning per value.
-//! * Unknown keys are **preserved** (DECISIONS.md "4.4 — Menu UI decisions"):
+//! * Unknown keys are **preserved**:
 //!   they are kept in the `extra` table of the section they appear in and
 //!   written back by [`AppConfig::save`], so a newer build's settings survive a
 //!   round trip through an older one. Each unknown key is also reported as a
@@ -22,8 +22,7 @@
 //!   * The file mode is kept: on Unix the temporary file is created `0600`
 //!     (never wider than the result, even transiently), then given the
 //!     existing target's permissions before the rename. A new file stays
-//!     `0600` (DECISIONS.md "#131 — config.toml save: symlinks, mode and
-//!     directory sync").
+//!     `0600`.
 //!   * A `tables_dir` / `last_table` that is not valid UTF-8 cannot be written
 //!     as TOML text; it is left out of the file (the in-memory value is
 //!     unchanged) instead of failing the save.
@@ -32,8 +31,8 @@
 //!   the bit-identical value; preserved unknown keys are written back exactly
 //!   as read (datetimes stay TOML datetimes, `f64` values are untouched).
 //!
-//! * Camera (SPEC §7.2 REQ-CAM-002, issue #101): `camera_preset` is the
-//!   global preset ([`CameraPreset`], fourteen ids in the REQ-CAM-001 order
+//! * Camera (issue #101): `camera_preset` is the
+//!   global preset ([`CameraPreset`], fourteen ids in the order
 //!   plus `custom` and `cabinet`; the pre-#101 `desktop` loads as
 //!   `standard` silently and is saved as `standard`), and the optional
 //!   `[camera_overrides]` table maps a table id to its own preset
@@ -42,7 +41,7 @@
 //!   [`MAX_CAMERA_OVERRIDES`]).
 //!
 //! Units follow the input layer (full-scale units, Hz, ms); `config.toml` is
-//! not a table manifest, so the mm/g/deg rule (D17) does not apply.
+//! not a table manifest, so the mm/g/deg rule does not apply.
 
 use pin_core::flipper::FlipperStagingMode;
 use pin_core::input::{CabinetAxis, CabinetInput};
@@ -146,9 +145,9 @@ impl PipConfig {
     }
 }
 
-/// Playfield camera presets (SPEC §7.2 REQ-CAM-001, REQ-CAM-002): the twelve
-/// desktop presets in the REQ-CAM-001 order, then Custom (REQ-CAM-003) and
-/// Cabinet (REQ-CAM-004). The TOML id of each is its snake_case name
+/// Playfield camera presets: the twelve
+/// desktop presets in the order, then Custom and
+/// Cabinet. The TOML id of each is its snake_case name
 /// (`standard`, `standard_low`, ..., `cabinet`); the pre-#101 id `desktop`
 /// still loads, as [`Standard`](Self::Standard), and is written back as
 /// `standard`. The view's own enum is
@@ -183,9 +182,9 @@ pub enum CameraPreset {
     RightThreeQuarter,
     /// 12 Backbox Showcase: whole backbox and the top third of the playfield.
     BackboxShowcase,
-    /// The player's own camera (REQ-CAM-003; not in the desktop cycle).
+    /// The player's own camera (not in the desktop cycle).
     Custom,
-    /// A cabinet's flat playfield monitor (REQ-CAM-004; not in the desktop
+    /// A cabinet's flat playfield monitor (not in the desktop
     /// cycle).
     Cabinet,
 }
@@ -210,7 +209,7 @@ impl CameraPreset {
         CameraPreset::Cabinet,
     ];
 
-    /// The twelve desktop presets in the REQ-CAM-001 order: `F1`..`F12`
+    /// The twelve desktop presets in the order: `F1`..`F12`
     /// select them and `V` / `B` cycle through them.
     pub const DESKTOP: [CameraPreset; 12] = [
         CameraPreset::Standard,
@@ -227,7 +226,7 @@ impl CameraPreset {
         CameraPreset::BackboxShowcase,
     ];
 
-    /// Display label: the REQ-CAM-001 name.
+    /// Display label: the name.
     pub const fn label(self) -> &'static str {
         match self {
             CameraPreset::Standard => "Standard",
@@ -258,8 +257,7 @@ impl CameraPreset {
     }
 
     /// The next desktop preset (`V`, D-pad right), wrapping after Backbox
-    /// Showcase. From Custom or Cabinet (not in the desktop cycle,
-    /// REQ-CAM-004) the cycle restarts at Standard.
+    /// Showcase. From Custom or Cabinet (not in the desktop cycle) the cycle restarts at Standard.
     pub fn next_desktop(self) -> CameraPreset {
         match self.desktop_index() {
             Some(i) => CameraPreset::DESKTOP[(i + 1) % CameraPreset::DESKTOP.len()],
@@ -606,7 +604,7 @@ pub const DEFAULT_TELEMETRY_ENDPOINT: &str = "127.0.0.1:35120";
 /// Longest accepted `telemetry.endpoint`, bytes.
 pub const MAX_ENDPOINT_BYTES: usize = 255;
 
-/// UDP telemetry settings (`[telemetry]` in `config.toml`, SPEC §4 3.4,
+/// UDP telemetry settings (`[telemetry]` in `config.toml`,
 /// KP-006).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -633,8 +631,7 @@ impl Default for TelemetryConfig {
     }
 }
 
-/// DirectOutput Framework bridge settings (`[dof]` in `config.toml`, SPEC
-/// §4 3.5, KP-006).
+/// DirectOutput Framework bridge settings (`[dof]` in `config.toml`, KP-006).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DofConfig {
@@ -670,8 +667,8 @@ pub struct AppConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score_display_monitor: Option<u32>,
     /// Draw the picture-in-picture rectangles of the backglass and score
-    /// display even when the 3D backbox shows them (#115 KP-034, SPEC §7.1
-    /// REQ-VIEW-002: the PiP layout is an option, off by default). A
+    /// display even when the 3D backbox shows them (#115 KP-034
+    /// the PiP layout is an option, off by default). A
     /// display not on the backbox keeps its PiP either way. Applied live.
     pub show_pip: bool,
     /// Backglass PiP placement (used whenever the backglass has no monitor).
@@ -682,7 +679,7 @@ pub struct AppConfig {
     /// its own default.
     #[serde(deserialize_with = "de_score_pip")]
     pub score_pip: PipConfig,
-    /// Playfield camera preset (global; SPEC §7.2 REQ-CAM-002).
+    /// Playfield camera preset (global).
     pub camera_preset: CameraPreset,
     /// Custom camera distance (m).
     pub camera_distance_m: f32,
@@ -1099,8 +1096,7 @@ impl AppConfig {
     /// they do not clash with a known setting, exactly as they were read
     /// (datetimes stay datetimes). Every `f32` setting is written as its
     /// shortest round-trip decimal. A `tables_dir` / `last_table` that is not
-    /// valid UTF-8 is left out (DECISIONS.md "#131 — Non-UTF-8 paths are
-    /// left out of config.toml"). No error is expected; the `Result` is the
+    /// valid UTF-8 is left out. No error is expected; the `Result` is the
     /// TOML serialiser's.
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
         let mut known = self.clone();
@@ -1204,7 +1200,7 @@ impl AppConfig {
         }
     }
 
-    /// The bounded custom camera passed to the renderer (REQ-CAM-003).
+    /// The bounded custom camera passed to the renderer.
     pub fn custom_camera(&self) -> crate::orchestrator::CustomCameraParams {
         crate::orchestrator::CustomCameraParams {
             distance_m: self.camera_distance_m,
@@ -1852,7 +1848,7 @@ fn collect_unknown(raw: &toml::Table, config: &mut AppConfig, warnings: &mut Vec
 mod tests {
     use super::*;
 
-    /// KP-006 (SPEC §4 3.4 / 3.5): `[telemetry]` and `[dof]` default to
+    /// KP-006: `[telemetry]` and `[dof]` default to
     /// enabled, loopback port 35120; missing keys take their defaults.
     #[test]
     fn kp006_telemetry_and_dof_defaults() {
@@ -2005,7 +2001,7 @@ mod tests {
             .collect()
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): saving through a symlink writes the
+    /// #131: saving through a symlink writes the
     /// link's target, the link stays a link and no temporary file is left in
     /// either directory.
     #[cfg(unix)]
@@ -2038,7 +2034,7 @@ mod tests {
         assert_eq!(AppConfig::load(&target).config, AppConfig::default());
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): chained links are followed to the end; a
+    /// #131: chained links are followed to the end; a
     /// dangling link creates its target.
     #[cfg(unix)]
     #[test]
@@ -2057,7 +2053,7 @@ mod tests {
         assert_eq!(s.names(""), ["a.toml", "b.toml", "final.toml"]);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): a symlink loop (or a chain longer than
+    /// #131: a symlink loop (or a chain longer than
     /// `MAX_SYMLINK_HOPS`) is an error and writes nothing.
     #[cfg(unix)]
     #[test]
@@ -2079,7 +2075,7 @@ mod tests {
         assert!(!s.join(format!("l{}", n + 1)).exists());
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): an existing file's mode is kept (0600
+    /// #131: an existing file's mode is kept (0600
     /// stays 0600, also through a symlink); a new file is not readable by
     /// group or others.
     #[cfg(unix)]
@@ -2105,7 +2101,7 @@ mod tests {
         assert_eq!(s.names(""), ["config.toml", "link.toml"]);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): no temporary file survives a save, a
+    /// #131: no temporary file survives a save, a
     /// failed save, or a stale one left by a crash.
     #[test]
     fn spec_4_4_no_temp_file_remains() {
@@ -2124,7 +2120,7 @@ mod tests {
         assert!(custom().save(Path::new("/")).is_err());
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): a `last_table` / `tables_dir` that is
+    /// #131: a `last_table` / `tables_dir` that is
     /// not valid UTF-8 does not fail the save; it is left out, every other
     /// setting is written and the in-memory value is unchanged.
     #[cfg(unix)]
@@ -2154,7 +2150,7 @@ mod tests {
         assert!(text.contains("tables_dir = \"/t\"") && !text.contains("last_table"));
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): preserved unknown keys keep datetimes as
+    /// #131: preserved unknown keys keep datetimes as
     /// TOML datetimes (offset, local datetime, local date, local time; at the
     /// top level, in unknown tables, in arrays and in known sections).
     #[test]
@@ -2198,7 +2194,7 @@ mod tests {
         assert_eq!(again.config.to_toml_string().unwrap(), saved);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): `deadzone = 0.1` is written as `0.1`
+    /// #131: `deadzone = 0.1` is written as `0.1`
     /// and reloads bit-identical; `f64` values in unknown keys are untouched.
     #[test]
     fn spec_4_4_f32_written_as_shortest_decimal() {
@@ -2243,7 +2239,7 @@ mod tests {
             ..proptest::prelude::ProptestConfig::default()
         })]
 
-        /// SPEC §4 Subphase 4.4 (#131): every in-range f32 setting saves
+        /// #131: every in-range f32 setting saves
         /// and reloads bit-identical.
         #[test]
         fn spec_4_4_f32_settings_round_trip_exactly(
@@ -2284,7 +2280,7 @@ mod tests {
             proptest::prop_assert_eq!(b.to_toml_string().unwrap(), text);
         }
 
-        /// SPEC §4 Subphase 4.4 (#131): `f32_value` is exact for every
+        /// #131: `f32_value` is exact for every
         /// finite f32 bit pattern.
         #[test]
         fn spec_4_4_f32_value_is_exact(bits in proptest::prelude::any::<u32>()) {
@@ -2297,7 +2293,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): `ui_scale` defaults to 1.0 (also when
+    /// #131: `ui_scale` defaults to 1.0 (also when
     /// missing), keeps an in-range value, and resets a value that is out of
     /// range, NaN or of the wrong type with one `InvalidValue` warning.
     #[test]
@@ -2336,7 +2332,7 @@ mod tests {
         assert!(text.contains("ui_scale = 2.0"), "{text}");
     }
 
-    /// #115 KP-034, REQ-VIEW-002: `show_pip` defaults to off, round-trips
+    /// #115 KP-034: `show_pip` defaults to off, round-trips
     /// through the file, and a wrong type falls back alone with an
     /// `InvalidValue` warning (the rest of the file is kept); the topology
     /// plan does not depend on it.

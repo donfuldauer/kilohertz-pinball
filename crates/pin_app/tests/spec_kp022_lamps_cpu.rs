@@ -1,6 +1,6 @@
 //! KP-022 / #102 Independent Tester GPU-free spec tests: the lamp sources
 //! `TableVisuals::of` derives from a table's `[[lamps]]` and their constants
-//! (REQ-VIS-004, docs/SPEC.md §7.4; Appendix A `[[lamps]]`), and the R11
+//! (`[[lamps]]`), and the R11
 //! robustness of that derivation over hostile `[[lamps]]` data.
 //!
 //! Black box: only the public API named in the #102 brief is used
@@ -145,7 +145,7 @@ fn hex(c: &str) -> Option<[u8; 3]> {
     Some([b(0)?, b(2)?, b(4)?])
 }
 
-/// The invariants every table's lamp sources hold (REQ-VIS-004, Appendix A).
+/// The invariants every table's lamp sources hold.
 fn check_invariants(l: &Loaded, tag: &str) {
     let by_index: BTreeMap<usize, &pin_core::schema::table::LampDef> = l
         .manifest
@@ -493,7 +493,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// R11 / REQ-VIS-004: hostile `color`, `position`, `radius`, `kind` and
+    /// R11 /: hostile `color`, `position`, `radius`, `kind` and
     /// `response` values in `[[lamps]]` never panic validation or
     /// `TableVisuals::of`; when the table is accepted, every source holds
     /// the invariants (finite position, colour in 0..=1, ascending lamps).

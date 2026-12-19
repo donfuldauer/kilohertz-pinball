@@ -1,4 +1,4 @@
-//! KP-068 (D9, REQ-WEB-005 prerequisite): the vendored Lua's `pairs` order
+//! KP-068 (prerequisite): the vendored Lua's `pairs` order
 //! and its API string cache depend on no memory address (KHZ 34, KHZ 37 in
 //! `third_party/lua-src/KHZ_PATCHES.md`).
 //!
@@ -29,7 +29,7 @@ const END: &str = "PIN_LUA_ADDR_FREE_END";
 /// The `pairs`-order digest of [`ORDER_SCRIPT`] after 4 ticks, recorded from
 /// the patched build. Address-dependent hashing makes this differ from run to
 /// run, so a mismatch here means an address leaked back into key hashing.
-/// Re-pinned by #167 KP-073: without `collectgarbage` (SPEC §3.4) the sandbox
+/// Re-pinned by #167 KP-073: without `collectgarbage` the sandbox
 /// creates fewer objects per state, so every later object's creation id (KHZ
 /// 34) shifts (was 2_327_233_128_247_603_749).
 const ORDER_DIGEST_PIN: i64 = 3_535_472_628_234_479_391;
@@ -131,7 +131,7 @@ fn strcache_order(pad: u32, reverse: bool) -> String {
 /// of failed checks, 1 the number of checks run, both written when a round
 /// completes.
 ///
-/// One round is [`CORRECTNESS_TICKS`] ticks (#169 KP-075): D45 (SPEC §3.4)
+/// One round is [`CORRECTNESS_TICKS`] ticks (#169 KP-075):
 /// caps one tick's callbacks at 200 000 units, and the round's 150 000 table
 /// creations alone cost about 600 000, so `on_tick` runs one step of the
 /// round per tick: the checks up to the rehash, the 100 000 creations in 5
@@ -443,7 +443,7 @@ fn spawn(mode: &str) -> String {
     stdout[begin..end].trim().to_owned()
 }
 
-/// T1 (D9, REQ-WEB-005, KHZ 34): two fresh processes give one `pairs` order
+/// T1 (KHZ 34): two fresh processes give one `pairs` order
 /// over table, closure, userdata and light-C-function keys, and the digest is
 /// the pinned one.
 #[test]
@@ -459,7 +459,7 @@ fn d9_pairs_order_over_object_keys_is_identical_across_processes() {
     );
 }
 
-/// T2 (D9, REQ-WEB-005, KHZ 34): two states in one process, built from the
+/// T2 (KHZ 34): two states in one process, built from the
 /// same script and seed with different heap layouts, give one `pairs` order.
 #[test]
 fn d9_pairs_order_is_identical_across_heap_layouts_in_one_process() {
@@ -471,10 +471,10 @@ fn d9_pairs_order_is_identical_across_heap_layouts_in_one_process() {
     assert_eq!(final_digest(&a), ORDER_DIGEST_PIN);
 }
 
-/// T3 (D9, KHZ 34): hashing by creation id keeps tables correct for every key
+/// T3 (KHZ 34): hashing by creation id keeps tables correct for every key
 /// type, through deletion during traversal, rehash, 100 000 further table
 /// creations and keys collected during a suspended traversal. Three rounds,
-/// each spread over [`CORRECTNESS_TICKS`] ticks under D45 (#169 KP-075).
+/// each spread over [`CORRECTNESS_TICKS`] ticks (#169 KP-075).
 #[test]
 fn d9_object_keys_stay_findable_through_rehash_deletion_and_collection() {
     let cfg = LuaConfig {
@@ -501,7 +501,7 @@ fn d9_object_keys_stay_findable_through_rehash_deletion_and_collection() {
     }
 }
 
-/// T4 (D9, REQ-WEB-005, KHZ 37): the string cache's budget units and heap
+/// T4 (KHZ 37): the string cache's budget units and heap
 /// bytes are identical across two processes.
 #[test]
 fn d9_string_cache_units_and_heap_are_identical_across_processes() {
@@ -512,7 +512,7 @@ fn d9_string_cache_units_and_heap_are_identical_across_processes() {
     assert_eq!(a, strcache_report().trim(), "the parent process differs");
 }
 
-/// T4 (D9, REQ-WEB-005, KHZ 37): two states in one process with different
+/// T4 (KHZ 37): two states in one process with different
 /// heap layouts give the same string-cache units and heap bytes.
 #[test]
 fn d9_string_cache_units_and_heap_are_identical_across_heap_layouts() {
@@ -523,7 +523,7 @@ fn d9_string_cache_units_and_heap_are_identical_across_heap_layouts() {
     assert_eq!(a, b);
 }
 
-/// T5 (D9, KHZ 37): the cache is keyed by content: the same long `__name`
+/// T5 (KHZ 37): the cache is keyed by content: the same long `__name`
 /// strings created in the opposite order (so at other addresses) cost the
 /// same units, and the scripts compute the same result. (With the cache
 /// indexed by the name's address the two orders cost different units.)

@@ -6,7 +6,7 @@
 //! test binary into a scratch folder under `CARGO_TARGET_TMPDIR`. Everything
 //! else is black-box: structure through `pin_assets::load_table`, behaviour
 //! through `pin_app::orchestrator::load_validated` and the public
-//! `pin_sim::Simulation` test API, on simulated time only (D8).
+//! `pin_sim::Simulation` test API, on simulated time only.
 
 #![allow(dead_code)]
 

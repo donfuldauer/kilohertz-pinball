@@ -1,4 +1,4 @@
-//! REQ-CAM-003, REQ-CAM-004. Exercise keyboard editing and saved values.
+//! Exercise keyboard editing and saved values.
 use pin_app::orchestrator::{CameraShare, CustomCameraParams};
 use pin_app::ui::{AppConfig, AppSetting, CameraPreset, MenuInput, MenuState, Panel, SettingRow};
 

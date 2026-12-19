@@ -1,5 +1,5 @@
-//! KP-029 (#110): the cabinet model's dimensions follow the geometry
-//! (REQ-CAB-001, REQ-CAB-003, REQ-CAB-007): body, wall tops, lockdown bar,
+//! KP-029 (#110): the cabinet model's dimensions follow the geometry: body, wall tops, lockdown
+//! bar,
 //! glass, legs and levelers within 1 mm for each preset; legs stand on the
 //! floor plane z = 0; nothing is hard-coded; legs are independent.
 
@@ -137,7 +137,7 @@ fn check_dimensions(g: &CabinetGeometry, what: &str) {
     close(all_lo[2], 0.0, 1e-4, &format!("{what} global min z"));
 }
 
-/// Acceptance (REQ-CAB-001, REQ-CAB-007): width, length, wall tops, body
+/// Acceptance: width, length, wall tops, body
 /// bottom, lockdown bar top, glass width and leg lengths match each preset
 /// within 1 mm; legs touch the floor plane.
 #[test]
@@ -147,7 +147,7 @@ fn presets_match_within_one_millimetre() {
     }
 }
 
-/// Acceptance: the Appendix E floor heights of the presets (body bottom,
+/// Acceptance: the floor heights of the presets (body bottom,
 /// lockdown bar top) and leg lengths, as numbers.
 #[test]
 fn appendix_e_heights() {
@@ -173,7 +173,7 @@ fn appendix_e_heights() {
     close(lo[2], 0.481, MM, "modern body bottom 481 mm");
 }
 
-/// REQ-CAB-007: the levelers stand on z = 0 at extension_min, the preset
+/// The levelers stand on z = 0 at extension_min, the preset
 /// extension and extension_max, on every leg independently.
 #[test]
 fn levelers_touch_the_floor_over_their_range() {
@@ -199,7 +199,7 @@ fn levelers_touch_the_floor_over_their_range() {
     }
 }
 
-/// REQ-CAB-003: nothing is hard-coded: body width, length and heights,
+/// Nothing is hard-coded: body width, length and heights,
 /// the lockdown bar height and every control position set in a
 /// `cabinet.toml` move the model.
 #[test]
@@ -305,7 +305,7 @@ coin_door = { centre = [10.0, 0.0, 200.0], width = 280.0, height = 300.0 }
     }
 }
 
-/// REQ-CAB-007: legs are set independently. Restyling only rear_left
+/// Legs are set independently. Restyling only rear_left
 /// (section shape, finish, colour, bracket, bolt) changes only rear_left's
 /// nodes and material; changing its length as well changes the other
 /// legs' nodes and materials not at all (the body follows the new rear

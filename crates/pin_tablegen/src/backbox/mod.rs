@@ -16,8 +16,7 @@
 //! # `backbox_layout.toml`
 //!
 //! The block lives in its own file next to `layout.toml` (the
-//! `layout.toml` schema is closed, `deny_unknown_fields`; DECISIONS.md "5.5 —
-//! Backbox layout block"). Units: mm and degrees, like `layout.toml`.
+//! `layout.toml` schema is closed, `deny_unknown_fields`). Units: mm and degrees, like `layout.toml`.
 //!
 //! ```toml
 //! schema_version = 1
@@ -66,13 +65,12 @@
 //! (the output is unchanged by this option). With `outline` the panel is
 //! that polygon (3..=1024 points, either winding, non-zero area, not
 //! self-intersecting, bounding box 100..=1000 mm each way); `width` and
-//! `height` stay required and must equal its bounding box within 0.01 mm
-//! (DECISIONS.md "5.5 — backbox outline and walls (spec-test ruling)").
+//! `height` stay required and must equal its bounding box within 0.01 mm.
 //! Each wall is a polyline of 2..=1024 points, not all equal. Errors name
 //! `backbox.outline`, `backbox.outline[i]` (a bad point) or
 //! `backbox.walls[i]`.
 //!
-//! # Frames (DECISIONS.md "5.5 — Backbox vertical-plane convention")
+//! # Frames
 //!
 //! The **backbox frame** (`backbox.glb`, the `[backbox]` camera, metres in
 //! the glb): origin at `origin`, `x` across (= table `x`), `z` world-up,
@@ -159,7 +157,7 @@ pub const BACKBOX_SCENE_FILE: &str = "backbox.glb";
 pub const BACKBOX_COLLIDERS_FILE: &str = "backbox_colliders.glb";
 /// Id prefix of every generated backbox `table.toml` entry.
 pub const BACKBOX_PREFIX: &str = "tablegen:backbox.";
-/// Default backbox collision layer (mask bit 4, PLAN §2.1).
+/// Default backbox collision layer (mask bit 4).
 pub const DEFAULT_BACKBOX_LAYER: u8 = 4;
 /// Smallest glass-to-back depth, mm: a 27 mm ball plus 3 mm clearance.
 pub const MIN_DEPTH_MM: f32 = 30.0;
@@ -242,7 +240,7 @@ pub struct BackboxLayout {
     /// Glass to back panel, mm.
     pub depth: f32,
     /// Collision layer index (4..=7, default 4; layers 0-3 belong to the
-    /// playfield, upper deck, wireform and subway, PLAN §5.5).
+    /// playfield, upper deck, wireform and subway).
     #[serde(default = "default_layer")]
     pub collision_layer: u8,
     /// `[[backbox.flippers]]`.
@@ -345,7 +343,7 @@ impl BackboxFrame {
     /// The frame at `origin_mm` (table frame) for a playfield pitched by
     /// `pitch_deg`.
     pub fn new(origin_mm: [f32; 3], pitch_deg: f32) -> Self {
-        // −pitch about x, with `libm` for platform-independent bits (D9).
+        // −pitch about x, with `libm` for platform-independent bits.
         let half = -0.5 * pitch_deg.to_radians();
         BackboxFrame {
             origin_m: Vec3::from(origin_mm) * 1.0e-3,
@@ -822,7 +820,7 @@ pub fn generate_backbox(
         return Err(gen_err(
             "backbox.collision_layer",
             format!(
-                "layer {layer} must be 4..=7 (layers 0–3 are the playfield, upper deck, wireform and subway; PLAN §5.5)"
+                "layer {layer} must be 4..=7 (layers 0–3 are the playfield, upper deck, wireform and subway)"
             ),
         ));
     }

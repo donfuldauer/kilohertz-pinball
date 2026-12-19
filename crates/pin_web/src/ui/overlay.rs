@@ -1,4 +1,4 @@
-//! REQ-WEB-015 / REQ-WEB-022. No native window or audio output dependency.
+//! No native window or audio output dependency.
 
 use egui::{Event, Modifiers, TouchPhase, pos2, vec2};
 use pin_audio::mixer::{DecodeBudget, decode_with_budget};

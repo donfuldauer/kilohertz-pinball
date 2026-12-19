@@ -1,4 +1,4 @@
-//! #174 KP-080 spec tests (Independent Tester), REQ-WEB-003: "step_1ms
+//! #174 KP-080 spec tests (Independent Tester): "step_1ms
 //! makes 0 heap allocations in the web module over 60 000 ticks per
 //! included table, with the Lua and the wasmi backend" (R4).
 //!
@@ -64,7 +64,7 @@ fn allocs() -> u64 {
     ALLOCS.with(Cell::get)
 }
 
-/// Ticks in the counted region (REQ-WEB-003).
+/// Ticks in the counted region.
 const TICKS: u64 = 60_000;
 /// Warm-up ticks before the counted region.
 const WARMUP: u64 = 300;
@@ -183,7 +183,7 @@ fn count(bin: &[u8], names: &NameTables, cfg: WasmConfig, seed: u64) -> (u64, u6
     (n, calls, b)
 }
 
-/// REQ-WEB-003, R4: each production table's `rules.wasm` on
+/// R4: each production table's `rules.wasm` on
 /// `WasmiBackend` with `WasmConfig::engine()`: 0 heap allocations over
 /// 60 000 ticks of `on_tick` plus seeded `on_switch_edge` traffic, after
 /// warm-up, with no fault.
@@ -193,11 +193,11 @@ fn production_tables_make_0_allocations_over_60000_ticks_req_web_003() {
         let bin = table_file(table, "rules.wasm");
         let names = table_names(table);
         let (n, calls, b) = count(&bin, &names, WasmConfig::engine(), 0x0174_0003);
-        eprintln!("REQ-WEB-003 {table}: {n} allocations in {TICKS} ticks ({calls} callbacks)");
+        eprintln!("{table}: {n} allocations in {TICKS} ticks ({calls} callbacks)");
         assert!(calls > TICKS, "{table}: edges were delivered");
         assert_eq!(
             n, 0,
-            "REQ-WEB-003: {table}: {n} heap allocations in {TICKS} ticks on wasmi"
+            "{table}: {n} heap allocations in {TICKS} ticks on wasmi"
         );
         assert_eq!(b.fault_count(), 0);
     }
@@ -241,7 +241,7 @@ fn every_import_guest() -> Vec<u8> {
     wat::parse_str(&src).expect("all-imports guest")
 }
 
-/// REQ-WEB-003, R4: a guest calling every one of the 18 imports from both
+/// R4: a guest calling every one of the 18 imports from both
 /// `on_tick` and `on_switch_edge` makes 0 heap allocations over 60 000
 /// ticks on `WasmiBackend` (with `WasmConfig::engine()` and
 /// `WasmConfig::default()`), and really runs every import each tick.
@@ -251,11 +251,8 @@ fn every_import_guest_makes_0_allocations_over_60000_ticks_req_web_003() {
     let names = support::names();
     for cfg in [WasmConfig::engine(), WasmConfig::default()] {
         let (n, calls, b) = count(&bin, &names, cfg, 7);
-        eprintln!("REQ-WEB-003 all-imports ({cfg:?}): {n} allocations, {calls} callbacks");
-        assert_eq!(
-            n, 0,
-            "REQ-WEB-003: {n} heap allocations in {TICKS} ticks ({cfg:?})"
-        );
+        eprintln!("all-imports ({cfg:?}): {n} allocations, {calls} callbacks");
+        assert_eq!(n, 0, "{n} heap allocations in {TICKS} ticks ({cfg:?})");
         assert_eq!(b.overflow_count(), 0);
         // The guest does something every callback: run one more tick and
         // look at its queue (outside the counted region).

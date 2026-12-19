@@ -372,10 +372,10 @@ const BALL: f32 = 0.0135;
 /// tell a grazing approach from sliding. The closest point ties in f32 with a
 /// curve sample up to a relative ~1.1e-3 along the wall (the tie tolerance in
 /// the doc of `NORMAL_TANGENT_SLACK` in `world/wireform.rs`; measured at about
-/// 1.1e-3 on an arc in DECISIONS.md "fix-wireform-flake"), and the normal
+/// 1.1e-3 on an arc), and the normal
 /// toward that point tilts by as much. Below this ratio the cast treats the
 /// approach as sliding and may report the contact anywhere down to -SKIN, the
-/// sliding limit N1 (DECISIONS.md "2.1 — Hardening round"); KP-147 / #330.
+/// sliding limit N1; KP-147 / #330.
 const TIE_TILT_CLOSING: f32 = 1.2e-3;
 
 /// Outcome of following a guide cast to its end, re-casting after every
@@ -1023,8 +1023,8 @@ fn guide_cast_straight_wall_sample_tie_is_not_late() {
 }
 
 /// Follows a straight-wall graze from `prop_guide_cast_straight_wall`'s
-/// inputs and checks the sliding limit N1 (DECISIONS.md "2.1 — Hardening
-/// round"): wherever the cast stops, at a contact or at the end of the
+/// inputs and checks the sliding limit N1: wherever the cast stops, at a contact or at the end of
+/// the
 /// window, the ball is no deeper than the skin; a contact is never reported
 /// while separating (`resolve` asserts it) and has the wall's normal.
 /// Returns the analytic gap where the cast stopped and whether it was a

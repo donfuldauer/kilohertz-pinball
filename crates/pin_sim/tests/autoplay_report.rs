@@ -617,7 +617,7 @@ fn tick_budget_is_a_timing_finding_only() {
     });
     assert!(r.timing.budget_checked && r.timing.measured);
     assert_eq!(r.timing.ticks_measured, r.game_list[0].ticks);
-    // Whether a TickBudget finding appears depends on measured time (D8);
+    // Whether a TickBudget finding appears depends on measured time;
     // the comparison itself is unit-tested in soak.rs. Placement only:
     assert!(
         r.timing

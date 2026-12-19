@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate A2 runner (PLAN Gate A2, table soak). For every table it builds the
+# Gate A2 runner (table soak). For every table it builds the
 # bundle, soaks it at novice, standard and expert with `pin_sim soak`, runs the
 # replay checks and the deferred Sky Deck readiness tests, and prints a
 # per-criterion PASS/FAIL/REPORT/SKIPPED table. The verdict is computed from
@@ -139,7 +139,7 @@ if [ -z "${TABLES:-}" ]; then
     if [ -f "tables/$t/build.sh" ] && [ "$t" != "greybox" ]; then TABLES="$TABLES $t"; fi
   done
 fi
-# Fixed order (D9): sorted, unique.
+# Fixed order: sorted, unique.
 # shellcheck disable=SC2086 # word splitting of the table list is intended
 TABLES="$(printf '%s\n' $TABLES | LC_ALL=C sort -u | tr '\n' ' ')"
 TABLES="${TABLES% }"

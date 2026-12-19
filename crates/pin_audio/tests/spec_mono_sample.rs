@@ -1,6 +1,6 @@
 //! Spec tests (Independent Tester) for #227: mono samples are stored as mono.
 //!
-//! SPEC §4 Subphase 3.3 (mixer), D5 (render never allocates), D25 (decode
+//! (mixer), (render never allocates), (decode
 //! budget). Written from the public API in the brief only.
 //!
 //! 1. Memory: half the bytes, `bytes()` is `frames * channels * 4`.
@@ -377,7 +377,7 @@ fn spec_3_3_mono_mix_bit_identical_across_configs() {
 
 // ---------------------------------------------------------------- 3. decode
 
-/// [3.3, D25] 16-bit and float mono WAV decode to mono, values as before.
+/// [3.3] 16-bit and float mono WAV decode to mono, values as before.
 #[test]
 fn spec_3_3_decode_wav_mono_stays_mono() {
     for n in [1usize, 5, 1000] {
@@ -430,7 +430,7 @@ fn reference_resample(x: &[f32], src: u32, dst: u32) -> Vec<f32> {
         .collect()
 }
 
-/// [3.3, D25] Resampled mono stays mono and matches the linear resampler.
+/// [3.3] Resampled mono stays mono and matches the linear resampler.
 #[test]
 fn spec_3_3_decode_resampled_mono_stays_mono() {
     for (src, dst) in [(22_050u32, 48_000u32), (48_000, 44_100), (44_100, 44_100)] {
@@ -453,7 +453,7 @@ fn spec_3_3_decode_resampled_mono_stays_mono() {
     }
 }
 
-/// [3.3, D25] Both mono Ogg fixtures decode to mono (L == R for every frame).
+/// [3.3] Both mono Ogg fixtures decode to mono (L == R for every frame).
 #[test]
 fn spec_3_3_decode_ogg_fixtures_stay_mono() {
     let fixtures: [&[u8]; 2] = [
@@ -488,7 +488,7 @@ fn big_stereo_wav() -> Vec<u8> {
     wav_i16(2, RATE, &vec![1000i16; 2 * BIG_N])
 }
 
-/// [D25] Mono is charged 4 bytes per frame, stereo 8; release returns it once.
+/// Mono is charged 4 bytes per frame, stereo 8; release returns it once.
 #[test]
 fn spec_d25_budget_charges_mono_at_four_bytes_per_frame() {
     for n in [1usize, 100, 5000] {
@@ -511,7 +511,7 @@ fn spec_d25_budget_charges_mono_at_four_bytes_per_frame() {
     }
 }
 
-/// [D25] A budget of exactly 4*N bytes fits an N-frame mono sound; 4*N-4 does not.
+/// A budget of exactly 4*N bytes fits an N-frame mono sound; 4*N-4 does not.
 #[test]
 fn spec_d25_budget_exact_fit_for_mono_and_stereo() {
     let n = BIG_N as u64;
@@ -539,7 +539,7 @@ fn spec_d25_budget_exact_fit_for_mono_and_stereo() {
     assert_eq!(budget.used_bytes(), 0);
 }
 
-/// [D25] Two mono sounds share one budget.
+/// Two mono sounds share one budget.
 #[test]
 fn spec_d25_two_mono_sounds_share_a_budget() {
     let n = BIG_N as u64;
@@ -568,7 +568,7 @@ fn spec_d25_two_mono_sounds_share_a_budget() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// [D25] Whatever the lengths and channel counts, releasing every sample
+    /// Whatever the lengths and channel counts, releasing every sample
     /// in any order returns the budget to zero.
     #[test]
     fn spec_d25_budget_returns_to_zero_after_release(
@@ -599,7 +599,7 @@ proptest! {
 
 // ----------------------------------------------------------- 5. allocation
 
-/// [3.3, D5] Rendering mono and stereo voices on all buses allocates nothing.
+/// [3.3] Rendering mono and stereo voices on all buses allocates nothing.
 #[test]
 fn spec_3_3_d5_render_with_mono_voices_does_not_allocate() {
     let (mut tx, rx) = trigger_ring(256);
@@ -659,13 +659,13 @@ fn check_decodes(bytes: &[u8]) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// [D25, R11] Random bytes never panic and never leave anything charged.
+    /// [, R11] Random bytes never panic and never leave anything charged.
     #[test]
     fn spec_d25_random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
         check_decodes(&bytes);
     }
 
-    /// [D25, R11] Mutated mono WAV headers (and truncations) never panic.
+    /// [, R11] Mutated mono WAV headers (and truncations) never panic.
     #[test]
     fn spec_d25_mutated_mono_wav_never_panics(
         n in 0usize..300,
@@ -687,7 +687,7 @@ proptest! {
         check_decodes(&wav);
     }
 
-    /// [D25, R11] Mutated Ogg fixtures never panic.
+    /// [, R11] Mutated Ogg fixtures never panic.
     #[test]
     fn spec_d25_mutated_ogg_never_panics(
         edits in proptest::collection::vec((0usize..4096, any::<u8>()), 1..6),

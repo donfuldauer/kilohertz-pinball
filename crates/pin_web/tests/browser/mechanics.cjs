@@ -1,4 +1,4 @@
-// REQ-WEB-022. Collect live cabinet edges through the real browser engine.
+// Collect live cabinet edges through the real browser engine.
 // Render just those contacts, without any table PCM or scene registration.
 const assert=require('node:assert/strict');
 

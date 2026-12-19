@@ -1,6 +1,6 @@
 //! Subphase 6.0 wiring (PR #21 review #12): the sim's sound commands reach
 //! the 3.3 mixer and the mixed 7.1 output (mixer + SSF) reaches the audio
-//! sink. Offline only (D31); simulated scheduling and joins, no sleeps (D8).
+//! sink. Offline only; simulated scheduling and joins, no sleeps.
 
 mod support;
 

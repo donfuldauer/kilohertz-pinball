@@ -1,6 +1,6 @@
 //! Subphase 2.3 spec tests (Independent Tester): the verification criteria
 //! (timing sweep, drop catch, shot spread, zipper) and the feel windows
-//! (stroke time, exit speed), with the Appendix C defaults, a 76 mm
+//! (stroke time, exit speed), with the defaults, a 76 mm
 //! StraightCapsule, standard_steel and a 6.5° playfield.
 //!
 //! "Rebound speed" (criteria 1 and 2) is measured as the ball's speed at

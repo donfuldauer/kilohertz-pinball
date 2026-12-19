@@ -48,7 +48,7 @@ fn node_tops(keep: impl Fn(&str) -> bool) -> Vec<(String, f32)> {
         .collect()
 }
 
-/// REQ-VIS-001, REQ-VIS-006: both validators `pin_tablegen validate` runs
+/// Both validators `pin_tablegen validate` runs
 /// are clean on the built bundle (no clearance error or warning, no
 /// undrawn collider, collider/visual mismatch or drawn pass-through).
 #[test]
@@ -67,7 +67,7 @@ fn req_vis_001_006_validator_clean() {
     assert!(out.contains("clearance ok (0 warnings)"), "{out}");
 }
 
-/// REQ-CAB-006, REQ-CAB-008, REQ-CAB-005: the modern_standard cabinet with
+/// The modern_standard cabinet with
 /// nothing overridden, the derived pitch equal to `meta.pitch_deg`, the
 /// playfield size of the body style, and the table inside the cabinet.
 #[test]
@@ -107,7 +107,7 @@ fn req_cab_006_modern_standard_cabinet() {
     .unwrap();
 }
 
-/// SPEC A.5, Appendix F.3: the art theme (title, palette, motif), and
+/// The art theme (title, palette, motif), and
 /// `build.sh` passes the same title and palette to `pin_assetgen`.
 #[test]
 fn table_has_a_theme() {
@@ -123,7 +123,7 @@ fn table_has_a_theme() {
     assert!(build.contains("\"$src/cabinet.toml\""));
 }
 
-/// REQ-VIS-006. Rolling guides and posts are 35 mm. Four screens
+/// Rolling guides and posts are 35 mm. Four screens
 /// keep airborne balls out of the closed corners without touching the
 /// glass. Only the outer wall reaches the glass.
 #[test]
@@ -253,7 +253,7 @@ fn f1_flippers_lanes_and_entrances() {
     assert!(corridor >= 40.0);
 }
 
-/// Appendix F.1 item 5: every declared shot has an arrow insert with an
+/// Every declared shot has an arrow insert with an
 /// insert lamp, in front of the shot: on the line from a lower flipper's
 /// pivot to the shot's entrance, within 40 mm of it and between 60 % and
 /// 100 % of the way.

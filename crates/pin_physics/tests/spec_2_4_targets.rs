@@ -294,8 +294,8 @@ proptest! {
 
 // ----------------------------------------------------------------- spinner
 //
-// Documented model (rustdoc of `mech::spinner`, DECISIONS "2.4 — fix round
-// 1", B2): a uniform flap of length L hinged at its top edge,
+// Documented model (rustdoc of `mech::spinner`, B2): a uniform flap of length L hinged at its top
+// edge,
 //   dω/dt = −d·ω − (3g/(2L))·sin φ − c·sign ω,
 // gravity from the solver, pivot friction c = `[mechs.spinner] friction`
 // (60 rad/s²), stiction holding only within asin(c·2L/(3g)) of hanging.

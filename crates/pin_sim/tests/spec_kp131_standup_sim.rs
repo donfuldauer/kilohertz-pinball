@@ -1,7 +1,7 @@
 //! KP-131 (issue #282), Independent Tester, black box (optional test 9): a
 //! generated bundle with a stand-up target between a bumper and a sling loads
 //! in `Simulation`, publishes one dynamic-mesh slot per `[[mechs]]` entry
-//! (SPEC Appendix A "Dynamic mesh slot convention", REQ-VIS-002) and the
+//! ("Dynamic mesh slot convention") and the
 //! stand-up's slot (index 1) is the identity transform on every tick, because
 //! the target never moves.
 
@@ -65,7 +65,7 @@ fn bundle() -> Dir {
     Dir(dir)
 }
 
-/// REQ-VIS-002: one slot per mech in `[[mechs]]` order, the stand-up's slot
+/// One slot per mech in `[[mechs]]` order, the stand-up's slot
 /// is the identity on every tick.
 #[test]
 fn req_vis_002_standup_slot_is_identity_every_tick() {

@@ -3,8 +3,8 @@
 //! `camera_spec_transition.rs` include this file with `#[path]`).
 //!
 //! Everything here is computed from the public `MachineFrame` fields and the
-//! normative keep-in-frame definitions of the brief (SPEC §7.2, REQ-CAM-001
-//! and REQ-CAM-007), never from an implementation helper. Projections are
+//! normative keep-in-frame definitions of the brief, never from an implementation helper.
+//! Projections are
 //! evaluated in f64 from the camera's `view` and `proj` matrices
 //! (column-major `m[col][row]`).
 //!
@@ -21,13 +21,13 @@ use pin_core::snapshot::BallState;
 use pin_render::pbr::math::{Mat4, PbrCamera};
 use std::path::Path;
 
-/// Margin of REQ-CAM-007: a point is inside when |ndc x|, |ndc y| <= 0.98
+/// Margin: a point is inside when |ndc x|, |ndc y| <= 0.98
 /// and clip w > 0.
 pub const KEEP: f64 = 0.98;
 /// Table-frame ball centre height (radius 13.5 mm resting on the playfield).
 pub const BALL_Z: f32 = 0.0135;
 
-/// The five aspect ratios of REQ-CAM-007 with their names.
+/// The five aspect ratios of with their names.
 pub const ASPECTS: [(&str, f32); 5] = [
     ("16:9", 16.0 / 9.0),
     ("16:10", 16.0 / 10.0),
@@ -197,7 +197,7 @@ pub fn forward(cam: &PbrCamera) -> [f64; 3] {
     ])
 }
 
-/// Whether `p` is inside the frame with the REQ-CAM-007 margin.
+/// Whether `p` is inside the frame with the margin.
 pub fn inside_margin(cam: &PbrCamera, p: [f64; 3]) -> bool {
     matches!(ndc(cam, p), Some(n) if n[0].abs() <= KEEP && n[1].abs() <= KEEP)
 }
@@ -345,7 +345,7 @@ pub fn ball_grid(f: &MachineFrame) -> Vec<BallState> {
     v
 }
 
-/// The REQ-CAM-001 "must keep in frame" set of `preset` (room points), for
+/// The "must keep in frame" set of `preset` (room points), for
 /// the tracked ball `ball` when the preset follows one.
 pub fn keep_set(f: &MachineFrame, preset: CameraPreset, ball: Option<&BallState>) -> Vec<[f64; 3]> {
     let (lo, hi) = plan64(f);
@@ -405,7 +405,7 @@ pub fn keep_set(f: &MachineFrame, preset: CameraPreset, ball: Option<&BallState>
             }
         }
         CameraPreset::Custom | CameraPreset::Cabinet => {
-            panic!("no REQ-CAM-001 keep-set for {preset:?}")
+            panic!("no keep-set for {preset:?}")
         }
     }
     v

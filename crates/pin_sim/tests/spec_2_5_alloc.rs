@@ -1,20 +1,19 @@
 //! Subphase 2.5 spec tests (Independent Tester): the allocation guard
-//! (verification criterion 2, RULES 4 / D5) and the allocation bound of
+//! (verification criterion 2, RULES 4) and the allocation bound of
 //! `Recording::from_bytes`.
 //!
 //! A counting global allocator with thread-local counters: every heap
 //! allocation made on the measuring thread inside `step_1ms` is counted and
 //! classified by its call stack:
 //!
-//! * **engine** — no Lua VM allocator frame on the stack. RULES 4 / D5 allow
+//! * **engine** — no Lua VM allocator frame on the stack. RULES 4 allow
 //!   none, from the very first tick.
 //! * **Lua VM** — requested by the Lua VM through its capped allocator
 //!   (`luaM_*` frames). RULES 4 exempts these; the fixture script creates no
 //!   Lua objects in its callbacks, so after a warm-up (the VM sizes its stack
 //!   on first use) the count is expected to be zero as well.
 //!
-//! Unsymbolised builds (issue #259, KP-121; DECISIONS.md "#259 KP-121 —
-//! allocation-guard classification without symbols"): a Windows release
+//! Unsymbolised builds (issue #259, KP-121): a Windows release
 //! test binary has no symbols at all (rustc links it with `/DEBUG:NONE`), so
 //! no frame of this binary resolves and the `luaM_` text can never appear.
 //! When the trace resolves no frame of this test binary or of `pin_sim`, an
@@ -484,7 +483,7 @@ fn allocation_guard_60000_ticks_with_lua_script() {
     });
 }
 
-/// Rust engine code may not allocate at all in `step_1ms` (D5): with a rules
+/// Rust engine code may not allocate at all in `step_1ms`: with a rules
 /// file that defines no callbacks the engine count is zero from the very
 /// first tick (no warm-up), with balls and flippers in play. (The Lua VM's
 /// own collector may still resize its stack once; that is the exemption.)

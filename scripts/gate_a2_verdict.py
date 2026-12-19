@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate A2 verdict (PLAN Gate A2, table soak), computed from artifacts only.
+"""Gate A2 verdict (table soak), computed from artifacts only.
 
 Run it as ``python3 -I scripts/gate_a2_verdict.py OUT``. It reads what
 ``scripts/gate_a2.sh`` left under OUT and never runs a simulation, so the
@@ -44,7 +44,7 @@ import re
 import sys
 
 SKILLS = ("novice", "standard", "expert")
-# PLAN Gate A2 "the three tables".
+# "the three tables".
 REQUIRED_TABLES = ("apex_circuit", "feature_lab", "sky_deck")
 GATE_GAMES = 1000
 GATE_REPLAYS = 20

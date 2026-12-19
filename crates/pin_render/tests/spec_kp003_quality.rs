@@ -1,4 +1,4 @@
-//! Black-box tests for REQ-LAT-006 (SPEC §7.5, §2.2, D19): playfield frame latency, software
+//! Black-box tests for playfield frame latency, software
 //! adapter detection, the one-warning rule and the lean quality settings. GPU-free.
 
 use pin_render::gpu::wgpu::{self, Backend, DeviceType};
@@ -214,7 +214,7 @@ fn arb_post() -> impl Strategy<Value = PostConfig> {
 }
 
 proptest! {
-    /// REQ-LAT-006: lean settings disable exactly AA, bloom and blur, keep all else, idempotent.
+    /// Lean settings disable exactly AA, bloom and blur, keep all else, idempotent.
     #[test]
     fn req_lat_006_apply_to_post_properties(p in arb_post()) {
         let lean = LeanQuality::lean();

@@ -1,4 +1,4 @@
-//! REQ-FEEL-001: independent mechanical checks on one steel sphere, SI units.
+//! Independent mechanical checks on one steel sphere, SI units.
 //! No recorded trajectories or seeds. Every run starts with one specified
 //! velocity and spin. No controls or impulses are injected after release.
 #[path = "ball_util.rs"]

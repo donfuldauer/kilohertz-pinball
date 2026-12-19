@@ -1,7 +1,6 @@
 //! #172 KP-078 spec tests: wasmtime on the original module vs wasmtime on the
-//! instrumented one are indistinguishable (REQ-WEB-006, SPEC §3.4
-//! instrumented-module rule, D10), except at the documented stack kill
-//! point.
+//! instrumented one are indistinguishable (instrumented-module rule), except at the documented
+//! stack kill point.
 //!
 //! Each module runs twice against the same deterministic host stub
 //! (`spec_instr172_support`): the original with wasmtime fuel, Cranelift NaN
@@ -25,16 +24,13 @@
 //!
 //! Generators: (a) proptest-driven structured programs over the production
 //! host ABI at the production budget (100 000 fuel); (b) wasm-smith 0.261.0
-//! modules within the D25 limits and the engine feature set (fixed seeds and
+//! modules within the limits and the engine feature set (fixed seeds and
 //! proptest; `check_limits` and `instrument` filter them; every exported
 //! function is called with seeded arguments, three rounds, at
 //! [`SMITH_BUDGET`]). Plus the memory/table caps (S4-2), the exported
 //! start function (S4-4), renaming of colliding export names, validation of
 //! every instrumented module under the engine feature set, and robustness
 //! of `instrument` on random and mutated bytes (R11).
-//!
-//! Wrapping and filtering of wasm-smith modules and the exclusion rule:
-//! DECISIONS "#172 KP-078 (tester) — differential harness".
 
 mod spec_instr172_support;
 
@@ -97,7 +93,7 @@ impl Stats {
 type Call = (String, Vec<Val>);
 
 /// Instruments `bin` (or returns the error) and checks the instrumented
-/// module validates under the engine feature set (SPEC §3.4).
+/// module validates under the engine feature set.
 fn instrumented(bin: &[u8]) -> Result<Instrumented, String> {
     instrumented_with(bin, BUDGET)
 }
@@ -106,7 +102,7 @@ fn instrumented(bin: &[u8]) -> Result<Instrumented, String> {
 fn instrumented_with(bin: &[u8], budget: u64) -> Result<Instrumented, String> {
     let out = instrument(bin, &Config::engine(budget))?;
     validate(&out.bytes).unwrap_or_else(|e| {
-        panic!("SPEC §3.4: instrumented module fails validation under the engine features: {e}")
+        panic!("instrumented module fails validation under the engine features: {e}")
     });
     Ok(out)
 }
@@ -134,7 +130,7 @@ fn differential(
         generated: 1,
         ..Stats::default()
     };
-    // D25 filter: the pre-compile scan, then `instrument` itself.
+    // Filter: the pre-compile scan, then `instrument` itself.
     if pin_script::wasm::check_limits(bin).is_err() {
         st.rejected = 1;
         return st;
@@ -186,7 +182,7 @@ fn differential(
             st.classes.insert(format!("start {}", a.class()));
             assert!(
                 same(&a, &b),
-                "REQ-WEB-006 {what}: start/instantiation native {a:?} vs instrumented {b:?}"
+                "{what}: start/instantiation native {a:?} vs instrumented {b:?}"
             );
             if ins.inst.is_some() && start {
                 assert_eq!(
@@ -214,7 +210,7 @@ fn differential(
                 "{what}: start state"
             );
         }
-        (a, b) => panic!("REQ-WEB-006 {what}: start native {a:?} vs instrumented {b:?}"),
+        (a, b) => panic!("{what}: start native {a:?} vs instrumented {b:?}"),
     }
     if nat.inst.is_none() || ins.inst.is_none() {
         panic!("{what}: instantiation differs without a start outcome");
@@ -245,28 +241,28 @@ fn differential(
         assert_eq!(
             a.class(),
             b.class(),
-            "REQ-WEB-006 {what}: call {k} {name}{args:?}: outcome native {a:?} vs instrumented {b:?}"
+            "{what}: call {k} {name}{args:?}: outcome native {a:?} vs instrumented {b:?}"
         );
         if let (Outcome::Ok(x), Outcome::Ok(y)) = (&a, &b) {
             assert_eq!(
                 y, x,
-                "REQ-WEB-006 {what}: call {k} {name}: fuel used instrumented {y} != native {x}"
+                "{what}: call {k} {name}: fuel used instrumented {y} != native {x}"
             );
         }
         assert_eq!(
             nat.take_log(),
             ins.take_log(),
-            "REQ-WEB-006 {what}: call {k} {name}: host-call queue differs"
+            "{what}: call {k} {name}: host-call queue differs"
         );
         assert_eq!(
             nat.rng_digest(),
             ins.rng_digest(),
-            "REQ-WEB-006 {what}: call {k} {name}: RNG state differs"
+            "{what}: call {k} {name}: RNG state differs"
         );
         assert_eq!(
             nat.state_digest(),
             ins.state_digest(),
-            "REQ-WEB-006 {what}: call {k} {name} ({a:?}): memory/global digest differs"
+            "{what}: call {k} {name} ({a:?}): memory/global digest differs"
         );
     }
     st
@@ -750,7 +746,7 @@ fn fixed_programs(n: u64) -> Vec<Program> {
         .collect()
 }
 
-/// REQ-WEB-006, SPEC §3.4, D10 (issue #172 acceptance): over fixed-seed
+/// Issue #172 acceptance: over fixed-seed
 /// structured programs, every callback's outcome class, fuel, host-call
 /// queue, RNG and memory digests are equal between wasmtime on the original
 /// and on the instrumented module, except at the stack kill point
@@ -779,7 +775,7 @@ fn structured_programs_equal_native_req_web_006() {
     assert!(st.starts > 10, "too few start functions compared: {st:?}");
 }
 
-/// REQ-WEB-006, SPEC §3.4 (the documented stack kill point): recursion
+/// The documented stack kill point: recursion
 /// whose weighted frames exceed 256 KiB but fit native wasmtime's stack
 /// completes natively and traps with `WHY_DEPTH` instrumented; recursion
 /// beyond the native stack is killed on both; those callbacks are the only
@@ -853,7 +849,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// REQ-WEB-006 (property): any structured program behaves identically
+    /// Any structured program behaves identically
     /// on both sides except at the stack kill point.
     #[test]
     fn structured_program_property_req_web_006(p in program_strategy(), seed in any::<u64>()) {
@@ -863,9 +859,9 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// (b) wasm-smith modules within the D25 limits.
+// (b) wasm-smith modules within the limits.
 
-/// wasm-smith configuration within the D25 limits and the engine feature
+/// wasm-smith configuration within the limits and the engine feature
 /// set. Its `available_imports` / `exports` options need wasm-smith's
 /// `wasmparser` feature, which the workspace does not enable, so imports
 /// are arbitrary (function imports get a logging host stub; modules with
@@ -899,7 +895,7 @@ fn smith_config(imports: bool, reference_types: bool) -> wasm_smith::Config {
         custom_descriptors_enabled: false,
         compact_imports_enabled: false,
         generate_custom_sections: false,
-        // D25 limits (module ≤ 1 MiB, ≤ 2 048 functions, ≤ 1 000 globals,
+        // Limits (module ≤ 1 MiB, ≤ 2 048 functions, ≤ 1 000 globals,
         // ≤ 256 types, ≤ 64 imports, ≤ 256 exports, nesting ≤ 512, ...),
         // kept small for a bounded run.
         min_funcs: 3,
@@ -1183,7 +1179,7 @@ fn smith_module(bytes: &[u8]) -> Option<Vec<u8>> {
 /// (100 000) the weighted depth counter (or the native stack) ends those
 /// first, so the stack kill point would hide 10-13 % of all callbacks. With
 /// 2 000 fuel most of them end by fuel exhaustion, which is compared
-/// exactly (DECISIONS "#172 KP-078 (tester) — differential harness").
+/// exactly.
 const SMITH_BUDGET: u64 = 2_000;
 
 fn seeded_bytes(seed: u64, len: usize) -> Vec<u8> {
@@ -1191,8 +1187,8 @@ fn seeded_bytes(seed: u64, len: usize) -> Vec<u8> {
     (0..len).map(|_| r.next_u32() as u8).collect()
 }
 
-/// REQ-WEB-006, SPEC §3.4, D10 (issue #172 acceptance): fixed-seed
-/// wasm-smith modules within the D25 limits behave identically on wasmtime
+/// Issue #172 acceptance: fixed-seed
+/// wasm-smith modules within the limits behave identically on wasmtime
 /// original vs instrumented (outcome class, fuel, queue, RNG and memory
 /// digests), except at the stack kill point; ≥ 50 % of generated modules are
 /// accepted and run.
@@ -1226,7 +1222,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// REQ-WEB-006 (property): wasm-smith modules from arbitrary input
+    /// Wasm-smith modules from arbitrary input
     /// bytes behave identically on both sides except at the stack kill
     /// point.
     #[test]
@@ -1265,7 +1261,7 @@ fn memory_grow_module(decl: &str) -> Vec<u8> {
     ))
 }
 
-/// S4-2, SPEC §3.4 (memory cap): `memory.grow` returns -1 beyond 32 pages
+/// S4-2, (memory cap): `memory.grow` returns -1 beyond 32 pages
 /// on both the original with `StoreLimits` and the instrumented module
 /// (with and without a host limiter), the first 2 MiB are usable, and an
 /// access past them traps alike.
@@ -1310,7 +1306,7 @@ fn memory_grow_stops_at_32_pages_s4_2() {
     }
 }
 
-/// S4-2, D25: a module whose declared initial memory exceeds 32 pages is
+/// S4-2: a module whose declared initial memory exceeds 32 pages is
 /// rejected by `instrument`.
 #[test]
 fn initial_memory_over_cap_is_rejected_s4_2() {
@@ -1394,7 +1390,7 @@ fn start_module(start_body: &str) -> Vec<u8> {
     ))
 }
 
-/// S4-4, REQ-WEB-006: the start section is removed and the start function
+/// S4-4: the start section is removed and the start function
 /// exported (`Names.start`); run after instantiation with `budget - 1` fuel
 /// it has the same outcome and fuel use as native instantiation with the
 /// budget; a start that exhausts fuel leaves `why == WHY_FUEL`; a module
@@ -1654,8 +1650,8 @@ fn instrumentation_names_avoid_original_exports() {
 // ---------------------------------------------------------------------------
 // Validation and robustness.
 
-/// SPEC §3.4 (issue #172 acceptance "every instrumented module validates
-/// under the engine feature set"): the three production modules'
+/// Issue #172 acceptance "every instrumented module validates
+/// under the engine feature set": the three production modules'
 /// instrumented forms validate and instantiate in wasmtime, and run
 /// `on_init` like the original.
 #[test]
@@ -1700,7 +1696,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// R11, D25: `instrument` returns Ok or Err (never panics) on random
+    /// R11: `instrument` returns Ok or Err (never panics) on random
     /// bytes, on random bytes behind a valid header, and on mutated
     /// production and generated modules; whatever it accepts validates
     /// under the engine feature set.

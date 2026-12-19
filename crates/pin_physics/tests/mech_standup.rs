@@ -1,6 +1,6 @@
 //! Stand-up target mech (#282, KP-131; CR-017): a static plastic box the
 //! ball bounces off, whose switch closes while a ball touches it
-//! (SPEC §7.4 REQ-VIS-001: the mechanism has a collider; REQ-VIS-006: the
+//! (the mechanism has a collider: the
 //! ball never passes through its face).
 
 #[path = "mech_util.rs"]
@@ -103,7 +103,7 @@ fn strike(angle_deg: f32, approach_deg: f32, speed: f32, ticks: u32) -> Run {
     run
 }
 
-/// REQ-VIS-001, REQ-VIS-006: a strike at several speeds, approach angles
+/// A strike at several speeds, approach angles
 /// and target orientations closes the switch (with a `Closed` edge),
 /// rebounds the ball off the face (it never passes through) and the switch
 /// opens again once the ball has left.
@@ -130,7 +130,7 @@ fn req_vis_001_strike_closes_switch_and_rebounds() {
     }
 }
 
-/// REQ-VIS-001: a ball rolling past the face without touching it leaves
+/// A ball rolling past the face without touching it leaves
 /// the switch open (no edge at all).
 #[test]
 fn req_vis_001_ball_rolling_past_leaves_switch_open() {
@@ -148,7 +148,7 @@ fn req_vis_001_ball_rolling_past_leaves_switch_open() {
     }
 }
 
-/// REQ-VIS-002 (the face never moves): no drop, no slider, no spinner
+/// The face never moves: no drop, no slider, no spinner
 /// state; a hard hit and the coil leave the collider exactly where it was.
 #[test]
 fn req_vis_002_face_never_moves() {
@@ -185,7 +185,7 @@ fn req_vis_002_face_never_moves() {
     assert_eq!(t.mechs.material(0), pin_core::Material::Plastic);
 }
 
-/// REQ-VIS-001: the collider is the drop target's raised box with the
+/// The collider is the drop target's raised box with the
 /// `[mechs.drop_target]` defaults and the per-mech size overrides, for a
 /// sweep of angles, sizes and positions.
 #[test]
@@ -239,7 +239,7 @@ fn req_vis_001_collider_box_matches_parameters() {
     }
 }
 
-/// REQ-VIS-001: with equal parameters, a stand-up target's box is the
+/// With equal parameters, a stand-up target's box is the
 /// raised drop target's box (same collider geometry, same material).
 #[test]
 fn req_vis_001_same_box_as_a_raised_drop_target() {
@@ -256,7 +256,7 @@ fn req_vis_001_same_box_as_a_raised_drop_target() {
     assert_eq!(set.layer_mask(0), set.layer_mask(1));
 }
 
-/// REQ-VIS-001: `layer` selects the collision layer; a ball on another
+/// `layer` selects the collision layer; a ball on another
 /// layer passes through without closing the switch, one on the target's
 /// layer is stopped and closes it.
 #[test]
@@ -348,7 +348,7 @@ fn req_vis_001_bad_parameters_are_errors() {
     assert!(MechSet::new(&[ignored], &d).is_ok());
 }
 
-/// REQ-VIS-001: the switch bit and its edges go through the generic path
+/// The switch bit and its edges go through the generic path
 /// and are shared with other mechs in switch order; a mech without a
 /// switch reports nothing.
 #[test]
@@ -387,7 +387,7 @@ fn req_vis_001_switch_bitset_and_edges() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// REQ-VIS-006 (R7): random sizes, orientations and ball states never
+    /// R7: random sizes, orientations and ball states never
     /// panic and never leave the ball inside the box.
     #[test]
     fn req_vis_006_ball_never_inside_the_box(

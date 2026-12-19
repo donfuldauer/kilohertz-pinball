@@ -1,14 +1,13 @@
 //! Independent Tester helpers of the #108 KP-027 spec tests ("the app
-//! draws every part and moves the mechanisms", SPEC §7.4 REQ-VIS-001,
-//! REQ-VIS-002, REQ-VIS-007; SPEC Appendix A.5 "Dynamic mesh slot
+//! draws every part and moves the mechanisms", "Dynamic mesh slot
 //! convention").
 //!
 //! Black-box: everything here uses only the public API that existed before
 //! #108 (`validate_table`, `load_checked`, `TableVisuals::of`,
 //! `TableRenderer::{new, set_camera, render_to_image}`, `table_camera`),
 //! the `pin_sim` simulation and autoplay bot, the generated bundle files
-//! read through `pin_assets::load_gltf`, and the slot contract of SPEC
-//! Appendix A.5 (independent maths in [`geom`] and [`scene`]).
+//! read through `pin_assets::load_gltf`, and the slot contract (independent maths in [`geom`]
+//! and [`scene`]).
 //!
 //! * [`Shipped`]: the four shipped tables, each bundle built once per test
 //!   binary into a scratch folder exactly as its `tables/<name>/build.sh`

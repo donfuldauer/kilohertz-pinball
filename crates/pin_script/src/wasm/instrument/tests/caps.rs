@@ -1,4 +1,4 @@
-//! Memory and table caps (#172 KP-078; SPEC §3.4 sandbox memory cap, spike
+//! Memory and table caps (#172 KP-078; sandbox memory cap, spike
 //! S4-2): the rewritten maxima, the refusals, `grow` past the cap returning
 //! -1 exactly like wasmtime's `StoreLimits`, and the fuel analysis keeping
 //! the declared maximum.
@@ -150,7 +150,7 @@ fn grow_past_cap_returns_minus_one_req_web_006() {
     }
 }
 
-/// S4-2 / REQ-WEB-006: the fuel analysis keeps the declared maximum. With
+/// S4-2 /: the fuel analysis keeps the declared maximum. With
 /// `(memory 1 64)` an access at 3 MiB is not statically out of bounds for
 /// Cranelift (it traps at run time), although the capped maximum (2 MiB)
 /// would make it so; the fuel left after the trap equals native wasmtime's.

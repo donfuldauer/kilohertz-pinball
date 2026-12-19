@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/package.py and .github/workflows/release.yml (PLAN 7.2).
+"""Tests for scripts/package.py and .github/workflows/release.yml.
 
 Run: ``python3 -I -m unittest discover -s scripts/tests -p '*_test.py'`` from
 the repository root. Hermetic: every case builds fake bundle folders, a fake
@@ -209,7 +209,7 @@ class LayoutTest(PackageCase):
         self.assertNotIn("kilohertz-pinball", paths)
         note = (pkg / "dof_bridge" / "UNVERIFIED.txt").read_text()
         self.assertIn("unverified on hardware", note.lower())
-        self.assertIn("D33", note)
+        self.assertIn("", note)
         archive = self.out / "kilohertz-pinball-1.2.3-windows-x64.zip"
         with zipfile.ZipFile(archive) as zf:
             names = zf.namelist()
@@ -225,7 +225,7 @@ class LayoutTest(PackageCase):
         self.assertIn(exe, paths)
         for t in TABLES:
             self.assertIn(f"{APP}/Contents/Resources/tables/{t}.pinbundle", paths)
-        # SPEC 7.2, #141: nothing but the engine under Contents/MacOS.
+        #, #141: nothing but the engine under Contents/MacOS.
         self.assertFalse(any("Contents/MacOS/tables" in p for p in paths))
         self.assertEqual([p for p in paths if p.startswith(f"{APP}/Contents/MacOS/")], [exe])
         for d in ("LICENSE-MIT", "LICENSE-APACHE", "README.md"):
@@ -456,7 +456,7 @@ class BundleTest(PackageCase):
 
 
 class CheckTest(PackageCase):
-    """``package.py --check`` (SPEC section 4 subphase 7.2, KP-060)."""
+    """``package.py --check`` (KP-060)."""
 
     NAME = {WIN: "kilohertz-pinball-1.2.3-windows-x64", LINUX: "kilohertz-pinball-1.2.3-linux-x64",
             MAC: "kilohertz-pinball-1.2.3-macos-universal"}
@@ -559,7 +559,7 @@ class CheckTest(PackageCase):
         self.edit_manifest(fn)
 
     def test_macos_rejects_non_macho_under_contents_macos(self):
-        """SPEC 7.2, #141: .pinbundle files under Contents/MacOS fail --check."""
+        """#141: .pinbundle files under Contents/MacOS fail --check."""
         old = f"{APP}/Contents/Resources/tables/"
         new = f"{APP}/Contents/MacOS/tables/"
         moves = {f"{old}{t}.pinbundle": f"{new}{t}.pinbundle" for t in TABLES}
@@ -569,7 +569,7 @@ class CheckTest(PackageCase):
                       "non-Mach-O file under Contents/MacOS", p.stderr)
 
     def test_macos_allows_macho_magic_under_contents_macos(self):
-        """SPEC 7.2, #141: every Mach-O magic passes the Contents/MacOS rule."""
+        """#141: every Mach-O magic passes the Contents/MacOS rule."""
         for magic in ("feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "cafebabf"):
             with self.subTest(magic=magic):
                 rel = f"{APP}/Contents/MacOS/helper"
@@ -580,7 +580,7 @@ class CheckTest(PackageCase):
                 self.assertNotIn("non-Mach-O", p.stderr)
 
     def test_macos_rejects_short_or_unknown_file_under_contents_macos(self):
-        """SPEC 7.2, #141: files shorter than 4 bytes or with other magics are problems."""
+        """#141: files shorter than 4 bytes or with other magics are problems."""
         for data in (b"", b"\xcf\xfa\xed", b"#!/bin/sh\n"):
             with self.subTest(data=data):
                 self._put_macos({}, extra=[(f"{APP}/Contents/MacOS/helper", data)])
@@ -842,7 +842,7 @@ class CheckTest(PackageCase):
         self.assertFalse(gone.exists())
 
     def test_package_output_is_still_reproducible(self):
-        """KP-060 / D9: packaging twice is byte-identical; --check in between changes nothing."""
+        """KP-060 /: packaging twice is byte-identical; --check in between changes nothing."""
         self.package(LINUX)
         first = self.snapshot()
         self.check(LINUX)

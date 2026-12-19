@@ -1,5 +1,5 @@
 //! The flipper kit: bat, rubber and shaft meshes at the exact
-//! [`FlipperShape`] of the solver (REQ-VIS-001, REQ-VIS-002).
+//! [`FlipperShape`] of the solver.
 //!
 //! The geometry is built in the solver's bat frame (origin at the pivot,
 //! `x` along the bat, `z` the rotation axis, `y = z × x`) from the same
@@ -18,8 +18,7 @@
 //!   top face (inside the 0.5 mm agreement).
 //!
 //! The built-in `flipper_bat` style's `height` (22 mm) does not shorten
-//! the visual: the collider is 30 mm tall, and what is drawn is what is hit
-//! (DECISIONS.md "#104 — Flipper visual height follows the collider").
+//! the visual: the collider is 30 mm tall, and what is drawn is what is hit.
 
 use super::{PartMesh, PartsError};
 use crate::layout::mesh::{FACET_TOLERANCE_M, Mesh};

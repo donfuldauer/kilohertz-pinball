@@ -158,7 +158,7 @@ pub fn scenario(external: Option<Box<dyn pin_physics::ball::ExternalForce>>) -> 
     use pin_physics::world::{CubicSpline, layers};
     let pitch = 6.5f32.to_radians();
     // Rotation about X from libm half-angle sin/cos, applied with `quat_ops`
-    // (SPEC §2.4: target-independent reference inputs).
+    // (target-independent reference inputs).
     let half = pitch * 0.5;
     let rot = Quat::from_xyzw(libm::sinf(half), 0.0, 0.0, libm::cosf(half));
     let rv = |p: Vec3| quat_ops::mul_vec3(rot, p);

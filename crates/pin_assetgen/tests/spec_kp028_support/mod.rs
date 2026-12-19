@@ -65,7 +65,7 @@ pub fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// The pin_assets Appendix A example table.toml with a `[theme]` and the
+/// The pin_assets example table.toml with a `[theme]` and the
 /// fixture lamps (plus `extra_lamps`).
 pub fn table_toml(
     title: &str,

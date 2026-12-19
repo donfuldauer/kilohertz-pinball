@@ -1,14 +1,13 @@
 //! #108 KP-027 Independent Tester spec tests (GPU-free): the bot-game
 //! acceptance metrics of "the app draws every part and moves the
-//! mechanisms" (SPEC §7.4 REQ-VIS-001, REQ-VIS-002, REQ-VIS-007; SPEC
-//! Appendix A.5 dynamic mesh slot convention), brief items 1, 2, 5 and 9.
+//! mechanisms" (dynamic mesh slot convention), brief items 1, 2, 5 and 9.
 //!
 //! For each shipped table (grey box, Apex Circuit, Sky Deck, Feature Lab)
 //! the harness (`spec_kp027_support::games`) plays seeded `Standard` bot
 //! games tick by tick and reads every ball and the snapshot after every
 //! tick:
 //!
-//! * **Item 1 (acceptance criterion 1, REQ-VIS-001).** Every bounce (an
+//! * **Item 1 (acceptance criterion 1).** Every bounce (an
 //!   impulse `|Δv − g·dt| ≥ 0.1 m/s`) must be off a drawn part: a drawn
 //!   triangle (non-collider `visual:*`, `mech:<id>.<part>` posed by its
 //!   slot, imported `model:*` surfaces at their published pose, flipper
@@ -17,13 +16,13 @@
 //!   Exclusions (not bounces): flipper contacts (item 2), magnets, bumper
 //!   kicks at a distance (kick reach), VUK capture footprints, ball–ball
 //!   contacts, nudges, teleports and layer changes, the glass, the backbox
-//!   layer (docs/DECISIONS.md "#108 KP-027 (tester) — Bounce detector").
-//! * **Item 2 (acceptance criterion 1, REQ-VIS-002).** Every flipper
+//!   layer.
+//! * **Item 2 (acceptance criterion 1).** Every flipper
 //!   contact must lie within 1 mm of the drawn bat (the `flipper:<id>` bat
 //!   nodes rotated about the pivot about `surface_normal` by the published
 //!   `angle_rad` and moved by `zipper_offset_m` along the zipper axis).
 //!   0 % over 1 mm. The rendered bat is checked in `spec_kp027_slots_gpu`.
-//! * **Item 5 (acceptance criterion 2, REQ-VIS-007).** No tick between a
+//! * **Item 5 (acceptance criterion 2).** No tick between a
 //!   capture (a ball at rest inside a VUK / scoop capture footprint) and
 //!   its eject moves the ball farther than one tick of travel out of the
 //!   footprint except to the declared exit and layer. The hidden
@@ -46,7 +45,7 @@ use spec_kp027_support::scene::TableGeom;
 use spec_kp027_support::{Shipped, on_big_stack};
 
 /// Smallest bounce count per game (pilot: 235 to 345 per game over the
-/// four tables; docs/DECISIONS.md "#108 KP-027 (tester) — Minimum counts").
+/// four tables).
 const MIN_BOUNCES_PER_GAME: u64 = 100;
 /// Smallest flipper-contact count per game (pilot: 34 to 135 per game).
 const MIN_FLIPPER_CONTACTS_PER_GAME: u64 = 20;
@@ -77,7 +76,7 @@ fn report(t: Shipped, m: &Metrics) {
     }
 }
 
-/// REQ-VIS-007: the grey-box scoop exits on the upper deck. The same
+/// The grey-box scoop exits on the upper deck. The same
 /// transition to an arbitrary point or the wrong layer must fail.
 #[test]
 fn req_vis_007_held_departure_controls() {
@@ -172,7 +171,7 @@ fn bot_games(t: Shipped) {
     assert_eq!(
         m.undrawn,
         0,
-        "{name}: {} of {} bounces ({:.2} %) are off no drawn part within 1 mm (REQ-VIS-001); \
+        "{name}: {} of {} bounces ({:.2} %) are off no drawn part within 1 mm; \
          by nearest node {:?}; e.g. {:?}",
         m.undrawn,
         m.bounces,
@@ -185,7 +184,7 @@ fn bot_games(t: Shipped) {
         m.flipper_over,
         0,
         "{name}: {} of {} flipper contacts ({:.2} %) are more than 1 mm from the drawn bat \
-         (REQ-VIS-002; max {:.3} mm); e.g. {:?}",
+         (max {:.3} mm); e.g. {:?}",
         m.flipper_over,
         m.flipper_contacts,
         100.0 * m.flipper_over as f64 / m.flipper_contacts.max(1) as f64,
@@ -195,7 +194,7 @@ fn bot_games(t: Shipped) {
     // Item 5: no held ball drawn jumping across the table.
     assert_eq!(
         m.held_jumps, 0,
-        "{name}: {} jumps of a held ball between its capture and its eject (REQ-VIS-007); \
+        "{name}: {} jumps of a held ball between its capture and its eject; \
          e.g. {:?}",
         m.held_jumps, m.jump_examples
     );
@@ -207,25 +206,25 @@ fn bot_games(t: Shipped) {
     );
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 on the grey box.
+/// On the grey box.
 #[test]
 fn req_vis_001_002_007_greybox_bot_games() {
     bot_games(Shipped::Greybox);
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 on Apex Circuit.
+/// On Apex Circuit.
 #[test]
 fn req_vis_001_002_007_apex_circuit_bot_games() {
     bot_games(Shipped::Apex);
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 on Sky Deck.
+/// On Sky Deck.
 #[test]
 fn req_vis_001_002_007_sky_deck_bot_games() {
     bot_games(Shipped::SkyDeck);
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 on Feature Lab.
+/// On Feature Lab.
 #[test]
 fn req_vis_001_002_007_feature_lab_bot_games() {
     bot_games(Shipped::FeatureLab);

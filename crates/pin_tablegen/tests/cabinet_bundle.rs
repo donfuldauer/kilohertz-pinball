@@ -1,7 +1,6 @@
 //! KP-029 (#110): `cabinet.glb` loads with the runtime loader, has the
 //! stable node list, named materials, UVs and moving nodes, and its bytes
-//! are deterministic and pinned by golden hashes (REQ-CAB-001,
-//! REQ-CAB-003, REQ-CAB-007).
+//! are deterministic and pinned by golden hashes.
 
 #[path = "cabinet_common.rs"]
 mod common;
@@ -85,7 +84,7 @@ section = { shape = "round", top = 60.0 }
 leveler = { extension = 30.0, foot_shape = "flat" }
 "##;
 
-/// REQ-CAB-001: the glb loads through `pin_assets::load_gltf` (default
+/// The glb loads through `pin_assets::load_gltf` (default
 /// limits) and its nodes are exactly `NODE_NAMES` and
 /// `GeneratedCabinet::nodes`, in order and unique, for each preset and for a
 /// fully restyled cabinet.
@@ -210,7 +209,7 @@ fn material_of(node: &str) -> String {
     }
 }
 
-/// UVs and materials (REQ-CAB-001, REQ-CAB-007): every node has one UV per
+/// UVs and materials: every node has one UV per
 /// position, all in [0, 1]; the 24 materials are named in order and
 /// assigned as documented; each leg material's colour is the linear
 /// conversion of `leg.colour` and its metallic/roughness follow the finish

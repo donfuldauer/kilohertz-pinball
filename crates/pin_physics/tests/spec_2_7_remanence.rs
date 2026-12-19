@@ -1,5 +1,5 @@
-//! Independent spec tests, Subphase 2.7, magnetic remanence (PLAN.md §3.2;
-//! verification 3 and the magnetisation invariants).
+//! Independent spec tests, Subphase 2.7, magnetic remanence (verification 3 and the magnetisation
+//! invariants).
 //!
 //! Each ball carries `M ∈ [0, 1]`: it rises toward the commanded power `P`
 //! while the ball is within a magnet's range and decays as

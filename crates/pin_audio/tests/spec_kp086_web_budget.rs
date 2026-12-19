@@ -1,5 +1,5 @@
 //! Independent Tester, KP-086 (#180): the web decoded-audio budget
-//! (D25, D43, REQ-WEB-022 "decode budget 64 MiB").
+//! ("decode budget 64 MiB").
 //!
 //! `DecodeBudget::WEB_BYTES` and `DecodeBudget::try_charge_sample`: exact
 //! `Sample::bytes()` charges, all or nothing, never over the limit, never
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use pin_audio::mixer::{DecodeBudget, Sample};
 use proptest::prelude::*;
 
-/// D25, REQ-WEB-022: the web budget is 64 MiB; native default stays 512 MiB.
+/// The web budget is 64 MiB; native default stays 512 MiB.
 #[test]
 fn d25_req_web_022_web_bytes_is_64_mib() {
     assert_eq!(DecodeBudget::WEB_BYTES, 64 * 1024 * 1024);
@@ -20,7 +20,7 @@ fn d25_req_web_022_web_bytes_is_64_mib() {
     assert_eq!(b.used_bytes(), 0);
 }
 
-/// D25: `try_charge_sample` charges exactly `Sample::bytes()` (4 per mono
+/// `try_charge_sample` charges exactly `Sample::bytes()` (4 per mono
 /// frame, 8 per stereo frame).
 #[test]
 fn d25_try_charge_sample_charges_exact_bytes() {
@@ -39,7 +39,7 @@ fn d25_try_charge_sample_charges_exact_bytes() {
     assert_eq!(b.used_bytes(), 9600);
 }
 
-/// D25: all or nothing at the limit; succeeds exactly at the limit.
+/// All or nothing at the limit; succeeds exactly at the limit.
 #[test]
 fn d25_try_charge_sample_all_or_nothing_and_exact_limit() {
     let b = DecodeBudget::new(8000);
@@ -62,7 +62,7 @@ fn d25_try_charge_sample_all_or_nothing_and_exact_limit() {
     assert_eq!(zero.used_bytes(), 0);
 }
 
-/// D25: charge then release returns to the previous `used_bytes`; a second
+/// Charge then release returns to the previous `used_bytes`; a second
 /// release of the same sample reports `OverRelease`.
 #[test]
 fn d25_try_charge_sample_pairs_with_release() {
@@ -81,7 +81,7 @@ fn d25_try_charge_sample_pairs_with_release() {
     assert_eq!(b.used_bytes(), 0);
 }
 
-/// D25: the budget is `Sync`; concurrent charges never exceed the limit and
+/// The budget is `Sync`; concurrent charges never exceed the limit and
 /// the used bytes equal the successful charges.
 #[test]
 fn d25_concurrent_try_charge_sample_never_exceeds_limit() {
@@ -115,7 +115,7 @@ fn d25_concurrent_try_charge_sample_never_exceeds_limit() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// D25: over random sample sizes and limits (including limits near
+    /// Over random sample sizes and limits (including limits near
     /// `u64::MAX`), `used_bytes() <= limit_bytes()` always holds, a charge
     /// succeeds exactly when it fits, and no charge panics or overflows.
     #[test]

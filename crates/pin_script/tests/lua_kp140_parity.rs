@@ -1,5 +1,5 @@
 #![cfg(feature = "lua")]
-//! #305 KP-140: REQ-WEB-005 (SPEC §4 Phase 9) and SPEC §3.4 ("Transcendental
+//! #305 KP-140: and ("Transcendental
 //! math goes through the Rust libm") parity regressions for KHZ 30 and KHZ 32
 //! (`third_party/lua-src/KHZ_PATCHES.md`).
 //!
@@ -1547,7 +1547,7 @@ const GLIBC_VECTORS: &[(&str, u64, &str)] = &[
     ),
 ];
 
-/// REQ-WEB-005 (KHZ 30, #305): `string.format` gives glibc's `%a`/`%A` text
+/// KHZ 30, #305: `string.format` gives glibc's `%a`/`%A` text
 /// for every vector, on every target. This is the check that caught the
 /// macOS defect (`%.0a` of 1.5 is `0x2p+0`, ties to even with a carry into
 /// the leading digit), and it also pins the classes the platform printfs are
@@ -1573,7 +1573,7 @@ fn req_web_005_format_a_matches_glibc_vectors() {
     );
 }
 
-/// REQ-WEB-005 (KHZ 30, KHZ 36): the named tie and carry cases of #305, and a
+/// KHZ 30, KHZ 36: the named tie and carry cases of #305, and a
 /// NaN with its sign bit set prints without the sign (KHZ 36) while flags and
 /// width still apply.
 #[test]
@@ -1608,7 +1608,7 @@ fn req_web_005_format_a_ties_carries_and_nan_sign() {
     }
 }
 
-/// REQ-WEB-005 (KHZ 30): `%q` of a float goes through the same formatter
+/// KHZ 30: `%q` of a float goes through the same formatter
 /// (`%a`, no precision), so it is glibc's text too.
 #[test]
 fn req_web_005_format_q_of_floats_matches_glibc() {
@@ -1666,7 +1666,7 @@ fn c_function<'a>(src: &'a str, signature: &str) -> &'a str {
     &src[start..start + end + 3]
 }
 
-/// REQ-WEB-005 (KHZ 30): a source-level guard that the `%a` path cannot reach
+/// KHZ 30: a source-level guard that the `%a` path cannot reach
 /// the platform printf. `lkhznum.c` (code, comments removed) names no
 /// `printf` family function at all, so `khz_number2strx` and its helpers
 /// write every character themselves; `string.format`'s `%a`/`%A` case and
@@ -1732,7 +1732,7 @@ fn open_conditionals(src: &str) -> i32 {
     depth
 }
 
-/// REQ-WEB-005, SPEC §3.4 (KHZ 32, #305): a source-level guard for the MSVC
+/// KHZ 32, #305: a source-level guard for the MSVC
 /// defect, which Linux cannot build (`LUA_USE_C89` is defined only on
 /// Windows). `math_log` in `lmathlib.c` must call `KHZ_MATHOP(log2)` for base
 /// 2 with no preprocessor conditional anywhere in the function, so no
@@ -1766,7 +1766,7 @@ fn req_web_005_math_log_base_two_is_unconditional() {
     assert_eq!(open_conditionals(&conf[..at]), 1, "only the include guard");
 }
 
-/// REQ-WEB-005, SPEC §3.4 (KHZ 32): for every input where Rust `libm::log2`
+/// KHZ 32: for every input where Rust `libm::log2`
 /// and the old fallback `libm::log(x) / libm::log(2.0)` differ (x = 10 is
 /// one), `math.log(x, 2)` gives the `log2` bits, whichever way the base is
 /// written (integer `2`, float `2.0`, hex `0x2`, a computed `4 / 2`, or a
@@ -1879,7 +1879,7 @@ fn a_bits() -> impl Strategy<Value = u64> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// REQ-WEB-005 (KHZ 30, R11): random valid `%a` formats and random bit
+    /// KHZ 30, R11: random valid `%a` formats and random bit
     /// patterns through `string.format` never fail, never exceed Lua's item
     /// buffer, honour the width, and (for finite values formatted without a
     /// precision, so exactly) read back to the same bits with `tonumber`.
@@ -1909,7 +1909,7 @@ proptest! {
         }
     }
 
-    /// REQ-WEB-005, SPEC §3.4 (KHZ 32): `math.log(x, 2)` (base as integer,
+    /// KHZ 32: `math.log(x, 2)` (base as integer,
     /// float and variable), `math.log(x, 10)` and `x ^ y` equal Rust `libm`
     /// for random subnormal, negative and positive normal inputs (the
     /// classes `lua_kp073_math` samples only by chance).
@@ -2004,7 +2004,7 @@ mod glibc {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
-        /// REQ-WEB-005 (KHZ 30): differential test of `string.format` `%a` /
+        /// KHZ 30: differential test of `string.format` `%a` /
         /// `%A` against glibc's `snprintf` for random bits (every class,
         /// ties weighted), flags, widths and precisions. Only a NaN's sign
         /// differs by design (KHZ 36), so the reference formats `|NaN|`.
@@ -2022,7 +2022,7 @@ mod glibc {
         }
     }
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 2): the hard-coded non-finite vectors
+    /// KHZ 36, #305 round 2: the hard-coded non-finite vectors
     /// (`fixtures/kp140_glibc_nonfinite.tsv`) still equal this glibc, for
     /// every row including `%F` and `%.14g` (generated from it; a mismatch
     /// here means the C library changed, not Lua). Added beside
@@ -2043,7 +2043,7 @@ mod glibc {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
-        /// REQ-WEB-005 (KHZ 36, #305 round 2): differential test of
+        /// KHZ 36, #305 round 2: differential test of
         /// `string.format` `%e %E %f %g %G %a %A` and `tostring` of
         /// infinities and NaNs (random payloads and signs) against glibc's
         /// `snprintf` (a NaN without its sign, KHZ 36), for random
@@ -2178,7 +2178,7 @@ fn nonfinite_bits() -> impl Strategy<Value = u64> {
     })
 }
 
-/// REQ-WEB-005 (KHZ 36, #305 round 2): `string.format` gives glibc 2.39's
+/// KHZ 36, #305 round 2: `string.format` gives glibc 2.39's
 /// text for infinities and NaNs (quiet, signed, signalling) under every
 /// float conversion Lua accepts (`e E f g G a A`; `%F` is rejected by
 /// `checkformat`, so its rows are checked against glibc and the model only)
@@ -2228,7 +2228,7 @@ fn req_web_005_nonfinite_format_matches_glibc_vectors() {
     );
 }
 
-/// REQ-WEB-005 (KHZ 36, #305 round 2): `tostring`, `..` and `%s` of the
+/// KHZ 36, #305 round 2: `tostring`, `..` and `%s` of the
 /// signalling NaNs `0x7ff0000000000001` and `0xfff0000000000001`, built in
 /// Lua from their bits, are `nan` (the MSVC UCRT writes `nan(snan)`), and
 /// infinities keep their sign and get no `.0`.
@@ -2277,7 +2277,7 @@ fn req_web_005_tostring_of_signalling_nan_is_nan() {
     }
 }
 
-/// REQ-WEB-005 (KHZ 36, #305 round 2): a source-level guard that no
+/// KHZ 36, #305 round 2: a source-level guard that no
 /// non-finite value reaches the platform printf on the float-to-text paths.
 /// In `string.format`'s `e E f g G` case (`lstrlib.c`), `khz_nonfinite2str(`
 /// comes before the `l_sprintf(` fallback; in `tostringbuff` (`lobject.c`:
@@ -2322,7 +2322,7 @@ fn req_web_005_nonfinite_text_precedes_platform_printf() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 2): on every target, `string.format`
+    /// KHZ 36, #305 round 2: on every target, `string.format`
     /// of infinities and NaNs (random payloads, quiet and signalling, either
     /// sign) under random checkformat-valid `e E f g G a A` specs, and
     /// `tostring` and `..` of the same values, equal the Rust model of
@@ -2589,7 +2589,7 @@ return cols
         fnv1a64(&b)
     }
 
-    /// REQ-WEB-005, KHZ 30 / 36: a per-conversion golden for the S2 format
+    /// KHZ 30 / 36: a per-conversion golden for the S2 format
     /// dump of `spec_kp073_dumps.rs` (the same 10 000 floats). Every column
     /// (`tostring`, the 23 formats, `%q`) equals glibc's text; a mismatch names
     /// the column and prints the first 8 differing floats of it with the
@@ -2682,7 +2682,7 @@ return cols
 // #305 round 4: `%g` / `%G` / `tostring` trailing zeros (Apple's libc).
 // ---------------------------------------------------------------------------
 
-/// REQ-WEB-005 (KHZ 36, #305 round 4): finite `%g` and `%G` without `#`, and
+/// KHZ 36, #305 round 4: finite `%g` and `%G` without `#`, and
 /// `tostring` / `..` of floats (`LUA_NUMBER_FMT` `"%.14g"`), are the C
 /// library's text for the bare spec (no width, no `-` or `0` flag) passed
 /// through `khz_gstrip` (`lkhznum.c`), which removes trailing fraction zeros
@@ -2910,7 +2910,7 @@ mod g_strip {
         ]
     }
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 4): the three floats that differed on
+    /// KHZ 36, #305 round 4: the three floats that differed on
     /// macOS arm64 and the width / flag / `#` interplay with the stripping,
     /// through `string.format`, equal glibc's text on every target; the
     /// Rust model gives the same text.
@@ -2925,7 +2925,7 @@ mod g_strip {
         }
     }
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 4): `tostring`, `..` and `%s` of the
+    /// KHZ 36, #305 round 4: `tostring`, `..` and `%s` of the
     /// three macOS floats (exact integers -2271805, -738005, -451505) are
     /// glibc's `%.14g` text plus `.0`, and `string.format('%.14g')` of each
     /// is glibc's text, on every target.
@@ -3016,7 +3016,7 @@ mod g_strip {
         }
     }
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 4): over the fixed sweep (exact
+    /// KHZ 36, #305 round 4: over the fixed sweep (exact
     /// integers, ties, short decimals, random finite bits) and every sweep
     /// spec (`%g`, `%G`, `%.0g`..`%.20g`, `%+.5g`, `%10g`, `%-12g`, `%012g`,
     /// `%#g` and more), `string.format` equals the Rust model of glibc's
@@ -3076,7 +3076,7 @@ mod g_strip {
         s
     }
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 4; R11): seeded random specs with
+    /// KHZ 36, #305 round 4; R11: seeded random specs with
     /// every flag combination, widths up to 99 and precisions up to 99 on
     /// random finite values: `string.format` stays bounded and equals the
     /// glibc model on every target.
@@ -3094,7 +3094,7 @@ mod g_strip {
         }
     }
 
-    /// REQ-WEB-005 (KHZ 36, #305 round 4): a source-level guard. In
+    /// KHZ 36, #305 round 4: a source-level guard. In
     /// `string.format`'s `e E f g G` case (`lstrlib.c`), `khz_nonfinite2str(`
     /// comes first, the one `l_sprintf(` is given the bare spec when
     /// `khz_gbarespec` built one, and `khz_gstrip(` comes after it with
@@ -3203,7 +3203,7 @@ mod g_strip {
                 .to_owned()
         }
 
-        /// REQ-WEB-005 (KHZ 36, #305 round 4): on linux-gnu, over the same
+        /// KHZ 36, #305 round 4: on linux-gnu, over the same
         /// fixed sweep and seeded random specs, `string.format` equals the C
         /// library's `snprintf` (so Linux output is byte-identical to the
         /// unpatched path), the Rust model equals `snprintf` (so the model

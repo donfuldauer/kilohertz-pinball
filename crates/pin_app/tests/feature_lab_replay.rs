@@ -2,10 +2,10 @@
 //!
 //! * A recorded input replay of a full game (start, launches, flipper
 //!   rhythm on all three flipper buttons and the action button, until game
-//!   over) replays 10 times to the same `Simulation::state_hash` (D9).
+//!   over) replays 10 times to the same `Simulation::state_hash`.
 //! * The real sim stepped through `run_headless_with` / `SimLoop` performs
 //!   no allocation per tick after warm-up outside the Lua VM's arena
-//!   (`pin_sim::alloc_guard`, PLAN §2.3 rule 4).
+//!   (`pin_sim::alloc_guard`).
 
 mod feature_lab_support;
 
@@ -135,7 +135,7 @@ fn the_real_sim_does_not_allocate_per_tick() {
     assert_eq!(allocs, 0, "step_1ms allocated outside the Lua arena");
 }
 
-/// REQ-TBL-003. Force the same two outlane edges in one ball and make
+/// Force the same two outlane edges in one ball and make
 /// two complete orbits on the next. Only the first drain can save and
 /// only the first pair can grant an extra ball.
 #[test]

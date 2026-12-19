@@ -1,4 +1,4 @@
-//! KP-179 (D32): resolve a modified bundle font and drive a real DMD scene
+//! KP-179: resolve a modified bundle font and drive a real DMD scene
 //! through the same on-init display queue and renderer as a loaded game.
 #![cfg(feature = "gpu-tests")]
 

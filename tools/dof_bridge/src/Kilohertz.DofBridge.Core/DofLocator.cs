@@ -4,7 +4,7 @@ namespace Kilohertz.DofBridge;
 /// Finds the user's DirectOutput.dll. Search order: the explicit path (when given, nothing else is
 /// tried), the <c>KHZ_DOF_PATH</c> environment variable, then <see cref="DefaultSearchDirectories"/>.
 /// A directory is probed for an architecture subfolder (<c>x64</c> or <c>x86</c>, matching the
-/// process) before the directory itself. Unverified on hardware (D33).
+/// process) before the directory itself. Unverified on hardware.
 /// </summary>
 public static class DofLocator
 {

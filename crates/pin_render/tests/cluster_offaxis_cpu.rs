@@ -1,4 +1,4 @@
-//! Independent CPU tests for #397 (KP-171), REQ-CAM-004 (SPEC §7.2) lighting half: the
+//! Independent CPU tests for #397 (KP-171), lighting half: the
 //! clustered-lighting grid follows the actual (off-axis) projection.
 //!
 //! The Cabinet preset builds `PbrCamera::look_at(..)` and then overwrites
@@ -19,7 +19,7 @@ use pin_render::pbr::{
 };
 use proptest::prelude::*;
 
-/// The shifts the brief names (REQ-CAM-004), zero included.
+/// The shifts the brief names, zero included.
 const SHIFTS: [[f32; 2]; 10] = [
     [0.0, 0.0],
     [0.5, 0.0],
@@ -134,7 +134,7 @@ fn box_contains(bx: [f32; 6], p: [f32; 3], tol: f32) -> bool {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-CAM-004: with an off-axis `proj`, a view-space point that projects inside NDC
+    /// With an off-axis `proj`, a view-space point that projects inside NDC
     /// has a cluster, lies in that cluster's box, and the tile equals the one the
     /// projection gives; points projecting outside NDC have none.
     #[test]
@@ -199,7 +199,7 @@ proptest! {
     }
 }
 
-/// REQ-CAM-004: the named shifts, deterministic sweep over a dense grid of NDC probes, so
+/// The named shifts, deterministic sweep over a dense grid of NDC probes, so
 /// the property above cannot miss a whole shift by chance. Every probe must land in a
 /// box containing it; the tile must follow the projection.
 #[test]
@@ -284,7 +284,7 @@ fn light_spec() -> impl Strategy<Value = LightSpec> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
-    /// REQ-CAM-004: light assignment stays conservative under an off-axis projection,
+    /// Light assignment stays conservative under an off-axis projection,
     /// including lights close to each of the four screen edges: every light within range of
     /// a point inside the frustum is in the list of that point's cluster; no list is longer
     /// than MAX_LIGHTS.
@@ -364,7 +364,7 @@ fn light_view(cam: &PbrCamera, w: [f32; 3]) -> [f32; 3] {
     o
 }
 
-/// REQ-CAM-004: a light placed at each of the four screen edges reaches the pixels beside
+/// A light placed at each of the four screen edges reaches the pixels beside
 /// it: deterministic version of the property with a light exactly on each edge at the
 /// shifts the Cabinet preset uses.
 #[test]
@@ -408,7 +408,7 @@ fn req_cam_004_edge_lights_reach_their_clusters() {
 
 // ---- A.4 -------------------------------------------------------------------------------
 
-/// REQ-CAM-004: a symmetric projection is unchanged: `for_camera` equals `new(dims, fov_y,
+/// A symmetric projection is unchanged: `for_camera` equals `new(dims, fov_y,
 /// aspect, near, far)` box for box (1e-5 relative) and returns identical `cluster_of`.
 #[test]
 fn req_cam_004_symmetric_grid_is_unchanged() {
@@ -474,7 +474,7 @@ fn req_cam_004_symmetric_grid_is_unchanged() {
 
 // ---- A.5 -------------------------------------------------------------------------------
 
-/// REQ-CAM-004: `matches` is true for the camera the grid was built for and false after the
+/// `matches` is true for the camera the grid was built for and false after the
 /// shift or the x scale changes, however small.
 #[test]
 fn req_cam_004_matches_tracks_the_projection_entries() {
@@ -573,7 +573,7 @@ fn assert_boxes_finite(grid: &ClusterGrid, what: &str) {
     }
 }
 
-/// REQ-CAM-004: degenerate projection entries never panic and never give a NaN box.
+/// Degenerate projection entries never panic and never give a NaN box.
 #[test]
 fn req_cam_004_degenerate_projection_does_not_panic() {
     for (name, cam) in degenerate_cameras() {
@@ -598,7 +598,7 @@ fn req_cam_004_degenerate_projection_does_not_panic() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// REQ-CAM-004: arbitrary (possibly non-finite) projection entries never panic and never
+    /// Arbitrary (possibly non-finite) projection entries never panic and never
     /// yield a non-finite box.
     #[test]
     fn req_cam_004_arbitrary_projection_entries_are_survived(

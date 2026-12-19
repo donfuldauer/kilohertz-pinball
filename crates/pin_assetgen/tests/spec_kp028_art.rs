@@ -1,8 +1,8 @@
 //! #109 (KP-028) Independent Tester spec tests: the playfield art frame and
 //! content of `pin_assetgen::art::playfield_from_layout` at pixel level
-//! (REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3 item 1: theme background,
+//! (theme background,
 //! outlined shot lanes, insert shapes with labels, the table logo/title).
-//! Analytic pixel assertions (D30a).
+//! Analytic pixel assertions.
 
 mod spec_kp028_support;
 
@@ -33,7 +33,7 @@ fn diff(a: &Image, b: &Image) -> Vec<(u32, u32)> {
     v
 }
 
-/// REQ-VIS-003 (art frame): s = playfield_px_per_mm is 1 px/mm up to
+/// Art frame: s = playfield_px_per_mm is 1 px/mm up to
 /// 2048 mm, image = round(width*s) x round(length*s), RGB, no side above
 /// 2048 px.
 #[test]
@@ -68,7 +68,7 @@ fn req_vis_003_art_frame_size_and_scale() {
     }
 }
 
-/// REQ-VIS-003 / F.3 (outlined shot lanes): each lane's two edge lines (the
+/// F.3 (outlined shot lanes): each lane's two edge lines (the
 /// centre line offset +/- width/2) are drawn in exactly palette_color(meta,
 /// 1): at every segment midpoint, +/- width/2 along the normal, an exact
 /// pixel lies within 1.5 mm; each lane's arrow (centroid 30 mm before
@@ -180,7 +180,7 @@ fn req_vis_003_lane_outlines_and_arrows() {
     }
 }
 
-/// REQ-VIS-003 / F.3 (insert shapes): for every shape, position and size of
+/// F.3 (insert shapes): for every shape, position and size of
 /// the sweep, the outline is drawn in exactly the lamp colour, outward from
 /// the mesh outline by a 3 mm stroke: circles and rects are centred on the
 /// insert within 1 mm (circle diameter `size`, rect `size` x `size/2`, each
@@ -242,7 +242,7 @@ fn req_vis_003_insert_outlines_in_lamp_colour_centred_on_the_insert() {
     assert!(fails.is_empty(), "{fails:#?}");
 }
 
-/// REQ-VIS-003 (orientation): the triangle points up the table and the
+/// Orientation: the triangle points up the table and the
 /// arrow's head is at its +y end, as the inserts are generated (the top-down
 /// render test checks the full centre against the mesh): the stroke reaches
 /// further above the insert position than below it.
@@ -262,7 +262,7 @@ fn req_vis_003_insert_shapes_are_not_flipped() {
     }
 }
 
-/// REQ-VIS-003 (labels): the label is the lamp id upper-cased under the
+/// Labels: the label is the lamp id upper-cased under the
 /// insert and never in the stroke colour: renaming the lamp (same colour)
 /// changes only pixels below the insert, none of them in the lamp colour,
 /// and leaves the stroke unchanged. "lamp_x" and "LAMP X" style ids draw
@@ -315,7 +315,7 @@ fn req_vis_003_insert_labels_below_the_insert_never_in_stroke_colour() {
     }
 }
 
-/// REQ-VIS-003 (lamp colour fallback): an insert whose lamp has no colour
+/// Lamp colour fallback: an insert whose lamp has no colour
 /// is outlined in (255, 255, 255).
 #[test]
 fn req_vis_003_insert_without_lamp_colour_is_white() {
@@ -341,7 +341,7 @@ fn req_vis_003_insert_without_lamp_colour_is_white() {
     }
 }
 
-/// REQ-VIS-003 / REQ-CAB-002 / F.3 (the table logo): the title band lies in
+/// F.3 (the table logo): the title band lies in
 /// `title_band_mm`, is not flat, and holds the theme title (upper-cased,
 /// centred): changing only the theme title changes pixels only inside the
 /// band; "Spec Fixture" and "SPEC FIXTURE" draw the same image; symmetric
@@ -411,7 +411,7 @@ fn req_vis_003_title_band_holds_the_centred_upper_case_theme_title() {
     }
 }
 
-/// REQ-VIS-003 / REQ-CAB-002 (determinism and inputs): the same inputs give
+/// Determinism and inputs: the same inputs give
 /// the same bytes; the title, palette, motif, an insert and a lane each
 /// change the image.
 #[test]

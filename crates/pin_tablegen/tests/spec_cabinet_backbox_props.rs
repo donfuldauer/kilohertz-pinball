@@ -1,4 +1,4 @@
-//! Property tests for the cabinet generator's backbox (issue #111, KP-030): REQ-CAB-003 (the
+//! Property tests for the cabinet generator's backbox (issue #111, KP-030): (the
 //! backbox is data) and R11 (`cabinet.toml` is untrusted input), against the #111 backbox
 //! model contract sections C (bounds set) and G (errors and robustness).
 //!
@@ -187,7 +187,7 @@ fn top(i: u8) -> BackboxTopProfile {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// R11 / REQ-CAB-003 (contract G): random but finite `[backbox]` values, including extremes
+    /// R11 / (contract G): random but finite `[backbox]` values, including extremes
     /// within and beyond MAX_DIMENSION_MM, random profiles, pixels and grille counts: never a
     /// panic; Ok implies the stable lists, finite floats and UVs in [0, 1]; Err implies a
     /// non-empty `element` that is one of contract G's keys.
@@ -234,7 +234,7 @@ proptest! {
         }
     }
 
-    /// REQ-CAB-003 (contract A to D, G): a random geometry built so every pin_core containment
+    /// Contract A to D, G: a random geometry built so every pin_core containment
     /// rule and every generator rule holds always generates, and the bounds set spans
     /// x +-W/2, y [Y0, Y0 + D], z [zb, zb + H] within 1 mm.
     #[test]

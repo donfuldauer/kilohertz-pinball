@@ -37,7 +37,7 @@ fn require_ray_query() -> bool {
 }
 
 /// The missing-feature rule: fatal iff `PIN_REQUIRE_RAY_QUERY=1`, or
-/// `PIN_REQUIRE_GPU=1` on a Vulkan adapter (docs/HUMAN_QUEUE.md).
+/// `PIN_REQUIRE_GPU=1` on a Vulkan adapter.
 fn ray_query_missing_is_fatal(backend: wgpu::Backend) -> bool {
     require_ray_query() || (require_gpu() && backend == wgpu::Backend::Vulkan)
 }

@@ -1,5 +1,5 @@
 //! KP-131 (issue #282), Independent Tester, black box. The visual validator
-//! (`validate_visuals` / `validate_bundle`, SPEC §7.4 REQ-VIS-001) covers
+//! (`validate_visuals` / `validate_bundle`) covers
 //! stand-up targets: a generated fixture is clean; a stand-up with no node of
 //! its own is `UndrawnCollider` naming `mech:<id>`; a missing face, a face
 //! moved 0.2 mm along its normal, or a stray vertex 2 mm outside the box is
@@ -110,7 +110,7 @@ fn has_base(scene: &GltfScene) -> bool {
 
 // ------------------------------------------------------------------ clean
 
-/// REQ-VIS-001: the freshly generated fixture (a bumper, a stand-up and a
+/// The freshly generated fixture (a bumper, a stand-up and a
 /// sling, plus a plain target switch with a position) gives no finding, in
 /// memory and through `validate_bundle`.
 #[test]
@@ -123,7 +123,7 @@ fn req_vis_001_generated_standup_fixture_is_clean() {
 
 // ------------------------------------------------------------------ (a)
 
-/// REQ-VIS-001 (a): removing every node of the stand-up gives exactly one
+/// Removing every node of the stand-up gives exactly one
 /// UndrawnCollider naming `mech:standup_1`. This is the proof that stand-ups
 /// are no longer a pending kind.
 #[test]
@@ -145,7 +145,7 @@ fn req_vis_001_undrawn_standup_is_an_undrawn_collider_naming_it() {
     assert!(!r.is_ok(), "an undrawn collider is an error");
 }
 
-/// REQ-VIS-001 (a), through a bundle: the same table.toml beside a glb
+/// (a), through a bundle: the same table.toml beside a glb
 /// generated without the stand-up reports exactly that finding.
 #[test]
 fn req_vis_001_undrawn_standup_in_a_written_bundle() {
@@ -168,7 +168,7 @@ fn req_vis_001_undrawn_standup_in_a_written_bundle() {
 
 // ------------------------------------------------------------------ (b)
 
-/// REQ-VIS-001 (b): removing the face but keeping the base (when the
+/// Removing the face but keeping the base (when the
 /// generator draws one) is a ColliderVisualMismatch naming the mech. If the
 /// generator draws no base, the face is the only node: removing it is the
 /// undrawn case of (a) and no mismatch can exist.
@@ -204,7 +204,7 @@ fn req_vis_001_missing_face_is_a_mismatch() {
 
 // ------------------------------------------------------------------ (c)
 
-/// REQ-VIS-001 (c): the face shifted 0.2 mm along a face normal (u or
+/// The face shifted 0.2 mm along a face normal (u or
 /// side), in either direction, is a ColliderVisualMismatch naming the mech;
 /// shifted 0.05 mm it is still clean.
 #[test]
@@ -247,7 +247,7 @@ fn req_vis_001_face_shifted_by_0_2_mm_is_a_mismatch_and_0_05_is_clean() {
 
 // ------------------------------------------------------------------ (d)
 
-/// REQ-VIS-001 (d), REQ-VIS-006: a stray vertex 2 mm outside the box (on the
+/// A stray vertex 2 mm outside the box (on the
 /// base when drawn, else on the face) is a ColliderVisualMismatch naming the
 /// mech.
 #[test]
@@ -299,7 +299,7 @@ fn req_vis_006_stray_vertex_outside_the_box_is_a_mismatch() {
 
 // ------------------------------------------------------------------ (e)
 
-/// REQ-VIS-001 (e): a `[[switches]]` of kind `target` with a `position` and
+/// A `[[switches]]` of kind `target` with a `position` and
 /// no stand-up mech is not drawn and gives no finding: with the stand-up
 /// removed from the table (and the glb regenerated) the bundle is clean, and
 /// the scene has no node for the switch.

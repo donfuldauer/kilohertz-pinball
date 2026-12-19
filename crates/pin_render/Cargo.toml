@@ -8,7 +8,7 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# Enables the tests that need a GPU adapter (PLAN §2.3 rule 3, D20). Without an
+# Enables the tests that need a GPU adapter. Without an
 # adapter they skip with a printed note unless PIN_REQUIRE_GPU=1.
 gpu-tests = ["dep:sdl3"]
 webgpu = ["wgpu/webgpu"]

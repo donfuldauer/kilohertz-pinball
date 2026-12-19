@@ -1,4 +1,4 @@
-//! Unit tests of the self-test (REQ-WEB-009).
+//! Unit tests of the self-test.
 
 use super::*;
 use proptest::prelude::*;
@@ -14,7 +14,7 @@ fn report(sim: Check, glam_ops: Check, lua_cstack: Check, jit: JitVerdict) -> Se
     }
 }
 
-/// REQ-WEB-009: the operation digests equal the embedded constants, in
+/// The operation digests equal the embedded constants, in
 /// name order, deterministically.
 #[test]
 fn glam_ops_digests_equal_expected_req_web_009() {
@@ -26,7 +26,7 @@ fn glam_ops_digests_equal_expected_req_web_009() {
     assert_eq!(compare_glam_ops(&a), Check::Pass);
 }
 
-/// REQ-WEB-009: a changed digest names the operation.
+/// A changed digest names the operation.
 #[test]
 fn glam_ops_mismatch_names_req_web_009() {
     let mut a = EXPECTED_GLAM_OPS;
@@ -54,7 +54,7 @@ fn glam_ops_depend_on_inputs_req_web_009() {
     }
 }
 
-/// REQ-WEB-009: `judge_speed` boundaries.
+/// `judge_speed` boundaries.
 #[test]
 fn judge_speed_boundaries_req_web_009() {
     assert_eq!(NO_JIT_US_PER_TICK, 100.0);
@@ -84,7 +84,7 @@ fn speed_text_req_web_009() {
     }
 }
 
-/// REQ-WEB-009: the cstack comparison helper: equal, a `mem=` suffix
+/// The cstack comparison helper: equal, a `mem=` suffix
 /// ignored, a wrong expected line fails.
 #[test]
 fn cstack_comparison_req_web_009() {
@@ -112,7 +112,7 @@ fn cstack_comparison_req_web_009() {
     assert_eq!(check_text(&Check::Fail("y".into())), "fail y");
 }
 
-/// REQ-WEB-009: `cstack_pcall_nest` twice in fresh Lua states gives the
+/// `cstack_pcall_nest` twice in fresh Lua states gives the
 /// corpus line (feature `lua`; the native Lua C stack needs a big stack).
 #[cfg(feature = "lua")]
 #[test]
@@ -128,7 +128,7 @@ fn lua_cstack_passes_req_web_009() {
     assert_eq!(text, "ok");
 }
 
-/// REQ-WEB-009: the sim check and its text.
+/// The sim check and its text.
 #[test]
 fn sim_check_and_text_req_web_009() {
     let ok = Ok((EXPECTED_STATE_HASH, EXPECTED_EXT_HASH));
@@ -150,7 +150,7 @@ fn sim_check_and_text_req_web_009() {
     assert_eq!(fixture_text(&err), "ERR boom");
 }
 
-/// REQ-WEB-009: `passed`, `player_bundles_allowed`, `supported` and
+/// `passed`, `player_bundles_allowed`, `supported` and
 /// `summary` over every combination of outcomes.
 #[test]
 fn report_combinations_req_web_009() {
@@ -218,7 +218,7 @@ fn report_combinations_req_web_009() {
 }
 
 proptest! {
-    /// REQ-WEB-009: `judge_speed` never panics and follows its rule for
+    /// `judge_speed` never panics and follows its rule for
     /// any input.
     #[test]
     fn judge_speed_total_req_web_009(ticks in any::<u64>(), bits in any::<u64>()) {

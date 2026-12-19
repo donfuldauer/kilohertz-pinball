@@ -1,4 +1,4 @@
-//! Appendix A/C fixtures parse, round-trip, reject unknown keys and wrong
+//! C fixtures parse, round-trip, reject unknown keys and wrong
 //! schema versions; every parser survives random input.
 
 use pin_core::schema::physics::DEFAULT_PHYSICS_TOML;

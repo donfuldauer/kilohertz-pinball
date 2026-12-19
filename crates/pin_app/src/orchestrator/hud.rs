@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(n, 0);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1 (#313): hooks without a timer
+    /// #313: hooks without a timer
     /// hand back none and stay as they were (`take_gpu_timer` twice,
     /// `into_parts` empty); after a take, hooks frame without timing (no
     /// end-of-frame submit). The hand-back of a real timer is exercised by

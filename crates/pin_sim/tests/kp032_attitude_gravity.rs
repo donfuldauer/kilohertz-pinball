@@ -1,4 +1,4 @@
-//! #113 KP-032 (REQ-CAB-008, SPEC §7 and Appendix A.4): the simulation's
+//! #113 KP-032: the simulation's
 //! gravity follows the playfield attitude derived from the bundle's cabinet
 //! (its `cabinet.toml`, or preset `classic_standard` when it has none) and
 //! its legs and levelers.
@@ -59,7 +59,7 @@ fn variant(tag: &str, cabinet: Option<&str>, quiet: bool, no_resistance: bool) -
     fixture_variant(tag, &edits)
 }
 
-/// The expected gravity for a cabinet text (REQ-CAB-008, decision D-1),
+/// The expected gravity for a cabinet text (decision D-1),
 /// independently of the loader: f64, libm, cast per component.
 fn expected_gravity(geom: &CabinetGeometry) -> [f64; 3] {
     let a = playfield_attitude(geom);
@@ -97,7 +97,7 @@ fn assert_norm_981(g: Vec3, label: &str) {
     assert!(rel <= 1e-6, "{label}: |g| = {n} (rel {rel})");
 }
 
-/// Left-right leg spacing Sx of a geometry, mm (SPEC A.4: distance between
+/// Left-right leg spacing Sx of a geometry, mm (distance between
 /// the mean left and mean right leg centrelines).
 fn leg_spacing_x(g: &CabinetGeometry) -> f64 {
     let half = f64::from(g.body.width) * 0.5;

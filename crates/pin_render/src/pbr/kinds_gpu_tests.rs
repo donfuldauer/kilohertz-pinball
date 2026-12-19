@@ -1,4 +1,4 @@
-//! The material kinds of #95 KP-015 on a real adapter (REQ-VIS-004), D30
+//! The material kinds of #95 KP-015 on a real adapter
 //! order: analytic pixel assertions first (furnace energy conservation,
 //! the rubber highlight, glass over a red card, brushed against chrome),
 //! then the sample images of the visual checklist (PNG files in
@@ -153,7 +153,7 @@ fn furnace_pixels(
     out
 }
 
-/// REQ-VIS-004 (#95 KP-015), furnace: in a uniform environment of radiance
+/// (#95 KP-015), furnace: in a uniform environment of radiance
 /// L with a white base colour and no direct light, every new kind reflects
 /// at most L (2 % tolerance: energy is never created) on every pixel of a
 /// sphere, and rubber, painted wood and plastic reflect at least 0.5 L on
@@ -259,7 +259,7 @@ fn half_peak_area(img: &HdrImage) -> usize {
     img.pixels.iter().filter(|p| lum(**p) >= half).count()
 }
 
-/// REQ-VIS-004 (#95 KP-015), "rubber has no clear-coat specular peak":
+/// (#95 KP-015), "rubber has no clear-coat specular peak":
 /// under one light at the mirror angle, the peak luminance of a rubber
 /// surface is at most 1.5 × that of a pure Lambert surface of the same
 /// albedo, and strictly below lacquered playfield wood's peak.
@@ -340,7 +340,7 @@ fn req_vis_004_kp015_rubber_has_no_clear_coat_peak() {
     );
 }
 
-/// REQ-VIS-004 (#95 KP-015): brushed steel's highlight is lower and broader
+/// #95 KP-015: brushed steel's highlight is lower and broader
 /// than chrome's under the same light and view.
 #[test]
 fn req_vis_004_kp015_brushed_steel_broader_lower_than_chrome() {
@@ -450,7 +450,7 @@ fn centre(img: &HdrImage) -> [f32; 4] {
     img.region_mean(a, a, b, b)
 }
 
-/// REQ-VIS-004 (#95 KP-015) acceptance, "glass passes >= 90 % of a red
+/// (#95 KP-015) acceptance, "glass passes >= 90 % of a red
 /// card behind it": with no light and no environment the glass shows at
 /// least 90 % of the card's red and adds no green or blue; under the
 /// studio environment and a light, the red it passes (glass over card
@@ -520,7 +520,7 @@ fn key_light() -> PointLight {
     PointLight::new([0.4, -1.6, 2.2], [1.0, 0.93, 0.82], 6.0, 20.0)
 }
 
-/// Visual checklist (REQ-VIS-004, #95 KP-015): (1) a row of the 13 kinds,
+/// Visual checklist (#95 KP-015): (1) a row of the 13 kinds,
 /// each a sphere on a neutral plane under a key light; (2) glass over a
 /// red card and the card alone; (3) rubber, painted wood and playfield wood
 /// highlights side by side. Each image is also checked: no NaN, nothing

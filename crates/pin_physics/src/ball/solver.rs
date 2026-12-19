@@ -280,12 +280,10 @@ struct Scratch {
     /// reached with nothing to apply: the captive moves away from it at
     /// least as fast as it follows. The casts skip them until the ball's
     /// next sub-step boundary, or until the captive's speed changes, so the
-    /// ball keeps moving instead of waiting (docs/DECISIONS.md
-    /// "a1fix-A-resolved"). A record only matches the speed it was made at,
+    /// ball keeps moving instead of waiting. A record only matches the speed it was made at,
     /// but a cached cast does not look at it again: when a chain impulse
     /// changes a captive's speed, `chain_speed_changed` makes the event loop
-    /// bring every ball holding records to that instant and cast it again
-    /// (docs/DECISIONS.md "a1fix-A3-resolved"). The first `n_passed`
+    /// bring every ball holding records to that instant and cast it again. The first `n_passed`
     /// entries are valid.
     passed: [(usize, usize, u32); MAX_PASSED_CAPTIVES],
     n_passed: u8,
@@ -350,7 +348,7 @@ impl Scratch {
 
     /// Forgets the captive balls this ball passed: an impulse changed its
     /// velocity, so it may now close in on them faster than they recede and
-    /// the casts must test them again (docs/DECISIONS.md "a1fix-A2-resolved").
+    /// the casts must test them again.
     /// Never called for the pass itself, which applies no impulse.
     fn clear_passes(&mut self) {
         self.n_passed = 0;
@@ -480,8 +478,7 @@ pub struct BallSolver {
     /// an impact changed since has not moved on yet.
     chain_tick_speeds: Vec<[f32; MAX_CHAIN_BALLS]>,
     /// A chain impulse changed a captive's speed since the event loop last
-    /// looked: casts that skipped a passed captive may be stale
-    /// (docs/DECISIONS.md "a1fix-A3-resolved").
+    /// looked: casts that skipped a passed captive may be stale.
     chain_speed_changed: bool,
 }
 
@@ -2291,7 +2288,7 @@ impl BallSolver {
                         // has not moved on yet: the ball waits for its next
                         // sub-step without the gravity of the time it waits,
                         // which it would otherwise gain as energy without
-                        // moving (docs/DECISIONS.md "a1fix-A-resolved").
+                        // moving.
                         if !applied {
                             let speed = self.chains[ci].ball_speed(bi);
                             if speed.to_bits() == self.chain_tick_speeds[ci][bi].to_bits() {

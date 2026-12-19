@@ -1,4 +1,4 @@
-// pin_web_audio Chromium test driver (REQ-WEB-022), spawned by tests/wa_browser.rs.
+// pin_web_audio Chromium test driver, spawned by tests/wa_browser.rs.
 //
 //   node wa_run.cjs <www dir> <browser dir> <data dir> <expected fnv hex>
 //

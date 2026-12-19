@@ -166,8 +166,7 @@ impl Tri {
     /// only when it cannot be taken: when the box is farther than `g0` from
     /// the bounding box, where `g0 = 4096 ε L² (D + L)² / (l · 2A)` (`L`,
     /// `l` the longest and shortest edges, `2A` twice the plan area, `D` the
-    /// size of the box and the triangle together). See DECISIONS.md
-    /// "#231 — headroom prune" for the argument.
+    /// size of the box and the triangle together). See for the argument.
     pub fn level_plan_clearance(&self, lo: DVec2, hi: DVec2) -> (f64, f64) {
         const NONE: (f64, f64) = (0.0, 0.0);
         if self.level_z().is_none() {
@@ -908,7 +907,7 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// SPEC 2.8, 6.0 (#231): `Tri::z_at_bounds` holds every value `z_at`
+    /// 6.0 (#231): `Tri::z_at_bounds` holds every value `z_at`
     /// computes in the triangle's plan box, exactly (no margin) for a level
     /// triangle; `Tri::level_z` gives the height every computed closest
     /// point of a level triangle has.
@@ -953,7 +952,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
-        /// SPEC 2.8 (#231): over random walkable triangles (tilted, far
+        /// #231: over random walkable triangles (tilted, far
         /// from the origin or tiny), every computed `z_at` in the plan box
         /// lies inside `z_at_bounds`.
         #[test]
@@ -988,7 +987,7 @@ mod tests {
             }
         }
 
-        /// SPEC 2.8 (#231): for random level triangles (well shaped, thin
+        /// #231: for random level triangles (well shaped, thin
         /// or far from the origin) and plan boxes around them, every
         /// computed closest point of a query point above the box is at
         /// least `level_plan_clearance` away from it on each axis, as f64
@@ -1034,7 +1033,7 @@ mod tests {
             }
         }
 
-        /// SPEC 2.8 (#231): near-boundary query points just outside a
+        /// #231: near-boundary query points just outside a
         /// level triangle (the hard case for the branch decisions): the
         /// computed closest point stays on the triangle's plan bounding box
         /// up to rounding whenever `level_plan_clearance` claims a gap.
@@ -1109,7 +1108,7 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
-        /// SPEC 2.8 (#135): the fine index answers every plan-box query
+        /// #135: the fine index answers every plan-box query
         /// exactly as the legacy grid and a brute-force scan (ascending, no
         /// duplicates), and a filtered query exactly as the filtered scan.
         #[test]

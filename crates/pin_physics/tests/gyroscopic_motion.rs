@@ -1,4 +1,4 @@
-//! SPEC §2.4. Exercise the suspension using only world-space impulses
+//! Exercise the suspension using only world-space impulses
 //! and published poses. The reference solves Euler's equations in the
 //! body frame, independent of the joint coordinates and solver.
 use glam::{DVec3, Vec3};

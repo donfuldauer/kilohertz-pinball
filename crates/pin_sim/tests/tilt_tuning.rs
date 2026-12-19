@@ -1,4 +1,4 @@
-//! SPEC §2.4 and REQ-CAB-008. Exercise the loaded pendulum, including
+//! Exercise the loaded pendulum, including
 //! its actual tilt switch, under a real 60 ms digital nudge waveform.
 #![cfg(feature = "native-backends")]
 
@@ -98,7 +98,7 @@ fn invalid_bob_parameters_fail_load_instead_of_silently_falling_back() {
     });
 }
 
-/// SPEC §2.4. Time two successive crossings in the same direction,
+/// Time two successive crossings in the same direction,
 /// independently of the solver's reported small-swing period.
 #[test]
 fn loaded_rod_lengths_follow_the_pendulum_law() {

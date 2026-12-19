@@ -1,4 +1,4 @@
-//! Shared helpers for the KP-004 (#84) spec tests (REQ-VIEW-006).
+//! Shared helpers for the KP-004 (#84) spec tests.
 #![allow(dead_code)]
 
 use pin_app::platform::{EventForwarder, InputRouter};

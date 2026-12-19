@@ -1,9 +1,9 @@
 //! #109 (KP-028) Independent Tester spec tests, deliverable 1: a CPU
-//! orthographic top-down render of the generated bundle (REQ-VIS-003,
-//! acceptance "A top-down render: the art under each insert lies within 1 mm
+//! orthographic top-down render of the generated bundle (acceptance "A top-down render: the art
+//! under each insert lies within 1 mm
 //! of the insert; the title band's region mean matches the image within
-//! 5 %"). Analytic assertions only (D30a); the renders are saved under
-//! `$CARGO_TARGET_DIR/kp028/` for the verifier (D30c).
+//! 5 %"). Analytic assertions only; the renders are saved under
+//! `$CARGO_TARGET_DIR/kp028/` for the verifier.
 
 mod spec_kp028_support;
 
@@ -83,7 +83,7 @@ fn assert_fixture_clear_of_band(layout: &LayoutManifest) {
     }
 }
 
-/// REQ-VIS-003 / F.3 (brief 1a, 1b, 1c, 1d): for every fixture variant (all
+/// F.3 (brief 1a, 1b, 1c, 1d): for every fixture variant (all
 /// four shapes at asymmetric positions and several sizes, lamp colours not in
 /// the palette), the exact-lamp-colour art around each insert is centred
 /// within 1 mm of the insert mesh's bounding-box centre; the title band
@@ -114,7 +114,7 @@ fn req_vis_003_fixture_topdown_inserts_title_and_lanes_line_up() {
     }
 }
 
-/// REQ-VIS-003 (brief 1b): orientation. A render whose rows are mirrored
+/// Brief 1b: orientation. A render whose rows are mirrored
 /// (a v flip) or whose columns are mirrored would put each fixture insert's
 /// lamp colour elsewhere: the mirrored positions hold no exact lamp-colour
 /// art, so the 1 mm check above can only pass with the correct orientation.
@@ -154,7 +154,7 @@ fn req_vis_003_fixture_mirrored_positions_hold_no_lamp_art() {
     }
 }
 
-/// REQ-VIS-003 / REQ-CAB-002 (brief 1e): insert alignment and the title band
+/// Brief 1e: insert alignment and the title band
 /// on every shipped table (`layout.toml` + `table.toml`, lamp colours as
 /// declared; inserts whose lamp colour is also a palette colour are skipped
 /// and counted).

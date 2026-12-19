@@ -1,4 +1,4 @@
-//! The menu in the running app (REQ-VIEW-006, issue #84): `config.toml`
+//! The menu in the running app (issue #84): `config.toml`
 //! load and save, the `Esc` / controller-menu toggle, cabinet routing while
 //! the menu is open, and the hand-off of the menu state to the render thread.
 //!
@@ -95,7 +95,7 @@ pub enum AppSetting {
     /// (`show_pip`, #115 KP-034): the render thread re-filters every
     /// window's display routes live.
     ShowPip,
-    /// Scene quality preset (REQ-VIS-005).
+    /// Scene quality preset.
     RenderQuality,
     /// DMD vs. LCD score display (`score_display`).
     ScoreDisplay,
@@ -105,8 +105,8 @@ pub enum AppSetting {
     StagingMode,
     /// Debug wireframe over the playfield (`wireframe`).
     Wireframe,
-    /// The playfield camera (`camera_preset`, `camera_overrides`; SPEC §7.2
-    /// REQ-CAM-002): the render thread switches presets live.
+    /// The playfield camera (`camera_preset`, `camera_overrides`): the render thread switches
+    /// presets live.
     CameraPreset,
 }
 
@@ -295,7 +295,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
     strip(a) == strip(b)
 }
 
-/// The Subphase 4.4 menu as the running app uses it (REQ-VIEW-006).
+/// The Subphase 4.4 menu as the running app uses it.
 ///
 /// It loads `config.toml` ([`load`](Self::load)), tracks the menu
 /// ([`MenuState`]) and executes its commands inside [`toggle`](Self::toggle),
@@ -333,7 +333,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | input profile | live | the main thread replaces the keyboard router ([`keyboard_router`]) after releasing everything the old one holds |
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
 /// | debug wireframe | next table load | it is a table-renderer option ORed into `TableRenderOptions::debug_overlay` when the renderer is built for a table (at start-up, and when the table browser swaps in a table) |
-/// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it (SPEC §7.2 REQ-CAM-002, REQ-CAM-006) |
+/// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
 #[derive(Debug)]
@@ -836,7 +836,7 @@ mod tests {
         let mut c = a.clone();
         c.backglass_display = Some(1);
         assert_eq!(changed_settings(&a, &c), [AppSetting::DisplayMode]);
-        // SPEC §7.2 REQ-CAM-002 (#101): the camera is applied live; a global
+        // #101: the camera is applied live; a global
         // preset or an override change is a camera change.
         let mut d = a.clone();
         d.camera_preset = crate::ui::CameraPreset::TopDown;
@@ -1121,7 +1121,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// REQ-VIEW-006 (KP-005): with the browser enabled a load is handed to
+    /// KP-005: with the browser enabled a load is handed to
     /// the app once and stays `Loading` until `finish_load`; a rescan is a
     /// one-shot flag and scans nothing here; a stale id changes nothing.
     #[test]
@@ -1190,7 +1190,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// REQ-VIEW-006 (KP-005): `set_tables` replaces the list and republishes.
+    /// KP-005: `set_tables` replaces the list and republishes.
     #[test]
     fn req_view_006_set_tables_republishes() {
         let d = dir("set_tables");
@@ -1215,7 +1215,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// SPEC §4 4.4, REQ-LAT-003, #246 / PR #197 thread r4713880943: with a
+    /// #246 / PR #197 thread r4713880943: with a
     /// table running under the open menu, `MenuInput::Rescan` (what the
     /// rescan key and button map to) reaches the browser as one rescan
     /// request; repeated requests before the app takes it stay one scan,
@@ -1254,7 +1254,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// SPEC §4 4.4, #246 / PR #197 thread r4713880948: a gamepad-only
+    /// #246 / PR #197 thread r4713880948: a gamepad-only
     /// `input_profile` in an existing `config.toml` is loaded as is (no
     /// warning rewrites it), the keyboard falls back to the auto profile
     /// (`keyboard_router` rejects the id) and nothing is saved until the
@@ -1291,7 +1291,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// #115 KP-034, REQ-VIEW-002: `show_pip` is a live setting: a toggle
+    /// #115 KP-034: `show_pip` is a live setting: a toggle
     /// from the menu is saved, published to the render thread's share (the
     /// render thread applies it from there) and reported as applied now.
     #[test]

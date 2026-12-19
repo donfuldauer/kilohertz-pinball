@@ -1,4 +1,4 @@
-"""#184 KP-090 (REQ-WEB-024): ported unchanged from spike S10 (docs/spikes/web/S10/micro/, history
+"""#184 KP-090: ported unchanged from spike S10 (docs/spikes/web/S10/micro/, history
 only) for scripts/web/run_engines.sh; usage below as in the spike.
 
 S10 wasm float micro-test generator.

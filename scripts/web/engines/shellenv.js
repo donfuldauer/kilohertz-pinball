@@ -1,4 +1,4 @@
-// #184 KP-090 (REQ-WEB-024): the shell environment of scripts/web/engines/run_shell.mjs, ported
+// #184 KP-090: the shell environment of scripts/web/engines/run_shell.mjs, ported
 // from spike S10 (docs/spikes/web/S10/harness/shellenv.js, history only). It makes the
 // JavaScriptCore (`jsc`) and SpiderMonkey (`js`) shells look enough like a browser worker for the
 // unchanged wasm-bindgen glue of the web artifact (`--target web`, pin_web.js): WHATWG UTF-8

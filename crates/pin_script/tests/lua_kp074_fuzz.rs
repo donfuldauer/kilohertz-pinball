@@ -1,6 +1,6 @@
 #![cfg(feature = "lua")]
 //! #168 KP-074: R11 bounded random-bytes runs over the parsers and string
-//! routines this unit touched (D25, SPEC §3.4, REQ-WEB-005): the Lua parser
+//! routines this unit touched: the Lua parser
 //! (its vectors are now accounted in logical sizes, KHZ 33, and its nesting
 //! shares the 100-level C limit, KHZ 38) and the auxiliary-library buffers
 //! (now allocated through the core, KHZ 33) behind `string.rep` and

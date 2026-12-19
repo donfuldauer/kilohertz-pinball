@@ -310,8 +310,7 @@ width = 100.0
 /// apex dispenser's 27 mm balls) validate. The 79.4 mm ball's only finding
 /// is a true overlap: the generator puts the exit 13.5 mm (a standard
 /// ball's radius) from the back panel whatever the ball, so a 39.7 mm
-/// radius overlaps it; it is never refused for want of a surface (see
-/// docs/decisions/2026-11-18-fix-2.8-backbox-clearance.md).
+/// radius overlaps it; it is never refused for want of a surface.
 #[test]
 fn generated_backbox_vuk_exit_validates() {
     use backbox_bundle::*;

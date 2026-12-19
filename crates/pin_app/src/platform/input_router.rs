@@ -1,5 +1,5 @@
 //! [`InputRouter`]: raw SDL input → device profile → [`HeldInputs`] → cabinet
-//! events for the sim (PLAN §2.2, Subphases 3.2 and 6.0; issue #9b).
+//! events for the sim (Subphases 3.2 and 6.0; issue #9b).
 //!
 //! * Each device gets a `pin_input` [`ProfileMapper`] picked by
 //!   [`pin_input::detect`] (keyboard: `generic_keyboard`; gamepads by USB
@@ -17,7 +17,7 @@
 //!   turn a tap into a sustained shove. Analog axes (triggers, thumbstick nudge) pass
 //!   through the profile's axis mapping.
 //! * A disconnected gamepad releases everything it held (and only that).
-//! * Camera keys and buttons (SPEC §7.2 REQ-CAM-002: `F1`–`F12`, `V`, `B`,
+//! * Camera keys and buttons (`F1`–`F12`, `V`, `B`,
 //!   D-pad right/left; [`camera_key_action`], [`camera_button_action`]) are
 //!   consumed before any device profile is consulted: a non-repeat press
 //!   records a [`CameraAction`] for [`InputRouter::take_camera_action`]
@@ -340,8 +340,8 @@ impl InputRouter {
         self.stats
     }
 
-    /// The oldest camera action recorded since the last call (SPEC §7.2
-    /// REQ-CAM-002), `None` when there is none. Actions come from non-repeat
+    /// The oldest camera action recorded since the last call, `None` when there is none. Actions
+    /// come from non-repeat
     /// presses of camera keys ([`key`](Self::key)) and gamepad camera
     /// buttons ([`button`](Self::button)); at most
     /// [`CAMERA_ACTION_CAPACITY`] are kept (a newer one is dropped while

@@ -114,7 +114,7 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// D25, DECISIONS "Human ruling - decoded-audio budget": for a random
+    /// For a random
     /// sequence of decodes against a limit of 0..=4 MiB, releasing every
     /// returned sample exactly once in a random order brings `used_bytes`
     /// back to 0, and after every step it equals the bytes still held
@@ -219,7 +219,7 @@ mod fuzz {
         }
     }
 
-    /// D25, R11, SPEC §4 Subphase 3.3: 2000 seeded mutations (1..=8 byte
+    /// R11: 2000 seeded mutations (1..=8 byte
     /// flips, mostly in the setup header, page CRCs repaired) of the three
     /// committed Ogg fixtures decode to `Ok` or `Err` without any panic
     /// inside the decoder (a panic the decoder catches and reports as

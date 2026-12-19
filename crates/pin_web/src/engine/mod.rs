@@ -1,4 +1,4 @@
-//! Browser adapter for the portable engine (D43, REQ-WEB-001, REQ-WEB-003).
+//! Browser adapter for the portable engine.
 //! Keep the Rust entry points alongside the browser-specific hooks and exports.
 #![deny(unsafe_code)]
 
@@ -28,7 +28,7 @@ mod tests {
     use pin_script::NameTables;
     use pin_sim::SimConfig;
 
-    /// REQ-WEB-001: the extension picks the backend, case-insensitively.
+    /// The extension picks the backend, case-insensitively.
     #[test]
     fn extension_picks_the_backend_req_web_001() {
         assert_eq!(RulesKind::of_entry("rules.lua"), Some(RulesKind::Lua));
@@ -41,7 +41,7 @@ mod tests {
         assert_eq!(RulesKind::Wasm.name(), "wasm");
     }
 
-    /// REQ-WEB-001: an unknown extension is `UnsupportedBackend` naming the
+    /// An unknown extension is `UnsupportedBackend` naming the
     /// entry.
     #[test]
     fn unknown_extension_is_refused_req_web_001() {
@@ -58,7 +58,7 @@ mod tests {
         );
     }
 
-    /// REQ-WEB-001, R4: Lua runs exempt from the guard (its capped arena),
+    /// R4: Lua runs exempt from the guard (its capped arena),
     /// wasmi does not; every query forwards to the backend.
     #[test]
     #[cfg(all(feature = "lua", feature = "wasmi"))]

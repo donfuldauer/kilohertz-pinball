@@ -1,10 +1,10 @@
-//! KP-020 / #100 Independent Tester: framing of the camera presets
-//! (docs/SPEC.md §7.2). REQ-CAM-001 (twelve distinct desktop presets and
-//! their view directions), REQ-CAM-007 (every preset keeps its "must keep in
+//! KP-020 / #100 Independent Tester: framing of the camera presets. (twelve distinct desktop
+//! presets and
+//! their view directions), (every preset keeps its "must keep in
 //! frame" set inside the view with a 2 % margin at 16:9, 16:10, 21:9, 4:3
 //! and 9:16 on all four tables; the near plane never cuts geometry; backbox
 //! out of frame where required; Close Playfield fills the height) and
-//! REQ-CAM-004 (the Cabinet flat-monitor preset).
+//! (the Cabinet flat-monitor preset).
 //!
 //! Black-box: keep-sets are built from the public `MachineFrame` fields
 //! (`camera_spec_common.rs`), projected analytically; GPU-free.
@@ -60,9 +60,9 @@ const BACKBOX_OUT: [CameraPreset; 4] = [
     CameraPreset::FollowClose,
 ];
 
-// ------------------------------------------------------------ REQ-CAM-001
+// ------------------------------------------------------------
 
-/// REQ-CAM-001: `DESKTOP` lists the twelve presets in table order with
+/// `DESKTOP` lists the twelve presets in table order with
 /// their names; Custom and Cabinet are not in the desktop cycle; only the
 /// three ball-following presets follow.
 #[test]
@@ -89,7 +89,7 @@ fn req_cam_001_desktop_order_names_and_following() {
     assert!(!CameraPreset::Cabinet.is_following());
 }
 
-/// REQ-CAM-001: the twelve static cameras at 16:9 are pairwise distinct
+/// The twelve static cameras at 16:9 are pairwise distinct
 /// views (eye, view direction or field of view differ), on every table.
 #[test]
 fn req_cam_001_twelve_static_cameras_are_distinct() {
@@ -117,7 +117,7 @@ fn req_cam_001_twelve_static_cameras_are_distinct() {
     }
 }
 
-/// REQ-CAM-001: view directions. Top-Down looks along the playfield normal;
+/// View directions. Top-Down looks along the playfield normal;
 /// Standard shows the backbox above the playfield; Left / Right
 /// Three-Quarter eyes are left / right of the playfield centre.
 #[test]
@@ -165,9 +165,9 @@ fn req_cam_001_view_directions() {
     }
 }
 
-// ------------------------------------------------------------ REQ-CAM-007
+// ------------------------------------------------------------
 
-/// Checks the near / far planes and NaN freedom (REQ-CAM-007 "the near
+/// Checks the near / far planes and NaN freedom ("the near
 /// plane never cuts geometry").
 fn check_near_far(cam: &PbrCamera, f: &MachineFrame, what: &str) {
     assert!(camera_finite(cam), "{what}: non-finite camera {cam:?}");
@@ -205,7 +205,7 @@ fn check_near_far(cam: &PbrCamera, f: &MachineFrame, what: &str) {
     }
 }
 
-/// The REQ-CAM-007 checks of one camera of a static preset.
+/// The checks of one camera of a static preset.
 fn check_static(cam: &PbrCamera, f: &MachineFrame, p: CameraPreset, aspect: f32, what: &str) {
     assert_inside(cam, &keep_set(f, p, None), what);
     check_near_far(cam, f, what);
@@ -239,7 +239,7 @@ fn check_static(cam: &PbrCamera, f: &MachineFrame, p: CameraPreset, aspect: f32,
     }
 }
 
-/// REQ-CAM-007 (issue acceptance criterion 1): every static desktop preset
+/// Issue acceptance criterion 1: every static desktop preset
 /// keeps its keep-set inside with a 2 % margin at the five aspects on the
 /// four tables, through `static_camera`, `CameraRig::new(..).camera()` and
 /// after `set_aspect`; the near plane never cuts the cabinet, backbox or
@@ -271,7 +271,7 @@ fn req_cam_007_static_presets_keep_in_frame_all_tables_and_aspects() {
     }
 }
 
-/// REQ-CAM-007 / REQ-CAM-005: the three ball-following presets, settled on
+/// The three ball-following presets, settled on
 /// a held ball at each of nine points of a 3×3 grid in the plan, keep their
 /// keep-set (Flipper Zone: flipper zone + ball; Follow Close: ball + 300 mm
 /// circle; Follow Wide: ball + half the playfield, + the backbox's lower
@@ -335,13 +335,13 @@ fn req_cam_007_following_presets_keep_in_frame_all_tables_and_aspects() {
     }
     assert!(
         failures.is_empty(),
-        "{} failed checks over {cases} following cases (REQ-CAM-007):\n{}",
+        "{} failed checks over {cases} following cases:\n{}",
         failures.len(),
         failures.join("\n")
     );
 }
 
-// ------------------------------------------------------------ REQ-CAM-004
+// ------------------------------------------------------------
 
 /// The Cabinet camera for `params` at `aspect` (a rig on Cabinet given the
 /// parameters and run past any blend).
@@ -363,7 +363,7 @@ fn px(cam: &PbrCamera, p: [f64; 3]) -> [f64; 2] {
     [n[0] * f64::from(cam.aspect), n[1]]
 }
 
-/// REQ-CAM-004: the Cabinet flat-monitor preset on the four tables at the
+/// The Cabinet flat-monitor preset on the four tables at the
 /// five aspects and four rotations: the plan is inside with the 2 % margin,
 /// undistorted (an axis-aligned rectangle with the plan's side ratio within
 /// 1e-3), its long side vertical at Deg0 / Deg180 and horizontal at Deg90 /
@@ -466,7 +466,7 @@ fn req_cam_004_cabinet_flat_monitor() {
     }
 }
 
-/// REQ-CAM-004 / R11: a non-finite eye point or one on or below the
+/// R11: a non-finite eye point or one on or below the
 /// playfield never panics and gives a finite camera.
 #[test]
 fn req_cam_004_cabinet_bad_eye_is_finite() {
@@ -510,7 +510,7 @@ fn random_frame(x0: f32, y0: f32, w: f32, l: f32, pitch: f32) -> MachineFrame {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// REQ-CAM-007 property: for random aspects (0.3..4.0), plan sizes
+    /// Property: for random aspects (0.3..4.0), plan sizes
     /// (w 0.2..1.0 m, l 0.4..2.0 m) and pitches (−45..45°), every static
     /// desktop preset keeps its keep-set inside with the 2 % margin and the
     /// camera is finite.
@@ -539,7 +539,7 @@ proptest! {
     }
 }
 
-// ------------------------------------------- REQ-CAM-001 / REQ-VIEW-001 (#114)
+// ------------------------------------------- (#114)
 
 /// The presets whose keep-set holds playfield, flipper-zone or follow
 /// points: every desktop preset except Full Machine and Backbox Showcase
@@ -560,8 +560,7 @@ const RIM_RULE: [CameraPreset; 10] = [
 /// The room-frame `(y, z)` of the lockdown bar's rear top edge (a line
 /// along room x), from the cabinet geometry alone: the body's front face is
 /// `mount.inset` in front of the playfield's front edge (room y = 0) and
-/// the playfield's front edge is at its mount height, room z = 0.80 m
-/// (docs/DECISIONS.md "#114 KP-033 — Cabinet frame → room transform"); the
+/// the playfield's front edge is at its mount height, room z = 0.80 m; the
 /// bar is `lockdown_bar.depth` deep and its top is at
 /// `lockdown_bar_top_height_mm`.
 fn rim_yz(cab: &pin_core::schema::cabinet::CabinetGeometry) -> [f64; 2] {
@@ -589,7 +588,7 @@ fn rim_clearance(eye: [f64; 3], p: [f64; 3], rim: [f64; 2]) -> Option<f64> {
     Some(eye[2] + s * (p[2] - eye[2]) - rim[1])
 }
 
-/// REQ-CAM-001 / REQ-VIEW-001 / REQ-CAB-001 (#114 fix 1): with the cabinet
+/// #114 fix 1: with the cabinet
 /// drawn, every preset that shows the playfield sees it over the lockdown
 /// bar. On the four shipped tables in each of the three cabinet presets at
 /// the five aspects, for every preset of [`RIM_RULE`], the nearest
@@ -668,7 +667,7 @@ fn req_cam_001_playfield_not_hidden_by_lockdown_bar() {
     assert!(
         failures.is_empty(),
         "{} of {cases} cases see the playfield through the lockdown bar \
-         (REQ-CAM-001, #114 fix 1):\n{}",
+         (#114 fix 1):\n{}",
         failures.len(),
         failures.join("\n")
     );

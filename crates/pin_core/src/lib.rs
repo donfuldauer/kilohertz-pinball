@@ -1,19 +1,19 @@
-//! `pin_core`: every cross-crate contract of Kilohertz Pinball (PLAN.md §3, D4).
+//! `pin_core`: every cross-crate contract of Kilohertz Pinball.
 //!
 //! * [`ids`]: interned `u16` identifiers (no `String` crosses into the sim thread).
-//! * [`units`]: mm/g/deg ⇄ SI conversion helpers (D17).
-//! * [`triple_buffer`]: lock-free, allocation-free sim → render snapshot hand-off (D7).
+//! * [`units`]: mm/g/deg ⇄ SI conversion helpers.
+//! * [`triple_buffer`]: lock-free, allocation-free sim → render snapshot hand-off.
 //! * [`snapshot`]: fixed-capacity [`FrameStateSnapshot`].
-//! * [`profiles`]: data-driven [`BallProfile`]s and the seven built-ins (§3.2).
-//! * [`flipper`]: runtime flipper contract (§3.3).
-//! * [`fmath`]: portable `min`/`max` with target-independent bits (D9, CR-010).
-//! * [`script`]: scripting contract (§3.4).
+//! * [`profiles`]: data-driven [`BallProfile`]s and the seven built-ins.
+//! * [`flipper`]: runtime flipper contract.
+//! * [`fmath`]: portable `min`/`max` with target-independent bits (CR-010).
+//! * [`script`]: scripting contract.
 //! * [`input`]: input events, cabinet inputs and haptics events.
 //! * [`materials`]: material pairs (restitution and friction).
-//! * [`schema`]: on-disk TOML schemas (Appendix A, Appendix C); part styles, the material
-//!   library and the table theme in [`schema::parts`] (Appendix A.5).
+//! * [`schema`]: on-disk TOML schemas; part styles, the material
+//!   library and the table theme in [`schema::parts`].
 //! * [`sim`]: the 1 kHz [`SimStep`] contract the orchestrator drives (CR-002).
-//! * [`telemetry`]: UDP telemetry protocol v1 (Appendix B).
+//! * [`telemetry`]: UDP telemetry protocol v1.
 //!
 //! Changes after Subphase 1.1 go through `contracts/CHANGE_REQUESTS.md`.
 
@@ -53,5 +53,5 @@ pub use triple_buffer::{TripleBuffer, TripleReader, TripleWriter};
 pub use arrayvec::ArrayVec;
 /// Seeding and drawing traits for [`Pcg32`] (re-exported so dependants need no extra pin).
 pub use rand_core::{Rng, SeedableRng};
-/// The sim-owned, seeded random generator handed to scripts (§3.4).
+/// The sim-owned, seeded random generator handed to scripts.
 pub use rand_pcg::Pcg32;

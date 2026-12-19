@@ -1,9 +1,9 @@
-//! `Simulation::step_1ms()` and the fixed tick order (PLAN.md §2.2).
+//! `Simulation::step_1ms()` and the fixed tick order.
 //!
 //! Owner: Subphase 2.5. Stub created by Subphase 1.1.
 //!
 //! See [`Simulation`] for the six steps. Everything here runs on the sim
-//! thread: no heap allocation, no locks, no I/O (D5), fixed iteration
+//! thread: no heap allocation, no locks, no I/O, fixed iteration
 //! order (switches ascending, balls by slot, flippers by body index).
 //!
 //! Switch states are composed from three sources each tick: the cabinet
@@ -38,14 +38,13 @@ pub const NUDGE_DV_PER_TICK: f32 = 0.03;
 pub const NEWTON_SWITCH_SPEED: f32 = 0.05;
 
 /// Angle (rad) about its hinge axis that an open gate's dynamic mesh slot
-/// publishes (SPEC Appendix A, REQ-VIS-002); a closed gate publishes 0.
+/// publishes; a closed gate publishes 0.
 /// The gate's colliders toggle instantly with its coil, so the published
-/// angle steps between the two values (DECISIONS.md "#103 — gate and
-/// diverter slot angles").
+/// angle steps between the two values.
 pub const GATE_OPEN_ANGLE_RAD: f32 = core::f32::consts::FRAC_PI_3;
 
 /// Angle (rad) about its hinge axis that an active diverter's dynamic mesh
-/// slot publishes (SPEC Appendix A, REQ-VIS-002); an inactive diverter (or
+/// slot publishes; an inactive diverter (or
 /// one without a `[[diverters]]` binding) publishes 0. Instantaneous like
 /// the diverter's colliders.
 pub const DIVERTER_ON_ANGLE_RAD: f32 = core::f32::consts::FRAC_PI_6;
@@ -54,7 +53,7 @@ pub const DIVERTER_ON_ANGLE_RAD: f32 = core::f32::consts::FRAC_PI_6;
 /// ball's signed displacement `offset_m` along its path direction from rest
 /// on a path of `path_length_m`: `offset / length · NEWTON_SWING_RANGE_RAD`,
 /// clamped to `±NEWTON_SWING_RANGE_RAD` (0 at rest, the full range at the
-/// path's end; monotone; DECISIONS.md "#103 — Newton ball swing mapping").
+/// path's end; monotone).
 /// A non-finite input or a non-positive length gives 0.
 #[must_use]
 pub fn newton_swing_rad(offset_m: f32, path_length_m: f32) -> f32 {
@@ -403,8 +402,8 @@ impl Simulation {
 
     /// Step 6: the frame snapshot: the tick, the balls, the flippers, the
     /// lamps and GI, and one dynamic mesh slot per `[[mechs]]` entry in
-    /// `table.toml` order, followed by optional motor and spring slots (64 total at most, SPEC
-    /// Appendix A "Dynamic mesh slot convention", REQ-VIS-002). Each slot
+    /// `table.toml` order, followed by optional motor and spring slots (64 total at most, "Dynamic
+    /// mesh slot convention"). Each slot
     /// is rewritten every tick from the load-time slot plan:
     ///
     /// * drop target: `[0, 0, MechSet::drop_target_offset_m]` (0 up,
@@ -420,7 +419,7 @@ impl Simulation {
     /// * bumper (ring kick not modelled) and VUK: zero offset, identity.
     ///
     /// Balls: captive Newton balls are published as ordinary `balls`
-    /// entries and take no extra slots (SPEC Appendix A). The order is
+    /// entries and take no extra slots. The order is
     /// fixed: the free balls first (ascending solver handle), then the
     /// captive balls in `[[mechs]]` order and, within a chain, by ball
     /// index. A captive ball's entry is its path position, its velocity the
@@ -598,7 +597,7 @@ mod tests {
             .sqrt()
     }
 
-    /// REQ-VIS-002 (spinner, gate, diverter, newton slots): angle 0 is the
+    /// Spinner, gate, diverter, newton slots: angle 0 is the
     /// exact identity; a non-finite angle or a zero / non-finite axis is
     /// the identity.
     #[test]
@@ -619,7 +618,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIS-002 (spinner slot): a large unwrapped spinner angle is
+    /// Spinner slot: a large unwrapped spinner angle is
     /// encoded within 1e-5 (modulo 2π), and the rotation sense is
     /// right-handed (−z rotated by +90° about −(z × y) = +x is +y).
     #[test]
@@ -635,7 +634,7 @@ mod tests {
         assert!((r - Vec3::Y).length() < 1e-6, "{r}");
     }
 
-    /// REQ-VIS-002 (newton_ball slot): 0 at rest, the full range at the
+    /// Newton_ball slot: 0 at rest, the full range at the
     /// path end, clamped, monotone, 0 for degenerate inputs.
     #[test]
     fn newton_swing_mapping() {
@@ -655,7 +654,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// REQ-VIS-002: the axis-angle quaternion is unit length within
+        /// The axis-angle quaternion is unit length within
         /// 1e-6 and round-trips the angle within 1e-5 for angles in
         /// [−π, π] about any non-degenerate axis.
         #[test]
@@ -672,7 +671,7 @@ mod tests {
             proptest::prop_assert!(err <= 1.0e-5, "angle {} err {}", a, err);
         }
 
-        /// REQ-VIS-002 (newton_ball slot): the swing is finite and within
+        /// Newton_ball slot: the swing is finite and within
         /// ±NEWTON_SWING_RANGE_RAD for any input.
         #[test]
         fn newton_swing_in_range(o in proptest::num::f32::ANY, l in proptest::num::f32::ANY) {
@@ -1005,7 +1004,7 @@ hit_switch = "wall_hit"
         assert_eq!(twin.state_hash(), sim.state_hash());
     }
 
-    /// SPEC §4 Subphase 2.5 (verification criterion 2), R4 / D5; issue #259
+    /// (verification criterion 2), R4 /; issue #259
     /// (KP-121) regression check: from the very first tick after load, with
     /// the Lua scoring script, balls in play (one injected, more spawned by
     /// the script on `start`) and both flippers firing, `step_1ms` makes no

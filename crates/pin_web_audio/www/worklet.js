@@ -1,4 +1,4 @@
-// pin_web_audio AudioWorklet processor `pin-web-audio` (REQ-WEB-022).
+// pin_web_audio AudioWorklet processor `pin-web-audio`.
 //
 // Runs pin_audio's Mixer (the pin_web_audio wasm module, no imports) inside
 // the AudioWorkletGlobalScope. Plain ES2020, no dependencies, strict-CSP safe

@@ -1,6 +1,5 @@
 //! A free ball that passed a receding Newton-chain captive must retest it
-//! once an impulse changes its velocity (fix a1fix-A2, docs/DECISIONS.md
-//! "a1fix-A2-resolved"; CodeRabbit PR #28 thread r4580933195).
+//! once an impulse changes its velocity (fix a1fix-A2; CodeRabbit PR #28 thread r4580933195).
 //!
 //! The solver advances the chain to the end of the tick first. A ball whose
 //! cast reaches a captive that recedes at least as fast as the ball follows
@@ -417,8 +416,8 @@ fn run_far(
     }
 }
 
-/// Fix a1fix-A3 (CodeRabbit PR #28 thread r4581052814, docs/DECISIONS.md
-/// "a1fix-A3-resolved"): ball A passes a receding captive at the start of its
+/// Fix a1fix-A3 (CodeRabbit PR #28 thread r4581052814): ball A passes a receding captive at the
+/// start of its
 /// only sub-step, so its cast holds no event until the end of the tick. Ball
 /// B then hits the captive from the far side at `t_b` and turns it toward A.
 /// A's cast must be redone at that moment: A hits the captive inside the

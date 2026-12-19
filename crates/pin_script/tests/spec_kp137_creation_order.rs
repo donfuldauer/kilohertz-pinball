@@ -1,6 +1,6 @@
 #![cfg(feature = "lua")]
-//! KP-137 (#296) black-box spec test: D9 (determinism, amended) and
-//! REQ-WEB-005 (Lua gives the same lines on every target). KHZ 37: the API
+//! KP-137 (#296) black-box spec test: (determinism, amended) and
+//! (Lua gives the same lines on every target). KHZ 37: the API
 //! string cache behind `tostring`/`__name` is indexed by content, so budget
 //! units and the accounted heap (`used_memory()`) must not depend on the order
 //! in which the same set of strings was created.
@@ -266,7 +266,7 @@ fn assert_no_failures(fails: &[String]) {
     );
 }
 
-/// D9 / REQ-WEB-005 / KHZ 37: units, accounted heap after 5 ticks and the
+/// KHZ 37: units, accounted heap after 5 ticks and the
 /// folded result are the same in every creation order, for names on both
 /// sides of the 40-byte short-string limit and the 64-byte cache prefix.
 #[test]
@@ -287,7 +287,7 @@ fn creation_order_does_not_change_units_or_heap() {
     assert_no_failures(&fails);
 }
 
-/// D9 / KHZ 37: Forward and Reverse give the same units and heap with and
+/// KHZ 37: Forward and Reverse give the same units and heap with and
 /// without Rust-heap noise around the state's construction.
 #[test]
 fn creation_order_independent_of_rust_heap_noise() {
@@ -305,7 +305,7 @@ fn creation_order_independent_of_rust_heap_noise() {
     assert_no_failures(&fails);
 }
 
-/// D9 / REQ-WEB-005 / KHZ 37: guards against vacuous equality.
+/// KHZ 37: guards against vacuous equality.
 #[test]
 fn probe_is_meaningful() {
     let r49 = report(&script(49, Style::Tail, Order::Forward, N, Pass::Rounds), 0);

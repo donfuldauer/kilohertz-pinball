@@ -1,5 +1,5 @@
 // #177 KP-083 Independent Tester: the Node parity check of the wasm32 engine
-// module (REQ-WEB-002, REQ-WEB-003, REQ-WEB-005, REQ-WEB-006, REQ-WEB-007).
+// module.
 //
 // usage: node check_parity.mjs <manifest.json>
 // env:   PIN_WEB_PKG       directory with pin_web.js and pin_web_bg.wasm
@@ -99,7 +99,7 @@ function parity(c) {
   console.log(`ok ${c.name} ticks=${c.ticks} last="${a[lines - 1]}" ms=${Date.now() - t0}`);
 }
 
-// 1. Per-tick parity (REQ-WEB-002).
+// 1. Per-tick parity.
 for (const c of man.parity) parity(c);
 console.log(`equal ${man.parity.length}/${man.parity.length}`);
 for (const c of man.extra) parity(c);
@@ -117,7 +117,7 @@ console.log(`extra equal ${man.extra.length}/${man.extra.length}`);
   console.log("ok module usable after refusals");
 }
 
-// 3. Allocation guard in the module (REQ-WEB-003).
+// 3. Allocation guard in the module.
 for (const c of man.alloc) {
   const r = m.alloc_check(fs.readFileSync(c.bundle), fs.readFileSync(c.recording), kindNum(c.kind));
   if (r !== `ticks=${c.ticks} allocs=0`) fail(`alloc_check ${c.name}: ${r}`);
@@ -125,14 +125,14 @@ for (const c of man.alloc) {
 }
 console.log(`alloc_check ${man.alloc.length}/${man.alloc.length} allocs=0`);
 
-// 4. Lua per-step stream check (REQ-WEB-002, REQ-WEB-005).
+// 4. Lua per-step stream check.
 for (const c of man.stream) {
   const r = m.stream_check(fs.readFileSync(c.bundle), fs.readFileSync(c.recording), kindNum(c.kind));
   if (r !== c.expected) fail(`stream_check ${c.name}: module "${r}" native "${c.expected}"`);
   console.log(`ok stream_check ${c.name}: ${r}`);
 }
 
-// 5. Corpora (REQ-WEB-005, REQ-WEB-006).
+// 5. Corpora.
 for (const name of ["lua_corpus", "audit_probes", "budget_edge", "wasm_corpus"]) {
   const want = fs.readFileSync(man.corpora[name], "utf8");
   const got = m[name]();
@@ -140,7 +140,7 @@ for (const name of ["lua_corpus", "audit_probes", "budget_edge", "wasm_corpus"])
   console.log(`${name} equal ${n}/${n} lines`);
 }
 
-// 6. Hostile zips (REQ-WEB-007).
+// 6. Hostile zips.
 for (const z of man.zips) {
   const r = m.zip_check(fs.readFileSync(z.file));
   if (r !== z.expected) fail(`zip_check ${z.name}:\n  native: ${z.expected}\n  module: ${r}`);

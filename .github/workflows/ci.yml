@@ -1,9 +1,9 @@
 name: ci
 
-# Subphase 1.2: CI matrix skeleton for the root workspace (PLAN.md §4, 1.2).
+# Subphase 1.2: CI matrix skeleton for the root workspace (1.2).
 # Targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-apple-darwin.
 #
-# D40 (amended by "CI — nextest and main-only slow-test tier (amends D40)", described in docs/DEVELOPMENT.md): pull
+# The split (amended by "CI — nextest and main-only slow-test tier (amends D40)", described in docs/DEVELOPMENT.md): pull
 # requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the lavapipe GPU
 # tests, the DOF bridge, the qemu-user replay-hash-aarch64 and the Chromium web-audio-browser only
 # when their paths change). The Linux core-tests and gpu-tests and the Windows/macOS gpu-tests-cross
@@ -26,7 +26,7 @@ on:
 
 # One run per workflow, ref and event (event_name keeps a workflow_dispatch run from being
 # cancelled by pushes). Only pull_request runs are cancelled when superseded. Push (main) and
-# workflow_dispatch runs queue and complete: under D40 they are the only place the Windows/macOS
+# workflow_dispatch runs queue and complete: under they are the only place the Windows/macOS
 # legs, GPU tests and coverage run. GitHub keeps at most one pending run per group, so in a burst
 # of merges the oldest in-progress run plus the newest queued one run; intermediate commits are
 # skipped, which is fine because the newest commit contains all earlier ones.
@@ -48,7 +48,7 @@ env:
   # dtolnay/rust-toolchain@<version> lines together.
   RUST_VERSION: "1.97.0"
   # Exact cargo-nextest for the Linux core-tests and gpu-tests and the gpu-tests-cross job ("CI — nextest and
-  # main-only slow-test tier (amends D40)"); .config/nextest.toml `nextest-version` names the same.
+  # main-only slow-test tier (amends)"); .config/nextest.toml `nextest-version` names the same.
   NEXTEST_VERSION: "0.9.152"
 
 jobs:
@@ -116,7 +116,7 @@ jobs:
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
                 esac
-                # replay-hash-aarch64 (D9): what pin_sim and the seam test build from, the
+                # replay-hash-aarch64: what pin_sim and the seam test build from, the
                 # fixture and its golden, the tables, the toolchain/lock files, this workflow
                 # and the assert script.
                 case "$f" in
@@ -125,7 +125,7 @@ jobs:
                   Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml | \
                   scripts/ci/replay_hash_assert.sh) aarch64=true ;;
                 esac
-                # web-audio-browser (REQ-WEB-022): the crate, what it mixes with (pin_audio) and
+                # web-audio-browser: the crate, what it mixes with (pin_audio) and
                 # the contracts it builds from (pin_core), the lock/toolchain files and this workflow.
                 case "$f" in
                   crates/pin_web_audio/* | crates/pin_audio/* | crates/pin_core/* | \
@@ -144,7 +144,7 @@ jobs:
           echo "webaudio=$webaudio" >> "$GITHUB_OUTPUT"
           echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64 webaudio=$webaudio"
 
-  # GPU-free crates (PLAN.md §2.3 rule 3): pin_core, pin_physics, pin_input,
+  # GPU-free crates: pin_core, pin_physics, pin_input,
   # pin_script, pin_assets, pin_tablegen, pin_sim, pin_engine (+ pin_assetgen, a GPU-free tool).
   core-tests:
     name: core-tests (${{ matrix.target }})
@@ -189,7 +189,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
-      # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
+      # and test without display or GPU. sdl3 is used by pin_app
       # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
       # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
       # (only with its gpu-tests feature). None is enabled here.
@@ -222,8 +222,7 @@ jobs:
           df -h /
           du -sh target 2>/dev/null || echo "no target dir"
 
-      # D40 as amended ("CI — nextest and main-only slow-test tier (amends D40)"):
-      # the same GPU-free crate set under cargo-nextest. Pull requests use the `pr` profile of
+      # The same GPU-free crate set under cargo-nextest. Pull requests use the `pr` profile of
       # .config/nextest.toml, which leaves out the documented slow tier; pushes to main and
       # workflow_dispatch use the default profile, the full set. Exactly one of the two runs.
       - name: cargo nextest (GPU-free crates, pr profile without the slow tier)
@@ -309,7 +308,7 @@ jobs:
           cache-on-failure: true
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
-      # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
+      # and test without display or GPU. sdl3 is used by pin_app
       # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
       # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
       # (only with its gpu-tests feature). None is enabled here.
@@ -446,7 +445,7 @@ jobs:
           du -sh target 2>/dev/null || echo "no target dir"
 
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
-      # cargo-nextest, default profile (the full set, no slow tier here) on every event ("CI — nextest and main-only slow-test tier (amends D40)"). The tests that open a window or
+      # cargo-nextest, default profile (the full set, no slow tier here) on every event ("CI — nextest and main-only slow-test tier (amends)"). The tests that open a window or
       # an adapter are in the `gpu-serial` test group of .config/nextest.toml (one at a time on
       # lavapipe and Xvfb); the rest run in parallel. The GPU crates have no runnable doctests
       # (only `toml`, `text` and `ignore` blocks), so there is no `cargo test --doc` step here.
@@ -810,7 +809,7 @@ jobs:
           shellcheck --version
           git ls-files -z '*.sh' | grep -zv '^third_party/' | xargs -0 shellcheck
 
-  # Subphase 2.5 / KP-069: replay-hash gate (D9, SPEC §2.4; PROCESS R3). On each leg: build
+  # Subphase 2.5 / KP-069: replay-hash gate (PROCESS R3). On each leg: build
   # pin_sim in release and run scripts/ci/replay_hash_assert.sh, which records the in-repo
   # fixture for 10 000 ticks, replays it 10 times, and fails on any in-machine mismatch AND
   # unless the recorded state_hash equals the committed x86_64-linux golden
@@ -869,7 +868,7 @@ jobs:
           cargo test --release -p pin_physics --test ball_seam_bitident -- --nocapture 2>&1 | tee "$log"
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
-  # D9 reference set, aarch64 (KP-069): pin_sim and the seam test cross-built for
+  # Reference set, aarch64 (KP-069): pin_sim and the seam test cross-built for
   # aarch64-unknown-linux-gnu and run under qemu-user on the Linux runner, on every pull request
   # that touches the simulation (the `aarch64` output of `changes`) and every push to main. Gates:
   # the fixture's state_hash equals the committed x86_64-linux golden (and replays 10 times
@@ -940,7 +939,7 @@ jobs:
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
 
-  # REQ-WEB-022 / D43: the real-Chromium AudioWorklet parity test of pin_web_audio (its output
+  # The real-Chromium AudioWorklet parity test of pin_web_audio (its output
   # equals native Mixer::render bit for bit; the context starts on the first user gesture). Runs on
   # pull requests that touch the `webaudio` paths of `changes` and on every push to main and
   # dispatch; aggregated by pr-checks. PIN_REQUIRE_BROWSER=1 turns a missing node, Playwright,
@@ -1013,7 +1012,7 @@ jobs:
             echo "::error::no PASS from the browser run"; exit 1
           fi
 
-  # The Windows and macOS legs of the replay-hash gate (D9), on push to main and dispatch (D40):
+  # The Windows and macOS legs of the replay-hash gate, on push to main and dispatch:
   # the same assert script, so Windows x86_64 and macOS arm64 must reproduce the committed
   # x86_64-linux golden and the seam test's EXPECTED digests (macOS arm64: the test asserts them
   # itself; Windows: the CI-side check of the printed `[seam digest]` lines).
@@ -1277,7 +1276,7 @@ jobs:
             echo "::notice title=dof-bridge coverage::$f line-rate $rate"
           done
 
-  # The single required status check for the `main` ruleset (PLAN §2.7 step 5, D40). A matrix job
+  # The single required status check for the `main` ruleset (step 5). A matrix job
   # skipped by its job-level `if` is reported under its unexpanded name
   # (`gpu-tests (${{ matrix.target }}, ...)`), so requiring the real names would stay pending on
   # PRs that skip them; and a skipped dependent of a failed `changes` reads as success. This job

@@ -5,7 +5,7 @@
 //! The main thread forwards timestamped [`InputEvent`]s; the sim thread pushes
 //! them into an [`InputIngest`] and calls [`InputIngest::advance`] once per
 //! tick to get the debounced [`CabinetFrame`] for that tick. Everything here
-//! is fixed-capacity: no heap allocation after construction (PLAN §2.3 rule 4).
+//! is fixed-capacity: no heap allocation after construction.
 
 use arrayvec::ArrayVec;
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};

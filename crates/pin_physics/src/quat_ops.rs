@@ -1,5 +1,4 @@
-//! Target-independent quaternion arithmetic for the simulation (SPEC §2.4
-//! "To stay equal", D9).
+//! Target-independent quaternion arithmetic for the simulation ("To stay equal").
 //!
 //! glam 0.33.12 implements `Quat` with SSE2 on x86_64, `simd128` on wasm32
 //! (op for op the same as SSE2), NEON on aarch64 and plain scalar code
@@ -23,7 +22,7 @@
 //! ban operator impls, so reviewers treat any `Quat` operator in sim code as a
 //! defect.
 //!
-//! NaN payloads are not part of the guarantee (SPEC §2.4 parity exception:
+//! NaN payloads are not part of the guarantee (parity exception:
 //! NaN bits are canonicalised before hashing).
 
 use glam::{Quat, Vec3};
@@ -143,7 +142,7 @@ mod tests {
             .all(|(x, y)| (x - y).abs() <= 1e-6)
     }
 
-    /// SPEC §2.4 / D9: identities and known values of every function.
+    /// Identities and known values of every function.
     #[test]
     fn identity_and_known_values() {
         let q = normalize(Quat::from_xyzw(0.1, -0.2, 0.3, 0.9));
@@ -167,7 +166,7 @@ mod tests {
         assert!(close4(mul(q, q.conjugate()), Quat::IDENTITY));
     }
 
-    /// SPEC §2.4 / D9: `normalize` of a non-unit quaternion divides by the
+    /// `normalize` of a non-unit quaternion divides by the
     /// length ((1, 2, 2, 4) has length 5).
     #[test]
     fn normalize_non_unit() {
@@ -181,7 +180,7 @@ mod tests {
         );
     }
 
-    /// SPEC §2.4 / D9: the 180-degree branch of `from_rotation_arc` is a
+    /// The 180-degree branch of `from_rotation_arc` is a
     /// half turn about an axis orthogonal to `from` and maps `from` to `to`.
     #[test]
     fn from_rotation_arc_half_turn() {
@@ -373,7 +372,7 @@ mod tests {
         0x73a7_0466_a375_eb86, // integrate_orientation
     ];
 
-    /// SPEC §2.4 / D9, REQ-WEB-002 prerequisite: a fixed PCG sweep of
+    /// Prerequisite: a fixed PCG sweep of
     /// 100 000 inputs through every `quat_ops` function and the sim's
     /// `integrate_orientation` hashes to the x86_64-recorded digests on every
     /// target (aarch64, wasm32, x86_64). This is the cross-target proof: the
@@ -444,7 +443,7 @@ mod tests {
             }
         }
 
-        /// SPEC §2.4 / D9: on the SSE2/simd128 path the pinned sweep digests
+        /// On the SSE2/simd128 path the pinned sweep digests
         /// are exactly glam's.
         #[test]
         fn digest_equals_glam_sse2() {
@@ -454,7 +453,7 @@ mod tests {
             }
         }
 
-        /// SPEC §2.4 / D9 (R3 libm): the libm half-turn branch equals glam's
+        /// R3 libm: the libm half-turn branch equals glam's
         /// `from_axis_angle` (std `sin_cos`) bit for bit for several axes.
         #[test]
         #[allow(
@@ -507,7 +506,7 @@ mod tests {
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(20_000))]
 
-            /// SPEC §2.4 / D9: every replica output equals glam's SSE2
+            /// Every replica output equals glam's SSE2
             /// (simd128) result bit for bit, for unit and non-unit
             /// quaternions, magnitudes 1e-3 .. 1e3, zeros and -0.0.
             #[test]

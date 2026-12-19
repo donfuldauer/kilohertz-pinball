@@ -1,12 +1,12 @@
 //! Independent Tester, KP-086 (#180): real-browser evidence for the web
-//! audio worklet (REQ-WEB-022, D43; R12).
+//! audio worklet (R12).
 //!
 //! Each test computes the expected FNV-1a 64 digests natively here (own
 //! driver of `pin_audio::Mixer`, `spec_kp086/oracle.rs`, never the crate
 //! under test), writes the PCM and a config into a fixture directory, builds
 //! the wasm (`--target wasm32-unknown-unknown`, own target dir under
 //! `$CARGO_TARGET_DIR/wasm_ver`) and runs `spec_kp086/run.cjs` in Node, which
-//! serves `www/`, the wasm and the test page from 127.0.0.1 under the D43
+//! serves `www/`, the wasm and the test page from 127.0.0.1 under the
 //! CSP and drives Chromium (OfflineAudioContext, 128-frame quanta) through
 //! Playwright. The digests the page computed over the rendered
 //! `AudioBuffer` are asserted here against the native ones.
@@ -44,7 +44,7 @@ fn skip_or_fail(why: &str) {
         !require_browser(),
         "PIN_REQUIRE_BROWSER=1 but the browser test cannot run: {why}"
     );
-    println!("SKIP (REQ-WEB-022 browser test): {why}");
+    println!("SKIP (browser test): {why}");
 }
 
 fn manifest() -> PathBuf {
@@ -220,21 +220,21 @@ fn assert_digests(run: &Run, expected: &[(&str, u64)]) {
             .map(|(_, d)| d.clone())
             .unwrap_or_else(|| panic!("no digest printed for {name}"));
         println!(
-            "REQ-WEB-022 digest {name}: native expected {} browser actual {actual}",
+            "digest {name}: native expected {} browser actual {actual}",
             hex(*want)
         );
         assert_eq!(actual, hex(*want), "{name}: browser digest != native");
     }
 }
 
-/// REQ-WEB-022, D43: the S6 script rendered by the worklet in a Chromium
+/// The S6 script rendered by the worklet in a Chromium
 /// OfflineAudioContext (600 quanta of 128 frames, stereo) has the FNV-1a
 /// digest of native `Mixer::render` at 48 000 Hz and at 44 100 Hz; the same
 /// through `createWebAudio` (worklet mode), through the forced fallback
 /// (`prerender(600)`) and through an own main-thread ABI driver posting
 /// planar blocks to `pin-web-audio-fallback`. The wasm has no imports and
 /// exports `memory` and the `pwa_*` ABI; zero console and page errors under
-/// the D43 CSP.
+/// the CSP.
 #[test]
 fn req_web_022_d43_browser_worklet_digest_equals_native() {
     let e48 = fnv1a(&native_script(48_000, &s6_sounds(), &s6_triggers(), QUANTA));
@@ -257,7 +257,7 @@ fn req_web_022_d43_browser_worklet_digest_equals_native() {
     );
 }
 
-/// REQ-WEB-022: the message protocol in Chromium. A `cmds` record with `at`
+/// The message protocol in Chromium. A `cmds` record with `at`
 /// in the past (posted while the offline context is suspended at quantum
 /// 375) applies at the current quantum: digest equals native S6 plus that
 /// trigger at 375. Malformed and unknown messages do not throw and do not
@@ -277,7 +277,7 @@ fn req_web_022_browser_message_protocol() {
     assert_digests(&run, &[("late_48000", late), ("junk_48000", e48)]);
 }
 
-/// REQ-WEB-022 (W22 fallback): a garbage wasm makes the processor post one
+/// W22 fallback: a garbage wasm makes the processor post one
 /// `{type:'error', error: String}` (never `ready`) and output silence, and
 /// `createWebAudio` rejects with a non-empty string message (bounded wait; the
 /// fallback runs the same module, so it cannot rescue invalid wasm); with good
@@ -292,7 +292,7 @@ fn req_web_022_browser_bad_wasm_rejects() {
     assert_digests(&run, &[("noworklet_fallback_48000", e48)]);
 }
 
-/// REQ-WEB-022 (starts on the first user gesture): with a realtime
+/// Starts on the first user gesture: with a realtime
 /// `AudioContext` under Chromium's default autoplay policy,
 /// `resumeOnGesture(ctx, document)` leaves it `suspended` before input and
 /// `running` after a real `page.mouse.click`; `logLatency(ctx)` logs one

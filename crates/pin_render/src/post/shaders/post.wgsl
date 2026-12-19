@@ -232,7 +232,7 @@ fn fs_prefilter(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // edge while the size stays even through the levels; where a level's size
 // turns odd the deeper edges fall a quarter texel off the grid, and a
 // pixel next to that edge has an energy error of up to ~±30 % of its
-// scattered part (see DECISIONS "5.2 — fix round 1").
+// scattered part.
 
 fn b6(k: i32) -> f32 {
     switch k {

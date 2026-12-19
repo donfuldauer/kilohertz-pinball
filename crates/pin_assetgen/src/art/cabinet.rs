@@ -1,5 +1,4 @@
-//! Cabinet and backbox art from the table theme (#112 KP-031, REQ-CAB-002,
-//! SPEC Appendix F.3 item 2, D32).
+//! Cabinet and backbox art from the table theme (#112 KP-031).
 //!
 //! [`cabinet_art`] draws every cabinet and backbox art surface other than the
 //! translite and the playfield: the cabinet sides (both), the cabinet front,
@@ -912,7 +911,7 @@ mod tests {
         img.data.chunks_exact(3).any(|p| p == c)
     }
 
-    /// REQ-CAB-002: ids are unique, valid bundle paths and resolve to a
+    /// Ids are unique, valid bundle paths and resolve to a
     /// surface; unknown ids are None.
     #[test]
     fn req_cab_002_ids_and_paths() {
@@ -935,7 +934,7 @@ mod tests {
         assert_eq!(streams.len(), STREAMS.len());
     }
 
-    /// REQ-CAB-002 (D-2): the size rule on `classic_standard`.
+    /// D-2: the size rule on `classic_standard`.
     #[test]
     fn req_cab_002_sizes_classic_standard() {
         let cab = CabinetGeometry::preset("classic_standard").unwrap();
@@ -957,7 +956,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAB-002 (D-2): the 2048 cap and degenerate dimensions.
+    /// D-2: the 2048 cap and degenerate dimensions.
     #[test]
     fn req_cab_002_size_cap_and_degenerate() {
         assert_eq!(pixel_size(4096.0, 1000.0).0, 2048);
@@ -989,7 +988,7 @@ mod tests {
         );
     }
 
-    /// REQ-CAB-002 / F.3 item 2: every surface is non-uniform and contains
+    /// Every surface is non-uniform and contains
     /// palette entries 0, 1 and 2 exactly, also for flat palettes.
     #[test]
     fn req_cab_002_contrast_and_palette_for_extreme_palettes() {
@@ -1018,7 +1017,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAB-002: the title box helpers split long titles and never fail
+    /// The title box helpers split long titles and never fail
     /// on empty or huge text.
     #[test]
     fn req_cab_002_title_helpers() {
@@ -1042,7 +1041,7 @@ mod tests {
         assert_eq!(block_scale(FONT_5X7, &["AB"], 1, 1, 6), 1);
     }
 
-    /// REQ-CAB-002: every preset draws every surface at its size.
+    /// Every preset draws every surface at its size.
     #[test]
     fn req_cab_002_presets_draw() {
         for preset in preset_ids() {

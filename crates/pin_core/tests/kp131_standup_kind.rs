@@ -1,6 +1,5 @@
 //! #282 (KP-131), CR-017: `MechKind::StandupTarget` (TOML
-//! `"standup_target"`), the collider owner of a stand-up target
-//! (SPEC §7.4 REQ-VIS-001), and its `[[parts]]` bind.
+//! `"standup_target"`), the collider owner of a stand-up target, and its `[[parts]]` bind.
 
 use pin_core::TableManifest;
 use pin_core::schema::SchemaError;
@@ -43,7 +42,7 @@ const KINDS: [(MechKind, &str); 11] = [
     (MechKind::StandupTarget, "standup_target"),
 ];
 
-/// REQ-VIS-001 (CR-017): `kind = "standup_target"` parses to
+/// CR-017: `kind = "standup_target"` parses to
 /// `MechKind::StandupTarget` and the table round-trips through TOML.
 #[test]
 fn req_vis_001_standup_target_parses_and_round_trips() {
@@ -57,7 +56,7 @@ fn req_vis_001_standup_target_parses_and_round_trips() {
     assert_eq!(TableManifest::from_toml_str(&text).unwrap(), t);
 }
 
-/// REQ-VIS-001 (CR-017): every kind keeps its TOML name and its
+/// CR-017: every kind keeps its TOML name and its
 /// discriminant order; an unknown kind is still an error.
 #[test]
 fn req_vis_001_every_kind_unchanged_and_unknown_refused() {
@@ -74,7 +73,7 @@ fn req_vis_001_every_kind_unchanged_and_unknown_refused() {
     }
 }
 
-/// REQ-VIS-001 (CR-017): a `[[parts]]` `standup_target` binds a
+/// CR-017: a `[[parts]]` `standup_target` binds a
 /// `standup_target` mech (`mechs:<id>` or `<id>`) and still binds a
 /// `target` switch; it cannot bind another mech kind, and a stand-up mech
 /// takes no other part kind.

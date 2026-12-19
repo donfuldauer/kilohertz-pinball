@@ -1,4 +1,4 @@
-//! KP-047 (#128) independent spec tests, Lua side (SPEC 4.2, D5, D9, D25).
+//! KP-047 (#128) independent spec tests, Lua side.
 //!
 //! The per-callback cost of the Lua backend was optimised (pending tilt
 //! releases tracked in O(1)); these black-box tests pin the externally
@@ -252,7 +252,7 @@ fn run_a1(case: &A1Case) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// KP-047 A1, SPEC 4.2, D25: after any hold/release sequence and a fault
+    /// KP-047 A1: after any hold/release sequence and a fault
     /// (error or exhausted budget), each coil held at the fault is released
     /// exactly once, in ascending order within each drain, even when the
     /// queue has little or no free room; afterwards no hold is emitted.
@@ -262,7 +262,7 @@ proptest! {
     }
 }
 
-/// KP-047 A1, SPEC 4.2: the fixed-id sequence (every boundary id held, two
+/// KP-047 A1: the fixed-id sequence (every boundary id held, two
 /// released again) under a queue with room for one release per tick, and
 /// with a full queue for a while.
 #[test]
@@ -310,7 +310,7 @@ fn fault_with_8_pending(b: &mut dyn TableScriptBackend, h: &mut Host) -> Vec<(u1
     first
 }
 
-/// KP-047 A2, SPEC 4.2: a hold issued (after a successful reload) for a coil
+/// KP-047 A2: a hold issued (after a successful reload) for a coil
 /// whose tilt release is still pending is never undone by the old drain: once
 /// the re-hold has reached the host no release of that coil follows, and
 /// every re-hold that fits in the queue leaves the coil held at the end of the
@@ -404,7 +404,7 @@ fn kp047_spec_4_2_rehold_of_a_pending_coil_is_not_undone_by_the_old_drain() {
     }
 }
 
-/// KP-047 A2, SPEC 4.2: after a reload mid-drain the drain finishes and a
+/// KP-047 A2: after a reload mid-drain the drain finishes and a
 /// later fault of the new script releases what the new script holds; the old
 /// pending releases are not repeated.
 #[test]
@@ -536,7 +536,7 @@ fn assert_full_budget(
     }
 }
 
-/// KP-047 A3, SPEC 4.2, D25: a faulted (budget-exhausted) backend recovered
+/// KP-047 A3: a faulted (budget-exhausted) backend recovered
 /// by a reload of the same source gets the full per-callback budget again,
 /// exactly like a fresh backend (80 % succeeds, 120 % fails, identical
 /// command streams over 50 ticks).
@@ -563,7 +563,7 @@ fn kp047_spec_4_2_budget_exhausted_then_reloaded_recovers_the_full_budget() {
     }
 }
 
-/// KP-047 A3, SPEC 4.2, D25: a budget exhausted inside a callback that does
+/// KP-047 A3: a budget exhausted inside a callback that does
 /// not fault the backend (a save hook that never returns, during a reload)
 /// leaves the kept state with its full budget for the next callback.
 #[test]
@@ -588,7 +588,7 @@ fn kp047_spec_4_2_state_kept_after_an_exhausted_save_hook_recovers_the_full_budg
     }
 }
 
-/// KP-047 A3, SPEC 4.2, D25: a restore hook that exhausts the new state's
+/// KP-047 A3: a restore hook that exhausts the new state's
 /// budget rejects the reload; the kept old state still has its full budget,
 /// and so does the next successfully reloaded state.
 #[test]
@@ -607,7 +607,7 @@ fn kp047_spec_4_2_rejected_reload_with_an_exhausted_restore_hook_keeps_the_full_
     assert_full_budget(&mut a, &mut fresh, max_id, "exhausted restore hook");
 }
 
-/// KP-047 A3, SPEC 4.2, D25: repeated exhaust/reload cycles never erode the
+/// KP-047 A3: repeated exhaust/reload cycles never erode the
 /// budget (the per-callback budget is not cumulative).
 #[test]
 fn kp047_spec_4_2_repeated_exhaustion_never_erodes_the_budget() {
@@ -703,7 +703,7 @@ fn run_det(steps: &[Step], seed: u64) -> Vec<String> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    /// KP-047 A4, D9: two backends from the same source and seed, driven
+    /// KP-047 A4: two backends from the same source and seed, driven
     /// through the same tick/switch/fault/reload sequence, produce
     /// byte-identical command-queue dumps every step.
     #[test]
@@ -719,7 +719,7 @@ proptest! {
     }
 }
 
-/// KP-047 A4, D9: a fixed long sequence with a mid-sequence budget fault and
+/// KP-047 A4: a fixed long sequence with a mid-sequence budget fault and
 /// reload is reproduced exactly, and the sequence does exercise the fault.
 #[test]
 fn kp047_d9_fixed_sequence_with_a_mid_sequence_fault_is_reproducible() {

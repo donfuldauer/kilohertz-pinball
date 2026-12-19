@@ -17,7 +17,7 @@
 //! Needs a native SDL video driver (x11/wayland/windows/cocoa; Xvfb on Linux
 //! CI). Without one it reports the target as skipped in libtest's `ignored`
 //! form, or fails when `PIN_REQUIRE_GPU=1`.
-//! sdl3's raw-window-handle impl panics on the dummy driver (DECISIONS 0.1
+//! sdl3's raw-window-handle impl panics on the dummy driver (0.1
 //! Q4), so the dummy driver is never used here.
 //! The target accepts libtest filters and `--list` through `pin_testmain`.
 //!
@@ -344,7 +344,7 @@ fn present_once(set: &mut SurfaceSet, pump: &mut sdl3::EventPump) {
     panic!("the set did not present (playfield {playfield})");
 }
 
-/// SPEC §4 Subphase 1.4 d.1 and Subphase 5.4 (#232 deliverables 2 and 6;
+/// D.1 and Subphase 5.4 (#232 deliverables 2 and 6;
 /// moved out of the `pin_render --lib` tests by #318): a debug-view set with
 /// a presenter-thread backglass hands every surface back, each with its
 /// window guard and current pixel size, in source order; a new set built

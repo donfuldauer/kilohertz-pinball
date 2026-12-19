@@ -1,19 +1,19 @@
 //! #316 KP-143: independent evidence for the load-time rewriter
-//! (REQ-WEB-006, SPEC §3.4, D10 amended).
+//! (amended).
 //!
 //! 1. A wasm-smith fuel differential: function bodies from random modules
-//!    (engine feature set, D25 limits) are wrapped in the rules ABI, then
+//!    (engine feature set, limits) are wrapped in the rules ABI, then
 //!    every callback runs on native wasmtime (fuel metering) and on the
 //!    instrumented module (own fuel) under a bounded budget, the production
 //!    100 000 and a small 500 so non-terminating bodies exhaust. Per callback
 //!    the outcome class, the fuel used (also at the exhaustion point) and the
 //!    host-call log must agree. The one permitted difference is the stack
-//!    kill point (DECISIONS "#172 KP-078 (tester) — differential harness").
+//!    kill point.
 //! 2. Fixed-seed smoke cases and an infinite loop on both engines.
 //! 3. `externref` (value type or table) is refused at load by the native
 //!    backend with the fixed text `module uses externref (not supported)`.
 //!
-//! Judgement calls: DECISIONS "#316 KP-143 (tester)".
+//! Judgement calls:.
 
 mod spec_instr172_support;
 mod spec_instr_support;
@@ -37,7 +37,7 @@ use wasmtime::Val;
 
 /// The wasm-smith configuration: engine feature set (WASM1 + saturating
 /// float-to-int, sign extension, multi-value, bulk memory; funcref tables
-/// only), D25 limits, no imports, at most 1 table and 1 memory of 32 pages.
+/// only), limits, no imports, at most 1 table and 1 memory of 32 pages.
 fn smith_config() -> wasm_smith::Config {
     wasm_smith::Config {
         export_everything: false,
@@ -361,8 +361,7 @@ impl Stats {
 /// budget twice and small budgets (500, 200) otherwise, so non-terminating
 /// bodies exhaust. In recursive modules the production budget (and even
 /// 2 000) is often ended first by the stack kill point, the one permitted
-/// difference, so it is used sparingly to keep exclusions under 5 %
-/// (DECISIONS "#316 KP-143 (tester) — wasm-smith differential design").
+/// difference, so it is used sparingly to keep exclusions under 5 %.
 const SEQUENCE: [(&str, i32, i32, u64); 12] = [
     ("on_init", 0, 0, BUDGET),
     ("on_tick", 0, 0, 500),
@@ -425,7 +424,7 @@ fn differential(bin: &[u8], out: &Instrumented, seed: u64, what: &str) -> Result
         st.compared += 1;
         if a.class() != b.class() {
             return Err(format!(
-                "REQ-WEB-006 {what}: callback {k} {name} budget {budget}: native {a:?} vs instrumented {b:?}"
+                "{what}: callback {k} {name} budget {budget}: native {a:?} vs instrumented {b:?}"
             ));
         }
         match (&a, &b) {
@@ -433,7 +432,7 @@ fn differential(bin: &[u8], out: &Instrumented, seed: u64, what: &str) -> Result
                 st.ok += 1;
                 if x != y {
                     return Err(format!(
-                        "REQ-WEB-006 {what}: callback {k} {name} budget {budget}: fuel used native {x} != instrumented {y}"
+                        "{what}: callback {k} {name} budget {budget}: fuel used native {x} != instrumented {y}"
                     ));
                 }
             }
@@ -442,7 +441,7 @@ fn differential(bin: &[u8], out: &Instrumented, seed: u64, what: &str) -> Result
                 let (l, r) = (nat.fuel_left().max(0), ins.fuel_left().max(0));
                 if l != r {
                     return Err(format!(
-                        "REQ-WEB-006 {what}: callback {k} {name} budget {budget}: fuel left at exhaustion native {l} != instrumented {r}"
+                        "{what}: callback {k} {name} budget {budget}: fuel left at exhaustion native {l} != instrumented {r}"
                     ));
                 }
             }
@@ -451,7 +450,7 @@ fn differential(bin: &[u8], out: &Instrumented, seed: u64, what: &str) -> Result
         let (la, lb) = (nat.take_log(), ins.take_log());
         if la != lb {
             return Err(format!(
-                "REQ-WEB-006 {what}: callback {k} {name}: host-call log native {la:?} vs instrumented {lb:?}"
+                "{what}: callback {k} {name}: host-call log native {la:?} vs instrumented {lb:?}"
             ));
         }
     }
@@ -520,7 +519,7 @@ fn check_rates(st: &Stats, what: &str) {
     );
 }
 
-/// REQ-WEB-006, SPEC §3.4, D10: over 256 random wasm-smith bodies wrapped in
+/// Over 256 random wasm-smith bodies wrapped in
 /// the rules ABI, instrumented fuel used equals native wasmtime fuel used
 /// (budgets 100 000 and 500), with equal outcome class and host-call log;
 /// non-terminating bodies exhaust at the same point.
@@ -547,7 +546,7 @@ fn wasm_smith_fuel_differential_web006() {
     if let Err(e) = result {
         match e {
             TestError::Fail(reason, input) => panic!(
-                "REQ-WEB-006 wasm-smith differential failed: {reason}\ninput seed {} bytes {}",
+                "wasm-smith differential failed: {reason}\ninput seed {} bytes {}",
                 input.1,
                 input.0.len()
             ),
@@ -564,7 +563,7 @@ fn wasm_smith_fuel_differential_web006() {
 /// proptest's persisted failures or shrinking change).
 const SMOKE_SEEDS: [u64; 12] = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
-/// REQ-WEB-006, SPEC §3.4: fixed-seed wasm-smith bodies, same assertions as
+/// Fixed-seed wasm-smith bodies, same assertions as
 /// the property, on every run.
 #[test]
 fn wasm_smith_fixed_seed_smoke_web006() {
@@ -587,7 +586,7 @@ fn wasm_smith_fixed_seed_smoke_web006() {
     assert!(total.compared > 0 && total.ok > 0, "{total:?}");
 }
 
-/// REQ-WEB-006, SPEC §3.4: a hand-written infinite loop wrapped in the ABI
+/// A hand-written infinite loop wrapped in the ABI
 /// exhausts the small budget on both engines with equal fuel used, and the
 /// production budget too.
 #[test]
@@ -629,7 +628,7 @@ fn infinite_loop_exhausts_equally_web006() {
 }
 
 // ---------------------------------------------------------------------------
-// externref is refused at load (D10, REQ-WEB-006).
+// externref is refused at load.
 
 const EXTERNREF_REFUSAL: &str = "module uses externref (not supported)";
 
@@ -642,7 +641,7 @@ fn refused(bin: &[u8], what: &str) {
     assert_eq!(got, want, "{what}: new");
 }
 
-/// D10 / REQ-WEB-006: a defined `externref` table is refused.
+/// A defined `externref` table is refused.
 #[test]
 fn externref_table_is_refused_web006() {
     refused(
@@ -651,7 +650,7 @@ fn externref_table_is_refused_web006() {
     );
 }
 
-/// D10 / REQ-WEB-006: an `externref` global is refused.
+/// An `externref` global is refused.
 #[test]
 fn externref_global_is_refused_web006() {
     refused(
@@ -665,7 +664,7 @@ fn externref_global_is_refused_web006() {
     );
 }
 
-/// D10 / REQ-WEB-006: an `externref` local in a callback is refused.
+/// An `externref` local in a callback is refused.
 #[test]
 fn externref_local_is_refused_web006() {
     refused(
@@ -674,7 +673,7 @@ fn externref_local_is_refused_web006() {
     );
 }
 
-/// D10 / REQ-WEB-006: `ref.null extern` in a body is refused.
+/// `ref.null extern` in a body is refused.
 #[test]
 fn ref_null_extern_is_refused_web006() {
     refused(

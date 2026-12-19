@@ -166,7 +166,7 @@ fn memory_bomb_that_swallows_errors_still_ends_in_a_fault() {
     assert_script_is_silent(&mut b, &mut h);
 }
 
-/// DECISIONS "4.2 re-review round 2": a faulting callback's own commands are
+/// A faulting callback's own commands are
 /// dropped.
 #[test]
 fn commands_of_the_faulting_callback_are_dropped() {
@@ -440,8 +440,8 @@ fn fault_with_a_full_hold_queue_does_not_panic() {
 }
 
 // ---------------------------------------------------------------------------
-// The per-callback budget binds each callback; the per-tick allowance (D45,
-// SPEC §3.4) is shared by the callbacks of one `view.tick` and resets with
+// The per-callback budget binds each callback; the per-tick allowance is shared by the callbacks
+// of one `view.tick` and resets with
 // the next one.
 
 /// Units one `h.case(.., 15)` callback uses (its 1000-iteration loop plus the
@@ -450,13 +450,13 @@ fn fault_with_a_full_hold_queue_does_not_panic() {
 const CASE_15_UNITS: u64 = 4_032;
 
 /// The first `h.case(.., 15)` call of one `view.tick` whose units make the
-/// tick's running total exceed the D45 allowance of 200 000:
+/// tick's running total exceed the allowance of 200 000:
 /// `floor(200_000 / 4_032) + 1` (49 calls use 197 568 units; the 50th is
 /// granted the remaining 2 432 and faults).
 const FIRST_OVER_ALLOWANCE: i64 = 50;
 
-/// SPEC §3.4 per-callback budget and D45 per-tick budget (#169 KP-075
-/// rewrite: D45 reverses the old "the budget is not cumulative" for callbacks
+/// Per-callback budget and per-tick budget (#169 KP-075
+/// rewrite: reverses the old "the budget is not cumulative" for callbacks
 /// that share a tick).
 #[test]
 fn budget_is_per_callback() {
@@ -464,7 +464,7 @@ fn budget_is_per_callback() {
         200_000 / CASE_15_UNITS + 1,
         FIRST_OVER_ALLOWANCE.unsigned_abs()
     );
-    // (i) D45: the allowance is per tick and resets; the per-callback budget
+    // (i): the allowance is per tick and resets; the per-callback budget
     // is not cumulative across ticks. Each call runs a 1000-iteration loop;
     // 500 calls total far more than both the per-callback budget and one
     // tick's allowance, but each call is in its own tick and stays well
@@ -484,7 +484,7 @@ fn budget_is_per_callback() {
     }
     assert_eq!(b.fault_count(), 0);
 
-    // (ii) D45: the same calls at ONE `view.tick` share its 200 000 units:
+    // (ii): the same calls at ONE `view.tick` share its 200 000 units:
     // exactly the call that takes the running total past the allowance
     // faults with `BudgetExceeded`, its commands are rolled back, and the
     // later calls of the tick change nothing.
@@ -652,11 +652,11 @@ fn failed_reload_leaves_a_faulted_backend_faulted() {
     assert!(h.cmd.is_empty());
 }
 
-/// SPEC §3.4 (D25, D45): both limits still apply after a reload.
+/// Both limits still apply after a reload.
 #[test]
 fn limits_still_apply_after_reload() {
     // A budget large enough that the memory bomb hits the cap first. The cap
-    // is 1 MiB (was 4 MiB, #169 KP-075): under D45 one callback gets at most
+    // is 1 MiB (was 4 MiB, #169 KP-075): under the per-tick budget one callback gets at most
     // 200 000 units, and the bomb (`cases[3]`) needs 621 398 units to fill
     // 4 MiB but 118 254 to fill 1 MiB, so only a cap it can reach within the
     // allowance tells the memory cap apart from the instruction budget.

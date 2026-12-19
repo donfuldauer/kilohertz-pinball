@@ -1,4 +1,4 @@
-//! Gate A2 criteria A2.0 / A2.1a, SPEC §5 Gate A2, issue #271 KP-125:
+//! Gate A2 criteria A2.0 / A2.1a, issue #271 KP-125:
 //! the Feature Lab standard-skill soak at seed 1 must not report an
 //! `EndlessBall` (or any stuck / escaped / non-finite / script / queue
 //! finding) in game 614, and the replay of that game is deterministic (R3).
@@ -117,7 +117,7 @@ fn kp125_a2_1a_feature_lab_neighbour_games_clean() {
     }
 }
 
-/// SPEC §5 Gate A2 harness / SPEC §2 CI: the bundle is built exactly once and
+/// Harness / CI: the bundle is built exactly once and
 /// shared by every caller. The original failure (os error 32 while two tests
 /// built into one scratch folder) only reproduces on Windows; this test pins
 /// the single-build invariant that prevents it, and runs on Linux.

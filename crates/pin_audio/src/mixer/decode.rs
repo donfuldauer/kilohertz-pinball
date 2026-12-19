@@ -33,7 +33,7 @@
 //!   `f64` and rounded once to `f32`, per stored channel (a mono file is
 //!   resampled once; the result equals either side of the duplicated pair).
 //!
-//! # Limits (tables are untrusted downloads, D25)
+//! # Limits (tables are untrusted downloads)
 //! * Mixer rate outside `1..=`[`MAX_MIXER_RATE`], or a file rate outside
 //!   [`MIN_SOURCE_RATE`]`..=`[`MAX_SOURCE_RATE`]: [`DecodeError::Unsupported`].
 //! * Longer than [`MAX_SECONDS`] (10 minutes) at the file rate or, after
@@ -59,7 +59,7 @@
 //!   empty; bytes after the last complete Ogg page or after the WAV data
 //!   chunk are ignored.
 //!
-//! # Memory (tables are untrusted downloads, D25)
+//! # Memory (tables are untrusted downloads)
 //! No size read from a header or a granule position is trusted for
 //! allocation. The output buffer starts at no more than
 //! [`INITIAL_RESERVE_FRAMES`] frames (less when the header announces fewer)
@@ -153,8 +153,7 @@ impl DecodeBudget {
     /// Default budget per bundle: 512 MiB of decoded audio.
     pub const DEFAULT_BYTES: u64 = 512 * 1024 * 1024;
 
-    /// Budget of decoded audio in the browser build (SPEC §3 web limits,
-    /// D25, REQ-WEB-022): 64 MiB.
+    /// Budget of decoded audio in the browser build (web limits): 64 MiB.
     pub const WEB_BYTES: u64 = 64 * 1024 * 1024;
 
     /// A budget of `limit_bytes` bytes of decoded data, none used.
@@ -1294,7 +1293,7 @@ mod tests {
             proptest::prop_assert_eq!(stream(&x, src, dst), reference(&x, src, dst));
         }
 
-        /// SPEC §4 Subphase 3.3: resampling a mono channel once gives, bit
+        /// Resampling a mono channel once gives, bit
         /// for bit, either side of the duplicated-stereo resample, stored as
         /// one value per frame.
         #[test]
@@ -1315,7 +1314,7 @@ mod tests {
             }
         }
 
-        /// D25: the private charge helper never grants more than fits and
+        /// The private charge helper never grants more than fits and
         /// never overflows, whatever the limit, use and frame size.
         #[test]
         fn charge_helper_is_bounded(
@@ -1410,7 +1409,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-022 / D25: the web budget is 64 MiB.
+    /// The web budget is 64 MiB.
     #[test]
     fn web_budget_is_64_mib() {
         assert_eq!(DecodeBudget::WEB_BYTES, 64 << 20);
@@ -1420,7 +1419,7 @@ mod tests {
         );
     }
 
-    /// REQ-WEB-022 / D25: `try_charge_sample` charges exactly
+    /// `try_charge_sample` charges exactly
     /// `Sample::bytes`, all or nothing at the limit, and pairs with `release`.
     #[test]
     fn try_charge_sample_is_exact_and_all_or_nothing() {
@@ -1467,7 +1466,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// REQ-WEB-022: random charge/release sequences keep `used` equal to
+        /// Random charge/release sequences keep `used` equal to
         /// the sum of the successful charges and never above the limit.
         #[test]
         fn try_charge_sample_model(
@@ -1502,7 +1501,7 @@ mod tests {
         }
     }
 
-    /// D25: a checked release succeeds exactly, refuses an over-release and
+    /// A checked release succeeds exactly, refuses an over-release and
     /// leaves `used` unchanged; a second release of the same sample fails.
     #[test]
     fn release_is_checked() {
@@ -1542,7 +1541,7 @@ mod tests {
 
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig { cases: 64, ..Default::default() })]
-        /// D25: after every returned sample is released exactly once, the
+        /// After every returned sample is released exactly once, the
         /// budget is back to 0, whatever the order and the failures.
         #[test]
         fn used_returns_to_zero(
@@ -1590,7 +1589,7 @@ mod tests {
         x.iter().flat_map(|&v| [v, v]).collect()
     }
 
-    /// SPEC §4 Subphase 3.3 (#227): a mono sample stores one value per frame,
+    /// #227: a mono sample stores one value per frame,
     /// half the memory (and budget bytes) of the same frames in stereo.
     #[test]
     fn mono_sample_is_half_the_memory() {
@@ -1643,7 +1642,7 @@ mod tests {
         })
     }
 
-    /// SPEC §4 Subphase 3.3, D25 (#227): a mono WAV decodes to one channel
+    /// #227: a mono WAV decodes to one channel
     /// whose stereo view equals the old duplicated-stereo decode, on the
     /// same-rate and the resampled path; a stereo WAV stays stereo.
     #[test]
@@ -1682,7 +1681,7 @@ mod tests {
         assert_eq!(s.data().len(), 2 * s.frames());
     }
 
-    /// D25 (#227): mono output is charged 4 bytes per frame and stereo 8;
+    /// #227: mono output is charged 4 bytes per frame and stereo 8;
     /// a budget that fits N mono frames refuses N + 1 and keeps nothing
     /// charged on failure.
     #[test]
@@ -1735,7 +1734,7 @@ mod tests {
         assert_eq!(b.used_bytes(), 0);
     }
 
-    /// SPEC §4 Subphase 3.3, D25 (#227): the mono Vorbis fixture decodes to
+    /// #227: the mono Vorbis fixture decodes to
     /// one channel, its stereo view equals the duplicated decode, and the
     /// budget holds exactly its bytes.
     #[test]

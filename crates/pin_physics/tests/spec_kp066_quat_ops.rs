@@ -1,5 +1,5 @@
-//! Independent spec tests for KP-066 `pin_physics::quat_ops` (SPEC §0 D9, SPEC §2.4 "To stay
-//! equal"; REQ-WEB-002 prerequisite). `quat_ops` must equal glam 0.33.12's SSE2 `Quat`
+//! Independent spec tests for KP-066 `pin_physics::quat_ops` ("To stay
+//! equal"; prerequisite). `quat_ops` must equal glam 0.33.12's SSE2 `Quat`
 //! arithmetic bit for bit on every target, so the x86_64 goldens hold on aarch64 and wasm32.
 
 use glam::{Quat, Vec3};
@@ -108,7 +108,7 @@ fn unit_vec_strat() -> impl Strategy<Value = Vec3> {
     })
 }
 
-// SPEC §2.4 / D9: `quat_ops` equals glam SSE2 (or simd128) `Quat` arithmetic bit for bit.
+// `quat_ops` equals glam SSE2 (or simd128) `Quat` arithmetic bit for bit.
 #[cfg(any(target_feature = "sse2", target_feature = "simd128"))]
 proptest! {
     #![proptest_config(ProptestConfig { cases: 25_000, ..ProptestConfig::default() })]
@@ -140,7 +140,7 @@ proptest! {
     }
 }
 
-/// SPEC §2.4 / D9: hand-computed known values.
+/// Hand-computed known values.
 #[test]
 fn kp066_known_values() {
     let v = Vec3::new(0.3, -0.7, 1.9);
@@ -176,7 +176,7 @@ fn kp066_known_values() {
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 5_000, ..ProptestConfig::default() })]
-    /// SPEC §2.4 / D9: algebraic sanity of the replica.
+    /// Algebraic sanity of the replica.
     /// (No allocation check: the crate's allocation guard lives in test files, not a public item.)
     #[test]
     fn kp066_algebraic_properties(
@@ -219,7 +219,7 @@ fn digest_quat_ops() -> u64 {
             fnv(&mut h, x);
         }
         fnv(&mut h, quat_ops::length_squared(a).to_bits());
-        // All-zero input gives NaN, whose sign bit is a parity exception (SPEC §2.4): skip it.
+        // All-zero input gives NaN, whose sign bit is a parity exception: skip it.
         if quat_ops::length_squared(a) > 0.0 {
             for x in bits4(quat_ops::normalize(a)) {
                 fnv(&mut h, x);
@@ -260,7 +260,7 @@ fn digest_glam() -> u64 {
             fnv(&mut h, x);
         }
         fnv(&mut h, a.length_squared().to_bits());
-        // All-zero input gives NaN, whose sign bit is a parity exception (SPEC §2.4): skip it.
+        // All-zero input gives NaN, whose sign bit is a parity exception: skip it.
         if a.length_squared() > 0.0 {
             for x in bits4(a.normalize()) {
                 fnv(&mut h, x);
@@ -276,7 +276,7 @@ fn digest_glam() -> u64 {
 const PINNED_OPS: u64 = 0x9b0f_6f36_9363_9d92;
 const PINNED_INTEGRATE: u64 = 0x075c_3215_c4f1_5be2;
 
-/// SPEC §2.4 / D9 / REQ-WEB-002 prerequisite: known-answer digest equal on every target.
+/// Prerequisite: known-answer digest equal on every target.
 #[test]
 fn kp066_cross_target_digest() {
     let d = digest_quat_ops();
@@ -336,7 +336,7 @@ fn digest_integrate_glam() -> u64 {
     h
 }
 
-/// SPEC §2.4 / D9 / REQ-WEB-002 prerequisite: chained `integrate_orientation` digest equal on
+/// Prerequisite: chained `integrate_orientation` digest equal on
 /// every target and equal to the glam-operator reference on SSE2.
 #[test]
 fn kp066_integrate_orientation_cross_target() {

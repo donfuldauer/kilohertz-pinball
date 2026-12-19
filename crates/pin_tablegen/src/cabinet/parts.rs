@@ -2,8 +2,7 @@
 //! `z` above the floor (see the module docs of [`super`]). Every dimension
 //! comes from the [`CabinetGeometry`]; the few design values that the
 //! schema does not carry (button, plunger, bracket and foot sizes) are the
-//! named constants below (docs/DECISIONS.md "#110 KP-029 — Cabinet model
-//! design values").
+//! named constants below.
 
 use super::mesh::{Axis, MeshMm, P3};
 use pin_core::fmath::{max_f64, min_f64};

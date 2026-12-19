@@ -1,6 +1,5 @@
 //! KP-020 / #100 Implementer integration test: the ball-following presets
-//! on a recorded replay of each shipped table (SPEC §7.2 REQ-CAM-005,
-//! test (d) of the brief).
+//! on a recorded replay of each shipped table (test (d) of the brief).
 //!
 //! A played game (start, launches, flippers in a fixed rhythm, as
 //! `apex_replay.rs`) is recorded with `pin_sim::replay::Recorder`, then the
@@ -9,20 +8,18 @@
 //! [`CameraRig`] on each following preset at 16:9 and 9:16. Captive
 //! (`newton_ball`) balls are published as ordinary `balls` entries
 //! (`pin_core::snapshot` docs), so they are removed before the rig sees a
-//! snapshot, with the rule of `camera_spec_follow.rs`: REQ-CAM-005 tracks
+//! snapshot, with the rule of `camera_spec_follow.rs`: tracks
 //! the lowest *live* ball. For each preset and aspect: the tracked ball
 //! is in frame on 100 % of the frames, inside the central 50 % (|NDC| ≤
 //! 0.5 on both axes) on at least 95 %, and no playfield point moves more
 //! than 3 % of the frame height between two frames (issue acceptance
 //! criterion 2), except on the extreme frames where the recorded rule
-//! lets the in-frame guarantee win (DECISIONS.md "Follow windows: the
-//! compromise": "At the extreme (a ball faster than the cap allows, a
+//! lets the in-frame guarantee win ("At the extreme (a ball faster than the cap allows, a
 //! teleport, a new lowest ball far away), the in-frame guarantee wins and
 //! that frame may move by more than 3 %."). Those frames are found by
 //! [`classify_frame`] from the snapshots alone, counted, bounded per table
 //! and never allowed to follow each other for more than
-//! [`MAX_EXEMPT_RUN`] frames (DECISIONS.md "#118 KP-037 — Camera replay
-//! test applies the recorded REQ-CAM-005 extreme-case rule"; the rig's
+//! [`MAX_EXEMPT_RUN`] frames (the rig's
 //! per-tick budget that keeps every other frame under the cap is
 //! "#118 KP-037 — Camera rig re-target absorbed from #456").
 
@@ -45,7 +42,7 @@ type Mat4 = [[f32; 4]; 4];
 
 const PLAYED_TICKS: u64 = 60_000;
 
-/// The SPEC limit of REQ-CAM-005: a non-extreme frame moves no playfield
+/// The SPEC limit: a non-extreme frame moves no playfield
 /// point by more than 3 % of the frame height.
 const SHIFT_LIMIT: f64 = 0.03;
 
@@ -69,7 +66,7 @@ const CAP_FRAME_HEIGHTS_PER_S: f64 = 0.028 * 60.0;
 const MAX_EXEMPT_RUN: u32 = 2;
 
 /// Why a frame may move by more than 3 % of the frame height
-/// (DECISIONS.md "Follow windows: the compromise", the extreme cases).
+/// (the extreme cases).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exempt {
     /// The tracked (lowest live) ball changed: the tracked point jumped
@@ -82,7 +79,7 @@ enum Exempt {
     Fast,
 }
 
-/// The largest diameter (m) of the built-in ball profiles (SPEC §3.2): the
+/// The largest diameter (m) of the built-in ball profiles: the
 /// slack a "same ball" track is given on top of `interval × speed bound`.
 fn max_ball_diameter_m() -> f64 {
     BUILTIN_PROFILE_NAMES
@@ -121,8 +118,7 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The recorded REQ-CAM-005 extreme-case rule (DECISIONS.md "Follow
-/// windows: the compromise"), as a pure function of the previous sample's
+/// The recorded extreme-case rule, as a pure function of the previous sample's
 /// camera `prev_cam`, the previous sample `(tick, live balls)` and the
 /// current one. Returns the reason the frame may move by more than 3 %,
 /// or `None` when it must stay under the cap.
@@ -176,8 +172,7 @@ fn classify_frame(
 
 /// The largest finite speed (m/s) of any live ball in the feed: the ball
 /// speed bound of [`classify_frame`] (the simulation has no global ball
-/// speed limit; DECISIONS.md "#118 KP-037 — Camera replay test applies
-/// the recorded REQ-CAM-005 extreme-case rule").
+/// speed limit).
 fn feed_speed_bound(live: &[(u64, Vec<BallState>)]) -> f64 {
     live.iter()
         .flat_map(|(_, bs)| bs.iter())
@@ -352,8 +347,7 @@ fn captive_paths(dir: &Path) -> Vec<CaptivePath> {
 /// from the position to `position + direction * length`), and it is moving
 /// along that path (its velocity across the path and up off the playfield
 /// both at most 1e-4 m/s). A live ball crossing the path is not captive
-/// (REQ-CAM-005: the replay follows the lowest *live* ball; DECISIONS.md
-/// "#118 KP-037 — Captive-ball filter of the camera replay tests").
+/// (the replay follows the lowest *live* ball).
 /// The same rule as `camera_spec_follow.rs`.
 fn is_captive(paths: &[CaptivePath], b: &BallState) -> bool {
     paths.iter().any(|(p, d, l)| {
@@ -691,7 +685,7 @@ const MAX_EXEMPT_SKY_DECK: u32 = 0;
 /// 0 on every view).
 const MAX_EXEMPT_FEATURE_LAB: u32 = 0;
 
-/// REQ-CAM-005 (d) on the grey box.
+/// (d) on the grey box.
 #[test]
 fn req_cam_005_replay_follow_greybox() {
     check_table(
@@ -701,7 +695,7 @@ fn req_cam_005_replay_follow_greybox() {
     );
 }
 
-/// REQ-CAM-005 (d) on Apex Circuit.
+/// (d) on Apex Circuit.
 #[test]
 fn req_cam_005_replay_follow_apex_circuit() {
     check_table(
@@ -711,7 +705,7 @@ fn req_cam_005_replay_follow_apex_circuit() {
     );
 }
 
-/// REQ-CAM-005 (d) on Sky Deck.
+/// (d) on Sky Deck.
 #[test]
 fn req_cam_005_replay_follow_sky_deck() {
     check_table(
@@ -721,7 +715,7 @@ fn req_cam_005_replay_follow_sky_deck() {
     );
 }
 
-/// REQ-CAM-005 (d) on Feature Lab.
+/// (d) on Feature Lab.
 #[test]
 fn req_cam_005_replay_follow_feature_lab() {
     check_table(
@@ -743,7 +737,7 @@ fn moving_ball(p: [f32; 3], v: [f32; 3]) -> BallState {
     }
 }
 
-/// REQ-CAM-005 (the replay follows the lowest *live* ball): `is_captive` on
+/// The replay follows the lowest *live* ball: `is_captive` on
 /// the Apex Circuit Newton mech (position (330, 450) mm, angle 90 degrees,
 /// length 50 mm). The live ball of the v2 replay at tick 14421, crossing
 /// (330.45, 406.78) mm at (1.125, -0.585) m/s, 43 mm below the path's start,
@@ -837,7 +831,7 @@ fn req_cam_005_portrait_outlane_to_opposite_serve() {
     }
 }
 
-/// REQ-CAM-005 extreme case "a new lowest ball far away": the tracked ball
+/// Extreme case "a new lowest ball far away": the tracked ball
 /// drains (it is gone from the current sample) and the other ball, near
 /// the top and outside the previous Flipper Zone camera's kept area,
 /// becomes the lowest. Exempt, reason Identity.
@@ -860,7 +854,7 @@ fn req_cam_005_classifier_drain_is_identity() {
     );
 }
 
-/// REQ-CAM-005 extreme case "a ball faster than the cap allows": one ball
+/// Extreme case "a ball faster than the cap allows": one ball
 /// on a continuous track (within the speed-bound reach) that leaves the
 /// previous camera's kept area and travels on screen more than the cap
 /// allows in the interval. Exempt, reason Fast.
@@ -888,7 +882,7 @@ fn req_cam_005_classifier_fast_ball_is_fast() {
     );
 }
 
-/// REQ-CAM-005: an ordinary frame (one ball rolling 10 mm in 17 ms, well
+/// An ordinary frame (one ball rolling 10 mm in 17 ms, well
 /// inside the kept area) is never exempt; nor is a frame with no ball.
 #[test]
 fn req_cam_005_classifier_normal_frame_not_exempt() {
@@ -913,7 +907,7 @@ fn req_cam_005_classifier_normal_frame_not_exempt() {
     }
 }
 
-/// REQ-CAM-005 rule (a): a change of the tracked ball to one far away
+/// Rule (a): a change of the tracked ball to one far away
 /// that is still inside the previous camera's kept area is not exempt (the
 /// in-frame guarantee does not have to move the eye).
 #[test]
@@ -931,7 +925,7 @@ fn req_cam_005_classifier_far_jump_inside_kept_area_not_exempt() {
     );
 }
 
-/// REQ-CAM-005: the classifier is a pure function (same inputs, same
+/// The classifier is a pure function (same inputs, same
 /// answer) and copes with empty feeds, a zero or backward interval and
 /// non-finite values without panicking.
 #[test]
@@ -976,7 +970,7 @@ fn req_cam_005_classifier_deterministic_and_total() {
 }
 
 proptest::proptest! {
-    /// REQ-CAM-005 classifier helper: the same-ball reach is at least one
+    /// Classifier helper: the same-ball reach is at least one
     /// ball diameter, grows with the interval and the speed bound, and
     /// treats non-finite or negative inputs as 0.
     #[test]
@@ -998,7 +992,7 @@ proptest::proptest! {
         }
     }
 
-    /// REQ-CAM-005 classifier helper: the on-screen travel of a point to
+    /// Classifier helper: the on-screen travel of a point to
     /// itself is 0; it is symmetric, non-negative (or infinite) and grows
     /// along a straight line away from the start.
     #[test]

@@ -1,4 +1,4 @@
-//! 7.1 determinism soak (D9): on each shipped table (apex_circuit,
+//! 7.1 determinism soak: on each shipped table (apex_circuit,
 //! sky_deck, feature_lab; greybox is the Gate A1 physics fixture and out
 //! of scope), a recorded input stream of a closed-loop scripted player is
 //! replayed several times to the same `state_hash`, score and per-switch

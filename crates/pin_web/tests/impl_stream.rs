@@ -1,5 +1,5 @@
-//! #177 KP-083 implementer tests: the Lua per-step stream check (S1 §4;
-//! REQ-WEB-002, REQ-WEB-005): a second replay reproduces the recorded
+//! #177 KP-083 implementer tests: the Lua per-step stream check (S1 §4): a second replay
+//! reproduces the recorded
 //! script stream on all three tables, and a perturbed stream is detected.
 
 mod impl_support;
@@ -22,19 +22,19 @@ fn passes(t: Table) {
     );
 }
 
-/// REQ-WEB-005: Apex Circuit's Lua stream reproduces.
+/// Apex Circuit's Lua stream reproduces.
 #[test]
 fn apex_circuit_stream_reproduces_req_web_005() {
     on_big_stack(|| passes(Table::ApexCircuit));
 }
 
-/// REQ-WEB-005: Sky Deck's Lua stream reproduces.
+/// Sky Deck's Lua stream reproduces.
 #[test]
 fn sky_deck_stream_reproduces_req_web_005() {
     on_big_stack(|| passes(Table::SkyDeck));
 }
 
-/// REQ-WEB-005: Feature Lab's Lua stream reproduces.
+/// Feature Lab's Lua stream reproduces.
 #[test]
 fn feature_lab_stream_reproduces_req_web_005() {
     on_big_stack(|| passes(Table::FeatureLab));

@@ -1,4 +1,4 @@
-//! REQ-WEB-022. Production worklet packets and direct mechanical voices
+//! Production worklet packets and direct mechanical voices
 //! must render identical stereo PCM without a table's registered samples.
 use pin_audio::{Mixer, MixerConfig, mechanics::Cue, trigger_ring};
 use pin_web_audio::{WebMixer, pwa_mechanics};

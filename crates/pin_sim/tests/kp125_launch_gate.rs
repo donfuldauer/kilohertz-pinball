@@ -1,10 +1,9 @@
-//! #271 KP-125 — Gate A2 (SPEC §5 Gate A2, criterion 1 / A2.1a: zero
+//! #271 KP-125 — Gate A2 (criterion 1 / A2.1a: zero
 //! stuck or endless balls): the Feature Lab launch button fires the
 //! auto-plunger, and opens the shooter-lane gate, only when there is a ball
 //! to plunge.
 //!
-//! Root cause (docs/DECISIONS.md "#271 KP-125 — launch presses with no ball
-//! to plunge opened the shooter-lane gate"): the rules opened the lane gate
+//! Root cause: the rules opened the lane gate
 //! (layout.toml walls[16]) for 1.5 s on every launch press. The autoplay bot
 //! presses launch whenever a ball rests away from the flippers, so a ball
 //! held on the magnet pole kept the gate open most of the time, balls kicked
@@ -12,7 +11,7 @@
 //! one plunge to clear the gate before it closed: endless balls.
 //!
 //! Every case runs under the Lua rules and under the committed Wasm port
-//! (`rules.wasm`), which must behave the same (SPEC §3.4 parity).
+//! (`rules.wasm`), which must behave the same (parity).
 
 #[path = "fixtures/autoplay/support.rs"]
 mod support;
@@ -137,7 +136,7 @@ fn probe_max_x(s: &mut Simulation, launch: bool) -> f32 {
     x
 }
 
-/// Gate A2 (SPEC §5, A2.1a): a launch press while no ball is on the
+/// Gate A2 (A2.1a): a launch press while no ball is on the
 /// plunger tip and the served ball has already been plunged (here: the
 /// player's ball out on the playfield) leaves the lane gate closed, so a
 /// ball kicked up the right cannot re-enter the shooter lane.
@@ -170,7 +169,7 @@ fn a_launch_press_with_no_ball_to_plunge_keeps_the_lane_gate_closed() {
     });
 }
 
-/// Control for the case above (Gate A2, SPEC §5): a launch press with the
+/// Control for the case above (Gate A2): a launch press with the
 /// player's ball on the plunger tip does open the gate, and the same probe
 /// then crosses into the lane, so the probe detects an open gate.
 #[test]
@@ -187,7 +186,7 @@ fn a_launch_press_with_a_ball_on_the_tip_opens_the_lane_gate() {
     });
 }
 
-/// Gate A2 (SPEC §5, A2.1a): a launch press while the served ball is still
+/// Gate A2 (A2.1a): a launch press while the served ball is still
 /// rolling down the lane (not yet on the plunger tip) still plunges it round
 /// the orbit: the served ball counts as a ball to plunge until it is
 /// plunged.

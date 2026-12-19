@@ -25,7 +25,6 @@ main playfield and the active backbox showcase five physical features.
   `tablegen:backbox.vuk` at the top of the main playfield's VUK lane and
   draining back onto the playfield.
 
-Design and calibration notes are in [DECISIONS.md](../../docs/DECISIONS.md).
 
 Only the sources live here; the generated `playfield.glb`,
 `backbox.glb`, `backbox_colliders.glb`, the merged `table.toml` and the
@@ -262,9 +261,8 @@ is about 120 mm above the pivot, near the top of the VUK's arc.
 The standard median game length (74 s) is inside 60..360 s. Scores do
 **not** rise with skill: the heuristic novice bot plays longer games on this
 table and hits more of everything (VUK lane, backbox, pops); re-weighting
-the points towards flipper shots kept the order (DECISIONS file "6.4 —
-scores by skill (R11e not met)", queue `docs/queue/6.4.md`).
+the points towards flipper shots kept the order (R11e not met).
 The same inversion occurs on the Apex and grey-box tables: its cause is the
 autoplay bot's flip timing in `pin_sim` (a 30 ms flip lead plus a one-sided
 0..jitter delay), fixed in the separate unit fix-2.9-bot-timing; the rules
-are not changed for it (queue `docs/queue/6.4.md`).
+are not changed for it.

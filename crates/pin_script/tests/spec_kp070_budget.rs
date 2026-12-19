@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D45, R11: the shared per-tick budget does exact, bounded arithmetic.
+//! R11: the shared per-tick budget does exact, bounded arithmetic.
 //! Ungated: builds under every feature combination.
 
 use pin_script::budget::{TICK_BUDGET_UNITS, TickBudget};

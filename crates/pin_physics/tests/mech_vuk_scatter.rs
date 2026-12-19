@@ -1,6 +1,5 @@
 //! Work item w7pre-vuk-scatter: every VUK eject is scattered by a per-mech
-//! `Pcg32` derived from the sim seed (DECISIONS.md "w7pre-vuk-scatter —
-//! deterministic VUK eject scatter"): the exit point moves sideways by at
+//! `Pcg32` derived from the sim seed: the exit point moves sideways by at
 //! most `VUK_SCATTER_LATERAL` (also capped at a quarter of the scoop
 //! radius), the horizontal direction turns by at most
 //! `VUK_SCATTER_ANGLE_DEG`, the velocity scales by `1 ± VUK_SCATTER_SPEED_FRAC`.
@@ -269,7 +268,7 @@ proptest! {
     }
 }
 
-/// SPEC §4, KP-206. Two simultaneous captures must release on their
+/// KP-206. Two simultaneous captures must release on their
 /// respective coil ticks, with the same scatter in either firing order.
 #[test]
 fn kp206_independent_ejects_replay_at_the_selected_ticks() {

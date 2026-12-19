@@ -1,7 +1,6 @@
 //! Parts kit III: wireform rails and their supports, plastic ramps,
 //! printed plastics and decorations, GI bulbs, flasher domes, part-styled
-//! insert lenses, the apron and the trough cover (SPEC §7.4, REQ-VIS-001,
-//! REQ-VIS-004, REQ-VIS-006).
+//! insert lenses, the apron and the trough cover.
 //!
 //! Owner: #107 (KP-026). The node names are listed in the
 //! [parts module docs](super). Every generator is pure and deterministic
@@ -12,7 +11,7 @@
 //! a degenerate spline, over the [`MAX_PART_VERTICES`] budget) with a
 //! [`PartsError::InvalidPart`] naming the part; it never panics.
 //!
-//! # What a ball can reach (REQ-VIS-006)
+//! # What a ball can reach
 //!
 //! Nothing new is drawn where a ball can go: a wireform support only
 //! inside the plan footprint of a layer-0 post collider (it stands on the
@@ -740,7 +739,7 @@ pub fn lamp_visual(
             let m = if whole {
                 lathe(&bulb_profile(d * 1.0e3, h * 1.0e3, cylinder), sides, &place)
             } else {
-                // A ball could pass here: only a flush lens (REQ-VIS-006).
+                // A ball could pass here: only a flush lens.
                 let z = f64::from(LENS_LIFT_MM) * 1.0e-3;
                 let mut m = Mesh::default();
                 let c = m.vertex(f32x3([p[0], p[1], z]), [0.0, 0.0, 1.0]);
@@ -767,7 +766,7 @@ pub fn lamp_visual(
 /// The drawing of a declared `plastic` or `decoration` part
 /// ([`PART_PREFIX`]` + id`, layer 0): a plate of its `shape` whose bottom
 /// face lies at part-local `z` = 0 and top at `thickness`, placed by its
-/// `position` and `rotation_deg` (SPEC A.5: `position + Rz·Ry·Rx·p`), so
+/// `position` and `rotation_deg` (`position + Rz·Ry·Rx·p`), so
 /// an unrotated plastic's bottom is exactly at its declared `z`. Shapes
 /// (part-local, centred on the origin, mm): `rectangle` and `capsule`
 /// `width` × `length`; `round` `diameter` (a plastic's `width`);
@@ -1013,8 +1012,7 @@ pub(crate) fn spline_parts<'a>(
 /// `parts` are the table's resolved parts (`TableManifest::all_parts`),
 /// `bound` the playfield's collider nodes. `layout`, when given, lets a
 /// part bound to a layout `ramps[i]` style its spline (the layout
-/// generator's hook passes none: see DECISIONS.md "#107 — Parts bound to
-/// `ramps[i]`").
+/// generator's hook passes none).
 ///
 /// # Errors
 /// The first [`MechGenError`], naming `splines[i]`, `lamps[i]` or

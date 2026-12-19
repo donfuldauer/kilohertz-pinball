@@ -5,10 +5,9 @@
 //! compare against the probe path run on every adapter; tests that need
 //! ray queries skip with a printed note when the device lacks the feature,
 //! and fail instead when `PIN_REQUIRE_GPU=1` on a Vulkan adapter (the
-//! backend the survey found the feature on; DECISIONS "5.4 — ray-query
-//! gpu-tests under PIN_REQUIRE_GPU").
+//! backend the survey found the feature on).
 //!
-//! Image policy D30: analytic region assertions first (mean colour over
+//! Image policy: analytic region assertions first (mean colour over
 //! the pixels where exact mirror geometry puts the other ball), then a
 //! regression snapshot `tests/fixtures/raytrace/<name>_<backend>.png` with
 //! the per-backend tolerance of `tests/fixtures/raytrace/tolerance.toml`
@@ -113,7 +112,7 @@ fn save(name: &str, img: &HdrImage) {
     println!("[{name}] image: {}", path.display());
 }
 
-/// D30 (b): the per-backend snapshot, after the analytic checks.
+/// The per-backend snapshot, after the analytic checks.
 fn check_snapshot(ctx: &GpuContext, name: &str, img: &HdrImage) {
     let backend = format!("{:?}", ctx.adapter_info().backend).to_lowercase();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/raytrace");
@@ -871,7 +870,7 @@ fn raytrace_runtime_fallback_keeps_rendering_with_probes() {
 
 /// Records the added time per frame of each quality setting (prepare +
 /// main pass, waited for on the device). Prints only; asserts nothing
-/// about time (D8). Run with `--ignored --nocapture`.
+/// about time. Run with `--ignored --nocapture`.
 #[test]
 #[ignore = "non-gating benchmark; run with --ignored --nocapture"]
 fn raytrace_benchmark_added_gpu_time_per_quality() {
@@ -1102,11 +1101,10 @@ fn raytrace_second_bounce_shows_the_panel_through_the_other_ball() {
 }
 
 // ---------------------------------------------------------------------
-// (g) Crisp reflected edges (DECISIONS "5.4 — ray atlas map resolution
-// (visual-checklist fix)"). A reflected hard emissive edge must land where
+// (g) Crisp reflected edges. A reflected hard emissive edge must land where
 // exact mirror geometry puts it, without the texel-sized steps a coarse
 // atlas gives once the PBR pass magnifies it. Analytic measures first,
-// snapshots second (D30); each scene is also rendered with the first 5.4
+// snapshots second; each scene is also rendered with the first 5.4
 // atlas (128² maps, 2×2 texels per clear-coat ray, one ray per cell) as a
 // negative control that the measures must reject.
 // ---------------------------------------------------------------------
@@ -1188,7 +1186,7 @@ impl CrispRig {
     }
 
     /// One frame with a fresh ray-query source (black environment, no
-    /// lights); also the wall time of prepare + render (printed only, D8).
+    /// lights); also the wall time of prepare + render (printed only).
     fn render(
         &mut self,
         ctx: &GpuContext,
@@ -1470,8 +1468,7 @@ fn raytrace_crisp_clear_coat_edges_are_straight() {
         };
         // Measured on lavapipe at the default: worst edge RMS 0.29 px, max
         // 0.67 px, 0.70 px from the analytic edge; the first atlas: RMS
-        // 3.15 / 4.19 px, max 6.6 / 8.3 px (DECISIONS "5.4 — ray atlas map
-        // resolution (visual-checklist fix)").
+        // 3.15 / 4.19 px, max 6.6 / 8.3 px.
         for (k, f) in measured(&new).iter().enumerate() {
             assert!(
                 f.rms <= 0.35,
@@ -1733,8 +1730,7 @@ fn raytrace_crisp_ball_outline_follows_the_analytic_reflection() {
         );
         // Measured on lavapipe at the default: at most 0.0005 of the disc
         // and 0.031 px; the first atlas: 0.0063 / 0.43 px and 0.0038 /
-        // 0.24 px (DECISIONS "5.4 — ray atlas map resolution
-        // (visual-checklist fix)").
+        // 0.24 px.
         assert!(
             new.fraction <= 0.002,
             "pose {i}: {:.4} of the disc mismatched",

@@ -1,11 +1,10 @@
-//! The #173 KP-079 adversarial corpus (REQ-WEB-006, SPEC §3.4, D25):
+//! The #173 KP-079 adversarial corpus:
 //! 79 rules modules, recreated from the browser spike's S4 corpus (S4
 //! RESULTS §5): hand-written WAT through the `wat` crate and byte-level
 //! mutations of a production `rules.wasm`. Each case has a script of
 //! callbacks run after a successful load.
 //!
-//! Differences from the spike (DECISIONS "#173 KP-079 (tester) — corpus
-//! recreation"): the instrumentation-name collision case also exports a
+//! Differences from the spike: the instrumentation-name collision case also exports a
 //! mutable `__khz_depth` global and reports it; nothing else changes.
 
 /// A call in a case script.

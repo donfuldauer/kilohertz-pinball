@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC3 (REQ-WEB-026): fetch_tools.sh against local fixture archives (small tar.gz
+# #178 KP-084 AC3: fetch_tools.sh against local fixture archives (small tar.gz
 # files served through a file:// mirror, KHZ_WEB_MIRROR) with their own tools.lock rows, a curl
 # shim counting calls and an xattr shim logging calls:
 #   (a) wrong sha256 -> archive deleted, nothing extracted, nonzero exit

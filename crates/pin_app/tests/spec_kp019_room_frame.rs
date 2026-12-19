@@ -1,14 +1,13 @@
 //! KP-019 / #99 Independent Tester GPU spec tests: the room frame, the
 //! `TableRenderer::set_camera` setter, the room (floor, back wall, lights)
-//! and the debug overlay's projection (REQ-VIEW-001, REQ-VIEW-004,
-//! docs/SPEC.md §7.1).
+//! and the debug overlay's projection.
 //!
 //! Room frame: x to the player's right, y toward the back wall, z up, floor
 //! at z = 0. `room_from_table()` rotates the table frame about +x by the
 //! playfield pitch and translates it. `camera()` is the current camera in the
 //! table frame; `room_camera()` is the room-frame camera as set.
 //!
-//! Image checks are analytic (D30): projected positions, region means,
+//! Image checks are analytic: projected positions, region means,
 //! luminance and frame differences; no golden image. Every image asserted on
 //! is saved as a PNG under `target/99/images/spec/` for the verifier.
 //!
@@ -1092,6 +1091,6 @@ fn req_view_001_debug_overlay_matches_the_default_top_down_camera() {
     check_overlay(ctx, &v, &snap, (400, 200), None, Some(6.0), "top_down_wide");
     // The wiring size: perspective and legacy projections nearly agree at
     // z = 0 here, so this only checks the lines sit where the camera puts
-    // them (DECISIONS.md "#99 KP-019 tests — Overlay projection checks").
+    // them.
     check_overlay(ctx, &v, &snap, (200, 400), None, None, "top_down");
 }

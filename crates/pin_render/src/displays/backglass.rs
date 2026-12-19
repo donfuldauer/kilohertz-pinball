@@ -139,7 +139,7 @@ impl BackglassRenderer {
         let mut quads = QuadRenderer::new(ctx, format);
         let mut layers = Vec::with_capacity(desc.layers.len());
         for l in &desc.layers {
-            // `add_image` refuses invalid or oversized images (D25).
+            // `add_image` refuses invalid or oversized images.
             let image = quads.add_image(&l.image)?;
             let (mask, lamp) = match &l.lamp {
                 None => (WHITE, None),

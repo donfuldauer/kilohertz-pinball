@@ -1,6 +1,5 @@
 #![cfg(feature = "lua")]
-//! #168 KP-074, KHZ 38: SPEC §3.4 ("At most 100 nested C calls"), D25,
-//! REQ-WEB-005 (SPEC §4 Phase 9). `LUAI_MAXCCALLS` is 100 on every target
+//! #168 KP-074, KHZ 38: ("At most 100 nested C calls"). `LUAI_MAXCCALLS` is 100 on every target
 //! (stock Lua: 200), so a script that nests C calls fails at the same depth
 //! natively and in the browser.
 //!
@@ -98,7 +97,7 @@ fn first_line(e: &ScriptError) -> String {
     }
 }
 
-/// KHZ 38 (SPEC §3.4, REQ-WEB-005): 98 nested levels run in every shape.
+/// KHZ 38: 98 nested levels run in every shape.
 #[test]
 fn khz38_req_web_005_nesting_below_the_limit_runs() {
     for (name, def, _) in SHAPES {
@@ -108,7 +107,7 @@ fn khz38_req_web_005_nesting_below_the_limit_runs() {
     }
 }
 
-/// KHZ 38 (SPEC §3.4, REQ-WEB-005): the 99th level (the 100th C call) and
+/// KHZ 38: the 99th level (the 100th C call) and
 /// anything deeper raise "C stack overflow", which faults the callback (its
 /// score is dropped) with exactly this text, and the next tick returns.
 #[test]

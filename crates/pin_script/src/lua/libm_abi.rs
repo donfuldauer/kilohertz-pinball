@@ -1,4 +1,4 @@
-//! KHZ 32 (D9, SPEC §2.4, §3.4, REQ-WEB-005): the transcendental functions
+//! KHZ 32 (§3.4): the transcendental functions
 //! the patched Lua calls (`third_party/lua-src`: `KHZ_MATHOP` in `luaconf.h`).
 //!
 //! `math.sin cos tan asin acos atan exp log`, the compat functions
@@ -12,8 +12,7 @@
 //! The symbols must be present in every link that contains the vendored Lua
 //! (a missing one is a link error). `#[unsafe(no_mangle)]` functions are
 //! exported symbols that rustc always keeps, so no extra reference is needed
-//! (checked with rust-lld and GNU ld, DECISIONS.md "#167 KP-073 — khz_* link
-//! without a forcing reference").
+//! (checked with rust-lld and GNU ld).
 
 macro_rules! khz1 {
     ($($name:ident => $f:path),* $(,)?) => {$(
@@ -145,7 +144,7 @@ mod tests {
         v
     }
 
-    /// REQ-WEB-005, D9 (KHZ 32): every one-argument `khz_*` equals the same
+    /// KHZ 32: every one-argument `khz_*` equals the same
     /// `libm::` function bit for bit on the edge sweep (raw bits, NaNs too).
     #[test]
     fn req_web_005_unary_khz_equals_libm_bit_for_bit() {
@@ -157,7 +156,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-005, D9 (KHZ 32): `khz_atan2` and `khz_pow` equal libm on the
+    /// KHZ 32: `khz_atan2` and `khz_pow` equal libm on the
     /// cross product of the edge sweep.
     #[test]
     fn req_web_005_binary_khz_equals_libm_bit_for_bit() {
@@ -172,7 +171,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-005: the table names the 14 C symbols of `luaconf.h`, each once.
+    /// The table names the 14 C symbols of `luaconf.h`, each once.
     #[test]
     fn req_web_005_abi_table_names_every_symbol_once() {
         let (unary, binary) = &KHZ_MATH_ABI;
@@ -203,7 +202,7 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-WEB-005, D9: on random bit patterns (every exponent, subnormals,
+        /// On random bit patterns (every exponent, subnormals,
         /// infinities, NaNs) each `khz_*` equals libm bit for bit.
         #[test]
         fn req_web_005_khz_equals_libm_on_random_bits(a in any::<u64>(), b in any::<u64>()) {

@@ -1,4 +1,4 @@
-//! HDR post-processing (PLAN §4 Subphase 5.2).
+//! HDR post-processing.
 //!
 //! The linear HDR frame of the PBR pass (`pbr::HDR_FORMAT`) goes through a
 //! physically based chain to the display:
@@ -301,7 +301,7 @@ pub fn screen_motion(
     screen_motion_between(camera, camera, ball, shutter_s, width, height)
 }
 
-/// Like [`screen_motion`] for a moving camera (REQ-CAM-005, SPEC §5.2): the
+/// Like [`screen_motion`] for a moving camera: the
 /// start of the shutter, `position − ½·v·shutter`, is projected with
 /// `prev_camera` (the previous frame's camera) and the end,
 /// `position + ½·v·shutter`, with `camera`; the displacement is the

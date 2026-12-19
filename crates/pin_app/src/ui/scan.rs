@@ -2,10 +2,10 @@
 //!
 //! [`scan_tables`] is a plain function over a root folder. In the app it runs
 //! on the I/O worker (the only thread that touches the file system at
-//! runtime, PLAN §2.2); the result is handed to
+//! runtime); the result is handed to
 //! [`MenuState::set_tables`](super::MenuState::set_tables).
 //!
-//! Rules (DECISIONS.md "4.4 — Menu UI decisions"):
+//! Rules:
 //! * Only the direct children of the root are candidates (no recursion): every
 //!   folder and every `.zip` / `.pinbundle` file. Names starting with `.` and
 //!   other files are skipped.
@@ -19,7 +19,7 @@
 //!   bundle root, decoded to RGBA8 and box-downscaled to at most
 //!   [`PREVIEW_MAX_SIDE`] pixels per side. A broken or oversized preview is
 //!   dropped (the table still loads) and noted in [`TableInfo::preview_error`].
-//! * Preview byte budget (D25: scanned folders and images are untrusted): the
+//! * Preview byte budget (scanned folders and images are untrusted): the
 //!   decoded thumbnails of one scan hold at most [`PREVIEW_BUDGET_BYTES`] of
 //!   RGBA (256 thumbnails of 256²; without it, 4,096 candidates could pin
 //!   about 1 GiB). Previews are decoded in list order while the running total
@@ -273,7 +273,7 @@ fn is_candidate(path: &Path, is_dir: bool) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("pinbundle"))
 }
 
-/// Name of the tables folder in the packaged layout (SPEC §4 Subphase 7.2):
+/// Name of the tables folder in the packaged layout:
 /// `<exe dir>/tables` on Windows and Linux, and `<Contents>/Resources/tables`
 /// inside a macOS `.app` (the executable sits in `Contents/MacOS`).
 pub const TABLES_DIR_NAME: &str = "tables";
@@ -285,8 +285,8 @@ const CONTENTS_DIR_NAME: &str = "Contents";
 /// Folder name of a macOS bundle's resources directory.
 const RESOURCES_DIR_NAME: &str = "Resources";
 
-/// The folder the table browser scans (REQ-VIEW-006, Subphase 4.4, SPEC §4
-/// Subphase 7.2): `configured` (`config.toml`'s `tables_dir`) when set, else
+/// The folder the table browser scans (Subphase 4.4): `configured` (`config.toml`'s `tables_dir`)
+/// when set, else
 /// [`TABLES_DIR_NAME`] next to the executable `exe` (its parent folder); an
 /// `exe` without a parent folder (a bare file name) gives `./tables`. Inside
 /// a macOS `.app` (the executable's folder is named `MacOS` and its parent
@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(box_downscale(&[1; 8], 2, 1, 8), (vec![1; 8], 2, 1));
     }
 
-    /// REQ-VIEW-006: the tables folder is the configured one, else
+    /// The tables folder is the configured one, else
     /// `tables` next to the executable, else `./tables`.
     #[test]
     fn req_view_006_resolve_tables_dir() {
@@ -610,7 +610,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIEW-006: `--table` (also `--table=x` and a malformed bare
+    /// `--table` (also `--table=x` and a malformed bare
     /// `--table`) disables the browser.
     #[test]
     fn req_view_006_browser_dir_respects_the_table_flag() {
@@ -633,7 +633,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIEW-006, SPEC §4 Subphase 7.2: inside a macOS `.app` the tables
+    /// Inside a macOS `.app` the tables
     /// folder is `Contents/Resources/tables`.
     #[test]
     fn req_view_006_resolve_tables_dir_macos_bundle() {
@@ -643,7 +643,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIEW-006, SPEC §4 Subphase 7.2: `MacOS` / `Contents` names alone
+    /// `MacOS` / `Contents` names alone
     /// (wrong nesting, wrong case) do not trigger the bundle rule.
     #[test]
     fn req_view_006_resolve_tables_dir_non_bundle_macos_names() {
@@ -667,7 +667,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIEW-006, SPEC §4 Subphase 7.2: Windows and Linux layouts keep
+    /// Windows and Linux layouts keep
     /// `<exe dir>/tables`.
     #[test]
     fn req_view_006_resolve_tables_dir_windows_and_linux_unchanged() {
@@ -681,7 +681,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIEW-006, SPEC §4 Subphase 7.2: a configured folder wins, also
+    /// A configured folder wins, also
     /// for a bundle executable path; `browser_dir` follows the same rules.
     #[test]
     fn req_view_006_configured_and_browser_dir_with_macos_bundle() {
@@ -726,7 +726,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): 4,096 entries with 256² previews
+    /// #131: 4,096 entries with 256² previews
     /// (1 GiB of RGBA) end within `PREVIEW_BUDGET_BYTES`; the first 256 keep
     /// their previews, later ones lose only the preview; idempotent.
     #[test]
@@ -799,7 +799,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): a scan of 4,096 candidates whose
+    /// #131: a scan of 4,096 candidates whose
     /// previews are 256² decodes only until the budget is reached (never
     /// holding more than the budget plus one thumbnail) and ends within it.
     #[test]
@@ -895,7 +895,7 @@ mod tests {
         out.into_inner()
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): a real scan with a tiny budget
+    /// #131: a real scan with a tiny budget
     /// keeps the first preview, drops the one that does not fit and does not
     /// even decode later ones (a broken later preview reports no error);
     /// every table stays ready.

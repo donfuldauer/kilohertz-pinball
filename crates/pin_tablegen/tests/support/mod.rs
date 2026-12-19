@@ -7,7 +7,7 @@ use pin_tablegen::layout::{GeneratedTable, generate, write_bundle};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The Appendix A example bundle of pin_assets (read-only).
+/// The example bundle of pin_assets (read-only).
 pub fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")
 }

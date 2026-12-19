@@ -1,6 +1,6 @@
 //! Parts kit II: a visual mesh for every mechanism of a table (`[[mechs]]`
 //! of all eleven kinds and `[[magnets]]`), built from the same parameters
-//! as its collider (SPEC §7.4, REQ-VIS-001, REQ-VIS-002, REQ-VIS-007).
+//! as its collider.
 //!
 //! Owner: #106 (KP-025); the stand-up target kind: #282 (KP-131). The node names, the moving parts and the static
 //! details per kind are listed in the [parts module docs](super).
@@ -39,8 +39,7 @@
 //! applies `slot ∘ rest⁻¹`, where `rest` is the slot's value at rest (the
 //! pivot or hinge position for spinners, gates, diverters and Newton
 //! balls; identity for the others, and always for a stand-up target's
-//! `face`, which never moves) (DECISIONS.md "#106 — Moving nodes are
-//! authored in world space").
+//! `face`, which never moves).
 
 pub(super) mod shapes;
 
@@ -64,7 +63,7 @@ pub const MAGNET_PREFIX: &str = "magnet:";
 /// (#106 acceptance).
 pub const MECH_FOOTPRINT_TOLERANCE_MM: f32 = 0.1;
 /// Largest height above the mech's playfield of a flush piece (a decal,
-/// a plate, a rim), mm (REQ-VIS-006).
+/// a plate, a rim), mm.
 pub const FLUSH_MM: f32 = 0.5;
 /// Most vertices of one mech's (or magnet's) nodes together.
 pub const MAX_MECH_VERTICES: usize = 3000;
@@ -76,8 +75,8 @@ pub const NEWTON_PATH_MM: f32 = 50.0;
 /// Radius of the standard ball, mm (Newton ball cradle).
 pub const STANDARD_BALL_RADIUS_MM: f32 = 13.5;
 /// Smallest depth of a VUK's cup below the playfield, mm: more than one
-/// standard ball diameter (27 mm), so a sinking ball is hidden
-/// (REQ-VIS-007). A cup is at least twice its capture radius deep.
+/// standard ball diameter (27 mm), so a sinking ball is hidden. A cup is at least twice its
+/// capture radius deep.
 pub const VUK_CUP_DEPTH_MM: f32 = 30.0;
 /// Radius of a magnet's flush cap, mm.
 pub const MAGNET_CAP_RADIUS_MM: f32 = 12.5;
@@ -97,7 +96,7 @@ const Z_DECAL: f64 = 0.2e-3;
 const Z_RIM: f64 = 0.3e-3;
 const Z_TOP: f64 = 0.4e-3;
 /// Height of a piece sitting on a collider's top, m (inside the 0.5 mm
-/// expansion of REQ-VIS-006).
+/// expansion).
 const PROUD: f64 = 0.3e-3;
 /// Radius of a spinner's pivot rod, m (inside the flap's 0.5 mm
 /// expansion at its top edge).
@@ -272,7 +271,7 @@ impl MechCollider {
 }
 
 /// The moving parts of a mech of `kind` (`mech:<id>.<part>`), in the order
-/// the generator emits them (REQ-VIS-002).
+/// the generator emits them.
 #[must_use]
 pub fn moving_parts(kind: MechKind) -> &'static [&'static str] {
     match kind {
@@ -324,8 +323,7 @@ pub fn contact_parts(kind: MechKind) -> &'static [&'static str] {
 
 /// Whether the glb collider node `name` is bound to the mech `id` of
 /// `kind`: pin_sim binds `<id>` and `<id>.on` to a gate, and those plus
-/// `<id>.off` to a diverter (DECISIONS.md "#106 — Gate and diverter
-/// contact surfaces").
+/// `<id>.off` to a diverter.
 #[must_use]
 pub fn binds_collider(kind: MechKind, id: &str, name: &str) -> bool {
     let Some(rest) = name.strip_prefix(id) else {
@@ -340,8 +338,7 @@ pub fn binds_collider(kind: MechKind, id: &str, name: &str) -> bool {
 
 /// Whether the glb collider node `name` is bound to the mech `id` of
 /// `kind` **and** enabled by pin_sim at rest, so the mech's moving node
-/// draws it at rest (#281; DECISIONS.md "#281 — Gate- and diverter-bound
-/// walls are drawn once"): a gate's `<id>` and `<id>.on` (solid until the
+/// draws it at rest (#281): a gate's `<id>` and `<id>.on` (solid until the
 /// coil opens it, the same set as [`binds_collider`]); a diverter's
 /// `<id>.off` only (pin_sim disables `<id>` and `<id>.on` at load and
 /// enables them only while the diverter is on). Always a subset of
@@ -374,7 +371,7 @@ pub fn binding_mechs<'a>(
 
 /// Whether any of `mechs` binds the glb collider `name`
 /// ([`binding_mechs`]): such a collider gets no static `visual:` node; its
-/// gate's or diverter's moving node draws it (#281, REQ-VIS-002).
+/// gate's or diverter's moving node draws it (#281).
 #[must_use]
 pub fn is_mech_bound(mechs: &[MechDef], name: &str) -> bool {
     binding_mechs(mechs, name).next().is_some()
@@ -916,10 +913,9 @@ fn drop_target(m: &ResolvedMech, d: [f64; 3], parts: &[ResolvedPart], id: &str) 
 
 /// The `[[parts]]` `standup_target` bound to stand-up mech `id`
 /// (`bind = "<id>"` or `"mechs:<id>"`) may restyle its face's material
-/// and colour, but not its outline: the face is the collider's box
-/// (REQ-VIS-001), so a `shape` other than `rectangle` is refused rather
-/// than drawn off the collider or clipped (DECISIONS.md "#282 — Stand-up
-/// face style: material only, rectangle shape").
+/// and colour, but not its outline: the face is the collider's box, so a `shape` other than
+/// `rectangle` is refused rather
+/// than drawn off the collider or clipped.
 fn standup_style(parts: &[ResolvedPart], id: &str) -> Result<(), PartsError> {
     let bound = parts.iter().filter(|p| {
         p.kind == PartKind::StandupTarget
@@ -937,7 +933,7 @@ fn standup_style(parts: &[ResolvedPart], id: &str) -> Result<(), PartsError> {
                     message: format!(
                         "of the bound `standup_target` part `{}` is {other:?}; a stand-up \
                          target's face is its collider's box, so only `rectangle` can be drawn \
-                         (REQ-VIS-001)",
+",
                         p.name
                     ),
                 });
@@ -1012,7 +1008,7 @@ fn spinner(m: &ResolvedMech, d: [f64; 4], parts: &[ResolvedPart], id: &str) -> V
 }
 
 /// VUK, scoop or saucer: a flush `rim` ring around the hole and the `cup`
-/// below the playfield, the capture radius wide (REQ-VIS-007).
+/// below the playfield, the capture radius wide.
 fn vuk(m: &ResolvedMech, r: f64) -> Vec<Piece> {
     let p = m.position_m;
     let c = [p[0], p[1]];
@@ -1210,8 +1206,7 @@ pub fn table_mech_visuals(
 }
 
 /// [`table_mech_visuals`] with the table's `layout.toml`, so a kit-III
-/// part bound to a layout `ramps[i]` styles that ramp's spline (#107;
-/// DECISIONS.md "#107 — Parts bound to `ramps[i]`"). With `None` it is
+/// part bound to a layout `ramps[i]` styles that ramp's spline (#107). With `None` it is
 /// exactly [`table_mech_visuals`].
 ///
 /// # Errors

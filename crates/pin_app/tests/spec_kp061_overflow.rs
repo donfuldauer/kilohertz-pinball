@@ -1,4 +1,4 @@
-//! KP-061 (#147), REQ-LAT-003 (SPEC §7.5) and REQ-LAT-004 (SPEC §7): the
+//! KP-061 (#147): the
 //! trace `SimLoop` records carries the receipt stamp, the first eligible
 //! tick and the buffer-deferred flag, at the per-tick input buffer limit
 //! (256 events) with one tick of overflow and with a multi-tick backlog.
@@ -122,7 +122,7 @@ fn first_eligible_failures(v: &verdict::Verdict) -> Vec<&String> {
         .collect()
 }
 
-/// REQ-LAT-004: an in-ring event is delivered in its first eligible tick.
+/// An in-ring event is delivered in its first eligible tick.
 #[test]
 fn req_lat_004_in_ring_event_applies_in_first_eligible_tick() {
     let mut r = Rig::new(true);
@@ -139,7 +139,7 @@ fn req_lat_004_in_ring_event_applies_in_first_eligible_tick() {
     assert!(v.a.passed(), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: an event that reaches the ring after tick 2 drained is
+/// An event that reaches the ring after tick 2 drained is
 /// applied in tick 3 and was not eligible at tick 2 (a late arrival).
 #[test]
 fn req_lat_004_late_arrival_is_first_eligible_in_next_tick() {
@@ -165,7 +165,7 @@ fn req_lat_004_late_arrival_is_first_eligible_in_next_tick() {
     assert!(v.a.passed(), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: a future event (stamped in tick 5) is not applied earlier;
+/// A future event (stamped in tick 5) is not applied earlier;
 /// the end-of-tick condition keeps ticks 1 to 4 ineligible.
 #[test]
 fn req_lat_004_future_event_is_eligible_only_in_its_own_tick() {
@@ -199,7 +199,7 @@ fn push_backlog(r: &mut Rig, n: u64) -> Vec<u64> {
     stamps
 }
 
-/// REQ-LAT-003 / REQ-LAT-004: one tick of overflow (256 + 10 events, all
+/// One tick of overflow (256 + 10 events, all
 /// eligible in tick 1): 256 rows in tick 1, 10 deferred rows in tick 2.
 #[test]
 fn req_lat_004_one_tick_of_buffer_overflow() {
@@ -238,7 +238,7 @@ fn req_lat_004_one_tick_of_buffer_overflow() {
     assert!(v.a.info.contains("buffer-deferred"), "{}", v.a.info);
 }
 
-/// REQ-LAT-003 / REQ-LAT-004: a multi-tick backlog (600 events: 256 / 256 /
+/// A multi-tick backlog (600 events: 256 / 256 /
 /// 88 over ticks 1 to 3) and a 1,024-event one (256 per tick over ticks 1 to
 /// 4, the last deferred three ticks).
 #[test]
@@ -279,7 +279,7 @@ fn req_lat_004_multi_tick_backlog() {
     }
 }
 
-/// REQ-LAT-004: an event stamped inside a stall uses the true per-tick
+/// An event stamped inside a stall uses the true per-tick
 /// drain for its first eligible tick, not the stall window.
 #[test]
 fn req_lat_004_stall_uses_the_true_per_tick_drain() {
@@ -305,7 +305,7 @@ fn req_lat_004_stall_uses_the_true_per_tick_drain() {
     assert!(first_eligible_failures(&v).is_empty(), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-003: without a stamp source `received_sdl_ns == sdl_ts_ns`, and
+/// Without a stamp source `received_sdl_ns == sdl_ts_ns`, and
 /// the CSV has 20 fields per row (19 before `coil_tick`, #148).
 #[test]
 fn req_lat_003_no_stamp_source_defaults_received_to_timestamp() {
@@ -330,7 +330,7 @@ fn event_lines(csv: &str) -> Vec<&str> {
     csv.lines().skip(1).take_while(|l| !l.is_empty()).collect()
 }
 
-/// REQ-LAT-003: the CSV header, row width, round trip and trailer.
+/// The CSV header, row width, round trip and trailer.
 #[test]
 fn req_lat_003_csv_header_rows_round_trip_and_trailer() {
     let mut r = Rig::new(true);
@@ -395,7 +395,7 @@ proptest! {
     }
 }
 
-/// REQ-LAT-003: `EventForwarder` stamps each pushed event with the clock, in
+/// `EventForwarder` stamps each pushed event with the clock, in
 /// order, one stamp per event; a forwarder without stamps returns `None`.
 #[test]
 fn req_lat_003_forwarder_stamps_each_event_in_order() {

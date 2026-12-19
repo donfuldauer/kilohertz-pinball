@@ -1,4 +1,4 @@
-//! REQ-VIS-002/007: check the actual shipped plan lines against moving
+//! Check the actual shipped plan lines against moving
 //! tapered and curved rubber. Use independent circular sections of each bat.
 use super::super::{Kit, TableManifest};
 use super::{VisualMesh, relieve};

@@ -1,6 +1,6 @@
 //! #101 KP-021 Implementer tests: the camera choice in `config.toml` and
-//! the menu (SPEC §7.2 REQ-CAM-002, REQ-CAM-001 names and order;
-//! REQ-VIEW-006 the menu and its file are live). Fourteen preset ids round
+//! the menu (names and order;
+//! the menu and its file are live). Fourteen preset ids round
 //! trip, the old `desktop` id migrates to `standard`, per-table overrides
 //! round trip, are bounded and checked entry by entry, the parser survives
 //! bounded random bytes, the desktop cycle wraps, and the Display panel
@@ -67,8 +67,8 @@ fn temp_config(tag: &str) -> PathBuf {
     d.join("config.toml")
 }
 
-/// REQ-CAM-001 / REQ-CAM-002: fourteen presets in order, labels are the
-/// REQ-CAM-001 names, ids round trip, the default is Standard, `DESKTOP` is
+/// Fourteen presets in order, labels are the
+/// names, ids round trip, the default is Standard, `DESKTOP` is
 /// the first twelve and the view mapping is a bijection with equal names.
 #[test]
 fn req_cam_002_presets_ids_labels_and_view_mapping() {
@@ -95,7 +95,7 @@ fn req_cam_002_presets_ids_labels_and_view_mapping() {
     assert_eq!(CameraPreset::from_desktop_index(usize::MAX), None);
 }
 
-/// REQ-CAM-002 migration: `desktop` loads as Standard with no warning and
+/// Migration: `desktop` loads as Standard with no warning and
 /// is saved as `standard`; an unknown id warns and takes the default.
 #[test]
 fn req_cam_002_desktop_migrates_and_unknown_ids_warn() {
@@ -115,7 +115,7 @@ fn req_cam_002_desktop_migrates_and_unknown_ids_warn() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// REQ-CAM-002 per-table overrides: round trip through a file, left out
+/// Per-table overrides: round trip through a file, left out
 /// when empty, bad entries dropped alone with a warning each, `camera_for`.
 #[test]
 fn req_cam_002_overrides_round_trip_and_warn() {
@@ -173,7 +173,7 @@ fn req_cam_002_overrides_round_trip_and_warn() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// REQ-CAM-002 / R11: at most `MAX_CAMERA_OVERRIDES` entries are kept, the
+/// R11: at most `MAX_CAMERA_OVERRIDES` entries are kept, the
 /// rest dropped with a warning each; unknown keys are still preserved.
 #[test]
 fn req_cam_002_overrides_are_bounded() {
@@ -217,7 +217,7 @@ fn req_cam_002_overrides_are_bounded() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, .. ProptestConfig::default() })]
 
-    /// REQ-CAM-002: twelve steps of the desktop cycle return to the start,
+    /// Twelve steps of the desktop cycle return to the start,
     /// `prev(next(x)) == x` inside `DESKTOP`, and Custom / Cabinet restart
     /// at Standard (next) or Backbox Showcase (previous).
     #[test]
@@ -298,8 +298,8 @@ fn focus(m: &mut MenuState, row: SettingRow) {
     assert_eq!(m.focused_setting(), Some(row));
 }
 
-/// REQ-CAM-002: the Display panel's Camera row cycles all fourteen presets
-/// by name in the REQ-CAM-001 order (Right / Select), Left goes back.
+/// The Display panel's Camera row cycles all fourteen presets
+/// by name in the order (Right / Select), Left goes back.
 #[test]
 fn req_cam_002_display_panel_lists_the_presets_in_order() {
     let mut m = display_menu();
@@ -321,7 +321,7 @@ fn req_cam_002_display_panel_lists_the_presets_in_order() {
     ));
 }
 
-/// REQ-CAM-002: the per-table row is the last Display row, reads "Global"
+/// The per-table row is the last Display row, reads "Global"
 /// or the override's name, cycles Global + fourteen presets, sets and
 /// clears the current table's override, and is a no-op without a table.
 #[test]
@@ -367,7 +367,7 @@ fn req_cam_002_per_table_row_sets_and_clears_the_override() {
     assert_eq!(m.effective_camera(), m.config().camera_preset);
 }
 
-/// REQ-CAM-002 / R11: the menu refuses a new table's override at the cap
+/// R11: the menu refuses a new table's override at the cap
 /// (never evicting another), and ignores an over-long table id.
 #[test]
 fn req_cam_002_menu_override_bounds() {
@@ -400,7 +400,7 @@ fn req_cam_002_menu_override_bounds() {
     assert!(m.config().camera_overrides.is_empty());
 }
 
-/// REQ-CAM-002 / REQ-VIEW-006: a menu change of the camera is saved to
+/// A menu change of the camera is saved to
 /// `config.toml` (round trip through a temp file), appears in
 /// `take_config_change`, and the per-table row saves an override.
 #[test]

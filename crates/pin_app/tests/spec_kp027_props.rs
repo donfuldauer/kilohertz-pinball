@@ -1,6 +1,6 @@
 //! #108 KP-027 Independent Tester property tests (GPU-free), brief items 7
-//! and 8 (R11: untrusted tables stay untrusted; SPEC Subphase 5.5 backbox,
-//! REQ-VIS-002 slot maths):
+//! and 8 (R11: untrusted tables stay untrusted; backbox,
+//! slot maths):
 //!
 //! * A Feature Lab bundle whose `backbox.glb` is replaced by bounded
 //!   random bytes (256 cases), by a truncated or byte-flipped copy of the
@@ -11,7 +11,7 @@
 //!   random slot values through the renderer are
 //!   `spec_kp027_slots_gpu::req_vis_002_random_slots_never_break_the_renderer`.
 //! * The independent slot maths the bot-game harness poses the drawn parts
-//!   with (SPEC Appendix A.5) is rigid for every kind and any finite slot,
+//!   with is rigid for every kind and any finite slot,
 //!   and the identity slot is the rest pose: the harness's oracle is sound.
 
 mod spec_kp027_support;
@@ -181,7 +181,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// The harness oracle (SPEC A.5 maths): for every kind and any finite
+    /// The harness oracle (maths): for every kind and any finite
     /// slot (any non-zero quaternion), posing keeps distances between part
     /// points (rigid), and the rest slot poses a part at rest.
     #[test]

@@ -47,7 +47,7 @@ fn geo() -> Scene {
     scene_for(geo_layout(), "geometry").unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// A parts-kit visual node (#104, REQ-VIS-001) that draws no layout
+/// A parts-kit visual node (#104) that draws no layout
 /// element: a base-table flipper or rollover, or a decoration detail
 /// (`visual:<owner>#<detail>`). The kit's own validator checks them against
 /// their colliders (`pin_tablegen::parts::validate_visuals`); the visual
@@ -744,7 +744,7 @@ fn flipper_near_post_layout() -> LayoutManifest {
     }
 }
 
-/// REQ-VIS-001, SPEC 4.3 criterion 2: a base-table flipper visual within
+/// Criterion 2: a base-table flipper visual within
 /// 3 mm of a post is not post geometry (regression for the proptest case that
 /// failed `main` after #104).
 #[test]
@@ -754,7 +754,7 @@ fn post_check_ignores_base_table_flipper_visuals() {
     check_all(&s).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// REQ-VIS-001: the owner match is exact and only foreign kit nodes are skipped.
+/// The owner match is exact and only foreign kit nodes are skipped.
 #[test]
 fn foreign_kit_decoration_matches_the_post_owner_exactly() {
     let f = is_foreign_kit_decoration;
@@ -798,7 +798,7 @@ fn post0(s: &Scene) -> (P2, f64) {
     )
 }
 
-/// REQ-VIS-001: a post's own meshes (collider, visual, decoration) that stick
+/// A post's own meshes (collider, visual, decoration) that stick
 /// out of the radius still fail `check_posts`.
 #[test]
 fn post_check_still_fails_when_own_meshes_stick_out() {
@@ -812,7 +812,7 @@ fn post_check_still_fails_when_own_meshes_stick_out() {
     }
 }
 
-/// REQ-VIS-001: a foreign `visual:flipper:*` mesh sticking out near the post
+/// A foreign `visual:flipper:*` mesh sticking out near the post
 /// does not fail the post check.
 #[test]
 fn post_check_ignores_a_foreign_flipper_mesh_near_the_post() {

@@ -1,4 +1,4 @@
-//! #495, REQ-VIS-006. Probe the ceiling with the real solver. The replay
+//! #495. Probe the ceiling with the real solver. The replay
 //! fixture's floor is on layer zero, leaving layers one and two free.
 #[path = "sim_support/geometry.rs"]
 mod geometry;

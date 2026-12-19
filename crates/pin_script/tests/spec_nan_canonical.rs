@@ -1,6 +1,6 @@
 //! #172 KP-078 spec tests: NaN canonicalisation in the instrumented module
-//! (REQ-WEB-006, SPEC §3.4 sandbox "NaN canonicalisation on", SPEC §2.4
-//! parity exceptions, spike A12, D10).
+//! (sandbox "NaN canonicalisation on"
+//! parity exceptions, spike A12).
 //!
 //! Reference: native wasmtime with `cranelift_nan_canonicalization(true)`
 //! (pin_script's production engine setting) running the ORIGINAL module.
@@ -135,7 +135,7 @@ fn spike_cases() -> Vec<(&'static str, Vec<u8>, i64)> {
     ]
 }
 
-/// SPEC §3.4, §2.4, A12 (issue #172 acceptance "all 9 NaN cases return
+/// §2.4, A12 (issue #172 acceptance "all 9 NaN cases return
 /// canonical bits"): the instrumented module on a non-canonicalising engine
 /// returns exactly native wasmtime's bits for the spike's 9 cases, which
 /// are canonical for every arithmetic case and payload-preserving for `neg`
@@ -149,7 +149,7 @@ fn spike_nan_cases_equal_native_canonical_bits_spec_3_4() {
         assert_eq!(nat, vec![want], "{name}: native reference bits");
         assert_eq!(
             ins, nat,
-            "SPEC §3.4 {name}: instrumented {:#x?} != native {:#x?}",
+            "{name}: instrumented {:#x?} != native {:#x?}",
             ins, nat
         );
         if native_scores(&bin, "on_init", false) != nat {
@@ -438,7 +438,7 @@ fn sweep_module(op: &Op) -> Vec<u8> {
     module(&op.input.data(), &init, &tick)
 }
 
-/// SPEC §3.4, §2.4 (NaN canonicalisation sweep): for every listed operator
+/// §2.4 (NaN canonicalisation sweep): for every listed operator
 /// and every operand (pair), from constants and from memory loads, the
 /// instrumented module on a non-canonicalising engine returns native
 /// wasmtime's bits exactly (NaN, signed zero, infinite and subnormal
@@ -461,7 +461,7 @@ fn operator_sweep_equals_native_bits_spec_3_4() {
             for (k, (a, b)) in nat.iter().zip(&ins).enumerate() {
                 assert_eq!(
                     b, a,
-                    "SPEC §3.4 {} {export} case {k}: instrumented {b:#x} != native {a:#x}",
+                    "{} {export} case {k}: instrumented {b:#x} != native {a:#x}",
                     op.wat
                 );
                 totals.0 += 1;
@@ -471,7 +471,7 @@ fn operator_sweep_equals_native_bits_spec_3_4() {
                         assert_eq!(
                             *a,
                             op.output.canon(),
-                            "SPEC §3.4 {} {export} case {k}: arithmetic NaN not canonical",
+                            "{} {export} case {k}: arithmetic NaN not canonical",
                             op.wat
                         );
                     }
@@ -510,7 +510,7 @@ fn operator_sweep_equals_native_bits_spec_3_4() {
     assert!(totals.1 > 1_000 && totals.2 > 100, "{totals:?}");
 }
 
-/// SPEC §3.4: NaN bits written to memory and globals by arithmetic are
+/// NaN bits written to memory and globals by arithmetic are
 /// canonical in the instrumented module (state, not only the host
 /// arguments), equal to native.
 #[test]

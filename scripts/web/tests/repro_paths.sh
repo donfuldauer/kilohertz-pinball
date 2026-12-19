@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC5 (REQ-WEB-026): module reproducibility (rewritten from spike S11's
+# #178 KP-084 AC5: module reproducibility (rewritten from spike S11's
 # repro_paths.sh, variants a_remap and b_remap; the tmpfs variants c/e need root and W08 and are
 # not part of this test).
 #   (ii) two clean checkouts of the current tree that differ in every host path the build can

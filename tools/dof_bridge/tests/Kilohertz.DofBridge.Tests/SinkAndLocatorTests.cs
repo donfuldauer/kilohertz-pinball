@@ -33,7 +33,7 @@ public class SinkAndLocatorTests
         Assert.Throws<InvalidOperationException>(() => ReflectionDofSink.Load(core, null));
     }
 
-    /// <summary>Review N6 (D25): the untrusted table name reaches DOF as a bare file name.</summary>
+    /// <summary>Review N6: the untrusted table name reaches DOF as a bare file name.</summary>
     [Theory]
     [InlineData("Apex Circuit", "Apex Circuit")]
     [InlineData("../../Windows/System32/x", "_.._Windows_System32_x")]

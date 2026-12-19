@@ -1,4 +1,4 @@
-//! #174 KP-080 spec test (Independent Tester), REQ-WEB-006 and spike S4
+//! #174 KP-080 spec test (Independent Tester), and spike S4
 //! §6.4: the wasmi backend built for `wasm32-unknown-unknown` and run in
 //! Node's V8 ends a 100 000-fuel back-edge loop as `BudgetExceeded`, with no
 //! `RangeError`.
@@ -93,7 +93,7 @@ fn example_runs_natively_req_web_006() {
     assert!(d >= 0, "production run on the host: code {d}");
 }
 
-/// REQ-WEB-006, D10, S4 §6.4: the wasm32 build of the wasmi backend, run
+/// S4 §6.4: the wasm32 build of the wasmi backend, run
 /// in Node, ends a 100 000-fuel back-edge loop as `BudgetExceeded` with no
 /// `RangeError` (which would show a lost `auto-dispatch`), and its
 /// production-module digest over 2 000 ticks equals the host's.
@@ -174,6 +174,6 @@ fn wasm32_under_node_ends_fuel_loop_as_budget_exceeded_req_web_006() {
     );
     assert_eq!(
         stdout, want,
-        "REQ-WEB-006: BudgetExceeded (code 1), no RangeError, and the host's production digest"
+        "BudgetExceeded (code 1), no RangeError, and the host's production digest"
     );
 }

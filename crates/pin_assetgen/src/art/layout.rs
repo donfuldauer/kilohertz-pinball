@@ -1,5 +1,4 @@
-//! Playfield art laid out from the table's own `layout.toml` (#109 KP-028,
-//! REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3 item 1).
+//! Playfield art laid out from the table's own `layout.toml` (#109 KP-028).
 //!
 //! [`playfield_from_layout`] draws the art the generated `playfield.glb`
 //! maps onto its floor: a theme background, every shot lane outlined with an
@@ -10,7 +9,7 @@
 //!
 //! The image is `round(width * s)` × `round(length * s)` pixels with
 //! `s =` [`playfield_px_per_mm`]. A playfield point `(x, y)` (mm, `y` up the
-//! table from the front edge, SPEC A.5) lies at pixel column `x * s` and row
+//! table from the front edge) lies at pixel column `x * s` and row
 //! `(length - y) * s`: row 0 is the back of the table, the flippers are at the
 //! bottom of the image. Pixel `(c, r)` covers `[c, c + 1) × [r, r + 1)`, so
 //! its centre is at `(c + 0.5, r + 0.5)`; a shape covers the pixels whose

@@ -1,8 +1,7 @@
 //! #108 KP-027 Implementer GPU tests: the app draws every part where the
-//! simulation has it (SPEC §7.4 REQ-VIS-001, REQ-VIS-002, REQ-VIS-007;
-//! Subphase 5.5; R12 / D30).
+//! simulation has it (Subphase 5.5; R12).
 //!
-//! D30 order: every test asserts analytic pixel properties first (region
+//! Order: every test asserts analytic pixel properties first (region
 //! means and their differences, luma variance); only then are the images
 //! written as PNGs under `<target dir>/images/kp027/` (never committed) for
 //! the visual checklist. Bloom and motion blur are off, so region values
@@ -194,7 +193,7 @@ fn with_flipper(s: &FrameStateSnapshot, id: usize, angle: f32) -> FrameStateSnap
     s
 }
 
-/// REQ-VIS-002 (checklist 1): a flipper at rest and at full angle: the
+/// Checklist 1: a flipper at rest and at full angle: the
 /// bat's pixels move. The rest footprint shows the bat at rest and no
 /// longer at full angle; the full-angle footprint shows the bat colour the
 /// rest footprint had.
@@ -225,7 +224,7 @@ fn req_vis_002_bat_moves_to_its_full_angle() {
     // The deck reference for the rest footprint: the same table, camera
     // and floor with the bat swung half a turn about its pivot, so neither
     // its rest nor its full-angle pose covers the footprint. The playfield
-    // carries its art texture (REQ-VIS-003), so the deck is not one colour:
+    // carries its art texture, so the deck is not one colour:
     // the uncovered footprint is compared with the same pixels of this
     // reference, never with deck pixels sampled elsewhere (#427 KP-181).
     let away = render(
@@ -251,7 +250,7 @@ fn req_vis_002_bat_moves_to_its_full_angle() {
     save(&away, "bat_away");
 }
 
-/// REQ-VIS-002 (checklist 2): a drop target dropped by its depth: seen
+/// Checklist 2: a drop target dropped by its depth: seen
 /// from in front and above, the point half way up its raised face shows
 /// the face when raised and the deck behind it when dropped (the dropped
 /// face is flush with the playfield); a mid-travel target is drawn exactly
@@ -325,7 +324,7 @@ fn ball_at(p: [f32; 3], q: [f32; 4]) -> BallState {
     }
 }
 
-/// REQ-VIS-002 (checklist 3): two balls identical except orientation
+/// Checklist 3: two balls identical except orientation
 /// differ: turning a ball 90° about `x` brings a mark to its top.
 #[test]
 fn req_vis_002_ball_orientation_is_visible() {
@@ -348,7 +347,7 @@ fn req_vis_002_ball_orientation_is_visible() {
     save(&ib, "ball_turned");
 }
 
-/// REQ-VIS-007 (checklist 4): a ball held at rest in the VUK sinks and is
+/// Checklist 4: a ball held at rest in the VUK sinks and is
 /// hidden (its footprint equals the frame without the ball), then is drawn
 /// at the exit at once on eject.
 #[test]
@@ -485,7 +484,7 @@ fn subphase_5_5_backbox_drawn_in_the_backglass() {
     save(&plain, "backglass_translite_only");
 }
 
-/// REQ-VIS-001, REQ-VIS-002. Check each finish at its own projected
+/// Check each finish at its own projected
 /// landmark both before and after a combined slide and turn of the model.
 #[test]
 fn imported_sky_deck_falcon_follows_its_mount() {

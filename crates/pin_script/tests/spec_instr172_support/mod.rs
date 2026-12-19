@@ -1,5 +1,5 @@
-//! Shared harness for the #172 KP-078 spec tests (REQ-WEB-006, SPEC §3.4,
-//! D10): one deterministic host stub for the 18 `pinball` imports and a
+//! Shared harness for the #172 KP-078 spec tests: one deterministic host stub for the 18 `pinball`
+//! imports and a
 //! generic runner that drives any module on wasmtime 50.0.1 in one of two
 //! ways —
 //!
@@ -35,7 +35,7 @@ use wasmtime::{
     StoreLimitsBuilder, Trap, Val, ValType,
 };
 
-/// Per-callback fuel of `WasmConfig::engine()` (D45).
+/// Per-callback fuel of `WasmConfig::engine()`.
 pub const BUDGET: u64 = 100_000;
 
 /// Number of `id_of` kinds (`0..KINDS`; 0 is switches).
@@ -44,7 +44,7 @@ pub const KINDS: i32 = 11;
 /// pin_script's `MAX_WASM_STACK_BYTES` (wasmtime's native stack limit).
 pub const STACK_BYTES: usize = 256 * 1024;
 
-/// The Wasm memory cap (D25), bytes: 32 pages.
+/// The Wasm memory cap, bytes: 32 pages.
 pub const MEMORY_CAP: usize = 2 << 20;
 
 /// The table cap (S4-2), elements.
@@ -527,7 +527,7 @@ impl Runner {
     }
 
     /// The original module on wasmtime fuel, `nan_canon` as given. As
-    /// pin_script does (D9), instantiation gets `budget` plus the start-up
+    /// pin_script does, instantiation gets `budget` plus the start-up
     /// code's charge (`check_limits(..).init_fuel`, 0 when the scan rejects
     /// the module), so the start function itself runs on `budget`; its fuel
     /// used excludes the start-up charge.

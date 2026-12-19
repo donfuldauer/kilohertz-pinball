@@ -213,7 +213,7 @@ fn expert_soak_150_games_no_ball_over_300_s() {
     });
 }
 
-/// REQ-TBL-001. Airborne multiball can clear the funnel guides (Standard
+/// Airborne multiball can clear the funnel guides (Standard
 /// games 26, 292, 674). Check the full pickup including the gap between
 /// zones. A ball resting over the plunger must remain in its own lane.
 #[test]

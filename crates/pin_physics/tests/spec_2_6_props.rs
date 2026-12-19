@@ -431,7 +431,7 @@ fn tunnel_case(
 
 #[test]
 fn no_tunnelling_at_max_angular_velocity_fixed_sweep() {
-    // Appendix C maximum coil (3 N·m) and a far stronger one (8 N·m) so the
+    // Maximum coil (3 N·m) and a far stronger one (8 N·m) so the
     // bat runs at its highest angular velocity when the ball arrives; both
     // faces, tip cap, three arcs.
     let mut fastest = 0.0f32;

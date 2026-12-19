@@ -1,5 +1,5 @@
-//! KP-010 (#90) acceptance I: the Appendix A.5 example is a committed fixture that
-//! parses and resolves (REQ-BUILD-005).
+//! KP-010 (#90) acceptance I: the example is a committed fixture that
+//! parses and resolves.
 
 mod kp010_common;
 
@@ -7,7 +7,7 @@ use kp010_common::{PARTS_TABLE, layout};
 use pin_core::schema::parts::Shape;
 use pin_core::{PhysicsDefaults, TableManifest};
 
-/// REQ-BUILD-005: the example fixture parses, and resolves with the A.3 layout and the
+/// The example fixture parses, and resolves with the A.3 layout and the
 /// physics defaults.
 #[test]
 fn req_build_005_a5_fixture_parses_and_resolves() {

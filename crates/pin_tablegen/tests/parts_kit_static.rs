@@ -1,4 +1,4 @@
-//! REQ-VIS-001 and REQ-VIS-006 (SPEC §7.4, issue #104), Independent Tester,
+//! (issue #104), Independent Tester,
 //! black box: `generate` draws every wall, post, guide, rollover and flipper
 //! it collides, and each `visual:` node agrees with its collider within
 //! 0.5 mm. Bundles are generated from `fixtures/parts_kit` (layout.toml and
@@ -18,8 +18,8 @@ use pin_tablegen::parts::VISUAL_PREFIX;
 /// Bound `[[parts]]` height of `walls[3]` and `posts[2]` in the fixture, mm.
 const BOUND_HEIGHT: f64 = 35.0;
 
-/// The expected drawn and collided height of a wall / post (REQ-VIS-006:
-/// "drawn and collided at that height"): the bound override or
+/// The expected drawn and collided height of a wall / post ("drawn and collided at that height"):
+/// the bound override or
 /// `playfield.wall_height`.
 fn expected_height(section: &str, i: usize) -> f64 {
     match (section, i) {
@@ -46,7 +46,7 @@ fn require(scene: &GltfScene, name: &str) {
     );
 }
 
-/// REQ-VIS-001: every collider owner of the fixture has its `visual:` node:
+/// Every collider owner of the fixture has its `visual:` node:
 /// walls, posts, guide splines (generated lane rails and the hand-authored
 /// guide), the positioned rollover and both flippers (with rubber and shaft).
 #[test]
@@ -90,7 +90,7 @@ fn req_vis_001_every_collider_owner_has_a_visual_node() {
     assert_eq!(flippers, 2);
 }
 
-/// REQ-VIS-001: every new node is drawn only (`collider: false`) and the old
+/// Every new node is drawn only (`collider: false`) and the old
 /// collider nodes are still there, tagged as before.
 #[test]
 fn req_vis_001_visual_nodes_are_not_colliders_and_old_nodes_remain() {
@@ -120,7 +120,7 @@ fn req_vis_001_visual_nodes_are_not_colliders_and_old_nodes_remain() {
     require(&scene, "inserts[0]");
 }
 
-/// REQ-VIS-001 / REQ-VIS-006: each `visual:posts[i]` is the post's contact
+/// Each `visual:posts[i]` is the post's contact
 /// cylinder: its vertices lie within 0.5 mm of the collider cylinder (and of
 /// the collider mesh), the collider's vertices within 0.5 mm of the visual
 /// surface, both top out at the post's height (the bound 35 mm for posts[2],
@@ -182,7 +182,7 @@ fn req_vis_001_post_visuals_match_their_collider_cylinders() {
     }
 }
 
-/// REQ-VIS-001 / REQ-VIS-006: each `visual:walls[i]` is the collider's own
+/// Each `visual:walls[i]` is the collider's own
 /// ribbon: every visual vertex within 0.5 mm of the collider surface and every
 /// collider vertex within 0.5 mm of the visual surface, both at the wall's
 /// height (35 mm for the bound walls[3], `wall_height` otherwise).
@@ -222,7 +222,7 @@ fn req_vis_001_wall_visuals_match_their_collider_ribbons() {
     }
 }
 
-/// REQ-VIS-006: a bound `[[parts]]` height (35 mm) is both collided and
+/// A bound `[[parts]]` height (35 mm) is both collided and
 /// drawn; walls and posts without one keep `playfield.wall_height` (28 mm).
 #[test]
 fn req_vis_006_bound_height_is_collided_and_drawn() {
@@ -247,7 +247,7 @@ fn req_vis_006_bound_height_is_collided_and_drawn() {
     }
 }
 
-/// REQ-VIS-001: guide visuals (generated lane rails and the hand-authored
+/// Guide visuals (generated lane rails and the hand-authored
 /// guide) lie within 0.5 mm in plan of the spline's centre line (pin_physics'
 /// `CubicSpline` through the points, sampled finely) and between the floor
 /// and the guide height (`playfield.wall_height`).
@@ -284,7 +284,7 @@ fn req_vis_001_guide_visuals_follow_their_spline_centre_lines() {
     assert!(checked >= 3, "guide_a and both lane rails: {checked}");
 }
 
-/// REQ-VIS-001: the drawn flippers (`visual:flipper:<id>`, `#rubber`,
+/// The drawn flippers (`visual:flipper:<id>`, `#rubber`,
 /// `#shaft`) sit at the rest pose in the playfield frame: no vertex is outside
 /// the physics bat by more than 0.5 mm, and together they reach as far from
 /// the pivot as the bat does (within 0.5 mm).
@@ -320,7 +320,7 @@ fn req_vis_001_flipper_nodes_sit_on_the_physics_bat_at_rest() {
     }
 }
 
-/// REQ-VIS-001 (R3): generation is deterministic (identical glb and
+/// R3: generation is deterministic (identical glb and
 /// table.toml bytes) and idempotent on its own output.
 #[test]
 fn req_vis_001_generation_is_deterministic_and_idempotent() {

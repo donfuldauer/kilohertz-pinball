@@ -1,4 +1,4 @@
-//! REQ-WEB-023. Keep the backglass and score between the header and the
+//! Keep the backglass and score between the header and the
 //! launch/flipper controls. Work in canvas pixels, independent of device DPR.
 
 #[derive(Clone, Copy, Debug)]

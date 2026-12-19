@@ -1,12 +1,12 @@
 //! #95 KP-015 independent spec tests (GPU): furnace and analytic image
 //! checks of the seven material kinds added for a real machine
-//! (REQ-VIS-004, docs/SPEC.md §7: "distinct materials for chrome and brushed
+//! ("distinct materials for chrome and brushed
 //! steel, white and black rubber, clear and coloured plastic with printed
 //! art, wireform, wood, glass and translite"). Issue acceptance: "Furnace
 //! and analytic checks per new kind; glass passes >= 90 % of a red card
 //! behind it; rubber has no clear-coat specular peak."
 //!
-//! Image policy D30 step (a) only: analytic assertions on pixels (region
+//! Image policy step (a) only: analytic assertions on pixels (region
 //! means, peak luminance ratios, energy bounds); no stored snapshots.
 //!
 //! Scenes: a camera on +z looking at the origin (+x right, +y up, 40 degree
@@ -279,7 +279,7 @@ fn white(kind: MaterialKind) -> MaterialParams {
 /// Furnace radiance.
 const FURNACE_L: f32 = 0.5;
 
-/// REQ-VIS-004, requirement 3 a: under a uniform environment of radiance L
+/// Requirement 3 a: under a uniform environment of radiance L
 /// with no direct light, a white surface of every opaque new kind never
 /// creates energy (region mean <= 1.02 L on a sphere, which spans every
 /// view angle, and on a face-on plane); the dielectrics are not black
@@ -370,7 +370,7 @@ fn mirror_peak(s: &mut Scene, material: MaterialParams, what: &str) -> f32 {
     l
 }
 
-/// REQ-VIS-004, requirement 3 b (issue acceptance "rubber has no clear-coat
+/// Requirement 3 b (issue acceptance "rubber has no clear-coat
 /// specular peak"): with one light at the mirror angle, the peak luminance
 /// of rubber is at most 1.5 x that of a pure Lambert surface of the same
 /// albedo and strictly below the clear-coated playfield wood's peak.
@@ -418,7 +418,7 @@ fn req_vis_004_rubber_has_no_clear_coat_peak() {
     }
 }
 
-/// REQ-VIS-004 (distinct chrome and brushed steel), requirement 3 d: under
+/// (distinct chrome and brushed steel), requirement 3 d: under
 /// the same light and view, brushed steel's specular peak is lower than
 /// chrome's (white and own base colours).
 #[test]
@@ -450,7 +450,7 @@ fn req_vis_004_brushed_steel_peak_is_below_chrome() {
 // 3 c: glass over a red card
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-004 (glass), requirement 3 c and the issue acceptance "glass
+/// (glass), requirement 3 c and the issue acceptance "glass
 /// passes >= 90 % of a red card behind it": a self-lit red card (base and
 /// emission red) with a Glass pane in front of it. Through the glass the red
 /// channel keeps >= 0.90 of its no-glass value, and green and blue grow by at
@@ -538,7 +538,7 @@ fn relative_difference(a: f64, b: f64) -> f64 {
     (a - b).abs() / a.max(b).max(1e-12)
 }
 
-/// REQ-VIS-004 (rubber no longer renders as lacquered wood), requirement 3
+/// (rubber no longer renders as lacquered wood), requirement 3
 /// e: under the same light the region means of rubber and playfield wood
 /// differ by more than 2 %, with each kind's own colour and with both given
 /// the same base colour (so the difference is the shading, not only the
@@ -592,7 +592,7 @@ fn req_vis_004_rubber_and_playfield_wood_render_differently() {
 // 3 f: every kind under room-style lighting
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-004, requirement 3 f: under the room-style lighting of the
+/// Requirement 3 f: under the room-style lighting of the
 /// existing tests (studio environment, a key light, full white GI) every
 /// one of the 13 kinds renders finite pixels and is not black, on a sphere
 /// and on a plane.

@@ -1,5 +1,5 @@
 //! Subphase 2.8 spec tests (Independent Tester, black box): the two physics
-//! verification criteria of PLAN.md 2.8.
+//! verification criteria.
 //!
 //! 1. A 79.4 mm `jumbo_xl_resin` ball against a 15.88 mm `mini_steel` ball
 //!    conserves momentum to the 2.2 tolerances (linear 1e-4 relative, total
@@ -8,7 +8,7 @@
 //!    directions, closing speeds and spins.
 //! 3. No tunnelling for the XL ball against a flipper at maximum angular
 //!    velocity: contact positions along the bat and stroke phases are swept,
-//!    with the coil torque at its Appendix C maximum and the bat inertia at
+//!    with the coil torque at its maximum and the bat inertia at
 //!    its minimum.
 //!
 //! Only merged public API is used (`pin_physics::ball`, `::flipper`, the
@@ -351,7 +351,7 @@ fn xl_r() -> f32 {
     bc::profile(XL).radius_m()
 }
 
-/// Appendix C tunables: (power torque N·m, inertia kg·m²) for the default
+/// Tunables: (power torque N·m, inertia kg·m²) for the default
 /// bat, the strongest coil, and the strongest coil on the lightest bat (the
 /// largest angular velocity the tunable ranges allow).
 fn drives() -> [(f32, f32); 3] {

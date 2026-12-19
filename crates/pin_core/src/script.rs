@@ -1,4 +1,4 @@
-//! Scripting contract (PLAN.md §3.4, D5, D10, D11, D12).
+//! Scripting contract.
 //!
 //! Scripts read the world through [`HostView`], draw randomness from the
 //! sim-owned [`Pcg32`], and act only by pushing commands into the fixed-capacity
@@ -82,7 +82,7 @@ impl HostView {
     }
 }
 
-/// A command did not fit in its fixed-capacity list and was dropped (§3.4).
+/// A command did not fit in its fixed-capacity list and was dropped.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct QueueOverflow;
 
@@ -99,7 +99,7 @@ impl std::error::Error for QueueOverflow {}
 /// load, and its commands are applied and visible after load. The sim applies
 /// the queue in tick step 3 and clears it at the start of the next script step,
 /// so after a tick the queue holds the commands from all of that tick's
-/// callbacks (`Simulation::last_commands()`). Capacities are fixed (D5).
+/// callbacks (`Simulation::last_commands()`). Capacities are fixed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HostCommandQueue {
     /// `(coil, duration_ms)`.
@@ -258,7 +258,7 @@ pub trait TableScriptBackend: Send {
     fn apply_reload(&mut self, source: &[u8]) -> Result<(), ScriptError>;
 }
 
-/// Script failures. A failed script drops into a safe "tilt" state (§3.4).
+/// Script failures. A failed script drops into a safe "tilt" state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScriptError {
     /// Source failed to compile or load.

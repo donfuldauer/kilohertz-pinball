@@ -1,5 +1,5 @@
-//! Shared harness for the #171 KP-077 spec tests (REQ-WEB-006, SPEC 3.4,
-//! D10): one deterministic host stub for the `pinball` imports, run twice on
+//! Shared harness for the #171 KP-077 spec tests: one deterministic host stub for the `pinball`
+//! imports, run twice on
 //! wasmtime 50.0.1 —
 //!
 //! * **native**: the original module with `consume_fuel(true)`,
@@ -26,7 +26,7 @@ use wasmtime::{
     Caller, Config, Engine, Error, Extern, Instance, Linker, Module, Store, Trap, TypedFunc, Val,
 };
 
-/// Per-callback fuel of `WasmConfig::engine()` (D45).
+/// Per-callback fuel of `WasmConfig::engine()`.
 pub const BUDGET: u64 = 100_000;
 
 /// Number of `id_of` kinds (`0..KINDS`; 0 is switches).

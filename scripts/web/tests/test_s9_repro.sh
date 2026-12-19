@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC5(i) (REQ-WEB-026): `build_web.sh --no-remap` on Linux must reproduce spike S9's
+# #178 KP-084 AC5(i): `build_web.sh --no-remap` on Linux must reproduce spike S9's
 # module for S9's tree, sha256 88e06b166af4781bacd199d136ea8059077fdd191ddadd023b07b1e1ae16e95b
 # (S9 RESULTS.md, S11 RESULTS.md 5.4).
 # S9's tree was a scratch tree that is not in the repository (base 995935f, S3's web_probe

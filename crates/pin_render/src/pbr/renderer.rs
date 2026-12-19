@@ -330,7 +330,7 @@ struct GpuMesh {
     finite_positions: bool,
 }
 
-/// REQ-VIS-006. Bound every vertex through the same three transforms as
+/// Bound every vertex through the same three transforms as
 /// vs_main, including w. A box outside one common side plane cannot cover
 /// a sample. No division, near/far assumptions or corner visibility test.
 fn outside_probe_face(
@@ -691,8 +691,8 @@ fn clustered(device: &wgpu::Device) -> bool {
     device.limits().max_storage_buffers_per_shader_stage >= 2
 }
 
-/// The placeholder is sampled as a D2 array. Even a storage-capable GL
-/// adapter treats a single layer as D2, so reserve a second 1×1 layer.
+/// The placeholder is sampled as a array. Even a storage-capable GL
+/// adapter treats a single layer, so reserve a second 1×1 layer.
 fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -1111,7 +1111,7 @@ impl<T> Dest<T> {
     }
 }
 
-/// SPEC 5.1–5.2, #467. Each cube view row selects one signed world
+/// –5.2, #467. Each cube view row selects one signed world
 /// coordinate. Keep the actual WGSL projection coefficients, including
 /// the rounded depth terms, instead of reconstructing planes from the FOV.
 struct ProbeClip {
@@ -1349,7 +1349,7 @@ impl PbrRenderer {
     }
 
     /// Like [`PbrRenderer::new`] but with `forward_source` as the forward
-    /// shader module (the shadows-off byte-identity oracle of REQ-VIS-004).
+    /// shader module (the shadows-off byte-identity oracle).
     #[cfg(all(test, feature = "gpu-tests"))]
     pub(crate) fn with_forward_source(
         ctx: &GpuContext,
@@ -1621,8 +1621,8 @@ impl PbrRenderer {
         self.cabinet_lighting = enabled;
     }
 
-    /// Sets the shadow quality knobs and the off switch (REQ-VIS-004,
-    /// #96 KP-016). Stores `settings.`[`clamped`](ShadowSettings::clamped)`()`.
+    /// Sets the shadow quality knobs and the off switch (#96 KP-016). Stores
+    /// `settings.`[`clamped`](ShadowSettings::clamped)`()`.
     /// Enabled, the renderer owns one square `Depth32Float` shadow map of
     /// [`effective_map_size`](ShadowSettings::effective_map_size) texels
     /// (at most the device's `max_texture_dimension_2d`, rounded down to a
@@ -1650,7 +1650,7 @@ impl PbrRenderer {
         self.shadows.settings
     }
 
-    /// Sets the room key light (REQ-VIS-004, REQ-VIEW-004): one
+    /// Sets the room key light: one
     /// directional light shaded through the same BRDF as the point lights
     /// for every material, with radiance `color · irradiance · visibility`.
     /// Visibility is 1 unless shadows are enabled (then the shadow map's
@@ -1667,8 +1667,8 @@ impl PbrRenderer {
         self.shadows.key_light
     }
 
-    /// Sets the balls that cast analytic contact shadows (REQ-VIS-004:
-    /// "the ball casts a visible contact shadow"); only the first valid
+    /// Sets the balls that cast analytic contact shadows ("the ball casts a visible contact
+    /// shadow"); only the first valid
     /// [`MAX_SHADOW_SPHERES`](super::MAX_SHADOW_SPHERES) are used, and
     /// spheres with a non-finite centre or a radius that is not finite and
     /// positive are skipped. Active only when shadows are enabled with
@@ -1831,8 +1831,8 @@ impl PbrRenderer {
         Ok(())
     }
 
-    /// Creates the material textures of textured draws (REQ-VIS-003,
-    /// REQ-CAB-002; #93 KP-013): an optional base-colour texture (its
+    /// Creates the material textures of textured draws (#93 KP-013): an optional base-colour
+    /// texture (its
     /// linear RGB multiplies the material's base colour: diffuse, metal F0
     /// and lamp emission), an optional emissive texture (its linear RGB ×
     /// `emissive_scale` is added to the material's emissive radiance) and
@@ -1869,7 +1869,7 @@ impl PbrRenderer {
     }
 
     /// Creates the full material texture set of textured draws
-    /// (REQ-VIS-004; #94 KP-014): base colour and emissive as in
+    /// (#94 KP-014): base colour and emissive as in
     /// [`create_material_textures`](Self::create_material_textures), plus
     /// a tangent-space normal map, a glTF metallic-roughness texture
     /// (G = roughness, B = metallic) and an occlusion texture (R), with
@@ -2060,7 +2060,7 @@ impl PbrRenderer {
 
     /// Uploads a UV-mapped triangle mesh with per-vertex tangents computed
     /// on the CPU by [`generate_tangents`](super::generate_tangents)
-    /// (REQ-VIS-003, REQ-VIS-004: the vertex data for textured and
+    /// (the vertex data for textured and
     /// normal-mapped materials).
     ///
     /// Inputs are checked like [`upload_mesh_data`](Self::upload_mesh_data)
@@ -2175,8 +2175,7 @@ impl PbrRenderer {
         Ok(())
     }
 
-    /// [`encode`](Self::encode) with material textures (REQ-VIS-003,
-    /// REQ-CAB-002; #93 KP-013): `materials[i]` applies to
+    /// [`encode`](Self::encode) with material textures (#93 KP-013): `materials[i]` applies to
     /// `frame.draws[i]` (`None` = untextured, rendered exactly as by
     /// [`encode`](Self::encode)).
     ///
@@ -3025,7 +3024,7 @@ mod tests {
         }
     }
 
-    /// SPEC 5.1/5.2, REQ-VIS-005: an external view is never a compact
+    /// An external view is never a compact
     /// probe merely because it has the same dimensions as a cube face.
     #[test]
     fn compact_probe_destinations_are_native_windows_only() {
@@ -3067,7 +3066,7 @@ mod tests {
         assert!(Dest::<()>::Main.probe_clip(&camera).is_none());
     }
 
-    /// SPEC 5.2, REQ-VIS-004/005: all lights may touch every compact cluster.
+    /// All lights may touch every compact cluster.
     #[test]
     fn cube_views_require_six_distinct_slots_and_full_capacity() {
         let mut limits = wgpu::Limits {
@@ -3088,7 +3087,7 @@ mod tests {
         }
     }
 
-    /// SPEC 5.1–5.2, REQ-VIS-005. Face 5 looks down -Z with +Y up.
+    /// –5.2. Face 5 looks down -Z with +Y up.
     #[test]
     fn probe_rejection_requires_a_common_separating_plane() {
         use super::super::math::translation;
@@ -3125,7 +3124,7 @@ mod tests {
         assert!(clip.outside(&model, &bounds));
     }
 
-    /// SPEC 5.2: incomplete shadow bounds, invalid transforms and cancellation.
+    /// Incomplete shadow bounds, invalid transforms and cancellation.
     #[test]
     fn probe_retains_uncertain_draws() {
         use super::super::math::translation;
@@ -3166,7 +3165,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// SPEC 5.1–5.2: independently evaluate all corners with the shader's
+        /// –5.2: independently evaluate all corners with the shader's
         /// three matrix products. Every rejection needs one shared outside bit.
         #[test]
         fn probe_rejections_separate_all_corners(

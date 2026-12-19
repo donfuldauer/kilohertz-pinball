@@ -1,5 +1,5 @@
 //! Unit tests of the layout-driven playfield art (#109 KP-028): analytic
-//! pixel assertions (REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3) first,
+//! pixel assertions first,
 //! then determinism and totality (R3, R11).
 
 use super::*;
@@ -114,7 +114,7 @@ fn mesh_bbox_centre(shape: InsertShape, p: [f32; 2], size: f32) -> [f64; 2] {
     }
 }
 
-/// REQ-VIS-003 / F.3 frame: an insert's exact-colour stroke is centred on
+/// F.3 frame: an insert's exact-colour stroke is centred on
 /// the insert's mesh at column `x * s`, row `(length - y) * s` within
 /// 0.75 px, for every shape, at 1 px/mm and scaled down.
 #[test]

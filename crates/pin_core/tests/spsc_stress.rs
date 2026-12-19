@@ -1,5 +1,5 @@
-//! SPSC ring: order and timestamps survive a cross-thread hand-off (PLAN 1.3
-//! verification), plus model-based property tests.
+//! SPSC ring: order and timestamps survive a cross-thread hand-off (verification), plus
+//! model-based property tests.
 
 use pin_core::spsc::channel;
 use pin_core::{CabinetAxis, CabinetInput, InputEvent};

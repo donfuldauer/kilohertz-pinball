@@ -47,7 +47,6 @@ the inner and outer screens follow the backs of the rolling rails. Each
 leaves only 22 mm under the glass, less than the 27 mm ball diameter,
 to keep a high cross shot out of the cavities behind the rails.
 
-Design and calibration notes are in [DECISIONS.md](../../docs/DECISIONS.md).
 
 Only the sources live here; the generated `playfield.glb`, the merged
 `table.toml` and the generated art and sounds are build output and are not

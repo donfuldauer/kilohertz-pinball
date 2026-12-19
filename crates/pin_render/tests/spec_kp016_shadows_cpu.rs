@@ -1,5 +1,5 @@
 //! #96 KP-016 independent spec tests (CPU, no GPU): the pure helpers and the
-//! public shape of the shadow API (REQ-VIS-004, docs/SPEC.md §7.4: "shadows
+//! public shape of the shadow API ("shadows
 //! from the room key light and the GI onto the playfield (the ball casts a
 //! visible contact shadow)").
 //!
@@ -23,7 +23,7 @@ fn expected_map_size(v: u32) -> u32 {
     1u32 << (31 - c.leading_zeros())
 }
 
-/// REQ-VIS-004 (brief requirement 1): `ShadowSettings::default()` equals
+/// Brief requirement 1: `ShadowSettings::default()` equals
 /// `ShadowSettings::OFF`, and OFF has exactly the documented field values
 /// with shadows disabled.
 #[test]
@@ -42,7 +42,7 @@ fn req_vis_004_default_is_off_with_documented_values() {
     assert_eq!(off.effective_map_size(), 2048);
 }
 
-/// REQ-VIS-004 (brief requirement 2): exact map-size examples
+/// Brief requirement 2: exact map-size examples
 /// (100 -> 256, 3000 -> 2048, 4096 -> 4096, 9000 -> 8192, 2047 -> 1024),
 /// through both `clamped` and `effective_map_size`.
 #[test]
@@ -67,7 +67,7 @@ fn req_vis_004_clamped_map_size_examples() {
     }
 }
 
-/// REQ-VIS-004 (brief requirement 2): every NaN field becomes the OFF value
+/// Brief requirement 2: every NaN field becomes the OFF value
 /// of that field; infinities and negatives are clamped into range.
 #[test]
 fn req_vis_004_clamped_nan_and_infinite_fields() {
@@ -142,7 +142,7 @@ fn any_f32() -> impl Strategy<Value = f32> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
-    /// REQ-VIS-004 (brief requirement 2): for arbitrary inputs, `clamped`
+    /// Brief requirement 2: for arbitrary inputs, `clamped`
     /// yields map_size in 256..=8192 and a power of two (exactly the clamp
     /// then round-down value), finite non-negative biases, contact_strength
     /// in 0..=1, NaN -> OFF value, in-range finite values unchanged, other
@@ -209,7 +209,7 @@ proptest! {
     }
 }
 
-/// REQ-VIS-004 (brief requirement 3): `MAX_SHADOW_SPHERES == 16` and the
+/// Brief requirement 3: `MAX_SHADOW_SPHERES == 16` and the
 /// public structs are constructible field by field (compile-time API check)
 /// with the documented derives (Debug, Clone, Copy, PartialEq; Eq on the
 /// filter).

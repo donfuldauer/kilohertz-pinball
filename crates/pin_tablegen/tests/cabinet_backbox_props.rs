@@ -1,4 +1,4 @@
-//! KP-030 (#111) property tests (R3, R11, REQ-CAB-001, REQ-CAB-003):
+//! KP-030 (#111) property tests (R3, R11):
 //! random `[backbox]` values (sane and hostile, every profile, 0 to 9
 //! grilles) never panic the generator; an `Ok` model is deterministic,
 //! loads, has finite floats, UVs in [0, 1] and the stable node and
@@ -187,7 +187,7 @@ fn valid() -> impl Strategy<Value = CabinetGeometry> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
-    /// R11 + REQ-CAB-001: random backbox values never panic; `Ok` gives a
+    /// R11 +: random backbox values never panic; `Ok` gives a
     /// loadable, finite, deterministic model with the stable lists and the
     /// bounds set inside the backbox; `Err` names a contract key.
     #[test]
@@ -232,7 +232,7 @@ proptest! {
         }
     }
 
-    /// REQ-CAB-003: small valid changes on the classic presets with every
+    /// Small valid changes on the classic presets with every
     /// profile always generate, with the apex at `backbox_top_height_mm`.
     #[test]
     fn valid_backboxes_generate(g in valid()) {

@@ -1,4 +1,4 @@
-//! REQ-WEB-022: property tests of the trigger message protocol.
+//! Property tests of the trigger message protocol.
 //!
 //! * encode/parse round trip;
 //! * arbitrary bytes through `pwa_submit` never panic and accepted + rejected
@@ -18,7 +18,7 @@ use proptest::prelude::*;
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-022: `parse_record(encode_trigger(..))` round-trips every
+    /// `parse_record(encode_trigger(..))` round-trips every
     /// valid id, every gain bit pattern and every `at`.
     #[test]
     fn req_web_022_round_trip(id in 0u32..=65_535, bits in any::<u32>(), at in any::<u32>()) {
@@ -34,7 +34,7 @@ proptest! {
         }
     }
 
-    /// REQ-WEB-022: ids above 65535 and any op other than 1 are rejected.
+    /// Ids above 65535 and any op other than 1 are rejected.
     #[test]
     fn req_web_022_rejects(op in any::<u32>(), id in any::<u32>(), tail in any::<[u8; 8]>()) {
         let mut r = [0u8; 16];
@@ -45,7 +45,7 @@ proptest! {
         prop_assert_eq!(ok, op == OP_TRIGGER && id <= 65_535);
     }
 
-    /// REQ-WEB-022 / R11: bounded random bytes through `pwa_submit` never
+    /// R11: bounded random bytes through `pwa_submit` never
     /// panic, and every record (a trailing partial one included) is either
     /// accepted, rejected or dropped.
     #[test]
@@ -74,7 +74,7 @@ proptest! {
         unsafe { pwa_free(e) };
     }
 
-    /// REQ-WEB-022: the engine equals a reference `Mixer` driven by an
+    /// The engine equals a reference `Mixer` driven by an
     /// independent model of the scheduling rule, bit for bit.
     #[test]
     fn req_web_022_differential(
@@ -356,7 +356,7 @@ fn differential(ring: u32, ops: &[Op]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// REQ-WEB-022: a fixed scenario through the differential harness that hits
+/// A fixed scenario through the differential harness that hits
 /// ring-full, pending-full, a past `at`, equal `at` and NaN/inf gains.
 #[test]
 fn req_web_022_differential_fixed_edges() {

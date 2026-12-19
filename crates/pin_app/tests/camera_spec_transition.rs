@@ -1,6 +1,6 @@
-//! KP-020 / #100 Independent Tester: preset transitions (REQ-CAM-006), the
-//! Custom preset (REQ-CAM-003) and robustness of the rig under random call
-//! sequences (docs/SPEC.md §7.2).
+//! KP-020 / #100 Independent Tester: preset transitions, the
+//! Custom preset and robustness of the rig under random call
+//! sequences.
 //!
 //! Black-box and GPU-free; simulated (tick) time only.
 #![allow(clippy::needless_range_loop)]
@@ -34,8 +34,8 @@ fn on_standard(f: &MachineFrame) -> (CameraRig, u64) {
     (rig, 3000)
 }
 
-/// REQ-CAM-006: the transition lasts at most 300 ms and has a usable
-/// length; the margin constant is at least 2 % (REQ-CAM-007).
+/// The transition lasts at most 300 ms and has a usable
+/// length; the margin constant is at least 2 %.
 #[test]
 fn req_cam_006_constants() {
     let t = CameraRig::TRANSITION_MS;
@@ -45,7 +45,7 @@ fn req_cam_006_constants() {
     assert!(m >= 0.02, "MARGIN {m} < 0.02");
 }
 
-/// REQ-CAM-006 / issue acceptance criterion 3: from Standard to every other
+/// Issue acceptance criterion 3: from Standard to every other
 /// desktop preset the blend starts at the current camera, is in transition
 /// for exactly `TRANSITION_MS` of tick time (the same at 1, 7 and 16 ms
 /// steps), lands bit for bit on the static destination, moves the eye
@@ -146,7 +146,7 @@ fn req_cam_006_transition_from_standard_to_every_preset() {
     }
 }
 
-/// REQ-CAM-006: switching again mid-transition starts from the current
+/// Switching again mid-transition starts from the current
 /// camera (continuous) and lands on the new destination.
 #[test]
 fn req_cam_006_switch_mid_transition_is_continuous() {
@@ -200,7 +200,7 @@ fn req_cam_006_switch_mid_transition_is_continuous() {
     }
 }
 
-/// REQ-CAM-006: `set_preset` with the current preset is a no-op (at rest
+/// `set_preset` with the current preset is a no-op (at rest
 /// and mid-transition).
 #[test]
 fn req_cam_006_same_preset_is_noop() {
@@ -268,7 +268,7 @@ fn scripted_run(f: &MachineFrame) -> Vec<PbrCamera> {
     out
 }
 
-/// REQ-CAM-006 / issue acceptance criterion 3: the same sequence of calls
+/// Issue acceptance criterion 3: the same sequence of calls
 /// and ticks gives bit-identical cameras at every step.
 #[test]
 fn req_cam_006_deterministic_for_a_tick_sequence() {
@@ -282,7 +282,7 @@ fn req_cam_006_deterministic_for_a_tick_sequence() {
     }
 }
 
-/// REQ-CAM-007 / R11: `set_aspect` with a non-finite or non-positive value
+/// R11: `set_aspect` with a non-finite or non-positive value
 /// is treated as 1.0.
 #[test]
 fn req_cam_007_bad_aspect_is_one() {
@@ -303,7 +303,7 @@ fn req_cam_007_bad_aspect_is_one() {
     }
 }
 
-// ------------------------------------------------------------ REQ-CAM-003
+// ------------------------------------------------------------
 
 /// The Custom camera for `p` (a rig on Custom given the parameters and run
 /// past any blend).
@@ -318,7 +318,7 @@ fn custom_camera(f: &MachineFrame, p: CustomCameraParams) -> PbrCamera {
 }
 
 /// Asserts the Custom camera of the (in-range) parameters `p` matches the
-/// REQ-CAM-003 definition.
+/// definition.
 fn check_custom(f: &MachineFrame, p: CustomCameraParams, what: &str) {
     let c = custom_camera(f, p);
     assert!(camera_finite(&c), "{what}: {c:?}");
@@ -350,7 +350,7 @@ fn check_custom(f: &MachineFrame, p: CustomCameraParams, what: &str) {
     );
 }
 
-/// REQ-CAM-003: the default Custom parameters are in range and give the
+/// The default Custom parameters are in range and give the
 /// camera the definition requires (eye x = playfield centre + lateral, y =
 /// front edge − distance, z = height; forward (0, cos p, −sin p); fov).
 #[test]
@@ -362,7 +362,7 @@ fn req_cam_003_custom_default_matches_definition() {
     }
 }
 
-/// REQ-CAM-003: each parameter is adjustable on its own and changes only
+/// Each parameter is adjustable on its own and changes only
 /// what it should (distance → eye y, height → eye z, lateral → eye x, pitch
 /// → forward, fov → fov).
 #[test]
@@ -416,7 +416,7 @@ fn req_cam_003_custom_each_parameter_alone() {
     }
 }
 
-/// REQ-CAM-003 / R11: out-of-range and non-finite parameters give a finite,
+/// R11: out-of-range and non-finite parameters give a finite,
 /// clamped camera and never panic; `clamped` is idempotent and the camera
 /// of raw parameters is the camera of their clamped form.
 #[test]
@@ -486,7 +486,7 @@ fn rot(c: &PbrCamera) -> [[f64; 3]; 3] {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// REQ-CAM-003 property: over the Custom parameter space (including far
+    /// Property: over the Custom parameter space (including far
     /// out of range) the camera is finite and the view rotation is
     /// orthonormal with determinant 1.
     #[test]
@@ -577,7 +577,7 @@ const ALL: [CameraPreset; 14] = [
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
-    /// REQ-CAM-006 / REQ-CAM-005 property: random sequences of
+    /// Property: random sequences of
     /// `set_preset`, `update` (0..5 balls, ticks non-decreasing),
     /// `set_aspect`, `set_custom` and `set_cabinet` (including non-finite
     /// values) never panic and always give a finite camera with

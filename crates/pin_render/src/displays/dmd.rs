@@ -252,7 +252,7 @@ impl Canvas {
     }
 
     /// Draws `text`; only the dots inside the clip are visited, so the cost
-    /// is bounded by the clip area whatever the text's size (D25).
+    /// is bounded by the clip area whatever the text's size.
     #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
@@ -399,8 +399,8 @@ impl DmdFrame {
     }
 
     /// [`compose`](Self::compose) with the table's `fonts` (a bundle's
-    /// `font_dmd_*` sheets, D32) and `persist` values for the
-    /// `{persist:<key>}` text placeholder (SPEC §4 5.3).
+    /// `font_dmd_*` sheets) and `persist` values for the
+    /// `{persist:<key>}` text placeholder.
     pub fn compose_with(
         spec: &DmdSpec,
         scene: &Scene,
@@ -517,7 +517,7 @@ impl DmdFrame {
                 // live score legible if a host substitutes a dot panel.
                 LayerKind::Score | LayerKind::Instrument { .. } => {
                     // The layout box is the layer box ∩ the display, so a huge or
-                    // off-screen box cannot blow up text sizes (D25).
+                    // off-screen box cannot blow up text sizes.
                     let b = box_px(layer.w * fw, layer.h * fh);
                     let b = [b[0].max(0.0), b[1].max(0.0), b[2].min(fw), b[3].min(fh)];
                     let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
@@ -633,8 +633,7 @@ struct DmdResources {
     layout: wgpu::BindGroupLayout,
     dots: wgpu::Texture,
     dots_view: wgpu::TextureView,
-    /// Per-viewport uniform slots (persistent, DECISIONS "#132 —
-    /// Persistent display buffers").
+    /// Per-viewport uniform slots (persistent).
     uniforms: UniformPool<48>,
     /// Bind group of the uniform pool and the dot texture, and the pool
     /// generation it was built for.
@@ -873,7 +872,7 @@ mod frame_get_tests {
     use super::DmdFrame;
     use proptest::prelude::*;
 
-    /// SPEC section 4 displays: `get` returns the off dot for a missing
+    /// Displays: `get` returns the off dot for a missing
     /// entry (short or empty `dots`) and for out-of-range coordinates, equal
     /// to an unlit in-range dot, and never panics.
     #[test]

@@ -1,4 +1,4 @@
-//! Debug line renderer (PLAN §4 Subphase 1.4).
+//! Debug line renderer.
 //!
 //! * [`DebugLines`]: a fixed-capacity line list (no allocation after
 //!   construction) filled by [`snapshot_lines`], [`box_lines`],

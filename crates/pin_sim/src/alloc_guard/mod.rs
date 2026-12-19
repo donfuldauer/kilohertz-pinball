@@ -1,4 +1,4 @@
-//! The allocation guard around `step_1ms()` (PLAN.md §2.3 rule 4, D5).
+//! The allocation guard around `step_1ms()`.
 //!
 //! [`CountingAlloc`] forwards to the system allocator and counts, per
 //! thread, every allocation, zeroed allocation and reallocation made while
@@ -15,14 +15,14 @@
 //! Without the allocator installed every count is 0; [`is_installed`] tells
 //! the two apart.
 //!
-//! Exemptions (PLAN.md §2.3 rule 4): the Lua VM allocates from its own capped
+//! Exemptions: the Lua VM allocates from its own capped
 //! arena (mlua routes it through the global allocator), and a hot-reload swap
 //! tick may allocate. The simulation marks its calls into a Lua backend with
 //! an [`ExemptScope`]: allocations inside one are counted separately
 //! ([`count_allocs_split`]) and do not fail [`assert_no_alloc`]. Even a script
 //! that creates no objects makes the VM allocate now and then, because the
-//! collector shrinks the VM's call-info list and the next call regrows it
-//! (DECISIONS.md "2.5 — allocation guard and the Lua arena"). Wasm backends
+//! collector shrinks the VM's call-info list and the next call regrows it.
+//! Wasm backends
 //! are not exempt.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -143,7 +143,7 @@ pub fn count_allocs_split<R>(f: impl FnOnce() -> R) -> (R, u64, u64) {
 }
 
 /// Runs `f` and panics if it allocated on this thread outside an
-/// [`ExemptScope`] (D5). The panic
+/// [`ExemptScope`]. The panic
 /// message names `what` and the count.
 ///
 /// # Panics

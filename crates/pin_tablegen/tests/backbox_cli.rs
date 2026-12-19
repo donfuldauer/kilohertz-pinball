@@ -1,6 +1,6 @@
 //! #136 (KP-055): the `pin_tablegen` command line builds the backbox
-//! (`--backbox`, SPEC §4 Subphases 4.3 and 5.5) and the whole Feature Lab
-//! bundle (`pin_tablegen build`, SPEC §4 Subphase 6.4), byte-identical to
+//! (`--backbox`) and the whole Feature Lab
+//! bundle (`pin_tablegen build`), byte-identical to
 //! the retired pin_app example's output at the parent commit (e87b2c7).
 //!
 //! `tests/fixtures/feature_lab_bundle.digests` holds, for every file of the
@@ -128,7 +128,7 @@ fn build_lab_with_cli(dir: &Path) {
     }
 }
 
-/// SPEC §4 Subphase 6.4, #136 acceptance 1: the CLI's Feature Lab bundle is
+/// #136 acceptance 1: the CLI's Feature Lab bundle is
 /// byte-identical, file by file, to the example's at the parent commit, and
 /// the build is deterministic.
 #[test]
@@ -189,7 +189,7 @@ fn with_backbox(out: &Path, backbox: &Path) -> Output {
     run(args)
 }
 
-/// SPEC §4 Subphase 5.5 (and 4.3): `--backbox` writes `backbox.glb` and
+/// And 4.3: `--backbox` writes `backbox.glb` and
 /// `backbox_colliders.glb`, the merged table.toml carries the aimed VUK, and
 /// the playfield preserves all plain nodes and adds the entrance cup and rim.
 #[test]
@@ -318,8 +318,7 @@ fn up_of(pitch_deg: f32) -> [f32; 3] {
 }
 
 proptest! {
-    /// DECISIONS "6.4 — backbox VUK aimed through the entry transition":
-    /// the VUK velocity is VUK_RISE_M_S up the backbox plus VUK_LATERAL_M_S
+    /// The VUK velocity is VUK_RISE_M_S up the backbox plus VUK_LATERAL_M_S
     /// across it, and lies in the backbox plane.
     #[test]
     fn vuk_eject_aims_up_the_backbox_plane(

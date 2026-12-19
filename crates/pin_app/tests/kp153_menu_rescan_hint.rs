@@ -1,4 +1,4 @@
-//! KP-153 (#350), SPEC §4 Subphase 4.4 (menu UI: every menu action is
+//! KP-153 (#350), (menu UI: every menu action is
 //! reachable from cabinet input): the open menu's bottom hint names the
 //! rescan input and agrees with the real bindings (`MENU_RESCAN_SCANCODE`,
 //! `MENU_RESCAN_BUTTON`). Black-box, headless and GPU-free (R5); no sleeps
@@ -41,13 +41,13 @@ fn rescan_clause(hint: &str) -> String {
         .to_owned()
 }
 
-/// SPEC §4 4.4: the hint contains "rescan" (case-insensitive).
+/// The hint contains "rescan" (case-insensitive).
 #[test]
 fn kp153_hint_mentions_rescan() {
     assert!(menu_hint_text().to_lowercase().contains("rescan"));
 }
 
-/// SPEC §4 4.4: the hint names both bound inputs; the bindings are pinned
+/// The hint names both bound inputs; the bindings are pinned
 /// through the constants so a rebinding that forgets the hint fails.
 #[test]
 fn kp153_hint_names_key_and_button_of_the_bindings() {
@@ -68,7 +68,7 @@ fn kp153_hint_names_key_and_button_of_the_bindings() {
     );
 }
 
-/// SPEC §4 4.4 (regression): the five original clauses survive in order and
+/// Regression: the five original clauses survive in order and
 /// the rescan clause is joined to them with the same " · " separator.
 #[test]
 fn kp153_original_clauses_kept_in_order_with_same_separator() {
@@ -92,7 +92,7 @@ fn kp153_original_clauses_kept_in_order_with_same_separator() {
     assert!(!ORIGINAL.contains(&rescan.as_str()));
 }
 
-/// SPEC §4 4.4 (determinism): identical on repeated calls, one line, short.
+/// Determinism: identical on repeated calls, one line, short.
 #[test]
 fn kp153_hint_is_deterministic_single_line_and_short() {
     let a = menu_hint_text();
@@ -139,7 +139,7 @@ fn open_state() -> MenuState {
     m
 }
 
-/// SPEC §4 4.4, R12 (a): the open menu draws the hint (rescan, D-pad down and
+/// R12 (a): the open menu draws the hint (rescan, D-pad down and
 /// the first clause) at a normal and a narrow overlay size; closed draws none.
 #[test]
 fn kp153_rendered_frame_contains_hint_open_and_not_closed() {
@@ -242,7 +242,7 @@ fn open_rig(tag: &str) -> Rig {
     }
 }
 
-/// SPEC §4 4.4 (binding agreement): with the menu open, both inputs the hint
+/// Binding agreement: with the menu open, both inputs the hint
 /// names produce a rescan request (`MenuInput::Rescan`), so the hint cannot
 /// name an input that does nothing.
 #[test]

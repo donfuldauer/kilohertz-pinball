@@ -1,6 +1,5 @@
 // #179 KP-085 Independent Tester: the startup self-test of the wasm32
-// engine module in Node (REQ-WEB-009), plus the validated tick-count API
-// (D44, REQ-WEB-017).
+// engine module in Node, plus the validated tick-count API.
 //
 // usage: PIN_WEB_PKG=<pkg> node check_selftest.mjs
 // env:   PIN_WEB_PKG  directory with pin_web.js and pin_web_bg.wasm

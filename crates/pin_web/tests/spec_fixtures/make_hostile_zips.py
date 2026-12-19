@@ -1,4 +1,4 @@
-"""#177 KP-083 Independent Tester (REQ-WEB-007, SPEC 3.5, R11): writes a small
+"""#177 KP-083 Independent Tester (R11): writes a small
 hostile-zip set with Python's own zipfile writer (independent of the Rust
 writer in support.rs), for spec_web_loader.rs.
 

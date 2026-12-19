@@ -1,5 +1,5 @@
 //! `pin_assetgen`: Code-generated, licence-clean placeholder sounds, fonts and
-//! art (Subphase 4.6, D32: no table depends on third-party files).
+//! art (Subphase 4.6: no table depends on third-party files).
 //!
 //! [`generate_kit`] writes the whole kit for one table into a bundle
 //! directory and records it in `<out_dir>/assets.toml` ([`MANIFEST_FILE`]):
@@ -25,7 +25,7 @@
 //!
 //! The cabinet, backbox and apron images ([`art::CABINET_ART`], in that
 //! manifest order after the insert labels) are [`art::cabinet_art`] of the
-//! [`KIT_CABINET_PRESET`] cabinet and the table theme (REQ-CAB-002, D32).
+//! [`KIT_CABINET_PRESET`] cabinet and the table theme.
 //!
 //! Sound effects, motifs and font sheets are the same for every table; the
 //! music loop and all images depend on the [`TableMeta`] (title, palette,
@@ -469,7 +469,7 @@ pub fn generate_kit(meta: &TableMeta, out_dir: &Path) -> std::io::Result<KitMani
 /// [`art::playfield_from_layout`] of `layout` and `table` (inserts, shot
 /// lanes and title band where the generated playfield puts them, the motif
 /// of `table.effective_theme()`), the image the generated `playfield.glb`
-/// maps onto its floor (REQ-VIS-003), and the cabinet art
+/// maps onto its floor, and the cabinet art
 /// ([`art::CABINET_ART`]) is drawn with `table.effective_theme()` (its title
 /// and motif; [`generate_kit`] uses `meta.title` and the default motif).
 /// [`stable_ids`] are unchanged. Explicitly opted-in scene reels are
@@ -878,7 +878,7 @@ mod tests {
         ),
     ];
 
-    /// REQ-CAB-002 / D32 (#112 KP-031, R10): the kit's entries before #112
+    /// #112 KP-031, R10: the kit's entries before #112
     /// are unchanged (ids, paths, order, file bytes); the cabinet art is
     /// appended after them in [`art::CABINET_ART`] order.
     #[test]
@@ -901,7 +901,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// REQ-CAB-002 / D32 (#109 KP-028): the layout kit has the same ids,
+    /// #109 KP-028: the layout kit has the same ids,
     /// paths and order as `generate_kit`; the manifest hashes are the files'
     /// SHA-256; two runs are byte-identical; `generate_kit` itself is
     /// unchanged. Besides `img_playfield`, the layout kit's cabinet art

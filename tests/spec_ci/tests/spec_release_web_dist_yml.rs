@@ -1,5 +1,5 @@
 //! Structure of the `web-dist` job of `.github/workflows/release.yml` and its wiring into
-//! `draft-release` (#186 KP-092; D43, SPEC §4 Phase 9 `WEB`, REQ-WEB-025: draft prereleases carry
+//! `draft-release` (#186 KP-092; `WEB`: draft prereleases carry
 //! `kilohertz-web-<version>.zip`, the static site plus `serve.cjs`).
 //!
 //! Each check is a function of the workflow text, so the mutation self-tests at the end can show

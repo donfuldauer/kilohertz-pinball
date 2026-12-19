@@ -1,6 +1,6 @@
 //! Independent Tester spec tests, Subphase 3.4, verification criteria 2 and 3:
 //! the per-tick telemetry differ/encoder, the decoder and the loopback path.
-//! Written from the brief (Appendix B) alone; the only implementation-specific
+//! Written from the brief alone; the only implementation-specific
 //! parts are the small adapters below.
 
 // Style lints only; test code favours explicit index loops and step-by-step setup.
@@ -90,7 +90,7 @@ fn magnet_len() -> usize {
 type Decoded = (TelemetryHeader, Vec<TelemetryEntry>);
 
 /// Encodes one tick into a cleared batch and decodes everything it yields,
-/// checking the per-datagram invariants of Appendix B on the way.
+/// checking the per-datagram invariants of on the way.
 fn tick(
     enc: &mut TelemetryEncoder,
     batch: &mut DatagramBatch,
@@ -283,7 +283,7 @@ fn flipper_pulse_is_reported_on_its_own_tick() {
     );
     assert_eq!(entries.len(), 2, "only what changed: {entries:?}");
 
-    // Exact wire bytes (Appendix B): the two entries in either order.
+    // Exact wire bytes: the two entries in either order.
     let bytes = &datagrams(&batch)[0];
     assert_eq!(bytes.len(), 32);
     assert_eq!(&bytes[..8], &[b'P', b'N', b'T', b'L', 1, 0, 2, 0]);

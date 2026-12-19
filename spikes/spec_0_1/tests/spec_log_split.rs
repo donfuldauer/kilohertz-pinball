@@ -1,4 +1,4 @@
-//! Contract: the per-unit folders `docs/decisions/` and `docs/queue/` no longer exist, and the
+//! Contract: the per-unit folders of the old record layout no longer exist, and the
 //! decision-log and queue line validators (kept as pure functions over text) reject malformed
 //! input and never panic. The decision log and queue files themselves are deleted from the
 //! repository, so no test reads them.
@@ -9,7 +9,7 @@ use spec_0_1::repo_root;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-/// Last section of the log as it was frozen on 2026-11-18 (D41). The sections
+/// Last section of the log as it was frozen on 2026-11-18. The sections
 /// before it keep their original layout; every section after it follows the
 /// current format.
 const LAST_FROZEN: &str = "w7pre-ci-main-no-cancel — main push runs are not cancelled (2026-11-18)";

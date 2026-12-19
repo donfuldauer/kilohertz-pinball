@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local static server for the browser version (#178 KP-084; D43, REQ-WEB-010, design W20).
+// Local static server for the browser version (#178 KP-084; design W20).
 //
 // usage: node scripts/web/serve.cjs [ROOT] [PORT] [--host ADDR] [--tls CERT KEY] [--coop]
 //                                   [--results FILE] [--max-body BYTES]

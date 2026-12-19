@@ -1,8 +1,7 @@
-//! Issue #205 (KP-099), SPEC §8 (CI): the `gpu-tests-cross` job must finish, including the
-//! `Swatinem/rust-cache@v2` post-step save, inside the job cap (DECISIONS.md
-//! "#205 KP-099 — gpu-tests-cross build budget and robust cache save"). Issue #433 (KP-185)
+//! Issue #205 (KP-099), (CI): the `gpu-tests-cross` job must finish, including the
+//! `Swatinem/rust-cache@v2` post-step save, inside the job cap. Issue #433 (KP-185)
 //! raised that cap from 45 to 60 minutes for this main-only job, because a cold cache (an
-//! eviction under the 10 GB repository limit) no longer fit 45 (DECISIONS.md "#433 KP-185").
+//! eviction under the 10 GB repository limit) no longer fit 45.
 //!
 //! Checked against `.github/workflows/ci.yml`: the cap is 60 minutes, debug info is
 //! zero, the build (`cargo nextest run --no-run`) is a bounded step before the test run,
@@ -64,7 +63,7 @@ fn step_by_id<'a>(steps: &'a [Yaml], id: &str) -> (usize, &'a Yaml) {
         .unwrap_or_else(|| panic!("{JOB} has no step with id `{id}`"))
 }
 
-/// Issue #433 (KP-185), SPEC §8; amends #205 (KP-099): the job cap is 60 minutes.
+/// Issue #433 (KP-185); amends #205 (KP-099): the job cap is 60 minutes.
 #[test]
 fn gpu_cross_cache_job_timeout_is_60_minutes() {
     let j = Workflow::load("ci.yml").job(JOB).expect("job present");
@@ -375,7 +374,7 @@ fn gpu_cross_cache_budget_leaves_time_for_the_cache_save() {
     }
 }
 
-/// Issue #433 (KP-185), SPEC §8: at the start of the job (1 min used, + 1 min set-up
+/// Issue #433 (KP-185): at the start of the job (1 min used, + 1 min set-up
 /// allowance) the build budget is clamped to MAX_BUILD_MIN 32 on a cold and on a warm cache:
 /// min(32, 60 - 5 - 2) = 32 and min(32, 60 - 1 - 2) = 32.
 #[test]
@@ -391,7 +390,7 @@ fn gpu_cross_cache_build_budget_at_start_is_clamped_to_max_build_min_kp185() {
     }
 }
 
-/// Issue #433 (KP-185), SPEC §8: the cold-cache path measured in run 48744893248 (2 min
+/// Issue #433 (KP-185): the cold-cache path measured in run 48744893248 (2 min
 /// set-up, 21 min build, ~20 min of tests: 2742 of 3235 tests in 1010.7 s, scaled to ~1193 s)
 /// fits the 60-minute cap with margin, and the worst case (the full 32-minute build) still
 /// leaves MIN_TEST_MIN for the tests and the cache-save reserve inside the cap.

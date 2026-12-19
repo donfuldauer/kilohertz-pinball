@@ -1,4 +1,4 @@
-// pin_web_audio main-thread helper (REQ-WEB-022, D43). ES module, ES2020,
+// pin_web_audio main-thread helper. ES module, ES2020,
 // no dependencies, strict-CSP safe (no eval, no inline script).
 //
 //   createWebAudio(ctx, { wasmBytes, budgetMiB = 64, triggerCapacity = 64,

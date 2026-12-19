@@ -1,7 +1,7 @@
 //! Regression guard for proptest 1.12.0's faulty `debug_assert!` in
 //! `FloatUniform::sample` (`self.low - result < initial.step` is wrong when the
 //! split-interval step is negative). The workspace `Cargo.toml` turns debug assertions
-//! off for the `proptest` package only (DECISIONS "w7pre-proptest-f32"); this test fails
+//! off for the `proptest` package only; this test fails
 //! with a panic if that override is removed while the upstream defect is still present.
 //!
 //! The seeds were found by an offline scan (one sample per ChaCha seed whose first 8

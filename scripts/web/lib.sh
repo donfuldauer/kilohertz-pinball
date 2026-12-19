@@ -1,6 +1,6 @@
 #!/bin/sh
 # shellcheck shell=sh
-# Shared helpers of the browser build scripts in scripts/web/ (#178 KP-084; D43, REQ-WEB-026,
+# Shared helpers of the browser build scripts in scripts/web/ (#178 KP-084; 
 # design W20). Sourced by fetch_tools.sh, build_web.sh, check_module.sh and size_report.sh; it
 # only defines khz_* functions.
 #

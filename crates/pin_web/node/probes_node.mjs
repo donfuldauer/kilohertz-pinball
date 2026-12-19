@@ -1,4 +1,4 @@
-// #177 KP-083 Node probes check (REQ-WEB-005, REQ-WEB-006, REQ-WEB-007): in
+// #177 KP-083 Node probes check: in
 // the combined wasm32 engine module, the S2 79-case Lua sandbox corpus, the
 // S8 audit probes (heap trace included), the budget edge, the 82-line Wasm
 // corpus and the 33-file hostile zip corpus give the native lines byte for

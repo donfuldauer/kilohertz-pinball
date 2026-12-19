@@ -75,7 +75,7 @@ pub fn hud_lines(s: &ProfilerSnapshot) -> Vec<String> {
     ]
 }
 
-/// App-level rates shown under the profiler lines (REQ-LAT-003): they come
+/// App-level rates shown under the profiler lines: they come
 /// from the orchestrator's counters, not from the profiler, so they are
 /// passed in rather than read from a [`ProfilerSnapshot`].
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -112,7 +112,7 @@ pub fn hud_rate_lines(r: &HudRates) -> [String; 2] {
     ]
 }
 
-/// The full profiler HUD of the app (REQ-LAT-003): the four
+/// The full profiler HUD of the app: the four
 /// [`hud_lines`] of `s` (unchanged) followed by the two
 /// [`hud_rate_lines`] of `r` (presented fps, dropped ticks).
 #[must_use]

@@ -1,5 +1,5 @@
 //! #109 (KP-028) Independent Tester spec tests, deliverable 3: "Asset
-//! hashes stable; IDs resolve" (REQ-CAB-002, D32: `img_playfield` ->
+//! hashes stable; IDs resolve" (`img_playfield` ->
 //! `art/playfield.png`), library and command-line builds.
 
 mod spec_kp028_support;
@@ -71,7 +71,7 @@ fn assert_same_tree(a: &Path, b: &Path, what: &str) {
     }
 }
 
-/// D32 / REQ-CAB-002: `img_playfield` resolves to `art/playfield.png`, its
+/// `img_playfield` resolves to `art/playfield.png`, its
 /// hash is the file's SHA-256, the ids are `stable_ids()`, and the glb's
 /// image uri is that path.
 fn check_ids_resolve(dir: &Path, what: &str) -> KitManifest {
@@ -113,7 +113,7 @@ fn check_ids_resolve(dir: &Path, what: &str) -> KitManifest {
     kit
 }
 
-/// Acceptance "Asset hashes stable; IDs resolve" (D32, REQ-CAB-002): two
+/// Acceptance "Asset hashes stable; IDs resolve": two
 /// library builds and one command-line build of the same table are byte
 /// identical (playfield.glb, table.toml, assets.toml, art/playfield.png and
 /// every kit file), and the ids resolve.
@@ -143,7 +143,7 @@ fn d32_builds_are_byte_identical_and_ids_resolve() {
     }
 }
 
-/// D32 / REQ-CAB-002 (brief 3): every kit file other than `img_playfield`
+/// Brief 3: every kit file other than `img_playfield`
 /// equals `generate_kit`'s byte for byte, with the same ids, paths and
 /// order; `generate_kit` keeps its own generic `art/playfield.png`, which
 /// differs from the layout one.
@@ -207,7 +207,7 @@ fn split(h: &[(String, String)]) -> (String, Vec<(String, String)>) {
     )
 }
 
-/// D32 / REQ-CAB-002 (brief 3): changing the theme title or an insert
+/// Brief 3: changing the theme title or an insert
 /// position changes `art/playfield.png`'s hash and no other kit hash;
 /// changing the palette changes the playfield hash and leaves the other
 /// files as `generate_kit` makes them for the new palette.
@@ -233,7 +233,7 @@ fn d32_playfield_hash_tracks_title_palette_and_inserts() {
     let retitled = fixture_table("Another Title", &FIX_PALETTE, "geometric");
     let (pf2, rest2) = split(&kit_hashes(&layout, &retitled, &meta, "h_title"));
     assert_ne!(pf2, pf0, "the theme title did not change the playfield");
-    // #112 KP-031 (REQ-CAB-002): exactly the seven cabinet surfaces that draw
+    // #112 KP-031: exactly the seven cabinet surfaces that draw
     // the theme title change too; every other kit file stays byte-equal.
     const TITLED: [&str; 7] = [
         "img_cabinet_side_left",

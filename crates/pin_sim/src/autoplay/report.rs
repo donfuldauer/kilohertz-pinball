@@ -25,7 +25,7 @@
 //!
 //! # Gate A1
 //!
-//! [`SoakReport::gate_a1`] applies the soak criteria of PLAN Gate A1 as code
+//! [`SoakReport::gate_a1`] applies the soak criteria of as code
 //! (see [`GateA1Verdict`]): at least [`GATE_A1_GAMES`] games, zero stuck / endless / escaped / non-finite
 //! balls, full coverage, a median ball time of 15..=120 s (judged at skill `standard`
 //! only) and a 99.9th-percentile tick strictly under 0.35 ms. It only reads
@@ -38,7 +38,7 @@
 //! [`SoakReport::ball_time_ms`] at its observed age, a lower bound of its
 //! real time on the table, so the median can only be under-, never
 //! over-estimated by it; [`SoakReport::ball_time_censored`] says how many
-//! samples are such lower bounds (DECISIONS.md "A1-endless-detector — censored ball times").
+//! samples are such lower bounds.
 
 use core::fmt::Write as _;
 
@@ -462,7 +462,7 @@ pub const GATE_A1_MEDIAN_MIN_MS: i64 = 15_000;
 /// Upper bound (inclusive) of the Gate A1 median ball time, ms.
 pub const GATE_A1_MEDIAN_MAX_MS: i64 = 120_000;
 
-/// Games a Gate A1 soak must have played (PLAN Gate A1: a 1,000-game
+/// Games a Gate A1 soak must have played (a 1,000-game
 /// autoplay soak). [`SoakReport::gate_a1`] fails a report with fewer.
 pub const GATE_A1_GAMES: u32 = 1_000;
 

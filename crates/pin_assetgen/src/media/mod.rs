@@ -1,7 +1,7 @@
-//! Optional, originally composed show reels for REQ-MEDIA-001.
+//! Optional, originally composed show reels.
 //!
 //! The opt-in is an exact sound asset declaration, independent of the
-//! table's title or ID. Scene assets are separate from the fixed D32 kit.
+//! table's title or ID. Scene assets are separate from the fixed kit.
 //! Custom tables can reuse a reel or supply their own files.
 
 mod audio;

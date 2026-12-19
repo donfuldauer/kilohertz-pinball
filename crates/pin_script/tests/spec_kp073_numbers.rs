@@ -1,6 +1,6 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167) black-box spec tests, REQ-WEB-005, SPEC D10 KHZ 30 and 36,
-//! D9 / SPEC §2.4: Lua number text and parsing are the same on every target.
+//! KP-073 (#167) black-box spec tests, KHZ 30 and 36: Lua number text and parsing are the same on
+//! every target.
 //!
 //! - hexadecimal numerals (`tonumber` and source literals) are correctly
 //!   rounded (round to nearest, ties to even; overflow to ±inf; underflow
@@ -204,7 +204,7 @@ fn vectors() -> Vec<(&'static str, u64, u64)> {
     v
 }
 
-/// REQ-WEB-005, KHZ 30 (req 2a): the C reader `khz_strx2number` returns
+/// KHZ 30 (req 2a): the C reader `khz_strx2number` returns
 /// Python's bits for the 4 vectors, consumes the whole numeral, and each
 /// result is subnormal.
 #[test]
@@ -226,7 +226,7 @@ fn req_web_005_khz_strx2number_gives_python_bits_on_glibc_wrong_vectors() {
     }
 }
 
-/// REQ-WEB-005, KHZ 30 (req 2b): the C library's `strtod` differs from
+/// KHZ 30 (req 2b): the C library's `strtod` differs from
 /// Python on each vector (glibc truncates). The host-library half is
 /// informational only: glibc builds differ (the CI runner's `strtod` is
 /// correct on all 4, the dev container's is wrong on all 4), so it is printed,
@@ -252,7 +252,7 @@ fn req_web_005_c_library_strtod_is_the_wrong_one_on_the_vectors() {
     println!("host strtod differs from Python on {differ} of 4 vectors (informational)");
 }
 
-/// REQ-WEB-005, KHZ 30 (req 2c): in Lua, `tonumber(s)` and the source literal
+/// KHZ 30 (req 2c): in Lua, `tonumber(s)` and the source literal
 /// give Python's bits; read back exactly (`f64::to_bits`), and also checked
 /// in Lua against the neighbours with `string.format('%a')`, which detects a
 /// one-ulp error.
@@ -356,7 +356,7 @@ const HEX_CASES: [(&str, u64); 34] = [
     ("0x1.cp-1073", 0x0000_0000_0000_0004),
 ];
 
-/// REQ-WEB-005, KHZ 30: `tonumber` and source literals read hexadecimal
+/// KHZ 30: `tonumber` and source literals read hexadecimal
 /// numerals correctly rounded (long mantissas, leading zeros, `0x.8`, `0x8.`,
 /// exponents up to overflow, subnormals, halfway ties to even, signs).
 #[test]
@@ -390,7 +390,7 @@ fn req_web_005_hex_numerals_are_correctly_rounded() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// REQ-WEB-005, #493. Each hex place shifts the leading one by four
+/// #493. Each hex place shifts the leading one by four
 /// bits. Check both directions of cancellation on native and wasm32.
 #[test]
 fn req_web_005_hex_exponents_cancel_long_mantissas() {
@@ -439,7 +439,7 @@ fn req_web_005_hex_exponents_cancel_long_mantissas() {
     }
 }
 
-/// REQ-WEB-005, KHZ 30: invalid numerals give nil (Lua 5.4 rules); a hex
+/// KHZ 30: invalid numerals give nil (Lua 5.4 rules); a hex
 /// numeral without `.` or `p` is an integer (wrapping), as in stock Lua.
 #[test]
 fn req_web_005_invalid_hex_numerals_give_nil() {
@@ -462,7 +462,7 @@ fn req_web_005_invalid_hex_numerals_give_nil() {
     }
 }
 
-/// REQ-WEB-005, KHZ 30: random long hexadecimal numerals (20-40 digits,
+/// KHZ 30: random long hexadecimal numerals (20-40 digits,
 /// random point and exponent, many near-halfway), through `tonumber` and as
 /// literals, equal the exact reference reader.
 #[test]
@@ -518,7 +518,7 @@ fn req_web_005_random_long_hex_numerals_match_reference() {
 // ---------------------------------------------------------------------------
 // Requirement 3b: '%a' formatting against glibc.
 
-/// REQ-WEB-005, KHZ 30: `string.format` with `%a %A %.0a %.1a %.3a %.13a
+/// KHZ 30: `string.format` with `%a %A %.0a %.1a %.3a %.13a
 /// %20a %-20a| %+a % a %#a %020a` of 0, -0, 1, 0.5, 1.5, 255.75, 5e-324,
 /// the largest subnormal, the smallest normal, the largest finite, inf and
 /// -inf gives glibc's text (subnormals in the `0x0.<hex>p-1022` form).
@@ -565,7 +565,7 @@ fn req_web_005_percent_a_formats_equal_glibc() {
 // ---------------------------------------------------------------------------
 // Requirement 3c: NaN text and the rest of the number text.
 
-/// REQ-WEB-005, KHZ 36: every way of making a NaN prints as "nan" (no sign),
+/// KHZ 36: every way of making a NaN prints as "nan" (no sign),
 /// with either sign bit.
 #[test]
 fn req_web_005_nan_text_is_nan_without_sign() {
@@ -599,11 +599,10 @@ fn req_web_005_nan_text_is_nan_without_sign() {
     }
 }
 
-/// REQ-WEB-005, KHZ 36: `string.format` of a NaN of either sign has no `-`,
+/// KHZ 36: `string.format` of a NaN of either sign has no `-`,
 /// with width and the `-` flag applied; uppercase conversions (`%E %G %A`)
 /// give "NAN"; `%+f` gives "+nan"; `%q` gives `(0/0)`; infinities keep their
-/// sign. `%F` is not a Lua 5.4 conversion and stays an error (DECISIONS.md,
-/// "#167 KP-073 — `%F` is not a Lua 5.4 conversion").
+/// sign. `%F` is not a Lua 5.4 conversion and stays an error.
 #[test]
 fn req_web_005_nan_formats_have_no_sign_and_keep_padding() {
     let l = lua();
@@ -663,7 +662,7 @@ fn req_web_005_nan_formats_have_no_sign_and_keep_padding() {
     }
 }
 
-/// REQ-WEB-005: the rest of the number text is stock Lua 5.4 (`%.14g`, a
+/// The rest of the number text is stock Lua 5.4 (`%.14g`, a
 /// `.0` on integral floats; values checked with Python's `'%.14g'`).
 #[test]
 fn req_web_005_number_text_is_unchanged_from_lua_5_4() {
@@ -716,7 +715,7 @@ fn tick(b: &mut LuaScriptBackend) {
     });
 }
 
-/// REQ-WEB-005, KHZ 36: inside the engine sandbox (`LuaConfig::engine()`),
+/// KHZ 36: inside the engine sandbox (`LuaConfig::engine()`),
 /// NaN text is "nan" and hex numerals read the same bits (a failed check
 /// raises, which faults the backend).
 #[test]
@@ -744,7 +743,7 @@ end
     assert!(!b.is_faulted(), "engine check failed: {:?}", b.last_error());
 }
 
-/// REQ-WEB-005, patch 15 unchanged: 40 × `tostring(1.5)` exceeds a 10 000-unit
+/// Patch 15 unchanged: 40 × `tostring(1.5)` exceeds a 10 000-unit
 /// budget (256 units per float conversion) and runs clean at 100 000.
 #[test]
 fn req_web_005_float_to_string_is_still_charged() {
@@ -781,7 +780,7 @@ fn req_web_005_float_to_string_is_still_charged() {
 // ---------------------------------------------------------------------------
 // R11: bounded random bytes through the parsers.
 
-/// R11, REQ-WEB-005: random byte strings to `tonumber`, random hexadecimal
+/// R11: random byte strings to `tonumber`, random hexadecimal
 /// source literals, and random format strings to `string.format` with
 /// `%a %e %f %g` conversions: no panic, no crash (errors are fine).
 #[test]
@@ -867,7 +866,7 @@ fn finite_f64() -> impl Strategy<Value = f64> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 4000, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-005, KHZ 30: for any finite float, `tonumber(string.format('%a', x))`
+    /// KHZ 30: for any finite float, `tonumber(string.format('%a', x))`
     /// gives the same bits, and `tonumber(string.format('%.17g', x))` the same value
     /// (bits for a float result; an integral `%.17g` text such as "-0" reads back
     /// as a Lua integer, compared by value).
@@ -882,7 +881,7 @@ proptest! {
         }
     }
 
-    /// REQ-WEB-005, KHZ 30: any hexadecimal numeral with up to 40 digits and
+    /// KHZ 30: any hexadecimal numeral with up to 40 digits and
     /// any exponent reads as the exact reference value.
     #[test]
     fn req_web_005_any_hex_numeral_matches_reference(

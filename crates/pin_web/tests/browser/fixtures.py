@@ -27,7 +27,7 @@ for table in ["apex_circuit", "sky_deck", "feature_lab"]:
     reference(table, out / f"bundles/{table}_lua.zip",
               out / f"recordings/{table}_bot60.khzrec", "game")
 
-# D45: paired switch edges on one tick share their budget.
+# Paired switch edges on one tick share their budget.
 (out / "adv.khzrec").write_bytes(helpers["recording"]())
 rewrite(out / "bundles/replay_table_lua.zip", out / "adv.zip", "rules.lua",
         (adv / "_frame.lua").read_bytes() + b"\n" + (adv / "loop.lua").read_bytes())
@@ -62,7 +62,7 @@ with (out / "corpus.txt").open("wb") as f:
 
 runpy.run_path("crates/pin_web/tests/browser/media.py")["make"](apex, out)
 
-# REQ-TBL-004 / REQ-WEB-002. Use the shipping bundles. Generate new input
+#. Use the shipping bundles. Generate new input
 # recordings for these specific table identities. Switch only the script
 # entry for a second pass through the alternate rules VM.
 

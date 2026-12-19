@@ -1,4 +1,4 @@
-//! Shadows (#96 KP-016, REQ-VIS-004): the GPU-free half.
+//! Shadows (#96 KP-016): the GPU-free half.
 //!
 //! The PBR pass ([`PbrRenderer`](crate::pbr::PbrRenderer)) gains one
 //! directional **room key light** ([`KeyLight`]) with an orthographic,
@@ -28,7 +28,7 @@
 
 use crate::pbr::math::Mat4;
 
-/// The shadow-map filter (REQ-VIS-004): box-weighted percentage-closer
+/// The shadow-map filter: box-weighted percentage-closer
 /// filtering with texel-sized steps, each tap a bilinear hardware
 /// comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,8 +67,7 @@ pub fn pcf_weights(filter: ShadowFilter) -> impl Iterator<Item = f32> {
     (0..taps).map(move |_| w)
 }
 
-/// Shadow quality knobs and the off switch (REQ-VIS-004; REQ-VIS-005
-/// quality presets set these plain fields).
+/// Shadow quality knobs and the off switch (quality presets set these plain fields).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowSettings {
     /// Master switch: the shadow map **and** the contact shadows. Off, the
@@ -161,7 +160,7 @@ impl Default for ShadowSettings {
     }
 }
 
-/// The room key light (REQ-VIS-004, REQ-VIEW-004): one directional light
+/// The room key light: one directional light
 /// shaded through the same BRDF as the point lights, shadowed by the map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyLight {
@@ -399,7 +398,7 @@ impl LightFrame {
     }
 }
 
-/// Fits the orthographic shadow frame of `light` (REQ-VIS-004): looking
+/// Fits the orthographic shadow frame of `light`: looking
 /// along the light's travel direction, centred on `light.center`, covering
 /// a square of side `2 · radius`, with the depth range fitted to the
 /// world-space box `bounds` (`(min, max)`; the opaque draws' bounding

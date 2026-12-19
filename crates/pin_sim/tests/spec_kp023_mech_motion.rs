@@ -1,7 +1,7 @@
 //! KP-023 (#103) independent tests: the simulation publishes mech motion in
 //! `FrameStateSnapshot::dynamic_meshes`, one slot per `[[mechs]]` entry in
-//! `table.toml` order (SPEC Appendix A "Dynamic mesh slot convention",
-//! REQ-VIS-002), tick by tick, deterministically, with unit quaternions and
+//! `table.toml` order ("Dynamic mesh slot convention"), tick by tick, deterministically, with unit
+//! quaternions and
 //! without touching the replay state hash (R3) or allocating (R4).
 //!
 //! Black-box: only the public API is used.
@@ -53,7 +53,7 @@ fn assert_slot_sane(i: usize, t: &pin_core::snapshot::MeshTransform, tick: u64) 
 // 1. count and order
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-002 (SPEC App. A): one slot per mech, `dynamic_mesh_count` equals
+/// One slot per mech, `dynamic_mesh_count` equals
 /// the number of `[[mechs]]` after every tick, and slot i belongs to mech i:
 /// only the drop targets' slots (indices 2 and 3) show a z offset after a
 /// drop.
@@ -94,7 +94,7 @@ fn req_vis_002_count_and_order_all_kinds() {
     });
 }
 
-/// REQ-VIS-002: a table with no mechs publishes no slots.
+/// A table with no mechs publishes no slots.
 #[test]
 fn req_vis_002_zero_mechs_zero_slots() {
     let b = bundle("zero", &[], QUIET);
@@ -109,7 +109,7 @@ fn req_vis_002_zero_mechs_zero_slots() {
     });
 }
 
-/// REQ-VIS-002 (SPEC App. A): more than 64 mechs publish only the first 64.
+/// More than 64 mechs publish only the first 64.
 #[test]
 fn req_vis_002_seventy_mechs_publish_sixty_four() {
     let mut mechs = String::new();
@@ -253,7 +253,7 @@ end
     });
 }
 
-/// REQ-VIS-002 acceptance 1 (and 12): a drop target with `height = 40` mm
+/// Acceptance 1 (and 12): a drop target with `height = 40` mm
 /// publishes z = -0.040 within one tick of the drop, rises monotonically and
 /// ends at exactly identity.
 #[test]
@@ -261,7 +261,7 @@ fn req_vis_002_drop_target_explicit_height() {
     drop_target_scenario("drop40", DROP_40, "drop_sw", "drop_coil", 0.200, 0.040);
 }
 
-/// REQ-VIS-002 acceptance 1 (and 12): with `height` omitted the drop depth is
+/// Acceptance 1 (and 12): with `height` omitted the drop depth is
 /// the 32 mm default of physics_defaults.toml.
 #[test]
 fn req_vis_002_drop_target_default_height() {
@@ -279,7 +279,7 @@ fn req_vis_002_drop_target_default_height() {
 // 3. spinner
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-002 acceptance 1: on every tick of the spin-down the angle in the
+/// On every tick of the spin-down the angle in the
 /// quaternion equals `spinner_state(i).0` within 1e-5; the pivot is the mech
 /// position (x, y), at or above the playfield, constant.
 #[test]
@@ -363,14 +363,14 @@ fn assert_slider_slot(sim: &Simulation, i: usize, u: [f64; 3], tick: u64) -> f32
     x as f32
 }
 
-/// REQ-VIS-002: a sling's slot is `u * x` (u from `angle_deg`) on every tick
+/// A sling's slot is `u * x` (u from `angle_deg`) on every tick
 /// of a kick and exactly zero at rest.
 #[test]
 fn req_vis_002_sling_offset_follows_slider() {
     slider_kick("sling", SLING, "sling_coil", 35.0);
 }
 
-/// REQ-VIS-002: a kickback's slot is `u * x` on every tick of a kick and
+/// A kickback's slot is `u * x` on every tick of a kick and
 /// exactly zero at rest.
 #[test]
 fn req_vis_002_kickback_offset_follows_slider() {
@@ -405,7 +405,7 @@ fn slider_kick(tag: &str, mech: &'static str, coil: &str, angle: f64) {
     });
 }
 
-/// REQ-VIS-002: the plunger slot is `u * x` on every tick of a pull and
+/// The plunger slot is `u * x` on every tick of a pull and
 /// release (input axis) and of an auto pull (coil), and zero at rest.
 #[test]
 fn req_vis_002_plunger_pull_and_release() {
@@ -523,7 +523,7 @@ end
     });
 }
 
-/// REQ-VIS-002 (and 12): a gate publishes its hinge position, identity while
+/// And 12: a gate publishes its hinge position, identity while
 /// closed, a non-zero rotation about a horizontal axis while its coil is
 /// held, and identity again once closed.
 #[test]
@@ -531,7 +531,7 @@ fn req_vis_002_gate_rotates_when_open() {
     hinge_scenario("gate", &[GATE, DIVERTER], 0, [140.0, 760.0]);
 }
 
-/// REQ-VIS-002: a diverter publishes its hinge position, identity while off,
+/// A diverter publishes its hinge position, identity while off,
 /// a non-zero rotation about a horizontal axis while on, and identity again
 /// once off.
 #[test]
@@ -543,7 +543,7 @@ fn req_vis_002_diverter_rotates_when_on() {
 // 6, 7, 8. vuk, bumper, newton
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-002: a vuk keeps its slot (index lines up) and publishes identity
+/// A vuk keeps its slot (index lines up) and publishes identity
 /// at rest.
 #[test]
 fn req_vis_002_vuk_slot_is_identity() {
@@ -560,7 +560,7 @@ fn req_vis_002_vuk_slot_is_identity() {
     });
 }
 
-/// REQ-VIS-002: a bumper's slot is identity at rest, and after a kick (coil
+/// A bumper's slot is identity at rest, and after a kick (coil
 /// pulse and a ball strike) the offset stays finite and under 5 mm.
 #[test]
 fn req_vis_002_bumper_ring_offset_small() {
@@ -636,7 +636,7 @@ fn newton_run(tag: &str, strike: bool) -> (f64, f64, f64) {
     })
 }
 
-/// REQ-VIS-002: a Newton ball publishes its position (mech position), swing 0
+/// A Newton ball publishes its position (mech position), swing 0
 /// at load and (within the 1e-3 rad the captive ball needs to settle under
 /// the playfield pitch: observed 6.2e-4) at rest, a swing beyond the idle run
 /// by more than 1e-4 rad after being struck, always within
@@ -657,7 +657,7 @@ fn req_vis_002_newton_swing() {
 // 9. soak and property
 // ---------------------------------------------------------------------------
 
-/// R3 / REQ-VIS-002: over a 3 200-tick soak of the all-kinds table every
+/// R3 /: over a 3 200-tick soak of the all-kinds table every
 /// published component is finite and every quaternion has unit length.
 #[test]
 fn req_vis_002_soak_finite_and_unit() {

@@ -1,6 +1,6 @@
 //! #109 (KP-028) Independent Tester spec tests, deliverable 5: the
 //! `pin_tablegen --playfield-art` command line, and a full command-line
-//! build of the shipped apex_circuit table that loads (REQ-VIS-003, D32).
+//! build of the shipped apex_circuit table that loads.
 
 mod spec_kp028_support;
 
@@ -30,7 +30,7 @@ fn ok(o: &Output, what: &str) {
     );
 }
 
-/// REQ-VIS-003 (brief 5): `--playfield-art` writes a glb referencing
+/// Brief 5: `--playfield-art` writes a glb referencing
 /// `art/playfield.png` with TEXCOORD_0; without the flag the glb has
 /// neither; with the flag the glb equals `generate_with_art`'s, without it
 /// `generate`'s.
@@ -79,7 +79,7 @@ fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
     }
 }
 
-/// REQ-VIS-003 / D32 (brief 5): a full command-line build of apex_circuit
+/// Brief 5: a full command-line build of apex_circuit
 /// (tablegen with the flag, then the assetgen command line with the layout
 /// flags) yields a bundle whose glb loads with `pin_assets::load_gltf`, the
 /// floor textured with the decoded playfield art.

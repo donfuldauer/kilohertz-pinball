@@ -1,4 +1,4 @@
-//! Issue #127 (KP-046), SPEC §4 Subphase 4.1 and D25: a collider node's
+//! Issue #127 (KP-046): a collider node's
 //! optional `material` extra decides the collider's material; without it the
 //! glTF PBR material name decides (wood when absent or not a physics
 //! material). An unknown extra fails the bundle load naming the node.

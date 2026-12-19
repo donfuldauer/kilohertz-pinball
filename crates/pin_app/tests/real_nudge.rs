@@ -1,4 +1,4 @@
-//! REQ-FEEL-001. Cabinet controls, a rolling ball and the tilt bob on mounted tables.
+//! Cabinet controls, a rolling ball and the tilt bob on mounted tables.
 //! Only the incoming roll is staged. No switch closures or coil pulses are injected.
 mod apex_support;
 mod sky_deck_support;

@@ -1,5 +1,5 @@
 //! KP-020 / #100 Implementer integration tests: ball following and preset
-//! transitions (SPEC §7.2 REQ-CAM-005, REQ-CAM-006).
+//! transitions.
 //!
 //! All time is snapshot tick time (1 tick = 1 ms, R6); nothing sleeps or
 //! reads a clock. The machine is a standard-body plan (0.52 m × 1.07 m,
@@ -93,9 +93,9 @@ fn max_diff(a: &PbrCamera, b: &PbrCamera) -> f32 {
     d.max((a.fov_y - b.fov_y).abs())
 }
 
-// ------------------------------------------------------------ REQ-CAM-005
+// ------------------------------------------------------------
 
-/// REQ-CAM-005 (a): frame-rate independence. From rest, a target held
+/// Frame-rate independence. From rest, a target held
 /// still and stepped at 1, 5, 16 and 17 ms per update gives the same camera
 /// (within 1e-5 m / 1e-5 rad) at the common times, for small and large
 /// steps (the speed cap binding included).
@@ -140,7 +140,7 @@ fn req_cam_005_frame_rate_independent() {
     }
 }
 
-/// REQ-CAM-005 (b): critical damping: the follow point approaches a step
+/// Critical damping: the follow point approaches a step
 /// target monotonically, never overshooting it, and settles (within 2 %)
 /// in about 0.25 s.
 #[test]
@@ -178,7 +178,7 @@ fn req_cam_005_critically_damped_no_overshoot() {
     }
 }
 
-/// REQ-CAM-005 (c): the tracked ball is the lowest live ball (minimum
+/// The tracked ball is the lowest live ball (minimum
 /// table y; the one nearest the flippers), whatever the order of the
 /// snapshot's balls; with no balls the follow point eases to the rest
 /// point.
@@ -216,7 +216,7 @@ fn req_cam_005_tracks_the_lowest_ball() {
     assert!((fp[0] - rest[0]).abs() < 1e-4 && (fp[1] - rest[1]).abs() < 1e-4);
 }
 
-/// REQ-CAM-005: a ball moving at play speeds (0.5 .. 1 m/s along and
+/// A ball moving at play speeds (0.5 .. 1 m/s along and
 /// across the table) sampled at 60 Hz: the ball never leaves the frame
 /// and no playfield point moves more than 3 % of the frame height between
 /// frames.
@@ -252,7 +252,7 @@ fn req_cam_005_speed_cap_and_ball_in_frame() {
     }
 }
 
-/// REQ-CAM-005: hard guarantee: a ball that jumps across the table (a new
+/// Hard guarantee: a ball that jumps across the table (a new
 /// lowest ball) is in frame on the very next frame.
 #[test]
 fn req_cam_005_ball_never_leaves_the_frame_on_a_jump() {
@@ -282,9 +282,9 @@ fn req_cam_005_ball_never_leaves_the_frame_on_a_jump() {
     }
 }
 
-// ------------------------------------------------------------ REQ-CAM-006
+// ------------------------------------------------------------
 
-/// REQ-CAM-006: transitions last at most 300 ms (TRANSITION_MS), start
+/// Transitions last at most 300 ms (TRANSITION_MS), start
 /// without a jump (≤ 1e-6), progress monotonically and land exactly
 /// (bit-equal eye and fov) on the destination's settled camera.
 #[test]
@@ -349,7 +349,7 @@ fn req_cam_006_transition_continuous_monotone_exact() {
     }
 }
 
-/// REQ-CAM-006: the eased blend has zero speed at both ends (the first and
+/// The eased blend has zero speed at both ends (the first and
 /// last 1 ms steps move much less than the middle ones).
 #[test]
 fn req_cam_006_ease_in_out() {
@@ -372,7 +372,7 @@ fn req_cam_006_ease_in_out() {
     assert!(step(0) < 0.01 * mid && step(eyes.len() - 2) < 0.01 * mid);
 }
 
-/// REQ-CAM-006: switching again mid-transition starts from the blended
+/// Switching again mid-transition starts from the blended
 /// camera (no jump) and lands on the new destination; the same preset is
 /// a no-op.
 #[test]
@@ -398,7 +398,7 @@ fn req_cam_006_switch_mid_transition() {
     assert_eq!(rig.camera().fov_y, dest.fov_y);
 }
 
-/// REQ-CAM-006: a transition into a following preset ends on the live
+/// A transition into a following preset ends on the live
 /// following camera (the target moves with the follow state), and the
 /// result is the same as a rig that was on that preset all along.
 #[test]
@@ -422,7 +422,7 @@ fn req_cam_006_transition_into_following_preset() {
     }
 }
 
-/// REQ-CAM-006 / R6: the same sequence of calls and (tick, balls) gives
+/// R6: the same sequence of calls and (tick, balls) gives
 /// bit-identical cameras.
 #[test]
 fn req_cam_006_deterministic() {

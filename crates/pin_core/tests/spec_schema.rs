@@ -1,6 +1,6 @@
-//! Black-box spec tests for `pin_core::schema` (PLAN.md Appendix A, Subphase 1.1 brief).
+//! Black-box spec tests for `pin_core::schema` (Subphase 1.1 brief).
 //!
-//! The Appendix A examples are inlined verbatim from docs/SPEC.md. Because the
+//! The examples are inlined verbatim. Because the
 //! field names of the Rust types are the implementer's choice, content checks are
 //! done black-box: by mutating the TOML text and comparing parsed values.
 
@@ -283,7 +283,7 @@ fn physics_defaults_rejects_unknown_top_level_key() {
 
 #[test]
 fn physics_defaults_text_carries_appendix_c_material_pairs() {
-    // Appendix C values must be present in the committed file. Checked on the
+    // Values must be present in the committed file. Checked on the
     // TOML text because the Rust field names are not part of the fixed API.
     let text = fixture("../../physics_defaults.toml");
     for needle in ["0.65", "0.78", "0.84", "1.2", "0.15"] {

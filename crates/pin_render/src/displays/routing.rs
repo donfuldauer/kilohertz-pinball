@@ -220,7 +220,7 @@ impl ScoreDisplayModel {
         &self.fonts
     }
 
-    /// Uses `fonts` (a bundle's `font_dmd_*` sheets, D32) for DMD text from
+    /// Uses `fonts` (a bundle's `font_dmd_*` sheets) for DMD text from
     /// the next [`compose`](Self::compose). (An LCD renderer takes the 5×7
     /// font through `LcdRenderer::set_fonts`.)
     pub fn set_fonts(&mut self, fonts: DisplayFonts) {
@@ -352,7 +352,7 @@ impl ScoreRenderer {
     /// image never aborts rendering); registering it is the way to draw it.
     ///
     /// Errors, all [`GpuError::InvalidArgument`] and never a panic
-    /// (untrusted bundles, D25): an invalid image or one with a side above
+    /// (untrusted bundles): an invalid image or one with a side above
     /// the device's `max_texture_dimension_2d` (a previous image of that
     /// file stays), and any image on a DMD renderer, which has no image
     /// layers (its frames are composed on the CPU).

@@ -1,5 +1,4 @@
-//! The web Wasm rules backend (#174 KP-080, D10 amended, SPEC §3.4,
-//! REQ-WEB-003, REQ-WEB-006): [`WasmiBackend`] runs the same load-time
+//! The web Wasm rules backend (#174 KP-080, amended): [`WasmiBackend`] runs the same load-time
 //! instrumented rules module as the native `WasmScriptBackend`,
 //! in wasmi 2.0.3 instead of wasmtime.
 //!
@@ -14,7 +13,7 @@
 //! * wasmi's fuel is set before every guest call to
 //!   `BACKSTOP_FUEL_MULTIPLE × budget + BACKSTOP_FUEL_EXTRA` of its own units,
 //!   sized from the measured worst ratio of wasmi fuel to the rewrite's
-//!   fuel (DECISIONS "#174 KP-080 — wasmi fuel backstop"), so it never runs
+//!   fuel, so it never runs
 //!   out first;
 //! * wasmi's recursion and value-stack limits (`MAX_RECURSION_DEPTH`,
 //!   `MAX_STACK_HEIGHT_BYTES`) sit far above anything the depth counter
@@ -26,7 +25,7 @@
 //! Load errors have the native classes and texts (the load pipeline is the
 //! same code). Per callback the backend does what
 //! `WasmScriptBackend` does: pending tilt releases first, nothing
-//! while faulted, the D45 per-tick allowance ([`crate::budget::TickBudget`])
+//! while faulted, the per-tick allowance ([`crate::budget::TickBudget`])
 //! shared by `on_switch_edge` and `on_tick` (`on_init` is not counted), the
 //! command-queue rollback and held-coil release on a fault, and the fault
 //! classification: a host-function trap (its `HostTrap::text`, or
@@ -39,7 +38,7 @@
 //! `host_core` module (no rule logic here). There is no hot reload on the
 //! web: [`TableScriptBackend::apply_reload`] always fails.
 //!
-//! # Allocation (R4, REQ-WEB-003)
+//! # Allocation (R4)
 //!
 //! Everything a callback touches is created in [`WasmiBackend::new`]: the
 //! engine (one per backend, so its stack cache is never shared), the
@@ -73,10 +72,9 @@ use std::fmt;
 use std::sync::Arc;
 
 /// wasmi's own fuel before a guest call is `BACKSTOP_FUEL_MULTIPLE ×` the
-/// call's budget `+` [`BACKSTOP_FUEL_EXTRA`] (D10: a backstop only). The
+/// call's budget `+` [`BACKSTOP_FUEL_EXTRA`] (a backstop only). The
 /// worst measured ratio of wasmi fuel to the rewrite's fuel is 7 239 (a
-/// loop of 1 446 empty loops); this keeps a 2× margin over it (DECISIONS
-/// "#174 KP-080 — wasmi fuel backstop").
+/// loop of 1 446 empty loops); this keeps a 2× margin over it.
 const BACKSTOP_FUEL_MULTIPLE: u64 = 16_384;
 
 /// Constant part of the wasmi fuel backstop: covers the fixed cost of a
@@ -129,7 +127,7 @@ fn config() -> Config {
     c
 }
 
-/// The store limits of one instance, exactly as natively (D25).
+/// The store limits of one instance, exactly as natively.
 fn limits(cfg: &WasmConfig) -> ReservedLimits {
     let limits = StoreLimitsBuilder::new()
         .memory_size(cfg.memory_limit_bytes)
@@ -447,7 +445,7 @@ pub struct WasmiBackend {
     /// The instrumentation's call-depth global (`i32`, estimated bytes).
     depth: Global,
     cfg: WasmConfig,
-    /// The per-tick fuel allowance shared by a tick's callbacks (D45).
+    /// The per-tick fuel allowance shared by a tick's callbacks.
     tick_budget: TickBudget,
     faulted: bool,
     fault_count: u32,
@@ -685,7 +683,7 @@ impl WasmiBackend {
         if self.faulted {
             return;
         }
-        // D45: `on_switch_edge` and `on_tick` share the tick's allowance;
+        // `on_switch_edge` and `on_tick` share the tick's allowance;
         // `on_init` is not counted.
         let counted = !matches!(entry, Entry::Init);
         let mut fuel = self.cfg.fuel_per_callback;
@@ -945,9 +943,9 @@ mod tests {
         assert_eq!(n, w, "{wat:.200}");
     }
 
-    // ---- the public API (D10) ----
+    // ---- the public API ----
 
-    /// D10: the public API of a fresh backend; `Debug` hides the store.
+    /// The public API of a fresh backend; `Debug` hides the store.
     #[test]
     fn public_api_d10() {
         fn send<T: Send>() {}
@@ -968,7 +966,7 @@ mod tests {
         assert!(d.contains("tick_budget_left: 200000"), "{d}");
     }
 
-    /// D10: no hot reload on the web; the module keeps running.
+    /// No hot reload on the web; the module keeps running.
     #[test]
     fn apply_reload_is_refused_d10() {
         let mut b = wasmi(&module("(global.set $n (i32.const 1))", "", ""), cfg(5_000));
@@ -982,7 +980,7 @@ mod tests {
         assert!(!b.is_faulted());
     }
 
-    /// D10, REQ-WEB-006: load errors have the native classes and texts
+    /// Load errors have the native classes and texts
     /// (the same pipeline): invalid bytes, WAT text, ABI errors, memory
     /// above the cap, a module using `externref` (the fixed `abi::check_module`
     /// error), start-function faults.
@@ -1059,7 +1057,7 @@ mod tests {
             prop_assert!(WasmiBackend::new(&b, &names(), cfg(1_000)).is_err());
         }
 
-        /// D10 item 4: the backstop is `16 384 × budget + 4 Mi`, monotonic and
+        /// Item 4: the backstop is `16 384 × budget + 4 Mi`, monotonic and
         /// saturating.
         #[test]
         fn backstop_is_a_saturating_multiple_d10(a in any::<u64>(), b in any::<u64>()) {
@@ -1073,9 +1071,9 @@ mod tests {
         }
     }
 
-    // ---- engine configuration and limits (D10, D25) ----
+    // ---- engine configuration and limits ----
 
-    /// D10 item 2: the wasmi config: fuel on, eager compilation, the
+    /// Item 2: the wasmi config: fuel on, eager compilation, the
     /// pre-sized value stack and the backstop stack limits.
     #[test]
     fn config_values_d10() {
@@ -1099,7 +1097,7 @@ mod tests {
         }
     }
 
-    /// D10 item 2: the proposals native refuses are off in the wasmi
+    /// Item 2: the proposals native refuses are off in the wasmi
     /// engine too (wasmi alone refuses them, before any pre-scan).
     #[test]
     fn proposals_off_d10() {
@@ -1120,7 +1118,7 @@ mod tests {
         assert!(Module::new(&engine, &ok[..]).is_ok());
     }
 
-    /// D25 item 3: the store limits are native's: `memory.grow` past
+    /// Item 3: the store limits are native's: `memory.grow` past
     /// `memory_limit_bytes` and `table.grow` past `MAX_TABLE_ELEMENTS`
     /// return -1 without trapping, exactly as natively.
     #[test]
@@ -1160,9 +1158,9 @@ mod tests {
         }
     }
 
-    // ---- fault classification (D10, REQ-WEB-006) ----
+    // ---- fault classification ----
 
-    /// REQ-WEB-006: every classify branch through the backend: the host
+    /// Every classify branch through the backend: the host
     /// trap's text, `why` = fuel, `why` = depth, a plain trap with
     /// wasmtime's text, and success; each equal to native.
     #[test]
@@ -1212,7 +1210,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-006: wasmi's trap texts are wasmtime's for every trap a
+    /// wasmi's trap texts are wasmtime's for every trap a
     /// rules module can raise (call_indirect null / mismatch / out of
     /// bounds, memory, conversions, overflow).
     #[test]
@@ -1249,7 +1247,7 @@ mod tests {
         );
     }
 
-    /// D10 item 5: the classify order, unit by unit: a recorded host
+    /// Item 5: the classify order, unit by unit: a recorded host
     /// trap first, then `why`, then the wasmi trap code, then the error's
     /// message.
     #[test]
@@ -1298,7 +1296,7 @@ mod tests {
         );
     }
 
-    /// D10 item 4: wasmi's own fuel running out first (the backstop, with
+    /// Item 4: wasmi's own fuel running out first (the backstop, with
     /// `why` still 0 and the rewrite's fuel left) is a budget fault.
     #[test]
     fn engine_out_of_fuel_backstop_is_a_budget_fault_d10() {
@@ -1312,9 +1310,9 @@ mod tests {
         assert_eq!(b.classify(&e, 0), ScriptError::BudgetExceeded);
     }
 
-    // ---- host functions (D10 item 6) ----
+    // ---- host functions (item 6) ----
 
-    /// REQ-WEB-006, SPEC §3.4: the error of each host trap kind is exactly
+    /// The error of each host trap kind is exactly
     /// `HostTrap::text`, as natively.
     #[test]
     fn host_traps_carry_the_shared_text_req_web_006() {
@@ -1349,8 +1347,8 @@ mod tests {
         }
     }
 
-    /// D10 item 6: every import works on its success path, with the
-    /// command stream bit-identical to native (SPEC §3.4 parity rule).
+    /// Item 6: every import works on its success path, with the
+    /// command stream bit-identical to native (parity rule).
     #[test]
     fn imports_succeed_like_native_d10() {
         let body = r#"
@@ -1378,7 +1376,7 @@ mod tests {
         assert_parity(&wat, WasmConfig::engine(), SCRIPT);
     }
 
-    /// SPEC §3.4, D10 item 6: `id_of` in a callback: the kind and bounds
+    /// Item 6: `id_of` in a callback: the kind and bounds
     /// checks, a lookup miss (-1), and its charge of `len + 1` units to the
     /// fuel global; a charge above what is left is a budget fault with the
     /// fuel global emptied by the host.
@@ -1444,7 +1442,7 @@ mod tests {
         assert_eq!(m.size(), None);
     }
 
-    /// SPEC §3.4: `id_of` works in the start function and charges the
+    /// `id_of` works in the start function and charges the
     /// fuel global there too: the smallest budget that loads, one less is
     /// `BudgetExceeded`, and each extra name byte costs one unit; the
     /// thresholds equal native.
@@ -1479,7 +1477,7 @@ mod tests {
         assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS);
     }
 
-    // ---- per-callback behaviour (D45, D10 item 5) ----
+    // ---- per-callback behaviour (item 5) ----
 
     /// A body that burns about `n` fuel units then sets the score.
     fn burn(n: u32) -> String {
@@ -1492,7 +1490,7 @@ mod tests {
         )
     }
 
-    /// D45: `on_switch_edge` and `on_tick` share the tick's 200 000-unit
+    /// `on_switch_edge` and `on_tick` share the tick's 200 000-unit
     /// allowance (a callback crossing it faults with its commands rolled
     /// back and its holds released), `on_init` is not counted, an
     /// exhausted allowance faults without calling the guest, the next
@@ -1549,7 +1547,7 @@ mod tests {
         assert!(q.is_empty());
     }
 
-    /// D10 item 5: a fault rolls back the callback's commands, releases
+    /// Item 5: a fault rolls back the callback's commands, releases
     /// held coils, stops further calls, and the owed releases still drain
     /// (also after the state is cleared); equal to native.
     #[test]
@@ -1578,7 +1576,7 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D10 item 5: tilt releases that did not fit the queue at the fault
+    /// Item 5: tilt releases that did not fit the queue at the fault
     /// drain at the start of the next callbacks, even while faulted.
     #[test]
     fn owed_releases_drain_while_faulted_d10() {
@@ -1616,7 +1614,7 @@ mod tests {
         );
     }
 
-    // ---- kill points: depth counter and backstops (D10 items 2, 4) ----
+    // ---- kill points: depth counter and backstops (items 2, 4) ----
 
     /// The recursion module of the depth-counter spec: `on_switch_edge(n)`
     /// calls `$r(n)`, which keeps `locals` i32 locals live across its
@@ -1653,7 +1651,7 @@ mod tests {
         )
     }
 
-    /// SPEC §3.4, D10 item 2: the depth counter, not wasmi's own limits,
+    /// Item 2: the depth counter, not wasmi's own limits,
     /// decides the stack kill point: recursion completes for exactly
     /// n ≤ 2 338 / 711 / 229 / 78 / 15 frames with 0 / 16 / 64 / 200 /
     /// 1 000 live locals (native's limits), one more frame and unbounded
@@ -1750,7 +1748,7 @@ mod tests {
         backstop(grant) - b.store.get_fuel().unwrap()
     }
 
-    /// D10 item 4: wasmi's own fuel is only a backstop. For every shape
+    /// Item 4: wasmi's own fuel is only a backstop. For every shape
     /// above and budgets from 1 to 1 000 000, the rewrite's fuel kills the
     /// callback (`why == WHY_FUEL` or the host's charge, the whole grant
     /// used) while wasmi used at most half its backstop.
@@ -1774,11 +1772,11 @@ mod tests {
             }
         }
         // The measured worst ratio (7 239, the 1 446 empty loops) with the
-        // 2x margin (DECISIONS "#174 KP-080 — wasmi fuel backstop").
+        // 2x margin.
         assert!(worst * 2 <= BACKSTOP_FUEL_MULTIPLE, "worst ratio {worst}");
     }
 
-    // ---- production modules (REQ-WEB-006, REQ-WEB-003, D10 item 4) ----
+    // ---- production modules (item 4) ----
 
     /// Name tables of `tables/<table>/table.toml` by a line scan: switches
     /// by `number`, the other kinds numbered in file order, the `[balls]
@@ -1951,7 +1949,7 @@ mod tests {
         (worst, calls)
     }
 
-    /// REQ-WEB-006, D10 item 4: the three production rules modules run
+    /// Item 4: the three production rules modules run
     /// in wasmi exactly as natively (queues, host RNG, faults, memory) over
     /// a seeded 400-tick game, and wasmi's fuel stays far below its
     /// backstop (at most half; the worst per-callback ratio is below the

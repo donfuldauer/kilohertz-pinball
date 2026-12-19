@@ -1,4 +1,4 @@
-//! #165 KP-071 (D43, REQ-WEB-001): the host-supplied rules backend
+//! #165 KP-071: the host-supplied rules backend
 //! ([`ExternalScript`], [`Simulation::load_from_vfs_with_script`]) and the
 //! `native-backends` feature.
 //!
@@ -182,7 +182,7 @@ pub(crate) fn load_stub(cfg: SimConfig, tweak: impl Fn(&mut Stub)) -> (Simulatio
     (sim, calls)
 }
 
-/// REQ-WEB-001 / D43, deliverable 4 (test a): the factory receives
+/// Deliverable 4 (test a): the factory receives
 /// `meta.script_entry`, its bytes and the table's name tables; `on_init`
 /// runs once at tick 0 and its commands apply from tick 1; a stepped sim
 /// sees the stub's per-tick commands.
@@ -239,7 +239,7 @@ fn factory_gets_entry_bytes_and_names_and_on_init_runs_once_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverable 2 (test b): the [`ExternalScript`]
+/// Deliverable 2 (test b): the [`ExternalScript`]
 /// defaults are 0 / false / 0 / None / not exempt, and the `script_*`
 /// accessors read them for an external backend.
 #[test]
@@ -270,7 +270,7 @@ fn external_script_defaults_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverables 2-3 (test b): a backend overriding the
+/// Deliverables 2-3 (test b): a backend overriding the
 /// [`ExternalScript`] methods is what `script_queue_overflows`,
 /// `script_faulted`, `script_fault_count` and `script_error` report.
 #[test]
@@ -309,7 +309,7 @@ fn guarded_steps(sim: &mut Simulation, n: u64) -> (u64, u64) {
     total
 }
 
-/// REQ-WEB-001 / D43, deliverable 3 (test b, R4): `alloc_exempt` selects the
+/// Deliverable 3 (test b, R4): `alloc_exempt` selects the
 /// allocation guard's exempt scope for the script calls: an allocating
 /// backend is counted as exempt when it says so and as a guard failure when
 /// it does not, and the default (non-exempt) stub that does not allocate
@@ -347,7 +347,7 @@ fn alloc_exempt_selects_the_exempt_scope_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverable 4 (test c): a factory error aborts the
+/// Deliverable 4 (test c): a factory error aborts the
 /// load as [`SimError::Script`] carrying the factory's error.
 #[test]
 fn factory_error_is_sim_error_script_req_web_001() {
@@ -374,7 +374,7 @@ fn factory_error_is_sim_error_script_req_web_001() {
     ));
 }
 
-/// REQ-WEB-001 / D43, deliverable 4: the external path is deterministic (two
+/// Deliverable 4: the external path is deterministic (two
 /// loads with the same stub and seed give the same state hash every tick).
 #[test]
 fn external_backend_runs_are_deterministic_req_web_001() {
@@ -390,7 +390,7 @@ fn external_backend_runs_are_deterministic_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverables 1 and 4 (test f): without the built-in
+/// Deliverables 1 and 4 (test f): without the built-in
 /// backends, `load_from_vfs` refuses the fixture's `.lua` entry as
 /// `UnsupportedBackend` naming the entry, while the factory path loads it.
 #[cfg(not(feature = "native-backends"))]
@@ -471,7 +471,7 @@ fn load_wrapped(vfs: &Vfs, cfg: SimConfig) -> Simulation {
     Simulation::load_from_vfs_with_script(vfs, cfg, &mut factory).expect("load wrapped")
 }
 
-/// REQ-WEB-001 / D43, deliverable 4 (test d): with the same rules backend,
+/// Deliverable 4 (test d): with the same rules backend,
 /// `load_from_vfs` and `load_from_vfs_with_script` build the same
 /// simulation: equal table hash and equal `state_hash` at load and over a
 /// fixed tick count with the cabinet pattern inputs.
@@ -509,7 +509,7 @@ fn factory_path_matches_built_in_path_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverable 3: the built-in variants keep their
+/// Deliverable 3: the built-in variants keep their
 /// exemption (Lua exempt, Wasm not) and their accessors.
 #[cfg(feature = "native-backends")]
 #[test]

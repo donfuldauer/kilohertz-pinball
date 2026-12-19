@@ -1,5 +1,5 @@
 //! Independent Tester, KP-086 (#180): C ABI contract tests for
-//! `pin_web_audio` (REQ-WEB-022, D43, D25).
+//! `pin_web_audio`.
 //!
 //! Black box: only the brief's `pwa_*` contract is used; expected values come
 //! from native `pin_audio` (`spec_kp086/oracle.rs`).
@@ -16,7 +16,7 @@ use pin_web_audio::ffi::{pwa_free, pwa_new, pwa_stat};
 
 const MIB: f64 = 1024.0 * 1024.0;
 
-/// REQ-WEB-022: every `pwa_new` null case, and accepting cases at the edges.
+/// Every `pwa_new` null case, and accepting cases at the edges.
 #[test]
 fn req_web_022_pwa_new_null_cases_and_accepting_edges() {
     for (rate, frames, cap) in [
@@ -46,7 +46,7 @@ fn req_web_022_pwa_new_null_cases_and_accepting_edges() {
     }
 }
 
-/// REQ-WEB-022: `pwa_free(null)` is a no-op; `pwa_stat` is NaN for an
+/// `pwa_free(null)` is a no-op; `pwa_stat` is NaN for an
 /// unknown selector.
 #[test]
 fn req_web_022_free_null_and_unknown_stat_selector() {
@@ -69,7 +69,7 @@ fn req_web_022_free_null_and_unknown_stat_selector() {
     let _ = unsafe { pwa_stat(std::ptr::null_mut(), 0) };
 }
 
-/// REQ-WEB-022, D25: `pwa_stat(7) == budget_mib << 20`, and `pwa_stage` is
+/// `pwa_stat(7) == budget_mib << 20`, and `pwa_stage` is
 /// null exactly when `n_values * 4` exceeds the budget limit.
 #[test]
 fn req_web_022_d25_budget_limit_and_stage_bound() {
@@ -92,7 +92,7 @@ fn req_web_022_d25_budget_limit_and_stage_bound() {
     assert!(!e.stage(1, &[]), "a 0 MiB budget stages nothing");
 }
 
-/// REQ-WEB-022: `pwa_register` codes -1, -2, -3, -4 and 0, with nothing
+/// `pwa_register` codes -1, -2, -3, -4 and 0, with nothing
 /// charged on a rejection.
 #[test]
 fn req_web_022_register_return_codes() {
@@ -117,7 +117,7 @@ fn req_web_022_register_return_codes() {
     assert_eq!(e.stat(6), 512.0);
 }
 
-/// REQ-WEB-022, D25: budget accounting equals `Sample::bytes()` (4 bytes
+/// Budget accounting equals `Sample::bytes()` (4 bytes
 /// per mono frame, 8 per stereo frame); replacing an id returns the old
 /// bytes first.
 #[test]
@@ -141,7 +141,7 @@ fn req_web_022_d25_budget_accounting_and_replace() {
     assert_eq!(e.stat(6), (sb + 40) as f64);
 }
 
-/// REQ-WEB-022, D25: -5 when the budget is exhausted; nothing is charged or
+/// -5 when the budget is exhausted; nothing is charged or
 /// registered, and an existing sound with that id keeps playing (output
 /// equals a native mixer holding the old sample).
 #[test]
@@ -181,7 +181,7 @@ fn req_web_022_d25_register_budget_exhausted_keeps_existing() {
     assert!(e.render(128).unwrap().iter().any(|v| *v != 0.0));
 }
 
-/// REQ-WEB-022: `pwa_render` is null for 0 frames and for more than
+/// `pwa_render` is null for 0 frames and for more than
 /// `buffer_frames`, and a null render does not advance the quantum index.
 #[test]
 fn req_web_022_render_null_cases() {
@@ -197,7 +197,7 @@ fn req_web_022_render_null_cases() {
     assert_eq!(e.stat(4), 65.0);
 }
 
-/// REQ-WEB-022 (stereo): PCM registered mono and stereo through the ABI
+/// Stereo: PCM registered mono and stereo through the ABI
 /// renders bit for bit like `Sample::from_mono_vec` / `from_interleaved`
 /// registered natively, on every bus, at 48 000 and 44 100 Hz.
 #[test]
@@ -238,7 +238,7 @@ fn req_web_022_mono_and_stereo_pcm_render_like_native() {
     }
 }
 
-/// REQ-WEB-022: the S6 script through the ABI (records built by hand)
+/// The S6 script through the ABI (records built by hand)
 /// equals native `Mixer::render` bit for bit, and its FNV-1a digest matches.
 #[test]
 fn req_web_022_s6_script_through_abi_equals_native_digest() {

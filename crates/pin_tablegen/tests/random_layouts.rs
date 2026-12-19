@@ -1,4 +1,4 @@
-//! PLAN 4.3 verification 1 and 6: random valid layouts generate bundles
+//! Verification 1 and 6: random valid layouts generate bundles
 //! that pass 4.1 validation; random bytes and random (often invalid)
 //! layouts never panic.
 

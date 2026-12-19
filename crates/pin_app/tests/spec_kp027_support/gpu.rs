@@ -1,11 +1,9 @@
-//! GPU helpers of the #108 KP-027 spec image tests (D30 / R12: analytic
+//! GPU helpers of the #108 KP-027 spec image tests (/ R12: analytic
 //! region assertions first, a regression snapshot only after them).
 //!
 //! * One GPU context per test binary (never skips: `PIN_REQUIRE_GPU=1`).
 //! * Renderers with bloom, motion blur, tone curve and AA off
-//!   (`PostConfig::neutral()`), so pixel values are predictable
-//!   (docs/DECISIONS.md "#114 KP-033 (tester) — Identity checks with bloom
-//!   off").
+//!   (`PostConfig::neutral()`), so pixel values are predictable.
 //! * Cameras looking at a table point, set in the room frame through
 //!   `TableRenderer::room_from_table`; table points are projected through
 //!   `TableRenderer::camera()` (the same camera in the table frame).
@@ -433,7 +431,7 @@ pub const SNAP_TOL_LAVAPIPE: f64 = 3.0;
 /// See [`SNAP_TOL_LAVAPIPE`].
 pub const SNAP_TOL_OTHER: f64 = 8.0;
 
-/// D30 (b): compares the luma reduction of `img` (4×4 boxes) with the
+/// Compares the luma reduction of `img` (4×4 boxes) with the
 /// stored `spec_kp027_support/snapshots/<name>.pgm`; `KP027_BLESS=1`
 /// writes it instead (lavapipe only). Call only after the analytic checks
 /// on the same image passed.

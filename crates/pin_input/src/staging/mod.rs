@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 3.1.
 //!
-//! Semantics (DECISIONS.md "3.1 dual-stage semantics"):
+//! Semantics:
 //! - `DedicatedButton(i)` / `ParallelLinked(i)`: active iff cabinet input `i`
 //!   is pressed.
 //! - `DualStageThreshold`: a [`FlipperStage::Lower`] flipper is active iff the

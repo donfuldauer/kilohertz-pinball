@@ -19,7 +19,7 @@
 //! * Native `paint_offscreen`: paints a frame over a solid background into an
 //!   offscreen texture and reads it back (tests).
 //!
-//! The painter runs on the render thread (it owns wgpu, PLAN §2.2).
+//! The painter runs on the render thread (it owns wgpu).
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gpu::{GpuContext, GpuError};
@@ -538,7 +538,7 @@ mod tests {
         assert_eq!(sanitize_pixels_per_point(1.5), 1.5);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): the menu scale multiplies the display
+    /// #131: the menu scale multiplies the display
     /// scale; a bad scale counts as 1; the result is clamped like any ppp.
     #[test]
     fn spec_4_4_effective_pixels_per_point() {
@@ -554,7 +554,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// SPEC §4 Subphase 4.4 (#131): any inputs give a finite ppp inside
+        /// #131: any inputs give a finite ppp inside
         /// the accepted range, monotonic in `ui_scale` for a sane base.
         #[test]
         fn spec_4_4_effective_ppp_is_sane(
@@ -576,7 +576,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#131), analytic layout check: at a 2× menu
+    /// (#131), analytic layout check: at a 2× menu
     /// scale the same label is twice as tall in pixels, and the panel in
     /// pixels is the one `menu_panel_rect_px` gives for the effective ppp.
     #[test]
@@ -630,7 +630,7 @@ mod tests {
         assert_eq!((w1, w2), (960.0, 1920.0));
     }
 
-    /// SPEC §4 Subphase 4.4 (#131), GPU analytic check (D30 step a): the
+    /// (#131), GPU analytic check (step a): the
     /// painted menu's pixel footprint at `ui_scale` 2 is twice as wide and
     /// twice as tall as at 1, on a target big enough that the panel cap (in
     /// points) does not clamp either, and never leaves

@@ -6,7 +6,7 @@ use pin_physics::world::CubicSpline;
 
 /// Largest distance (m) between a curved surface and the flat facets that
 /// approximate it (posts, circular inserts, sampled spline walls). Well
-/// inside the 0.1 mm visual/collision agreement of PLAN 4.3.
+/// inside the 0.1 mm visual/collision agreement.
 pub const FACET_TOLERANCE_M: f64 = 2.0e-5;
 
 /// An indexed triangle list with per-vertex normals.

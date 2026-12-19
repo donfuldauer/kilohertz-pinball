@@ -1,5 +1,5 @@
 //! #109 (KP-028) Independent Tester spec tests: `generate_kit_for_layout`
-//! (REQ-CAB-002, D32 stable ids; acceptance "Asset hashes stable; IDs
+//! (stable ids; acceptance "Asset hashes stable; IDs
 //! resolve").
 
 mod spec_kp028_support;
@@ -8,7 +8,7 @@ use pin_assetgen::art::playfield_from_layout;
 use pin_assetgen::{KitManifest, generate_kit, generate_kit_for_layout, sha256_hex, stable_ids};
 use spec_kp028_support::*;
 
-/// D32 / REQ-CAB-002: same files, ids, paths and manifest order as
+/// Same files, ids, paths and manifest order as
 /// `generate_kit`; every file other than `img_playfield` byte-identical;
 /// `img_playfield` is `art/playfield.png`, hashed with SHA-256, and decodes
 /// to `playfield_from_layout`'s pixels; `generate_kit` keeps its own,
@@ -70,7 +70,7 @@ fn d32_kit_for_layout_is_generate_kit_with_the_layout_playfield() {
     }
 }
 
-/// Acceptance "Asset hashes stable" (D32): two runs are byte identical.
+/// Acceptance "Asset hashes stable": two runs are byte identical.
 #[test]
 fn d32_kit_for_layout_is_byte_stable() {
     let t = fixture_table();
@@ -89,7 +89,7 @@ fn d32_kit_for_layout_is_byte_stable() {
     let _ = std::fs::remove_dir_all(b);
 }
 
-/// D32 / REQ-CAB-002: an insert move or a theme-title change alters only
+/// An insert move or a theme-title change alters only
 /// `img_playfield`'s hash (and, for the title, the cabinet art that draws the
 /// theme title, #112 KP-031); nothing else in the kit depends on the layout.
 #[test]
@@ -117,7 +117,7 @@ fn d32_only_the_playfield_hash_tracks_the_layout_and_theme_title() {
         &table("Renamed", &FIX_PALETTE, "geometric"),
         "h2",
     );
-    // #112 KP-031 (REQ-CAB-002): the cabinet art drawn from
+    // #112 KP-031: the cabinet art drawn from
     // `table.effective_theme()` shows the theme title on these surfaces, so a
     // theme-title change alters them too (never a layout move).
     const TITLED: [&str; 7] = [

@@ -725,8 +725,7 @@ pub fn step_runs_for(condition: Option<&str>, event: &str, os: &str) -> Result<b
     Ok(runs)
 }
 
-/// One entry of the slow-test tier (DECISIONS.md "CI — nextest and main-only
-/// slow-test tier (amends D40)"): a whole test binary, or one test of it.
+/// One entry of the slow-test tier: a whole test binary, or one test of it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SlowEntry {
     /// The nextest binary id, `<package>::<binary>` for an integration test.

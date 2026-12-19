@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #107 brief requirement 2), Independent
+//! (issue #107 brief requirement 2), Independent
 //! Tester, black box: a wireform bound (through `ramps[i]`) to a
 //! `plastic_ramp` part gets `#floor`, `#wall_left`, `#wall_right` and
 //! `#flap` detail nodes. In the frame of the physics wireform (centre line,
@@ -186,7 +186,7 @@ fn ramp_problems(
     bad
 }
 
-/// REQ-VIS-001 (brief requirement 2): the fixture's two plastic ramps
+/// Brief requirement 2: the fixture's two plastic ramps
 /// (`ramp_b`: width 50 > gauge 30, height 20, thickness 2, `acrylic_clear`;
 /// `ramp_c`: width 20 < gauge 30, default height 25 and thickness 3,
 /// default `plastic_translucent`).
@@ -203,7 +203,7 @@ fn req_vis_001_plastic_ramp_floor_walls_and_flap_follow_the_rails() {
     assert!(bad.is_empty(), "plastic ramps:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (brief requirement 2 "several values"): `ramp_b`'s
+/// Brief requirement 2 "several values": `ramp_b`'s
 /// overrides swept (the default style, narrow and low, wide and tall,
 /// thin and thick).
 #[test]
@@ -278,7 +278,7 @@ fn req_vis_001_plastic_ramp_oracle_rejects_a_moved_floor_and_tall_walls() {
     );
 }
 
-/// REQ-VIS-001 (contract 1): a wireform not bound to a plastic ramp gets no
+/// Contract 1: a wireform not bound to a plastic ramp gets no
 /// ramp detail nodes.
 #[test]
 fn req_vis_001_plain_wireforms_have_no_ramp_details() {

@@ -1,12 +1,12 @@
 //! Structure of `.github/workflows/windowed.yml` (KP-002 #82, gate review
 //! finding M9 of #163): triggers, concurrency, permissions, toolchain pin, the
-//! windowed steps and the artifact upload, SPEC §7.5 (REQ-LAT-001 and
-//! REQ-LAT-002 in their CI form). DEVELOPMENT.md: "`tests/spec_ci` asserts
+//! windowed steps and the artifact upload, (in their CI form). DEVELOPMENT.md: "`tests/spec_ci`
+//! asserts
 //! the workflow structure; a workflow change updates it in the same PR."
 //!
 //! The file covers the jobs of `windowed.yml`: `windowed` (the latency
-//! harness) and `vulkan-validation` (#312 KP-141, SPEC §4 Subphase 1.4
-//! deliverable 1, D19: the windowed GPU targets run once under the Khronos
+//! harness) and `vulkan-validation` (#312 KP-141: the windowed GPU targets run once under the
+//! Khronos
 //! validation layer and fail on any validation error).
 
 use spec_ci::*;
@@ -259,8 +259,7 @@ fn pr_checks_does_not_need_the_windowed_job() {
     );
 }
 
-// ---- #312 KP-141: the `vulkan-validation` job (SPEC §4 Subphase 1.4
-// deliverable 1, D19) ----
+// ---- #312 KP-141: the `vulkan-validation` job ----
 
 /// The `vulkan-validation` job as a YAML node.
 fn validation_node() -> Yaml {
@@ -296,7 +295,7 @@ fn validation_run_script() -> String {
     scripts.into_iter().next().unwrap()
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the job set of
+/// #312 KP-141: the job set of
 /// `windowed.yml` also includes the opt-in P5 coverage measurement.
 #[test]
 fn jobs_are_windowed_validation_and_manual_coverage() {
@@ -370,7 +369,7 @@ fn only_windowed_and_validation_force_x11() {
     }
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: pinned Ubuntu 26.04
+/// #312 KP-141: pinned Ubuntu 26.04
 /// runner (the layer version is part of the measurement) and a bounded timeout.
 #[test]
 fn validation_job_runs_on_ubuntu_2604_linux_with_a_timeout() {
@@ -388,7 +387,7 @@ fn validation_job_runs_on_ubuntu_2604_linux_with_a_timeout() {
     assert!((1..=60).contains(&t), "timeout-minutes = {t}");
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the layer, Xvfb and
+/// #312 KP-141: the layer, Xvfb and
 /// lavapipe are installed, and the installed layer version is printed.
 #[test]
 fn validation_job_installs_the_layer_and_xvfb() {
@@ -418,7 +417,7 @@ fn validation_job_installs_the_layer_and_xvfb() {
     );
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the exact toolchain pin.
+/// #312 KP-141: the exact toolchain pin.
 #[test]
 fn validation_job_toolchain_is_the_exact_pin() {
     let uses: Vec<String> = validation_job()
@@ -432,7 +431,7 @@ fn validation_job_toolchain_is_the_exact_pin() {
     );
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: both windowed GPU
+/// #312 KP-141: both windowed GPU
 /// targets run with the layer enabled, wgpu's own validation and debug
 /// messenger off (so the layer prints), the loader's layer trace on (the
 /// scanner's no-vacuous-pass marker) and lavapipe forced.
@@ -465,7 +464,7 @@ fn validation_job_runs_both_targets_under_the_layer() {
     }
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: a validation error,
+/// #312 KP-141: a validation error,
 /// a missing log or a failing target fails the step; nothing swallows it.
 #[test]
 fn validation_job_fails_on_the_scanner_exit() {
@@ -503,7 +502,7 @@ fn validation_job_fails_on_the_scanner_exit() {
     }
 }
 
-/// #451 KP-192, SPEC §4 Subphase 1.4 deliverable 1, D19: Actions invokes
+/// #451 KP-192: Actions invokes
 /// bash with errexit. Collect both exits on every iteration, then fail once.
 #[test]
 fn validation_job_guards_each_failure_under_errexit() {
@@ -519,7 +518,7 @@ fn validation_job_guards_each_failure_under_errexit() {
     assert_eq!(tail.trim(), r#"exit "$status""#);
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the logs are
+/// #312 KP-141: the logs are
 /// uploaded whatever the outcome.
 #[test]
 fn validation_job_uploads_the_logs_always() {
@@ -539,7 +538,7 @@ fn validation_job_uploads_the_logs_always() {
     );
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the job keeps the
+/// #312 KP-141: the job keeps the
 /// workflow's read-only permissions.
 #[test]
 fn validation_job_inherits_read_only_permissions() {
@@ -549,7 +548,7 @@ fn validation_job_inherits_read_only_permissions() {
     );
 }
 
-/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the validation job
+/// #312 KP-141: the validation job
 /// is separate from the latency harness and does not run its driver.
 #[test]
 fn validation_job_does_not_run_the_latency_driver() {

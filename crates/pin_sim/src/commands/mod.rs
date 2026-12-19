@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 2.5. Stub created by Subphase 1.1.
 //!
-//! Tick step 3 (PLAN.md §2.2): everything the script queued in step 2 (or in
+//! Tick step 3: everything the script queued in step 2 (or in
 //! `on_init`) is applied in list order. The queue is kept until the next
 //! tick's step 2 clears it (before the first script call), so
 //! [`Simulation::last_commands`] can show it read-only. Nothing allocates.

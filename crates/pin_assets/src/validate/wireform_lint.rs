@@ -1,8 +1,7 @@
 //! Wireform near-cusp lint: a warning, never an error (#137, KP-056).
 //!
 //! A wireform's rails follow a rotation-minimizing frame along its
-//! centerline, a uniformly parametrized natural cubic spline (SPEC §2.1;
-//! DECISIONS.md "2.1 — fix task W"). Where the centerline's speed
+//! centerline, a uniformly parametrized natural cubic spline. Where the centerline's speed
 //! `|dP/dt|` nearly vanishes (a near-cusp: the tangent shrinks and may
 //! reverse within one sample step) the frame is ill-defined and the twist
 //! the rails get there is only a convention. This lint warns about such
@@ -28,8 +27,7 @@ use pin_physics::world::CubicSpline;
 pub(super) const SPEED_SAMPLES: usize = 64;
 
 /// A wireform segment whose smallest speed is below this fraction of its
-/// chord warns. Calibrated on the shipped tables (DECISIONS.md "#137
-/// KP-056 — validation lints"): their smallest ratio is far above it, and a
+/// chord warns. Calibrated on the shipped tables: their smallest ratio is far above it, and a
 /// collinear 61 mm then 300 mm pair of steps (start speed about 2 % of the
 /// chord) is below it.
 pub(super) const NEAR_CUSP_SPEED_RATIO: f64 = 0.05;
@@ -116,7 +114,7 @@ mod tests {
         CubicSpline::interpolate(&pts).unwrap()
     }
 
-    /// SPEC §2.1 (#137): two equal collinear steps are a uniform straight
+    /// #137: two equal collinear steps are a uniform straight
     /// parametrization: ratio 1, no warning.
     #[test]
     fn equal_steps_have_ratio_one() {
@@ -126,7 +124,7 @@ mod tests {
         assert_eq!(near_cusp(&s), None);
     }
 
-    /// SPEC §2.1 (#137): collinear steps of 61 mm then 300 mm start at about
+    /// #137: collinear steps of 61 mm then 300 mm start at about
     /// 1.25 mm per unit t (natural spline: 61 - 358.5 / 6): ratio about 0.02
     /// on the first segment, a near-cusp.
     #[test]
@@ -149,7 +147,7 @@ mod tests {
         }
     }
 
-    /// SPEC §2.1 (#137): 40 mm forward then 300 mm back reverses within the
+    /// #137: 40 mm forward then 300 mm back reverses within the
     /// first segment (start speed 125, end speed -130 mm per unit t):
     /// ratio 0.
     #[test]
@@ -165,7 +163,7 @@ mod tests {
         );
     }
 
-    /// SPEC §2.1 (#137): the same near-cusp in a tilted plane (direction
+    /// #137: the same near-cusp in a tilted plane (direction
     /// (1, 2, 2) / 3, so all three coordinates move) and after a curved
     /// lead-in is found on its own segment.
     #[test]
@@ -186,7 +184,7 @@ mod tests {
         assert_eq!(near_cusp(&ramp), None);
     }
 
-    /// SPEC §2.1 (#137): a switchback at the end of a longer climbing
+    /// #137: a switchback at the end of a longer climbing
     /// path (40 mm on, then 300 mm back along the same line): the worst
     /// segment is the one that turns back, at ratio 0.
     #[test]
@@ -200,7 +198,7 @@ mod tests {
         assert!(message(w).contains(&format!("points[{}]", w.segment + 1)));
     }
 
-    /// SPEC §2.1 (#137): no segment with a chord gives no verdict.
+    /// #137: no segment with a chord gives no verdict.
     #[test]
     fn degenerate_spline_has_no_segment() {
         let s = CubicSpline::interpolate(&[Vec3::ZERO, Vec3::ZERO]);
@@ -209,7 +207,7 @@ mod tests {
         }
     }
 
-    /// SPEC §2.1 (#137): deterministic: identical output on repeated calls.
+    /// #137: deterministic: identical output on repeated calls.
     #[test]
     fn deterministic() {
         let s = spline(&[[0.0, 0.0, 0.0], [0.0, 61.0, 3.0], [10.0, 361.0, 9.0]]);
@@ -224,7 +222,7 @@ mod tests {
         }
     }
 
-    /// SPEC §2.1 (#137): calibration: every wireform of the shipped tables
+    /// #137: calibration: every wireform of the shipped tables
     /// and of the apex fixture is far from a near-cusp (prints the ratios:
     /// `cargo test -p pin_assets shipped_wireforms -- --nocapture`).
     #[test]
@@ -270,7 +268,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
-        /// SPEC §2.1 (#137): random finite centerlines (3..12 points within
+        /// #137: random finite centerlines (3..12 points within
         /// 0..1.5 m) never panic, and the ratio is finite and not negative.
         #[test]
         fn ratio_is_finite_and_not_negative(pts in points()) {

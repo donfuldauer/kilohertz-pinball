@@ -1,7 +1,7 @@
 //! Independent GPU-free spec tests for Subphase 5.2 (reflection probes and HDR post).
 //!
-//! Written from the brief (`docs/briefs/wave5/5.2.md`) and the published contract
-//! (DECISIONS "5.2 — Reflection probes and post public API"), without reading the
+//! Written from the brief (`docs/briefs/wave5/5.2.md`) and the published contract, without reading
+//! the
 //! implementation. Covers the numeric helpers and the probe scheduler:
 //!
 //! * octahedral encode / decode (round trip, range, documented orientation);

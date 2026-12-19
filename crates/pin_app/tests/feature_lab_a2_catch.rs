@@ -12,7 +12,7 @@
 //! the playfield, never leave the bounds, and never be in the closed
 //! pocket between the cabinet wall and the orbit's outer rail.
 //!
-//! PR #142 (Gate A2, SPEC §4 Phase 6: no stuck and no escaped balls): no
+//! PR #142 (Gate A2: no stuck and no escaped balls): no
 //! 4 -> 0 zone's footprint contains a point of that pocket (`bb_catch`
 //! used to, x 52..64.75 at y 955.75..990), and the two verified
 //! reproductions come back to the playfield outside the pocket without
@@ -174,7 +174,7 @@ fn half_mm_grid(min: f32, max: f32) -> impl Iterator<Item = f32> {
     (0..=steps).map(move |i| (min + 0.5 * i as f32).min(max))
 }
 
-/// Gate A2 (SPEC §4 Phase 6, zero stuck balls): a 4 -> 0 transition puts
+/// Gate A2 (zero stuck balls): a 4 -> 0 transition puts
 /// the ball on layer 0 where its centre entered the zone, so no point of a
 /// 4 -> 0 zone's x/y footprint may be in the closed pocket between the
 /// cabinet wall and the orbit's outer rail (a ball returned there stays

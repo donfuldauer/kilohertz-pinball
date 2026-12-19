@@ -259,7 +259,7 @@ mod tests {
         cmd
     }
 
-    /// REQ-WEB-006, D10: the glue registers exactly the 18 imports of the
+    /// The glue registers exactly the 18 imports of the
     /// ABI, each one with its ABI signature (a module importing all of them
     /// loads and runs).
     #[test]
@@ -272,7 +272,7 @@ mod tests {
         assert!(!b.is_faulted());
     }
 
-    /// REQ-WEB-006, SPEC §3.4: the error wasmtime reports for each trap
+    /// The error wasmtime reports for each trap
     /// kind is exactly `HostTrap::text` of the shared host.
     #[test]
     fn wasmtime_reports_the_shared_trap_text_req_web_006() {
@@ -372,7 +372,7 @@ mod tests {
         );
     }
 
-    /// D10 (#170 KP-076): the resources `abi::check_module` reads with
+    /// #170 KP-076: the resources `abi::check_module` reads with
     /// wasmparser are exactly what wasmtime reserves for the same module,
     /// so checking them without the engine changes no verdict.
     #[test]
@@ -406,7 +406,7 @@ mod tests {
                 theirs.max_initial_table_size
             );
         }
-        // REQ-WEB-006 / D10 (#316 KP-143): an externref table is refused
+        // #316 KP-143: an externref table is refused
         // with the fixed error.
         let wat = format!("(module {} (table 3 externref))", entry.replace("MEM", "1"));
         let bin = wat::parse_str(&wat).unwrap();
@@ -416,7 +416,7 @@ mod tests {
         );
     }
 
-    /// SPEC §3.4: `id_of` works in the start function (memory read through
+    /// `id_of` works in the start function (memory read through
     /// the caller's export) and charges `len + 1` fuel through the store:
     /// the exact budget succeeds, one unit less exhausts it.
     #[test]

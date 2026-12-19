@@ -1,9 +1,8 @@
-//! Part styles, the material library, part placement and the table theme
-//! (SPEC Appendix A.5; REQ-BUILD-001 to REQ-BUILD-005).
+//! Part styles, the material library, part placement and the table theme.
 //!
 //! * The **material library** ([`MaterialDef`]) names how a part looks (render parameters)
 //!   and, for a part the ball can touch, how it plays: `physical` names a [`Material`] of
-//!   the Appendix C material-pair table. The built-in library ships as data
+//!   the material-pair table. The built-in library ships as data
 //!   ([`MATERIALS_TOML`]); a table's `[[materials]]` extends it, and an entry whose `id`
 //!   equals a built-in replaces that entry whole.
 //! * **Part styles** ([`PartStyleDef`]) supply defaults for a [`PartKind`]. Built-in styles
@@ -75,7 +74,7 @@ fn invalid(msg: String) -> SchemaError {
     SchemaError::Invalid(msg)
 }
 
-/// True for a stable id: 1 to [`MAX_ID_LEN`] characters of `a-z`, `0-9`, `_`, `.`, `-` (D32).
+/// True for a stable id: 1 to [`MAX_ID_LEN`] characters of `a-z`, `0-9`, `_`, `.`, `-`.
 pub fn is_valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_ID_LEN
@@ -147,14 +146,14 @@ fn is_false(b: &bool) -> bool {
 /// A `[[materials]]` entry: how a part looks and, when the ball can touch it, how it plays.
 ///
 /// Render parameters follow Subphase 5.1 (metallic-roughness PBR plus clear coat, emission,
-/// translucency and UV response). `physical` names a [`Material`] of the Appendix C
+/// translucency and UV response). `physical` names a [`Material`] of the
 /// material-pair table (`steel`, `ceramic`, `plastic`, `resin`, `rubber`, `wood`,
 /// `acrylic`); it is required for a material used by a part the ball can touch and absent
 /// for purely visual materials. It is checked when a part uses the material.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialDef {
-    /// Library id (D32 characters).
+    /// Library id (characters).
     pub id: String,
     /// Base colour, sRGB `"#rrggbb"`.
     pub base_color: String,
@@ -182,7 +181,7 @@ pub struct MaterialDef {
     /// Glows under the GI tint (UV-reactive plastics and paint).
     #[serde(default, skip_serializing_if = "is_false")]
     pub uv_reactive: bool,
-    /// Physical material name for the material-pair table (Appendix C).
+    /// Physical material name for the material-pair table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physical: Option<String>,
 }
@@ -313,7 +312,7 @@ impl PartKind {
         PartKind::ALL.iter().copied().find(|k| k.name() == name)
     }
 
-    /// The style fields that apply to this kind (SPEC A.5 table). Any other field set
+    /// The style fields that apply to this kind (table). Any other field set
     /// on a style or part of this kind is an error naming the part and the field.
     pub fn fields(self) -> &'static [StyleField] {
         use StyleField as F;
@@ -453,7 +452,7 @@ macro_rules! style_fields {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(deny_unknown_fields)]
         pub struct PartStyleDef {
-            /// Style id (D32 characters).
+            /// Style id (characters).
             pub id: String,
             /// Kind the style is for.
             pub kind: PartKind,
@@ -642,7 +641,7 @@ pub struct RingSize {
 // Placement.
 // ---------------------------------------------------------------------------
 
-/// A part's placement in the playfield frame (SPEC Appendix A.5, REQ-BUILD-002).
+/// A part's placement in the playfield frame.
 ///
 /// Frame: `x` across from the playfield's left edge, `y` up the table from its front edge,
 /// `z` up from the playfield surface; right-handed, mm. `rotation_deg = [rx, ry, rz]` are
@@ -733,7 +732,7 @@ fn is_zero3(v: &[f32; 3]) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartDef {
-    /// Part id (D32 characters), unique among `[[parts]]`.
+    /// Part id (characters), unique among `[[parts]]`.
     pub id: String,
     /// Kind.
     pub kind: PartKind,
@@ -768,7 +767,7 @@ impl PartDef {
     }
 
     /// The instance names its material once: `material` or `overrides.material`, not both
-    /// (SPEC A.5 `[[parts]]`). Shared by [`Self::validate`], [`PartLibrary::resolve`] and
+    /// (`[[parts]]`). Shared by [`Self::validate`], [`PartLibrary::resolve`] and
     /// [`LayoutManifest::resolve_parts`], so every entrypoint rejects the conflict before
     /// [`Self::instance_fields`] picks one. Errors start with `what`.
     fn check_material_keys(&self, what: &str) -> Result<(), SchemaError> {
@@ -816,7 +815,7 @@ fn part_label(id: &str, index: usize) -> String {
     format!("part `{}` (`parts[{index}]`)", truncate(id))
 }
 
-/// A part with every field resolved (SPEC A.5 precedence).
+/// A part with every field resolved (precedence).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedPart {
     /// The part's name in messages: its id, or its `layout.toml` array path (`posts[3]`).
@@ -845,8 +844,8 @@ impl ResolvedPart {
 }
 
 /// Checks that every ball-touchable part's physical material has at least one pair with a
-/// ball material (steel, ceramic, plastic, resin) in `physics.material_pairs`
-/// (REQ-BUILD-004). The error names the part and its material.
+/// ball material (steel, ceramic, plastic, resin) in `physics.material_pairs`. The error names the
+/// part and its material.
 pub fn check_physical_pairs(
     parts: &[ResolvedPart],
     physics: &PhysicsDefaults,
@@ -885,12 +884,12 @@ pub fn check_physical_pairs(
 // ---------------------------------------------------------------------------
 
 /// The material library and part styles a table sees: the built-ins plus the table's
-/// `[[materials]]` and `[[part_styles]]` (SPEC A.5). Lookups by name; iteration sorted.
+/// `[[materials]]` and `[[part_styles]]`. Lookups by name; iteration sorted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartLibrary {
     materials: BTreeMap<String, MaterialDef>,
     /// The built-in entries, kept when a table replaces one (the physical fallback of a
-    /// layout element, SPEC A.5).
+    /// layout element).
     builtin_materials: BTreeMap<String, MaterialDef>,
     builtin_styles: BTreeMap<String, PartStyleDef>,
     table_styles: BTreeMap<String, PartStyleDef>,
@@ -1132,7 +1131,7 @@ impl PartLibrary {
     }
 
     /// Resolves a library material by name for `what` (a part): an unknown name, or a
-    /// `physical` that is not an Appendix C material, is an error naming `what`, the
+    /// `physical` that is not an material, is an error naming `what`, the
     /// material and the bad value.
     pub fn resolve_material(
         &self,
@@ -1614,7 +1613,7 @@ fn find_elements(t: &TableManifest, section: Option<&str>, id: &str) -> Vec<Elem
     out
 }
 
-/// A `layout.toml` bind never takes `position` (SPEC A.5); shared by
+/// A `layout.toml` bind never takes `position`; shared by
 /// [`TableManifest::resolve_parts`] and [`LayoutManifest::resolve_parts`].
 fn check_layout_bind_position(what: &str, p: &PartDef) -> Result<(), SchemaError> {
     if p.position.is_some() {
@@ -1649,7 +1648,7 @@ fn already_bound(what: &str, bind: &str, j: usize) -> SchemaError {
     ))
 }
 
-/// Posts, walls and lane guides without a height stand `wall_height` tall (SPEC A.5).
+/// Posts, walls and lane guides without a height stand `wall_height` tall.
 fn apply_wall_height(r: &mut ResolvedPart, wall_height: f32) {
     if matches!(
         r.kind,
@@ -1672,7 +1671,7 @@ fn kinds_list(kinds: &[PartKind]) -> String {
 // Theme.
 // ---------------------------------------------------------------------------
 
-/// `table.toml` `[theme]`: what the art generators draw (REQ-BUILD-003, REQ-BUILD-005).
+/// `table.toml` `[theme]`: what the art generators draw.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeDef {
@@ -1921,7 +1920,7 @@ impl TableManifest {
 
     /// Resolves every part: this table's stand-alone and table-bound `[[parts]]`, then every
     /// element of `layout` (with its bound part, if any). Fixed order. Every `post`, `wall`
-    /// and `lane_guide` without a `height` gets `layout.playfield.wall_height` (SPEC A.5).
+    /// and `lane_guide` without a `height` gets `layout.playfield.wall_height`.
     pub fn all_parts(&self, layout: &LayoutManifest) -> Result<Vec<ResolvedPart>, SchemaError> {
         let lib = self.part_library()?;
         let mut v = self.resolve_parts(&lib)?;

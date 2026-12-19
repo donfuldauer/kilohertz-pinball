@@ -1,4 +1,4 @@
-// REQ-WEB-021/023. Exercise native focus transitions and the actual
+// Exercise native focus transitions and the actual
 // gameplay controls on both browser renderers.
 const assert=require('node:assert/strict');
 

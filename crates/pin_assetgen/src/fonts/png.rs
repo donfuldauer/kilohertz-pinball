@@ -1,9 +1,9 @@
 //! A small, bounded PNG reader for font sheets (untrusted bundle content,
-//! R11 / D25).
+//! R11).
 //!
 //! `pin_assetgen` has no image-decoding dependency (it stays a light
-//! dependency of `pin_render`, `pin_sim` and the web build; DECISIONS "#132 —
-//! Font sheet loading"), so this module decodes PNG itself with the crate's
+//! dependency of `pin_render`, `pin_sim` and the web build), so this module decodes PNG itself
+//! with the crate's
 //! `flate2` and `crc32fast`. It supports every standard non-animated PNG
 //! form: colour types 0, 2, 3, 4 and 6 at every legal bit depth,
 //! non-interlaced and Adam7, `PLTE` and `tRNS`. Each pixel is reduced to an

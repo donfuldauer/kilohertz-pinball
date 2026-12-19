@@ -1,4 +1,4 @@
-//! The `pwa_*` C ABI (REQ-WEB-022) the AudioWorklet calls. Every function
+//! The `pwa_*` C ABI the AudioWorklet calls. Every function
 //! delegates to [`WebMixer`]; all integers are little-endian (wasm32).
 //!
 //! Every function taking an `Engine` pointer accepts null and then does
@@ -125,7 +125,7 @@ pub unsafe extern "C" fn pwa_mechanics(e: *mut Engine, n_bytes: u32) -> u32 {
     unsafe { engine(e) }.map_or(0, |m| m.submit_mechanics(n_bytes))
 }
 
-/// REQ-MEDIA-001. Submit a batch of 40-byte scene track records from
+/// Submit a batch of 40-byte scene track records from
 /// the same staging area as ordinary triggers. Returns the accepted count.
 ///
 /// # Safety

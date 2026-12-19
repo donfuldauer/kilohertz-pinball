@@ -1,4 +1,4 @@
-//! KP-067 black-box checks that NaNs hash canonically (REQ-WEB-002 / D9, SPEC §2.4) and every
+//! KP-067 black-box checks that NaNs hash canonically and every
 //! non-NaN float still hashes as its raw little-endian bits.
 
 use pin_sim::hash::{Fnv64, fnv1a64};
@@ -45,7 +45,7 @@ impl Xs {
     }
 }
 
-/// D9: published FNV vectors (sanity of the reference and `fnv1a64`).
+/// Published FNV vectors (sanity of the reference and `fnv1a64`).
 #[test]
 fn fnv_published_vectors() {
     for (s, v) in [
@@ -58,7 +58,7 @@ fn fnv_published_vectors() {
     }
 }
 
-/// REQ-WEB-002 / D9: every f32 NaN pattern hashes as the canonical NaN.
+/// Every f32 NaN pattern hashes as the canonical NaN.
 #[test]
 fn f32_nan_patterns_canonical() {
     let want = ref32(CANON32);
@@ -92,7 +92,7 @@ fn f32_nan_patterns_canonical() {
     }
 }
 
-/// REQ-WEB-002 / D9: every f64 NaN pattern hashes as the canonical NaN.
+/// Every f64 NaN pattern hashes as the canonical NaN.
 #[test]
 fn f64_nan_patterns_canonical() {
     let want = ref64(CANON64);
@@ -120,7 +120,7 @@ fn f64_nan_patterns_canonical() {
     }
 }
 
-/// REQ-WEB-002 / D9: a float sequence differing only in NaN payloads hashes identically.
+/// A float sequence differing only in NaN payloads hashes identically.
 #[test]
 fn sequences_differing_only_in_nan_payload_match() {
     let a = [
@@ -155,7 +155,7 @@ fn sequences_differing_only_in_nan_payload_match() {
     assert_eq!(run(&a), run(&b));
 }
 
-/// REQ-WEB-002 / D9: non-NaN values still hash as their raw bits.
+/// non-NaN values still hash as their raw bits.
 #[test]
 fn non_nan_unchanged() {
     let mut f32s = vec![
@@ -216,7 +216,7 @@ fn non_nan_unchanged() {
     assert_ne!(h64(f64::NEG_INFINITY), h64(f64::NAN));
 }
 
-/// REQ-WEB-002 / D9: f32 and f64 NaN digests are the 4- and 8-byte canonical references.
+/// f32 and f64 NaN digests are the 4- and 8-byte canonical references.
 #[test]
 fn f32_f64_nan_widths() {
     assert_eq!(h32(f32::NAN), reference(&CANON32.to_le_bytes()));
@@ -224,7 +224,7 @@ fn f32_f64_nan_widths() {
     assert_ne!(h32(f32::NAN), h64(f64::NAN));
 }
 
-/// REQ-WEB-002 / D9: two hashers fed the same mixed sequence agree.
+/// Two hashers fed the same mixed sequence agree.
 #[test]
 fn independent_hashers_agree() {
     let seq = [
@@ -245,7 +245,7 @@ fn independent_hashers_agree() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 4096, rng_algorithm: proptest::test_runner::RngAlgorithm::ChaCha, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-002 / D9: for any f32 bits the digest is the reference of the canonicalised bits.
+    /// For any f32 bits the digest is the reference of the canonicalised bits.
     #[test]
     fn prop_f32_canonicalised(b in any::<u32>()) {
         let v = f32::from_bits(b);
@@ -253,7 +253,7 @@ proptest! {
         prop_assert_eq!(h32(v), ref32(c));
     }
 
-    /// REQ-WEB-002 / D9: for any f64 bits the digest is the reference of the canonicalised bits.
+    /// For any f64 bits the digest is the reference of the canonicalised bits.
     #[test]
     fn prop_f64_canonicalised(b in any::<u64>()) {
         let v = f64::from_bits(b);
