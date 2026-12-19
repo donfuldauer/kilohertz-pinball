@@ -4,6 +4,7 @@
 //! declares the structure of the brief (R1, R2, R4, R5, R9): flippers,
 //! mechs, switches, dispensers, shots, the mode and the persist keys.
 
+mod posix_sh;
 mod sky_deck_support;
 
 use pin_app::orchestrator::{load_validated, validate_table};
@@ -295,7 +296,6 @@ fn sky_deck_dispensers_shots_mode_and_persist() {
 }
 
 /// Every file under `dir`, as `/`-separated paths relative to it, sorted.
-#[cfg(unix)]
 fn file_set(dir: &std::path::Path) -> BTreeSet<String> {
     fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut BTreeSet<String>) {
         for e in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
@@ -317,12 +317,12 @@ fn file_set(dir: &std::path::Path) -> BTreeSet<String> {
     out
 }
 
-#[cfg(unix)]
+/// `build.sh` runs under `sh` (Git for Windows' shell on Windows).
 #[test]
 fn build_sh_output_matches_the_helper_bundle() {
     let out = scratch("sky_deck_build_sh");
     let root = sky_deck_src().join("../..");
-    let status = std::process::Command::new("sh")
+    let status = posix_sh::sh()
         .arg(sky_deck_src().join("build.sh"))
         .arg(&out)
         .current_dir(&root)

@@ -14,6 +14,7 @@
 //! runs every `rebuild.sh` into a scratch file and compares it with the
 //! committed module in a real (uncommented) `cmp` command.
 
+mod posix_sh;
 mod spec_6_3_support;
 mod wasm_ports_support;
 
@@ -221,7 +222,7 @@ fn committed_modules_exist_are_valid_and_import_only_pinball() {
     }
 }
 
-#[cfg(unix)]
+/// The build scripts run under `sh` (Git for Windows' shell on Windows).
 #[test]
 fn build_scripts_bundle_the_committed_rules_wasm() {
     let tmp = TempDir::new("spec63_build_sh");
@@ -232,7 +233,7 @@ fn build_scripts_bundle_the_committed_rules_wasm() {
             "{t:?}: build.sh must copy rules.wasm into the bundle when it exists"
         );
         let out = tmp.path().join(t.dir_name());
-        let mut cmd = Command::new("sh");
+        let mut cmd = posix_sh::sh();
         cmd.arg(t.src().join("build.sh"))
             .arg(&out)
             .current_dir(repo_root());
