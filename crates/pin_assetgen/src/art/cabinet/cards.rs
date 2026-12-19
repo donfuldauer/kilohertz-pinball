@@ -1,6 +1,7 @@
 //! Stock print editions. Price medallions are decorative denominations.
 //! All games are free play. Copy follows each table's rules.lua.
 mod engraving;
+mod styled;
 mod typeface;
 use super::{ColorType, Image};
 use typeface::{Align::*, Face::*, line};
@@ -408,9 +409,36 @@ pub(super) fn proof(
     if motif == "deep_current" {
         engraving::reverse(&mut img);
     }
-    if high {
-        return Some(img);
+    Some(reduce(img, w, high))
+}
+
+/// A card in a table's own layout ([`styled`]); `None` without edition
+/// copy for the table or at an unsupported size.
+pub(super) fn styled_proof(
+    title: &str,
+    motif: &str,
+    style: crate::art::look::Card,
+    score: bool,
+    w: u32,
+    h: u32,
+    high: bool,
+) -> Option<Image> {
+    let card = edition(title, motif)?;
+    if !(257..=512).contains(&w) || h != 100 || style == crate::art::look::Card::Legacy {
+        return None;
     }
+    let mut img = Image::new(4 * w, 4 * h, ColorType::Rgb);
+    styled::draw(&mut img, style, title, &card, score);
+    Some(reduce(img, w, high))
+}
+
+/// The 4 × master, or (`high` false) each 4 × 4 footprint averaged for the
+/// 1 px/mm kit.
+fn reduce(img: Image, w: u32, high: bool) -> Image {
+    if high {
+        return img;
+    }
+    let h = img.height / 4;
     // One set of plates. Average each 4x4 footprint for the 1 px/mm kit.
     let mut small = Image::new(w, h, ColorType::Rgb);
     let stride = img.width as usize * 3;
@@ -426,7 +454,7 @@ pub(super) fn proof(
             *channel = ((sum + 8) / 16) as u8;
         }
     }
-    Some(small)
+    small
 }
 #[cfg(test)]
 mod tests {

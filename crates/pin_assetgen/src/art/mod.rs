@@ -16,6 +16,7 @@
 
 pub mod cabinet;
 pub mod layout;
+pub mod look;
 pub mod png;
 pub(crate) mod poster;
 

@@ -9,10 +9,12 @@ impl Print {
         meta: &TableMeta,
         layout: &pin_core::LayoutManifest,
         density: u32,
+        look: Look,
     ) {
         let mut p = Plate {
             img: Image::new(512 * density, 1070 * density, ColorType::Rgb),
             pal: self.inks(meta),
+            look,
         };
         if let Print::Historical(era) = self {
             p.historical_field(era, layout);

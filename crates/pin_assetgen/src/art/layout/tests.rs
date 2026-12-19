@@ -383,6 +383,7 @@ fn labels_stagger_and_avoid_the_stroke_colour() {
             WHITE,
             &mut placed,
             None,
+            crate::art::look::Look::LEGACY,
         );
     }
     assert_eq!(placed.len(), 2);
@@ -403,6 +404,7 @@ fn labels_stagger_and_avoid_the_stroke_colour() {
         fg,
         &mut Vec::new(),
         None,
+        crate::art::look::Look::LEGACY,
     );
     assert!(img.data.chunks_exact(3).all(|p| p != fg));
     assert!(img.data.chunks_exact(3).any(|p| p != [0, 0, 0]));

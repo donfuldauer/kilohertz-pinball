@@ -1,6 +1,7 @@
 //! Sloping, bevelled racing capitals. Stroke paths on a ten by fourteen
 //! grid allow a title to fit the sign without changing its light mask.
 use super::*;
+use crate::art::look::pen::Mask;
 use crate::fonts::FONT_5X7;
 
 // Each pair encodes x and y in hexadecimal. A break starts a new stroke.
@@ -47,8 +48,231 @@ fn paths(c: char) -> &'static str {
     }
 }
 
+/// Paints `mask` with a vertical blend from `top` to `bottom` between
+/// rows `y0` and `y1` of the target (RGB only; other layers paint white).
+fn paint_ramp(img: &mut Image, mask: &Mask, at: [i64; 2], top: Ink, bottom: Ink, rows: [i64; 2]) {
+    if img.color != ColorType::Rgb {
+        mask.paint(img, at[0], at[1], WHITE, 255);
+        return;
+    }
+    let w = i64::from(mask.w);
+    let span = (rows[1] - rows[0]).max(1);
+    for (i, &v) in mask.data.iter().enumerate() {
+        if v == 0 {
+            continue;
+        }
+        let (x, y) = (at[0] + i as i64 % w, at[1] + i as i64 / w);
+        let t = ((y - rows[0]) * 255 / span).clamp(0, 255) as u8;
+        img.blend(x, y, mix(top, bottom, t), v);
+    }
+}
+
+/// Draws `text` centred on `centre` in `hand` at cap height `cap` pixels,
+/// no wider than `max_w`, in `fg` over an `outline` keyline `keyline`
+/// pixels wide. Returns the inked bounds `[x0, y0, x1, y1)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hand_caption(
+    img: &mut Image,
+    hand: Hand,
+    text: &str,
+    centre: [i64; 2],
+    cap: f64,
+    max_w: f64,
+    fg: Ink,
+    outline: Option<(Ink, i64)>,
+) -> [i64; 4] {
+    let s = pen::fit(hand, text, cap, max_w);
+    let k = s.cap / 10.0;
+    let lean = s.cap * pen::spec(hand).slant;
+    let ox = centre[0] as f64 - (s.width + lean) / 2.0;
+    let oy = centre[1] as f64 - s.cap / 2.0;
+    let pad = (4.0 * k + 4.0) as i64 + outline.map_or(0, |o| o.1);
+    let area = [
+        libm::floor(ox) as i64 - pad,
+        libm::floor(oy) as i64 - pad,
+        libm::ceil(ox + s.width + lean) as i64 + pad,
+        libm::ceil(oy + s.cap * 1.35) as i64 + pad,
+    ];
+    let inked = pen::ink(hand, &s, ox, oy, area);
+    if let Some((ink, r)) = outline {
+        inked.body.grow(r).paint(img, area[0], area[1], ink, 255);
+    }
+    if let Some(glow) = &inked.glow
+        && hand == Hand::Neon
+    {
+        glow.paint(img, area[0], area[1], fg, 70);
+    }
+    inked.body.paint(img, area[0], area[1], fg, 255);
+    if let Some(line) = &inked.line
+        && hand == Hand::Neon
+    {
+        line.paint(img, area[0], area[1], mix(fg, WHITE, 150), 200);
+    }
+    inked.body.bounds().map_or(area, |b| {
+        [
+            area[0] + b[0],
+            area[1] + b[1],
+            area[0] + b[2],
+            area[1] + b[3],
+        ]
+    })
+}
+
 impl Plate {
+    /// The wordmark in the table's own hand, inside the top 104 rows.
+    fn styled_wordmark(&mut self, title: &str) {
+        let hand = self.look.title;
+        let text: String = title.chars().take(24).collect();
+        let text = hand.cased(&text, true);
+        let d = self.density();
+        let df = d as f64;
+        if text.trim().is_empty() {
+            return;
+        }
+        let shape = pen::fit(hand, &text, 56.0 * df, 466.0 * df);
+        let lean = shape.cap * pen::spec(hand).slant;
+        let ox = (512.0 * df - shape.width - lean) / 2.0;
+        let oy = 52.0 * df - shape.cap / 2.0;
+        // The showcard arc: the middle rides high.
+        let shape = if hand == Hand::Tuscan {
+            let mut s = shape;
+            for p in s.strokes.iter_mut().flatten() {
+                let dx = (p[0] + ox) / df - 256.0;
+                p[1] += (dx * dx / 4200.0 - 6.0) * df;
+            }
+            s
+        } else {
+            shape
+        };
+        let area = [0, 0, 512 * d, 104 * d];
+        let inked = pen::ink(hand, &shape, ox, oy, area);
+        let pal = self.pal;
+        let rgb = self.img.color == ColorType::Rgb;
+        let at = [0, 0];
+        let rows = [libm::floor(oy) as i64, libm::ceil(oy + shape.cap) as i64];
+        if !rgb {
+            inked.body.paint(&mut self.img, 0, 0, WHITE, 255);
+            return;
+        }
+        let body = &inked.body;
+        match hand {
+            Hand::Speed => {
+                // Speed lines run in from the left at the cut heights.
+                let k = shape.cap / 10.0;
+                for (j, y) in [5.8, 7.6, 9.2].into_iter().enumerate() {
+                    let y = (oy + y * k) as i64;
+                    let x1 = (ox + k * (3.0 - j as f64)) as i64;
+                    let x0 = (12 + 26 * j as i64) * d;
+                    self.img.fill_rect(x0, y - d, x1, y + d, pal.key, 255);
+                }
+                body.grow(d)
+                    .paint(&mut self.img, 5 * d, 4 * d, pal.dark, 255);
+                body.grow(d).paint(&mut self.img, 0, 0, pal.dark, 255);
+                paint_ramp(&mut self.img, body, at, pal.light, pal.key, rows);
+            }
+            Hand::Instrument => {
+                body.grow(3 * d).paint(&mut self.img, 0, 0, pal.dark, 255);
+                body.grow(2 * d).paint(&mut self.img, 0, 0, pal.key, 255);
+                body.paint(&mut self.img, 0, 0, pal.light, 255);
+                // Panel screws either side of the legend.
+                for x in [ox - 18.0 * df, ox + shape.width + 18.0 * df] {
+                    let (x, y) = (x as i64, (oy + shape.cap / 2.0) as i64);
+                    self.img.circle(x, y, 6 * d, 0, pal.dark, 255);
+                    self.img.circle(x, y, 5 * d, 0, pal.key, 255);
+                    self.img.fill_rect(
+                        x - 3 * d,
+                        y - d / 2,
+                        x + 3 * d,
+                        y + d / 2 + 1,
+                        pal.dark,
+                        255,
+                    );
+                }
+            }
+            Hand::Stencil => {
+                if let Some(g) = &inked.glow {
+                    g.paint(&mut self.img, 0, 0, pal.dark, 150);
+                }
+                body.paint(&mut self.img, 0, 0, pal.light, 255);
+            }
+            Hand::Tuscan => {
+                let shade = body.grow(d);
+                for i in 1..=6 * d {
+                    shade.paint(&mut self.img, i, i, pal.dark, 255);
+                }
+                shade.paint(&mut self.img, 0, 0, pal.dark, 255);
+                body.paint(&mut self.img, 0, 0, pal.spot, 255);
+                if let Some(line) = &inked.line {
+                    let mut l = line.clone();
+                    l.cut(&{
+                        let mut outside = body.clone();
+                        for v in &mut outside.data {
+                            *v = 255 - *v;
+                        }
+                        outside
+                    });
+                    l.paint(&mut self.img, 0, 0, pal.light, 255);
+                }
+            }
+            Hand::Brush => {
+                // A brushed swash under the name.
+                let y = oy + shape.cap * 1.12;
+                let mut swash = Mask::new(512 * d as u32, 104 * d as u32);
+                let pts: Vec<[f64; 2]> = (0..=40)
+                    .map(|i| {
+                        let t = f64::from(i) / 40.0;
+                        let x = ox + shape.width * (0.06 + 0.9 * t);
+                        [x, y + 4.0 * df * libm::sin(t * 6.0)]
+                    })
+                    .collect();
+                pen::ink_path(&mut swash, &pts, pen::Nib::pen(4.0 * df, 1.4 * df, -30.0));
+                swash.paint(&mut self.img, 0, 0, pal.spot, 255);
+                body.paint(&mut self.img, 3 * d, 3 * d, pal.dark, 190);
+                body.paint(&mut self.img, 0, 0, pal.light, 255);
+            }
+            Hand::Inline => {
+                body.grow(4 * d).paint(&mut self.img, 0, 0, pal.dark, 255);
+                body.grow(4 * d)
+                    .paint(&mut self.img, 4 * d, 4 * d, pal.spot, 255);
+                body.grow(4 * d).paint(&mut self.img, 0, 0, pal.dark, 255);
+                body.paint(&mut self.img, 0, 0, pal.key, 255);
+            }
+            Hand::Neon => {
+                if let Some(g) = &inked.glow {
+                    g.paint(&mut self.img, 0, 0, pal.spot, 80);
+                    g.grow(4 * d).paint(&mut self.img, 0, 0, pal.spot, 40);
+                }
+                if let Some(core) = &inked.line {
+                    core.paint(&mut self.img, 0, 0, mix(pal.spot, WHITE, 90), 170);
+                }
+                body.paint(&mut self.img, 0, 0, mix(pal.spot, WHITE, 200), 255);
+            }
+            Hand::Ripple => {
+                body.paint(&mut self.img, 0, 5 * d, pal.dark, 220);
+                paint_ramp(&mut self.img, body, at, pal.light, pal.key, rows);
+                // Bubbles drifting up from the last letter.
+                let x = (ox + shape.width) as i64 + 10 * d;
+                for (i, r) in [5i64, 3, 4, 2].into_iter().enumerate() {
+                    let y = (oy as i64) + 34 * d - 11 * d * i as i64;
+                    self.img.circle(
+                        x + 4 * d * (i as i64 % 2),
+                        y,
+                        r * d,
+                        d.max(1),
+                        pal.light,
+                        230,
+                    );
+                }
+            }
+            _ => body.paint(&mut self.img, 0, 0, pal.light, 255),
+        }
+    }
+
     pub(super) fn wordmark(&mut self, print: Print, title: &str) {
+        if self.look.title != Hand::Legacy {
+            self.styled_wordmark(title);
+            return;
+        }
         let title = super::super::display_text(title);
         let d = self.density();
         let n = title.chars().count() as i64;

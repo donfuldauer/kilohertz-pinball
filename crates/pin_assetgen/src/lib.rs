@@ -426,7 +426,13 @@ fn render(
     let wav = |s: Option<Vec<f32>>| s.and_then(|s| sounds::encode_wav(&s, rate));
     let backglass = |layer, fallback: fn(&TableMeta) -> art::Image| {
         match art::poster::Print::for_motif(&cabinet.theme.motif) {
-            Some(print) => art::poster::translite(print, meta, &cabinet.theme.title, layer),
+            Some(print) => art::poster::translite(
+                print,
+                meta,
+                &cabinet.theme.title,
+                layer,
+                art::look::Look::of(&cabinet.theme),
+            ),
             None => fallback(meta),
         }
         .to_png()
@@ -956,8 +962,13 @@ mod tests {
                     "img_backglass_logo_mask" => art::ColorType::Gray,
                     _ => panic!("unexpected layer"),
                 };
-                let expected =
-                    art::poster::translite(art::poster::Print::Race, &meta, &theme.title, layer);
+                let expected = art::poster::translite(
+                    art::poster::Print::Race,
+                    &meta,
+                    &theme.title,
+                    layer,
+                    art::look::Look::of(&theme),
+                );
                 assert_eq!(bytes, expected.to_png().unwrap());
             }
             if cabinet {

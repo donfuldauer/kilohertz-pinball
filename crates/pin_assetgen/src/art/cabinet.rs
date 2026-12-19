@@ -278,6 +278,25 @@ pub(crate) fn cabinet_print(
     let (w_mm, h_mm) = surface_mm(cabinet, surf);
     let (w, h, s) = pixel_size(w_mm, h_mm);
     let title = display_text_cut(&theme.title);
+    let look = super::look::Look::of(theme);
+    // The styled hands apply their own case rule to the theme's title.
+    let mark_title = if look.title == super::look::Hand::Legacy {
+        title.as_str()
+    } else {
+        theme.title.as_str()
+    };
+    let trim = |img: &mut Image, p: Pal| match look.house() {
+        Some(house) => super::look::trim::frame(img, house, [p.c0, p.c1, p.c2]),
+        None => frame(img, p),
+    };
+    let score = matches!(surf, Surface::ApronScore);
+    if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
+        && let Some(mut print) =
+            cards::styled_proof(&title, &theme.motif, look.card, score, w, h, high)
+    {
+        trim(&mut print, pal(meta));
+        return Some(print);
+    }
     if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
         && let Some(mut print) = cards::proof(
             &title,
@@ -307,13 +326,21 @@ pub(crate) fn cabinet_print(
                 dim(f64::from(b.rear_height)),
             );
             if let Some(print) = print {
-                print.side(&mut img, meta, &title, side == Side::Left);
+                print.side(&mut img, meta, mark_title, side == Side::Left, look);
             } else {
                 cabinet_side(&mut img, &mut rng, p, &title, side, fh * s, rh * s);
             }
         }
-        Surface::CabinetFront => cabinet_front(&mut img, &mut rng, p, &title),
-        Surface::BackboxSide(side) => backbox_side(&mut img, &mut rng, p, &title, side),
+        Surface::CabinetFront => match (print, look.house()) {
+            (Some(print), Some(_)) => print.front(&mut img, meta, mark_title, look),
+            _ => cabinet_front(&mut img, &mut rng, p, &title),
+        },
+        Surface::BackboxSide(side) => match (print, look.house()) {
+            (Some(print), Some(_)) => {
+                print.backbox(&mut img, meta, mark_title, side == Side::Left, look)
+            }
+            _ => backbox_side(&mut img, &mut rng, p, &title, side),
+        },
         Surface::SpeakerPanel if print.is_some() => {
             // The cones and grille rings are physical parts. Keep the ink
             // between them clear of trompe-l'oeil copies.
@@ -347,7 +374,7 @@ pub(crate) fn cabinet_print(
             APRON_INSTRUCTION_LINES,
         ),
     }
-    frame(&mut img, p);
+    trim(&mut img, p);
     Some(img)
 }
 

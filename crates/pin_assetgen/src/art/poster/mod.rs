@@ -8,8 +8,10 @@ use history::Era;
 mod field;
 mod lettering;
 pub(super) use lettering::caption;
+pub(crate) use lettering::hand_caption;
 mod scenes;
 
+use super::look::{Hand, Look, pen};
 use super::{BLACK, ColorType, Image, WHITE, mix, palette_color};
 use crate::TableMeta;
 
@@ -67,6 +69,7 @@ struct Palette {
 struct Plate {
     img: Image,
     pal: Palette,
+    look: Look,
 }
 
 /// Union of the square nib impressions along a DDA line. The nib centre
@@ -97,13 +100,22 @@ impl Plate {
         Self {
             img: Image::new(512, 384, color),
             pal,
+            look: Look::LEGACY,
         }
     }
     fn scaled(pal: Palette, height: u32, density: u32) -> Self {
         Self {
             img: Image::new(512 * density, height * density, ColorType::Rgb),
             pal,
+            look: Look::LEGACY,
         }
+    }
+    fn with(self, look: Look) -> Self {
+        Self { look, ..self }
+    }
+    fn inks(&self) -> [Ink; 5] {
+        let p = self.pal;
+        [p.dark, p.shade, p.key, p.spot, p.light]
     }
     fn density(&self) -> i64 {
         i64::from(self.img.width / 512)
@@ -214,26 +226,52 @@ impl Plate {
     }
 }
 
-pub(crate) fn translite(print: Print, meta: &TableMeta, title: &str, layer: ColorType) -> Image {
-    let mut p = Plate::new(print.inks(meta), layer);
+pub(crate) fn translite(
+    print: Print,
+    meta: &TableMeta,
+    title: &str,
+    layer: ColorType,
+    look: Look,
+) -> Image {
+    let mut p = Plate::new(print.inks(meta), layer).with(look);
     if layer == ColorType::Rgb {
         p.scenery(print);
-        for (inset, ink) in [(0, p.pal.dark), (3, p.pal.key), (5, p.pal.dark)] {
-            let (r, b) = (511 - inset, 383 - inset);
-            p.line(
-                ink,
-                if inset == 0 { 5 } else { 2 },
-                &[
-                    (inset, inset),
-                    (r, inset),
-                    (r, b),
-                    (inset, b),
-                    (inset, inset),
-                ],
-            );
-        }
+        border(&mut p, look);
     }
     p.wordmark(print, title);
+    p.img
+}
+
+/// The translite's border: the house border, or the plain three-line frame.
+fn border(p: &mut Plate, look: Look) {
+    if let Some(house) = look.house() {
+        let inks = p.inks();
+        super::look::trim::translite_border(&mut p.img, house, inks);
+        return;
+    }
+    for (inset, ink) in [(0, p.pal.dark), (3, p.pal.key), (5, p.pal.dark)] {
+        let (r, b) = (511 - inset, 383 - inset);
+        p.line(
+            ink,
+            if inset == 0 { 5 } else { 2 },
+            &[
+                (inset, inset),
+                (r, inset),
+                (r, b),
+                (inset, b),
+                (inset, inset),
+            ],
+        );
+    }
+}
+
+/// The translite border of `print` with `look` on a plain ground of the
+/// palette's light ink, with no scenery or wordmark: the border alone.
+pub(crate) fn border_specimen(print: Print, meta: &TableMeta, look: Look) -> Image {
+    let mut p = Plate::new(print.inks(meta), ColorType::Rgb).with(look);
+    let light = p.pal.light;
+    p.rect(light, 0, 0, 512, 384);
+    border(&mut p, look);
     p.img
 }
 
@@ -262,8 +300,9 @@ impl Print {
         title: &str,
         band: [i64; 2],
         density: u32,
+        look: Look,
     ) {
-        let mut p = Plate::scaled(self.inks(meta), 106, density);
+        let mut p = Plate::scaled(self.inks(meta), 106, density).with(look);
         let border = 2 * i64::from(density);
         let [top, bottom] = band;
         let w = i64::from(img.width);
@@ -316,8 +355,15 @@ impl Print {
         }
     }
 
-    pub(super) fn side(self, img: &mut Image, meta: &TableMeta, title: &str, left: bool) {
-        let mut p = Plate::new(self.inks(meta), ColorType::Rgb);
+    pub(super) fn side(
+        self,
+        img: &mut Image,
+        meta: &TableMeta,
+        title: &str,
+        left: bool,
+        look: Look,
+    ) {
+        let mut p = Plate::new(self.inks(meta), ColorType::Rgb).with(look);
         p.scenery(self);
         let w = i64::from(img.width);
         let h = i64::from(img.height);
@@ -340,13 +386,94 @@ impl Print {
                 img.line(text_x, y0, text_x + half, y0 - h / 7, 7, ink, 220);
             }
         }
-        p.rect(dark, 0, 0, 512, 105);
+        let band = look.house().map_or(dark, |house| title_band(&p, house));
+        p.rect(band, 0, 0, 512, 105);
         p.wordmark(self, title);
         stamp(
             img,
             &p.img,
             [0, 0, 512, 104],
             [text_x, y - h / 6, half, h / 3],
+            255,
+        );
+    }
+}
+
+/// The ground behind a cabinet wordmark: the dark ink, except for the
+/// showcard hand, whose red letters need the light paper behind them.
+fn title_band(p: &Plate, house: Hand) -> Ink {
+    if house == Hand::Tuscan {
+        p.pal.light
+    } else {
+        p.pal.dark
+    }
+}
+
+impl Print {
+    /// The cabinet front of a table with a house style: a crop of the
+    /// scenery, the house ornament bands and the wordmark.
+    pub(super) fn front(self, img: &mut Image, meta: &TableMeta, title: &str, look: Look) {
+        let Some(house) = look.house() else {
+            return;
+        };
+        let mut p = Plate::new(self.inks(meta), ColorType::Rgb).with(look);
+        p.scenery(self);
+        let (w, h) = (i64::from(img.width), i64::from(img.height));
+        stamp(img, &p.img, [0, 120, 512, 264], [0, 0, w, h], 255);
+        img.fill_rect(0, 0, w, h, p.pal.dark, 96);
+        let inks = p.inks();
+        for (a, b) in [(6, 13), (87, 94)] {
+            super::look::trim::ornament(img, house, inks, h * a / 100, h * b / 100);
+        }
+        let band = title_band(&p, house);
+        p.rect(band, 0, 0, 512, 105);
+        p.wordmark(self, title);
+        let bw = w * 92 / 100;
+        let bh = bw * 104 / 512;
+        stamp(
+            img,
+            &p.img,
+            [0, 0, 512, 104],
+            [(w - bw) / 2, h * 50 / 100 - bh / 2, bw, bh],
+            255,
+        );
+    }
+
+    /// A backbox side of a table with a house style: a tall slice of the
+    /// scenery, ornament bands and the wordmark near the top.
+    pub(super) fn backbox(
+        self,
+        img: &mut Image,
+        meta: &TableMeta,
+        title: &str,
+        left: bool,
+        look: Look,
+    ) {
+        let Some(house) = look.house() else {
+            return;
+        };
+        let mut p = Plate::new(self.inks(meta), ColorType::Rgb).with(look);
+        p.scenery(self);
+        let (w, h) = (i64::from(img.width), i64::from(img.height));
+        // The slice nearer the machine's front faces the player.
+        let sx = if left { 300 } else { 80 };
+        stamp(img, &p.img, [sx, 0, 132, 384], [0, 0, w, h], 255);
+        img.fill_rect(0, 0, w, h, p.pal.dark, 70);
+        let inks = p.inks();
+        for (a, b) in [(4, 7), (36, 38), (93, 96)] {
+            super::look::trim::ornament(img, house, inks, h * a / 100, h * b / 100);
+        }
+        let band = title_band(&p, house);
+        p.rect(band, 0, 0, 512, 105);
+        p.wordmark(self, title);
+        let bw = w * 94 / 100;
+        let bh = bw * 104 / 512;
+        img.fill_rect(0, h * 9 / 100, w, h * 9 / 100 + bh + 4, band, 255);
+        stamp(
+            img,
+            &p.img,
+            [0, 0, 512, 104],
+            [(w - bw) / 2, h * 9 / 100 + 2, bw, bh],
             255,
         );
     }
@@ -371,8 +498,8 @@ mod tests {
             (Print::Lab, "Feature Lab"),
             (Print::Lab, &"A long custom title · ".repeat(40)[..]),
         ] {
-            let mask = translite(style, &meta, name, ColorType::Gray);
-            let layer = translite(style, &meta, name, ColorType::Rgba);
+            let mask = translite(style, &meta, name, ColorType::Gray, Look::LEGACY);
+            let layer = translite(style, &meta, name, ColorType::Rgba, Look::LEGACY);
             let mut total = 0;
             for (i, (&light, pixel)) in mask.data.iter().zip(layer.data.chunks_exact(4)).enumerate()
             {
@@ -384,10 +511,10 @@ mod tests {
                 }
             }
             assert!(total > 100);
-            let poster = translite(style, &meta, name, ColorType::Rgb);
+            let poster = translite(style, &meta, name, ColorType::Rgb, Look::LEGACY);
             assert_eq!(
                 poster.to_png().unwrap(),
-                translite(style, &meta, name, ColorType::Rgb)
+                translite(style, &meta, name, ColorType::Rgb, Look::LEGACY)
                     .to_png()
                     .unwrap()
             );
@@ -395,7 +522,7 @@ mod tests {
             changed.palette[0] = [177, 8, 25];
             assert_ne!(
                 poster.data,
-                translite(style, &changed, name, ColorType::Rgb).data
+                translite(style, &changed, name, ColorType::Rgb, Look::LEGACY).data
             );
         }
     }
@@ -434,6 +561,7 @@ mod tests {
                 &meta.title,
                 [(1070. - band[3]) as i64, (1070. - band[1]) as i64],
                 1,
+                Look::LEGACY,
             );
             assert!(mask.data.iter().any(|&v| v != 0));
             for lamp in layout.inserts {
