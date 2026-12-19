@@ -18,6 +18,8 @@
 # The run needs an unlocked interactive desktop (a physical or virtual
 # display); the driver takes the foreground for the app's window, so leave the
 # machine alone while it runs.
+# The grey-box bundle is built by tables/greybox/build.sh through Git for
+# Windows' sh when it is installed (common.ps1, Build-KpGreybox).
 # Environment: KP_GREYBOX_BUNDLE, KP_WINDOWED_RUN_MS (default 60000),
 # KP_WINDOWED_SEED, KP_WINDOWED_FRAME_MS, CARGO_TARGET_DIR. A CC or CXX that
 # names a MinGW gcc is cleared for this process (the MSVC build of the Lua
@@ -28,18 +30,14 @@ param(
     [switch]$PrintPaths
 )
 $ErrorActionPreference = "Stop"
-$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-Set-Location $root
+. (Join-Path $PSScriptRoot "common.ps1")
+Set-Location $KpRoot
 
-function Resolve-FromRoot([string]$p) {
-    if ([System.IO.Path]::IsPathRooted($p)) { return $p }
-    return (Join-Path $root $p)
-}
-
-$target = if ($env:CARGO_TARGET_DIR) { Resolve-FromRoot $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
-$out = if ($OutDir) { Resolve-FromRoot $OutDir } else { Join-Path $target "windowed-windows" }
-$bundle = if ($env:KP_GREYBOX_BUNDLE) { Resolve-FromRoot $env:KP_GREYBOX_BUNDLE } else { Join-Path $target "greybox" }
-$app = Join-Path $target "release\pin_app.exe"
+$paths = Get-KpPaths $OutDir "windowed-windows"
+$target = $paths.target
+$out = $paths.out
+$bundle = $paths.bundle
+$app = $paths.app
 if ($env:CARGO_BUILD_TARGET) {
     Write-Error "run.ps1: CARGO_BUILD_TARGET is not supported (the app is measured at $app); unset it" -ErrorAction Continue
     exit 2
@@ -57,45 +55,15 @@ foreach ($q in $Qualities) {
         exit 2
     }
 }
-foreach ($v in @("CC", "CXX")) {
-    $val = [Environment]::GetEnvironmentVariable($v)
-    if ($val -and $val -match "gcc|g\+\+") {
-        Write-Host "run.ps1: clearing $v=$val for this run (MinGW compiler; the build needs MSVC)"
-        [Environment]::SetEnvironmentVariable($v, $null)
-    }
-}
+Clear-KpMinGw "run.ps1"
 $env:CARGO_TARGET_DIR = $target
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $summary = Join-Path $out "summary.txt"
 Remove-Item -Force -ErrorAction SilentlyContinue $summary
 
-function Invoke-Step([string]$stage, [scriptblock]$block) {
-    & $block
-    if ($LASTEXITCODE -ne 0) {
-        "verdict: FAIL (windowed setup: $stage)" | Set-Content -Encoding utf8 $summary
-        Write-Error "run.ps1: $stage" -ErrorAction Continue
-        exit $LASTEXITCODE
-    }
-}
-
-# The grey-box bundle: the steps of tables/greybox/build.sh.
-$src = Join-Path $root "tables\greybox"
-New-Item -ItemType Directory -Force -Path $bundle | Out-Null
-Invoke-Step "tables/greybox: pin_tablegen failed" {
-    cargo run -q -p pin_tablegen -- "$src\layout.toml" --table "$src\table.toml" --out "$bundle" --playfield-art
-}
-New-Item -ItemType Directory -Force -Path (Join-Path $bundle "display") | Out-Null
-foreach ($f in @("rules.lua", "backglass.toml", "layout.toml", "glass.toml", "cabinet.toml")) {
-    Copy-Item -Force (Join-Path $src $f) $bundle
-}
-Copy-Item -Force (Join-Path $src "display\*.toml") (Join-Path $bundle "display")
-Invoke-Step "tables/greybox: pin_assetgen failed" {
-    cargo run -q -p pin_assetgen -- --title "Grey Box" --palette "#2b2d42,#8d99ae,#ef233c" --out "$bundle" --layout "$src\layout.toml" --table "$src\table.toml" --print-density high
-}
-Invoke-Step "tables/greybox: pin_tablegen validate failed" {
-    cargo run -q -p pin_tablegen -- validate "$bundle"
-}
-Invoke-Step "cargo build --release -p pin_app failed" {
+# The grey-box bundle: tables/greybox/build.sh (common.ps1).
+Build-KpGreybox $summary $bundle
+Invoke-KpStep $summary "cargo build --release -p pin_app failed" {
     cargo build --release -p pin_app
 }
 

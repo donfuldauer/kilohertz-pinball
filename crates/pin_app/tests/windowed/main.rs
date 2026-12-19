@@ -13,6 +13,7 @@
 //!   (`scripts/windowed/run.ps1`).
 //! * Property, allocation and CLI tests of the trace on the public API.
 
+mod desktop_captures;
 mod driver;
 mod verdict;
 

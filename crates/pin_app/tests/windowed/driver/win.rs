@@ -291,6 +291,14 @@ pub fn send_key(k: Key, up: bool) -> Result<(), String> {
     send_inputs(&[key_input(0, scan_code(k), up)])
 }
 
+/// Sends a key-down (`up = false`) or key-up of the scan code `scan`.
+///
+/// # Errors
+/// As [`send_key`].
+pub fn send_scan(scan: u16, up: bool) -> Result<(), String> {
+    send_inputs(&[key_input(0, scan, up)])
+}
+
 /// Brings `hwnd` (of process `pid`) to the foreground: while another
 /// process owns it, attaches to the foreground thread's input, taps Alt (a
 /// recent input event lets this process change the foreground), restores
