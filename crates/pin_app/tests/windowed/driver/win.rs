@@ -441,6 +441,8 @@ pub fn dpi_aware() {
 /// What [`drive`] did before the app exited.
 struct Driven {
     injected: usize,
+    injected_keys: [usize; 2],
+    limits: crate::hygiene::PlanLimits,
     shots: Vec<PathBuf>,
     exit: ExitStatus,
 }
@@ -547,6 +549,8 @@ fn drive(
         },
     );
     let injected = report.as_ref().map_or(0, |r| r.injected);
+    let injected_keys = report.as_ref().map_or([0; 2], |r| r.injected_keys);
+    let limits = crate::hygiene::plan_limits(&plan);
     let injection = report.as_ref().map(drop).map_err(Clone::clone);
     let release_start = Instant::now();
     let failed = release_held(
@@ -570,6 +574,8 @@ fn drive(
             app.0 = None;
             return Ok(Driven {
                 injected,
+                injected_keys,
+                limits,
                 shots,
                 exit: st,
             });
@@ -658,6 +664,8 @@ pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
         stderr,
         trace,
         injected_presses: d.injected,
+        injected_keys: d.injected_keys,
+        limits: d.limits,
         exit: d.exit,
         screenshots: d.shots,
     })

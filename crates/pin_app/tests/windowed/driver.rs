@@ -177,6 +177,10 @@ pub struct RunOutput {
     pub stderr: String,
     pub trace: String,
     pub injected_presses: usize,
+    /// Key-downs sent per key (`[left, right]`).
+    pub injected_keys: [usize; 2],
+    /// The shortest hold and gap of the plan the run followed.
+    pub limits: crate::hygiene::PlanLimits,
     pub exit: ExitStatus,
     pub screenshots: Vec<PathBuf>,
 }
@@ -760,6 +764,8 @@ fn clean_artifacts(dir: &Path) -> Result<(), String> {
 #[cfg(not(windows))]
 struct Driven {
     injected: usize,
+    injected_keys: [usize; 2],
+    limits: crate::hygiene::PlanLimits,
     shots: Vec<PathBuf>,
     exit: ExitStatus,
 }
@@ -910,6 +916,8 @@ pub struct PlanReport {
     pub planned: usize,
     /// Key-downs not sent; always `injected + skipped == planned`.
     pub skipped: usize,
+    /// Key-downs sent per key (`[left, right]`; they sum to `injected`).
+    pub injected_keys: [usize; 2],
 }
 
 /// The driver's log line for a finished plan, `windowed: ` prefix included.
@@ -965,6 +973,7 @@ pub fn run_plan(
                     key_down(held, k, |k| exec(Step::Down(k)))
                         .map_err(|e| format!("key injection: {e}"))?;
                     report.injected += 1;
+                    report.injected_keys[usize::from(k == Key::Right)] += 1;
                 } else {
                     skip_until[usize::from(k == Key::Right)] = Some(up.unwrap_or(i));
                 }
@@ -1102,6 +1111,8 @@ fn drive(
         },
     );
     let injected = report.as_ref().map_or(0, |r| r.injected);
+    let injected_keys = report.as_ref().map_or([0; 2], |r| r.injected_keys);
+    let limits = crate::hygiene::plan_limits(&plan);
     let injection = report.as_ref().map(drop).map_err(Clone::clone);
     let release_start = Instant::now();
     let failed = release_held(
@@ -1125,6 +1136,8 @@ fn drive(
             app.0 = None;
             return Ok(Driven {
                 injected,
+                injected_keys,
+                limits,
                 shots,
                 exit: st,
             });
@@ -1568,6 +1581,8 @@ pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
         stderr,
         trace,
         injected_presses: d.injected,
+        injected_keys: d.injected_keys,
+        limits: d.limits,
         exit: d.exit,
         screenshots: d.shots,
     })
@@ -1721,6 +1736,7 @@ mod run_plan_tests {
             injected: 163,
             planned: 164,
             skipped: 1,
+            injected_keys: [82, 81],
         };
         assert_eq!(
             press_summary(&r),
