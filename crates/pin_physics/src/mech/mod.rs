@@ -41,8 +41,8 @@
 //! | spinner | playfield point under the pivot; `u` = direction balls pass | steel flap, 1-DOF rotor (finite inertia) about a horizontal axis | the ball spins it through the seam |
 //! | VUK | scoop centre (floor of the scoop) | none | capture by position; eject by teleport + velocity |
 //! | plunger | centre of the tip footprint at rest; `u` = launch direction | rubber box, 1-DOF finite-mass slider, spring `−k·x` | spring and hand; auto-plunger coil = pull to `auto_pull` and release |
-//! | passive gate (no coil, `radius` given) | playfield point under the hinge pin; `u` = direction balls pass | steel wire flap, 1-DOF rotor with a closed and an open stop | the ball swings it open through the seam; against `u` it is a rigid bar |
-//! | diverter, coil gate, newton ball | — | none (not 2.4; the sim switches a coil gate's wall) | — |
+//! | gate with a flap (`radius` given) | point `height` under the hinge pin; `u` = direction balls pass | steel wire flap, 1-DOF rotor with a closed and an open stop | the ball swings it open through the seam; against `u` it is a rigid bar; an energised coil lifts it to the open stop |
+//! | diverter, gate without a flap, newton ball | — | none (not 2.4; the sim switches such a gate's wall) | — |
 //!
 //! * **Bumper.** The ring switch is closed on every tick in which a ball
 //!   touches the ring (an impulse on the cylinder, or a gap ≤ 0.1 mm after
@@ -98,14 +98,15 @@
 //! * **Spinner.** See [`spinner`]: exponential spin-down
 //!   (`dω/dt = −d·ω`, total rotation `ω₀/d`), one pulse per 180°
 //!   ([`MechSet::spinner_pulses`]); the switch is closed on a pulse tick.
-//! * **Passive gate.** See [`gate`]: a `gate` entry without a coil that
-//!   gives its flap length (`radius`, mm) is a hinged one-way wire flap;
-//!   `length` is its width, `height` the pin height (default: the flap
-//!   length plus 6 mm), `thickness` the wire, `inertia_kg_m2`, `damping_per_s` and
-//!   `friction_rad_s2` its hinge (defaults from the wire frame). The switch
-//!   is closed while the flap is open by at least
-//!   [`gate::GATE_SWITCH_ANGLE`]. A `gate` with a coil (or without a flap
-//!   length) is not simulated here.
+//! * **Gate.** See [`gate`]: a `gate` entry that gives its flap length
+//!   (`radius`, mm) is a hinged one-way wire flap; `length` is its width,
+//!   `height` the pin height above `position` (default: the flap length
+//!   plus 6 mm; 0 when `position` is the pin), `thickness` the wire,
+//!   `inertia_kg_m2`, `damping_per_s` and `friction_rad_s2` its hinge
+//!   (defaults from the wire frame). Its coil, if any, lifts the flap to
+//!   the open stop while energised. The switch is closed while the flap is
+//!   open by at least [`gate::GATE_SWITCH_ANGLE`]. A `gate` without a flap
+//!   length is not simulated here.
 //! * **VUK.** A ball on the capture `layer` whose centre is within `radius`
 //!   (horizontally) of the scoop, not below its floor and at most 3 mm above
 //!   the rest height (`position.z + r`) is captured when no other ball
@@ -309,7 +310,7 @@ enum Part {
     /// Stand-up target: a static box.
     Standup(OBox),
     Spinner(Spinner),
-    /// Passive one-way gate flap.
+    /// One-way gate flap (with or without a coil).
     Gate(Gate),
     Vuk(Vuk),
 }
@@ -816,9 +817,10 @@ impl MechSet {
         }
     }
 
-    /// Passive gate `index`'s flap angle (rad from hanging, `0` closed ..
+    /// Gate `index`'s flap angle (rad from hanging, `0` closed ..
     /// [`gate::GATE_OPEN_STOP`]) and angular speed (rad/s, positive
-    /// opening). `None` for other kinds (and coil gates) or a bad index.
+    /// opening). `None` for other kinds, gates without a flap or a bad
+    /// index.
     #[must_use]
     pub fn gate_state(&self, index: usize) -> Option<(f32, f32)> {
         match self.mechs.get(index).map(|m| &m.part) {
@@ -827,7 +829,7 @@ impl MechSet {
         }
     }
 
-    /// Passive gate `index`'s hinge pin (m, solver frame) and unit hinge
+    /// Gate `index`'s hinge pin (m, solver frame) and unit hinge
     /// axis (`−(z × u)`): a positive [`gate_state`](Self::gate_state) angle
     /// is a right-handed rotation of the flap about it. `None` for other
     /// kinds or a bad index. Read-only and allocation-free.
@@ -839,7 +841,7 @@ impl MechSet {
         }
     }
 
-    /// Passive gate `index`'s mechanical energy (J): flap kinetic energy
+    /// Gate `index`'s mechanical energy (J): flap kinetic energy
     /// plus its gravitational potential energy (zero at the pin's height).
     /// `None` for other kinds or a bad index.
     #[must_use]
@@ -850,7 +852,7 @@ impl MechSet {
         }
     }
 
-    /// Sets passive gate `index`'s angle (rad, clamped to its stops) and
+    /// Sets gate `index`'s angle (rad, clamped to its stops) and
     /// angular speed (rad/s), e.g. for tests. Non-finite values are ignored.
     pub fn set_gate_state(&mut self, index: usize, angle: f32, omega: f32) {
         if let Some(Part::Gate(g)) = self.mechs.get_mut(index).map(|m| &mut m.part)
@@ -1376,7 +1378,10 @@ impl MovingBodies for MechSet {
                     s.begin_tick(dt);
                 }
                 Part::Spinner(s) => s.begin_tick(dt),
-                Part::Gate(g) => g.begin_tick(dt),
+                Part::Gate(g) => {
+                    g.coil_on = on;
+                    g.begin_tick(dt);
+                }
                 Part::Drop(d) => {
                     if on && d.state == DropState::Down {
                         d.state = DropState::Rising;

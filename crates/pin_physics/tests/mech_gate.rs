@@ -1,5 +1,7 @@
-//! The passive one-way gate (`pin_physics::mech::gate`): a ball along `u`
-//! swings the flap open and passes, a ball against `u` meets a rigid bar;
+//! The one-way gate (`pin_physics::mech::gate`): a ball along `u` swings
+//! the flap open and passes, a ball against `u` meets a rigid bar; a coil
+//! lifts the flap to its open stop in its pull-in time and holds it there,
+//! and an unpowered coil gate is the same flap as one without a coil;
 //! the first impact matches the paper prediction of the module docs;
 //! energy never rises; angular momentum about the hinge is accounted for;
 //! the free swing converges to the exact pendulum as `dt` is halved; table
@@ -9,13 +11,13 @@
 mod util;
 
 use glam::Vec3;
-use pin_core::fmath::max_f32;
+use pin_core::fmath::{max_f32, min_f32};
 use pin_core::ids::{CoilId, SwitchId};
 use pin_core::schema::table::MechKind;
 use pin_core::{PhysicsDefaults, profiles::builtin_profiles};
-use pin_physics::ball::{Ball, BallEvents, BallSolver, BallSolverConfig, Geometry};
+use pin_physics::ball::{Ball, BallEvent, BallEvents, BallSolver, BallSolverConfig, Geometry};
 use pin_physics::mech::gate::{
-    GATE_OPEN_STOP, GATE_SWITCH_ANGLE, frame_gravity_coeff, frame_inertia,
+    GATE_OPEN_STOP, GATE_PULL_IN, GATE_SWITCH_ANGLE, frame_gravity_coeff, frame_inertia,
 };
 use pin_physics::mech::{MechError, MechSet, MechSpec};
 use util::*;
@@ -41,30 +43,44 @@ fn ball_energy(b: &Ball, g: Vec3) -> f32 {
 }
 
 #[test]
-fn a_gate_without_a_flap_length_or_with_a_coil_is_not_simulated() {
-    let mut coil = gate_spec(90.0).with_coil(CoilId(3));
-    coil.params.radius = Some(FLAP_MM);
+fn a_gate_is_simulated_when_it_gives_a_flap_length() {
+    let coil = gate_spec(90.0).with_coil(CoilId(3));
     let mut bare = gate_spec(90.0);
     bare.params.radius = None;
-    let set = MechSet::new(&[coil, bare, gate_spec(90.0)], &PhysicsDefaults::builtin()).unwrap();
-    assert_eq!(set.gate_state(0), None);
+    let mut bare_coil = gate_spec(90.0).with_coil(CoilId(4));
+    bare_coil.params.radius = None;
+    // A pin at the position itself (`height` 0), as a table that places
+    // the gate by its pin gives it.
+    let mut pinned = gate_spec(90.0).with_coil(CoilId(5));
+    pinned.position = v(0.1, 0.2, 0.064);
+    pinned.params.height = Some(0.0);
+    let set = MechSet::new(
+        &[coil, bare, bare_coil, gate_spec(90.0), pinned],
+        &PhysicsDefaults::builtin(),
+    )
+    .unwrap();
+    assert_eq!(set.gate_state(0), Some((0.0, 0.0)));
     assert_eq!(set.gate_state(1), None);
-    assert_eq!(set.gate_state(2), Some((0.0, 0.0)));
-    let (pivot, axis) = set.gate_pivot_axis(2).unwrap();
+    assert_eq!(set.gate_state(2), None);
+    assert_eq!(set.gate_state(3), Some((0.0, 0.0)));
+    let (pivot, axis) = set.gate_pivot_axis(3).unwrap();
     assert!((pivot - v(0.0, 0.0, 0.036)).length() < 1e-6, "{pivot}");
     assert!((axis - Vec3::X).length() < 1e-6, "{axis}");
+    let (pivot, _) = set.gate_pivot_axis(4).unwrap();
+    assert!((pivot - v(0.1, 0.2, 0.064)).length() < 1e-6, "{pivot}");
 }
 
 #[test]
 fn table_values_are_bounds_checked() {
     let d = PhysicsDefaults::builtin();
     type Case = (fn(&mut MechSpec), &'static str);
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         (|s| s.params.radius = Some(0.0), "radius"),
         (|s| s.params.radius = Some(f32::NAN), "radius"),
         (|s| s.params.radius = Some(600.0), "radius"),
         (|s| s.params.length = Some(-1.0), "length"),
         (|s| s.params.height = Some(f32::INFINITY), "height"),
+        (|s| s.params.height = Some(-1.0), "height"),
         (|s| s.params.thickness = Some(0.0), "thickness"),
         (|s| s.params.inertia_kg_m2 = Some(1.0e-12), "inertia_kg_m2"),
         (|s| s.params.damping_per_s = Some(-0.1), "damping_per_s"),
@@ -409,4 +425,192 @@ fn pitched_table_rest_positions() {
     );
     assert_eq!(omega, 0.0);
     assert!((angle - pitch.to_radians()).abs() <= band + 1e-3, "{angle}");
+}
+
+const GATE_COIL: CoilId = CoilId(7);
+
+fn coil_gate_spec(angle_deg: f32) -> MechSpec {
+    gate_spec(angle_deg).with_coil(GATE_COIL)
+}
+
+/// Unpowered, a coil gate is the same flap as a gate without a coil: a
+/// ball meets both identically (bit for bit), from either side.
+#[test]
+fn an_unpowered_coil_gate_is_the_one_way_flap() {
+    for pitch in [0.0f32, 6.5] {
+        for (y, vy) in [
+            (-0.025f32, 1.0f32),
+            (0.06, -1.0),
+            (-0.025, 0.6),
+            (0.06, -2.5),
+        ] {
+            let trace = |spec: MechSpec| {
+                let mut t = Table::new(&[spec], world(&[]), pitch);
+                let h = t.ball(0.0, y, v(0.0, vy, 0.0));
+                let mut out = Vec::new();
+                for _ in 0..1200 {
+                    t.tick();
+                    let b = t.get(h);
+                    let (a, w) = t.mechs.gate_state(0).unwrap();
+                    out.push((
+                        b.position.to_array().map(f32::to_bits),
+                        b.velocity.to_array().map(f32::to_bits),
+                        a.to_bits(),
+                        w.to_bits(),
+                        t.closed(GATE_SW),
+                    ));
+                }
+                out
+            };
+            let passive = trace(gate_spec(90.0));
+            let coil = trace(coil_gate_spec(90.0));
+            assert!(
+                passive == coil,
+                "pitch {pitch}, start y {y}, vy {vy}: the unpowered coil gate differs"
+            );
+        }
+    }
+}
+
+/// An energised coil lifts the hanging flap to its open stop in its pull-in
+/// time (20 ms, a little more against gravity) and holds it there without
+/// a bounce; released, the flap falls back to rest.
+#[test]
+fn the_coil_lifts_the_flap_in_its_pull_in_time_and_holds_it() {
+    for pitch in [0.0f32, 6.5] {
+        let mut t = Table::new(&[coil_gate_spec(90.0)], world(&[]), pitch);
+        for _ in 0..50 {
+            t.tick();
+        }
+        let rest = t.mechs.gate_state(0).unwrap().0;
+        t.mechs.hold_coil(GATE_COIL, true);
+        let mut open_at = None;
+        for k in 1..=200u32 {
+            t.tick();
+            let (a, w) = t.mechs.gate_state(0).unwrap();
+            if open_at.is_none() && a >= GATE_OPEN_STOP {
+                open_at = Some(k);
+            }
+            if let Some(k0) = open_at {
+                assert_eq!(a, GATE_OPEN_STOP, "tick {k}: flap left the open stop");
+                assert!(k == k0 || w == 0.0, "tick {k}: held flap moving at {w}");
+            }
+            assert_eq!(t.closed(GATE_SW), a >= GATE_SWITCH_ANGLE);
+        }
+        let ticks = open_at.expect("the coil opened the flap");
+        let pull_in = ticks as f32 * DT;
+        println!("pitch {pitch}: rest {rest:.4} rad, pull-in {pull_in:.3} s");
+        assert!(
+            (GATE_PULL_IN * 0.9..=GATE_PULL_IN * 1.2).contains(&pull_in),
+            "pull-in {pull_in} s"
+        );
+        t.mechs.hold_coil(GATE_COIL, false);
+        let mut back = None;
+        for k in 1..=3000u32 {
+            t.tick();
+            let (a, _) = t.mechs.gate_state(0).unwrap();
+            if back.is_none() && a < GATE_SWITCH_ANGLE {
+                back = Some(k);
+            }
+        }
+        let (a, w) = t.mechs.gate_state(0).unwrap();
+        println!(
+            "pitch {pitch}: switch opens {:?} ms after release; at rest {a:.4} rad",
+            back
+        );
+        let back = back.expect("the flap fell back");
+        assert!(back < 400, "fall back took {back} ms");
+        assert_eq!(w, 0.0, "flap still moving");
+        assert!((a - rest).abs() < 0.02, "flap at {a}, rest {rest}");
+    }
+}
+
+/// With the coil held, a ball against `u` passes under the lifted flap;
+/// once the coil is released and the flap has fallen back, it is blocked
+/// again. A pulse opens the flap for its duration.
+#[test]
+fn a_powered_coil_gate_lets_a_ball_through_against_its_free_direction() {
+    for pitch in [0.0f32, 6.5] {
+        for speed in [0.5f32, 1.0, 2.5] {
+            let run = |hold: bool| {
+                let mut t = Table::new(&[coil_gate_spec(90.0)], world(&[]), pitch);
+                t.mechs.hold_coil(GATE_COIL, hold);
+                for _ in 0..50 {
+                    t.tick();
+                }
+                let h = t.ball(0.0, 0.06, v(0.0, -speed, 0.0));
+                let mut lowest = f32::MAX;
+                for _ in 0..600 {
+                    t.tick();
+                    lowest = min_f32(lowest, t.get(h).position.y);
+                }
+                lowest
+            };
+            let held = run(true);
+            let unpowered = run(false);
+            println!(
+                "pitch {pitch} speed {speed}: lowest y held {held:.4}, unpowered {unpowered:.4}"
+            );
+            assert!(held < -0.03, "held open but the ball did not pass: {held}");
+            assert!(
+                unpowered > 0.0,
+                "unpowered but the ball passed: {unpowered}"
+            );
+        }
+    }
+    let mut t = Table::new(&[coil_gate_spec(90.0)], world(&[]), 6.5);
+    for _ in 0..50 {
+        t.tick();
+    }
+    t.mechs.fire_coil(GATE_COIL, 60);
+    let mut open_ticks = 0;
+    for _ in 0..1000 {
+        t.tick();
+        if t.mechs.gate_state(0).unwrap().0 >= GATE_OPEN_STOP {
+            open_ticks += 1;
+        }
+    }
+    println!("60 ms pulse: flap on the open stop for {open_ticks} ms");
+    assert!((35..=45).contains(&open_ticks), "open {open_ticks} ms");
+}
+
+/// A flap whose free side faces down a pitched table hangs a little open,
+/// towards balls that come up the table against `u`. Such a ball first
+/// knocks the light flap onto its stop (keeping `(M − e·m_e)/(M + m_e)` of
+/// its speed) and then rebounds from the flap pinned there as from a fixed
+/// steel bar: about 0.58 of its speed, never stopping dead on the flap.
+#[test]
+fn a_ball_rebounds_from_a_flap_hanging_open_towards_it() {
+    for speed in [0.5f32, 1.0, 2.0, 3.0] {
+        let mut t = Table::new(&[gate_spec(270.0)], world(&[]), 6.5);
+        for _ in 0..300 {
+            t.tick();
+        }
+        let rest = t.mechs.gate_state(0).unwrap().0;
+        assert!(rest > 0.05, "the flap hangs open down the table: {rest}");
+        let h = t.ball(0.0, -0.06, v(0.0, speed, 0.0));
+        let mut approach = None;
+        let mut rebound = None;
+        for _ in 0..400 {
+            let before = t.get(h).velocity.y;
+            t.tick();
+            let now = t.get(h).velocity.y;
+            let hit = t
+                .events
+                .as_slice()
+                .iter()
+                .any(|e| matches!(e, BallEvent::Impact { .. }));
+            if hit && approach.is_none() {
+                approach = Some(before);
+            }
+            if rebound.is_none() && before > 0.0 && now < 0.0 {
+                rebound = Some(-now);
+            }
+        }
+        let a = approach.expect("the ball met the flap");
+        let r = rebound.expect("the ball bounced") / a;
+        println!("speed {speed}: approach {a:.3} m/s, rebound ratio {r:.4}");
+        assert!((0.55..=0.61).contains(&r), "rebound ratio {r}");
+        assert!(t.get(h).position.y < 0.0, "the ball went through");
+    }
 }

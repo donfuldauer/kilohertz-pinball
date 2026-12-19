@@ -1,7 +1,9 @@
-//! Passive one-way gate: a steel wire flap hanging from a horizontal hinge
-//! pin, which a ball travelling along `u` lifts and passes under, and which
-//! a ball travelling against `u` meets as a rigid bar (the flap rests on a
-//! hinge stop at hanging and cannot swing the other way).
+//! One-way gate: a steel wire flap hanging from a horizontal hinge pin,
+//! which a ball travelling along `u` lifts and passes under, and which a
+//! ball travelling against `u` meets as a rigid bar (the flap rests on a
+//! hinge stop at hanging and cannot swing the other way). A gate with a
+//! coil is the same flap; the energised coil lifts it to its open stop and
+//! holds it there, so a ball passes either way while the coil is on.
 //!
 //! # Model
 //!
@@ -29,14 +31,29 @@
 //!   the lower half). Air on the thin wire is a small viscous term
 //!   ([`GATE_DAMPING`] 0.5 /s).
 //! * **Stops.** Reaching a stop, the flap stops there for the rest of the
-//!   tick (velocity 0, the seam's owner obligation 2) and leaves it at the
-//!   next tick with `−e_s·ω` ([`GATE_STOP_RESTITUTION`] 0.3, wire on its
-//!   bracket). At the closed stop with nothing driving it open the flap is
-//!   *engaged*: its inverse mass (the seam's `inverse_mass_at`) is 0 for
+//!   tick (velocity 0, the seam's owner obligation 2). From the open stop
+//!   it leaves at the next tick with `−e_s·ω` ([`GATE_STOP_RESTITUTION`]
+//!   0.3, wire on its bracket); the closed stop catches it (a padded stop,
+//!   no bounce). At the closed stop with nothing driving it open the flap
+//!   is *engaged*: its inverse mass (the seam's `inverse_mass_at`) is 0 for
 //!   every push that would close it further, so a ball from the blocked
 //!   side meets a static steel bar (and the gravity of a pitched table,
 //!   which leans a flap facing up the table onto its stop, cannot push it
 //!   through).
+//! * **Pinning.** A flap within [`GATE_PIN_ANGLE`] of its closed stop,
+//!   opening slower than [`GATE_PIN_OMEGA`] (and no coil lifting it), is
+//!   pinned there by a ball pushing it shut:
+//!   such a push meets the engaged flap, and the flap is set on its stop.
+//!   The flap is some 30 to 50 times lighter than the ball; pushed from
+//!   just off its stop it reaches the stop at once and the ball meets the
+//!   stop through it. Answering the push as a free 3 g flap instead lets a
+//!   one-shot impact give the ball almost nothing back, and the ball, then
+//!   still touching the flap now on its stop, is resolved as a resting
+//!   contact without restitution: it would stop dead on the flap instead of
+//!   bouncing. The same goes for a flap that the closed stop does not hold,
+//!   e.g. one whose free side faces down a pitched table and which hangs a
+//!   little open: pushed shut from 0.15 rad it reaches the stop and is
+//!   caught there, and the ball then meets it pinned.
 //! * **Integration.** Per tick, from the committed `(φ₀, ω₀)`: gravity and
 //!   friction are applied to `ω` at the start (semi-implicit Euler), the
 //!   viscous term as the exact factor `e^{−d·dt}`, then the stop limit of
@@ -46,6 +63,15 @@
 //!   changes `ω` by `((p − c) × J)·a / I` and re-predicts the rest of the
 //!   tick. The scheme is first order: the free swing converges to the exact
 //!   pendulum as `dt` is halved (checked in `tests/mech_gate.rs`).
+//! * **Coil.** An energised coil adds a constant opening acceleration
+//!   [`GATE_COIL_ALPHA`] `= 2·φ_open/T²`, which lifts a hanging flap to its
+//!   open stop in [`GATE_PULL_IN`] `T` = 20 ms (the default frame's
+//!   gravity costs less than a tick), the pull-in time of a small solenoid
+//!   working a gate through a short link. The armature holds the flap on
+//!   the open stop without a bounce while the coil stays on; released, the
+//!   flap falls back under gravity (its switch opens about 90 ms later for
+//!   the default frame) and bounces on its closed stop like any other
+//!   swing.
 //!
 //! # Prediction for a ball (paper)
 //!
@@ -93,12 +119,32 @@ pub const GATE_DAMPING: f32 = 0.5;
 /// Default hinge friction (rad/s²) (`friction_rad_s2`).
 pub const GATE_FRICTION: f32 = 6.0;
 
-/// Restitution of the flap on its stops (the bounce `ω' = −e_s·ω`).
+/// Restitution of the flap on its open stop (the bounce `ω' = −e_s·ω`);
+/// the closed stop catches it.
 pub const GATE_STOP_RESTITUTION: f32 = 0.3;
 
 /// The gate switch is closed while the flap is open at least this far
 /// (rad, 15°).
 pub const GATE_SWITCH_ANGLE: f32 = 15.0 * core::f32::consts::PI / 180.0;
+
+/// A flap within this angle (rad) of its closed stop, and opening slower
+/// than [`GATE_PIN_OMEGA`], is pinned there by a ball pushing it shut
+/// (about 1 mm at the ball's centre height).
+pub const GATE_PIN_ANGLE: f32 = 0.02;
+
+/// Fastest opening (rad/s) of a flap that a ball pushing it shut pins on
+/// its stop. A ball that swings the flap open gives it far more (70 rad/s
+/// per m/s with the default frame), so the solver's corrections to that
+/// impulse never pin it.
+pub const GATE_PIN_OMEGA: f32 = 2.0;
+
+/// Time (s) an energised coil takes to lift a hanging flap to its open
+/// stop, gravity aside.
+pub const GATE_PULL_IN: f32 = 0.020;
+
+/// Opening acceleration (rad/s²) of an energised gate coil:
+/// `2·GATE_OPEN_STOP / GATE_PULL_IN²`.
+pub const GATE_COIL_ALPHA: f32 = 2.0 * GATE_OPEN_STOP / (GATE_PULL_IN * GATE_PULL_IN);
 
 /// Below this angular speed (rad/s) a flap in its lower half is at rest.
 const REST_OMEGA: f32 = 1.0e-4;
@@ -136,6 +182,8 @@ pub(crate) struct Gate {
     pub kappa: f32,
     /// Gravity (m/s², solver frame).
     pub gravity: Vec3,
+    /// Whether the coil is energised this tick (a coil gate only).
+    pub coil_on: bool,
     /// Committed angle (rad, `0..=GATE_OPEN_STOP`) and angular velocity.
     pub angle: f32,
     pub omega: f32,
@@ -160,6 +208,7 @@ impl Gate {
             friction: GATE_FRICTION,
             kappa: frame_gravity_coeff(flap, width),
             gravity: Vec3::new(0.0, 0.0, -9.81),
+            coil_on: false,
             angle: 0.0,
             omega: 0.0,
             seg_t: 0.0,
@@ -207,7 +256,8 @@ impl Gate {
     pub fn begin_tick(&mut self, dt: f32) {
         self.dt = dt;
         let w0 = self.omega;
-        let mut w = w0 + self.gravity_alpha(self.angle) * dt;
+        let drive = if self.coil_on { GATE_COIL_ALPHA } else { 0.0 };
+        let mut w = w0 + (self.gravity_alpha(self.angle) + drive) * dt;
         let f = self.friction * dt;
         w = if w > f {
             w - f
@@ -233,8 +283,14 @@ impl Gate {
         let after = self.angle_at(dt);
         let w = self.seg_omega;
         let on_stop = (after <= 0.0 && w < 0.0) || (after >= GATE_OPEN_STOP && w > 0.0);
-        let mut omega = if on_stop {
+        let held_open = self.coil_on && after >= GATE_OPEN_STOP && w >= 0.0;
+        let mut omega = if held_open {
+            0.0
+        } else if on_stop && w > 0.0 {
             -GATE_STOP_RESTITUTION * w
+        } else if on_stop {
+            // The closed stop catches the flap.
+            0.0
         } else {
             w
         };
@@ -299,13 +355,19 @@ impl Gate {
         self.seg_omega.abs() * self.reach()
     }
 
+    /// Whether a push that closes the flap pins it on its closed stop at
+    /// `t` (see the module docs).
+    fn pinned(&self, t: f32) -> bool {
+        !self.coil_on && self.angle_at(t) <= GATE_PIN_ANGLE && self.omega_at(t) <= GATE_PIN_OMEGA
+    }
+
     /// One-sided: 0 for a push that would drive an engaged flap further
-    /// into its stop.
+    /// into its stop, or pin it there.
     pub fn inverse_mass(&self, t: f32, point: Vec3, direction: Vec3) -> f32 {
         let arm = (point - self.pivot).cross(direction).dot(self.axis);
         let x = self.angle_at(t);
         let w = self.omega_at(t);
-        let closed = x <= 0.0 && w <= 0.0;
+        let closed = (x <= 0.0 && w <= 0.0) || self.pinned(t);
         let open = x >= GATE_OPEN_STOP && w >= 0.0;
         if (closed && arm < 0.0) || (open && arm > 0.0) {
             return 0.0;
@@ -316,6 +378,13 @@ impl Gate {
 
     pub fn apply_impulse(&mut self, t: f32, point: Vec3, impulse: Vec3) {
         let l = (point - self.pivot).cross(impulse).dot(self.axis);
+        if l < 0.0 && self.pinned(t) {
+            // Pinned: the flap is set on its closed stop.
+            self.seg_t = t;
+            self.seg_angle = 0.0;
+            self.seg_omega = 0.0;
+            return;
+        }
         let x = self.angle_at(t);
         let mut w = self.omega_at(t) + l / self.inertia;
         // A push into a stop the flap rests on is taken by the stop.

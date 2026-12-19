@@ -203,7 +203,7 @@ pub(crate) struct SpinnerP {
     pub friction: f32,
 }
 
-/// Resolved passive one-way gate parameters (SI).
+/// Resolved one-way gate parameters (SI).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct GateP {
     pub width: f32,
@@ -237,10 +237,10 @@ pub(crate) enum KindP {
     Standup(StandupP),
     Spinner(SpinnerP),
     Vuk(VukP),
-    /// A passive one-way gate: a `gate` with no coil that gives its flap
-    /// length (`radius`). See [`super::gate`].
+    /// A one-way gate: a `gate` that gives its flap length (`radius`). See
+    /// [`super::gate`].
     Gate(GateP),
-    /// Diverters, Newton balls and coil-driven gates (whose wall the sim
+    /// Diverters, Newton balls and gates without a flap (whose wall the sim
     /// switches): not simulated here.
     Inert,
 }
@@ -435,16 +435,17 @@ pub(crate) fn resolve(
                 thickness: c.positive("thickness", or(o.thickness, MM, t.thickness))?,
             })
         }
-        MechKind::Gate if spec.coil.is_none() && o.radius.is_some() => {
-            // A passive flap: the flap length is the table's; the rest
-            // defaults from the wire frame (see `gate`).
+        MechKind::Gate if o.radius.is_some() => {
+            // A flap: the flap length is the table's; the rest defaults
+            // from the wire frame (see `gate`). The pin may sit at the
+            // position itself (`height` 0).
             let flap = c.positive("radius", or(o.radius, MM, 0.0))?;
             let width = c.positive("length", or(o.length, MM, super::gate::GATE_WIDTH))?;
             let thickness = c.positive("thickness", or(o.thickness, MM, super::gate::GATE_WIRE))?;
             KindP::Gate(GateP {
                 width,
                 flap,
-                pivot_height: c.positive(
+                pivot_height: c.non_negative(
                     "height",
                     or(o.height, MM, flap + super::gate::GATE_CLEARANCE),
                 )?,
