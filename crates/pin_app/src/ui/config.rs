@@ -1848,6 +1848,11 @@ fn collect_unknown(raw: &toml::Table, config: &mut AppConfig, warnings: &mut Vec
     }
 }
 
+/// Windows symlink and junction helpers of the tests.
+#[cfg(all(test, windows))]
+#[path = "../../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2079,6 +2084,68 @@ mod tests {
         assert!(!s.join(format!("l{}", n + 1)).exists());
     }
 
+    /// Saving through Windows file symlinks (they need the privilege; see
+    /// `win_links`): a relative and an absolute link are written through and
+    /// stay links, chained links are followed and a dangling one creates its
+    /// target, a loop or an over-long chain is an error that writes nothing.
+    #[cfg(windows)]
+    #[test]
+    fn save_through_symlinks_on_windows() {
+        // Relative and absolute link targets.
+        let s = Scratch::new("symlink");
+        std::fs::create_dir_all(s.join("real")).unwrap();
+        std::fs::create_dir_all(s.join("links")).unwrap();
+        let target = s.join("real/config.toml");
+        AppConfig::default().save(&target).unwrap();
+        let link = s.join("links/config.toml");
+        if !win_links::symlink_file("..\\real\\config.toml", &link) {
+            return;
+        }
+        custom().save(&link).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(AppConfig::load(&target).config, custom());
+        assert_eq!(AppConfig::load(&link).config, custom());
+        assert_eq!(s.names("real"), ["config.toml"]);
+        assert_eq!(s.names("links"), ["config.toml"]);
+        let abs = s.join("abs.toml");
+        assert!(win_links::symlink_file(&target, &abs));
+        AppConfig::default().save(&abs).unwrap();
+        assert!(std::fs::symlink_metadata(&abs).unwrap().is_symlink());
+        assert_eq!(AppConfig::load(&target).config, AppConfig::default());
+
+        // Chained and dangling.
+        let s = Scratch::new("chain");
+        let target = s.join("final.toml");
+        assert!(win_links::symlink_file("final.toml", &s.join("b.toml")));
+        assert!(win_links::symlink_file(s.join("b.toml"), &s.join("a.toml")));
+        custom().save(&s.join("a.toml")).unwrap();
+        assert!(target.is_file());
+        for l in ["a.toml", "b.toml"] {
+            assert!(std::fs::symlink_metadata(s.join(l)).unwrap().is_symlink());
+        }
+        assert_eq!(AppConfig::load(&target).config, custom());
+        assert_eq!(s.names(""), ["a.toml", "b.toml", "final.toml"]);
+
+        // A loop, and chains of MAX_SYMLINK_HOPS and one more links.
+        let s = Scratch::new("loop");
+        assert!(win_links::symlink_file("y.toml", &s.join("x.toml")));
+        assert!(win_links::symlink_file("x.toml", &s.join("y.toml")));
+        assert!(custom().save(&s.join("x.toml")).is_err());
+        assert_eq!(s.names(""), ["x.toml", "y.toml"]);
+        let n = MAX_SYMLINK_HOPS as usize;
+        for i in 0..=n {
+            assert!(win_links::symlink_file(
+                format!("l{}", i + 1),
+                &s.join(format!("l{i}"))
+            ));
+        }
+        assert!(custom().save(&s.join("l1")).is_ok());
+        assert!(s.join(format!("l{}", n + 1)).is_file());
+        std::fs::remove_file(s.join(format!("l{}", n + 1))).unwrap();
+        assert!(custom().save(&s.join("l0")).is_err());
+        assert!(!s.join(format!("l{}", n + 1)).exists());
+    }
+
     /// SPEC §4 Subphase 4.4 (#131): an existing file's mode is kept (0600
     /// stays 0600, also through a symlink); a new file is not readable by
     /// group or others.
@@ -2139,6 +2206,39 @@ mod tests {
         assert!(!text.contains("last_table") && !text.contains("tables_dir"));
         assert!(text.contains("wireframe = true"), "{text}");
         let s = Scratch::new("utf8");
+        let path = s.join("config.toml");
+        c.save(&path).unwrap();
+        assert_eq!(c.last_table.as_deref(), Some(bad.as_path()));
+        let back = AppConfig::load(&path);
+        assert_eq!(back.warnings, []);
+        let mut want = c.clone();
+        want.last_table = None;
+        want.tables_dir = None;
+        assert_eq!(back.config, want);
+        // A valid path next to a bad one is still written.
+        c.tables_dir = Some("/t".into());
+        let text = c.to_toml_string().unwrap();
+        assert!(text.contains("tables_dir = \"/t\"") && !text.contains("last_table"));
+    }
+
+    /// The same on Windows, where a path that is not valid Unicode is
+    /// ill-formed UTF-16 (a lone surrogate).
+    #[cfg(windows)]
+    #[test]
+    fn non_unicode_paths_do_not_fail_the_save_on_windows() {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = "\\t\\bad_".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend(".pinbundle".encode_utf16());
+        let bad = PathBuf::from(std::ffi::OsString::from_wide(&wide));
+        assert!(bad.to_str().is_none());
+        let mut c = custom();
+        c.last_table = Some(bad.clone());
+        c.tables_dir = Some(bad.clone());
+        let text = c.to_toml_string().expect("non-Unicode paths are left out");
+        assert!(!text.contains("last_table") && !text.contains("tables_dir"));
+        assert!(text.contains("wireframe = true"), "{text}");
+        let s = Scratch::new("utf16");
         let path = s.join("config.toml");
         c.save(&path).unwrap();
         assert_eq!(c.last_table.as_deref(), Some(bad.as_path()));

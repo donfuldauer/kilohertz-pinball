@@ -402,6 +402,61 @@ fn write_bundle_needs_no_write_access_to_the_parent() {
     std::fs::remove_dir_all(parent).unwrap();
 }
 
+/// The same on Windows, where the read-only parent is a deny-write ACL
+/// entry (no new files or folders in it) set with `icacls` and removed
+/// afterwards. (Skipped like the Unix test when the process can still write
+/// the parent.)
+#[cfg(windows)]
+#[test]
+fn write_bundle_needs_no_write_access_to_the_parent_on_windows() {
+    let icacls = |args: &[&std::ffi::OsStr]| {
+        let out = std::process::Command::new("icacls")
+            .args(args)
+            .output()
+            .expect("run icacls");
+        assert!(
+            out.status.success(),
+            "icacls {args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    };
+    let generated = gen_apex("apex_layout.toml");
+    let parent = bundle_dir("readonly_parent");
+    let dir = parent.join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Everyone (S-1-1-0) may not add files (WD) or folders (AD) to the
+    // parent; the entry is not inherited, so `out` stays writable.
+    icacls(&[
+        parent.as_os_str(),
+        "/deny".as_ref(),
+        "*S-1-1-0:(WD,AD)".as_ref(),
+    ]);
+    let probe = parent.join("probe");
+    let privileged = std::fs::write(&probe, b"").is_ok();
+    let result = if privileged {
+        let _ = std::fs::remove_file(&probe);
+        None
+    } else {
+        Some(pin_tablegen::write_bundle(&generated, &dir))
+    };
+    icacls(&[
+        parent.as_os_str(),
+        "/remove:d".as_ref(),
+        "*S-1-1-0".as_ref(),
+    ]);
+    match result {
+        None => eprintln!("skipped: the read-only parent is writable by this process"),
+        Some(r) => {
+            r.unwrap();
+            assert_eq!(
+                std::fs::read(dir.join("playfield.glb")).unwrap(),
+                generated.glb
+            );
+        }
+    }
+    std::fs::remove_dir_all(parent).unwrap();
+}
+
 fn names(dir: &std::path::Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .unwrap()

@@ -4,6 +4,9 @@
 
 #[path = "spec_fixtures/mod.rs"]
 mod fx;
+#[cfg(windows)]
+#[path = "fixtures/win_links.rs"]
+mod win_links;
 
 use fx::{RawEntry, TempDir, raw_zip, roomy, stored_zip};
 use pin_assets::{AssetError, Vfs, ZipLimits};
@@ -674,6 +677,58 @@ fn directory_refuses_symlinks_resolving_outside_the_root() {
                 assert!(
                     !v.list().iter().any(|f| f == p),
                     "list() must not offer the escaping symlink {p:?}"
+                );
+            }
+            // The honest files still work.
+            assert_eq!(v.read("table.toml").unwrap(), b"a = 1\n");
+        }
+    }
+}
+
+/// The same on Windows: a junction to a folder outside the root (always),
+/// and absolute and relative file symlinks and a directory symlink out of it
+/// (where the privilege allows).
+#[cfg(windows)]
+#[test]
+fn directory_refuses_symlinks_resolving_outside_the_root_on_windows() {
+    let outer = TempDir::new("symlink");
+    let root = outer.path().join("bundle");
+    fx::write_tree(&root, &sample_tree());
+    std::fs::write(outer.path().join("secret.txt"), b"TOP SECRET").unwrap();
+    std::fs::create_dir_all(outer.path().join("outside_dir")).unwrap();
+    std::fs::write(outer.path().join("outside_dir/inner.txt"), b"TOP SECRET 2").unwrap();
+    win_links::junction(&outer.path().join("outside_dir"), &root.join("linked_dir"));
+    let mut escaping = vec!["linked_dir/inner.txt"];
+    if win_links::symlink_file(outer.path().join("secret.txt"), &root.join("link.txt")) {
+        escaping.push("link.txt");
+    }
+    if win_links::symlink_file("..\\..\\secret.txt", &root.join("audio/rel_link.txt")) {
+        escaping.push("audio/rel_link.txt");
+    }
+    if win_links::symlink_dir(outer.path().join("outside_dir"), &root.join("sym_dir")) {
+        escaping.push("sym_dir/inner.txt");
+    }
+
+    // Either the bundle is refused outright or every escaping read is refused.
+    match Vfs::open(&root) {
+        Err(e) => assert!(
+            matches!(e, AssetError::Symlink(_) | AssetError::PathTraversal(_)),
+            "{e:?}"
+        ),
+        Ok(v) => {
+            for p in escaping {
+                let r = v.read(p);
+                assert!(
+                    matches!(
+                        r,
+                        Err(AssetError::Symlink(_)) | Err(AssetError::PathTraversal(_))
+                    ),
+                    "read({p:?}) through an escaping link = {r:?}"
+                );
+                assert!(!v.exists(p), "exists({p:?}) must be false");
+                assert!(
+                    !v.list().iter().any(|f| f == p),
+                    "list() must not offer the escaping link {p:?}"
                 );
             }
             // The honest files still work.

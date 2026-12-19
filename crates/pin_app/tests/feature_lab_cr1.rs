@@ -16,6 +16,9 @@
 //!   transitions and of the VUK's exit zone.
 
 mod feature_lab_support;
+#[cfg(windows)]
+#[path = "../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
 
 use feature_lab_support::build::build_from;
 use feature_lab_support::*;
@@ -99,6 +102,40 @@ fn the_build_refuses_an_alias_of_its_source_directory() {
         (alias.clone(), src.clone()),
         (src.clone(), src.join("display").join("..")),
     ] {
+        let err = build_from(&from, &to).expect_err(&format!(
+            "{} -> {} must fail",
+            from.display(),
+            to.display()
+        ));
+        assert!(err.contains("source directory"), "{err}");
+        assert_eq!(snapshot(&src), before, "{} unchanged", to.display());
+    }
+    std::fs::remove_dir_all(&links).unwrap();
+    std::fs::remove_dir_all(&src).unwrap();
+}
+
+/// The same on Windows through a directory junction (any user can make one)
+/// and, where the privilege allows, a directory symlink, and through a path
+/// that is not normalised (`<src>\display\..`).
+#[cfg(windows)]
+#[test]
+fn the_build_refuses_an_alias_of_its_source_directory_on_windows() {
+    let src = sources_copy("cr1_src_alias");
+    let before = snapshot(&src);
+    let links = scratch("cr1_src_alias_links");
+    let junction = links.join("junction");
+    win_links::junction(&src, &junction);
+    let mut cases = vec![
+        (src.clone(), junction.clone()),
+        (junction.clone(), src.clone()),
+        (src.clone(), src.join("display").join("..")),
+    ];
+    let symlink = links.join("symlink");
+    if win_links::symlink_dir(&src, &symlink) {
+        cases.push((src.clone(), symlink.clone()));
+        cases.push((symlink.clone(), src.clone()));
+    }
+    for (from, to) in cases {
         let err = build_from(&from, &to).expect_err(&format!(
             "{} -> {} must fail",
             from.display(),

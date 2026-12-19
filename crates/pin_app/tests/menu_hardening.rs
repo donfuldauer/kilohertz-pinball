@@ -36,7 +36,7 @@ fn dir_names(dir: &Path) -> Vec<String> {
     v
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn no_tmp_files(dir: &Path) {
     for n in dir_names(dir) {
         assert!(!n.contains("tmp"), "temporary file {n:?} left in {dir:?}");
@@ -220,6 +220,181 @@ mod unix_save {
         };
         cfg.last_table = Some(PathBuf::from(OsStr::from_bytes(b"/tables/caf\xE9")));
         cfg.tables_dir = Some(PathBuf::from(OsStr::from_bytes(b"/tables/dir\xFF\xFE")));
+        let before = cfg.clone();
+        assert!(cfg.to_toml_string().is_ok());
+        cfg.save(&path).unwrap();
+        assert_eq!(cfg, before, "save changed the in-memory config");
+        let loaded = AppConfig::load(&path);
+        assert!(loaded.config.wireframe);
+        assert_eq!(loaded.config.playfield_display, 2);
+        assert_eq!(loaded.config.last_table, None);
+        assert_eq!(loaded.config.tables_dir, None);
+        let mut expected = before;
+        expected.last_table = None;
+        expected.tables_dir = None;
+        assert_eq!(loaded.config, expected);
+        no_tmp_files(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The save tests of `unix_save` on Windows. Windows has no mode bits, so
+/// the mode checks are left out; file symlinks need the privilege (see
+/// `win_links`), and a non-Unicode path is ill-formed UTF-16.
+#[cfg(windows)]
+#[path = "../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
+
+#[cfg(windows)]
+mod windows_save {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    fn write_real(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "wireframe = false\n").unwrap();
+    }
+
+    fn is_link(p: &Path) -> bool {
+        std::fs::symlink_metadata(p)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    }
+
+    /// Loads through `link`, turns wireframe on, saves through `link`.
+    fn save_through(link: &Path) {
+        let mut cfg = AppConfig::load(link).config;
+        assert!(!cfg.wireframe);
+        cfg.wireframe = true;
+        cfg.save(link).unwrap();
+    }
+
+    #[test]
+    fn symlinked_config_save_updates_target() {
+        let dir = temp_dir("hard_symlink");
+        let real = dir.join("real/config.toml");
+        write_real(&real);
+        let link = dir.join("config.toml");
+        if win_links::symlink_file(&real, &link) {
+            save_through(&link);
+            assert!(is_link(&link), "the symlink was replaced by a file");
+            let text = std::fs::read_to_string(&real).unwrap();
+            assert!(text.contains("wireframe = true"), "{text}");
+            no_tmp_files(&dir);
+            no_tmp_files(&dir.join("real"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relative_symlink_save() {
+        let dir = temp_dir("hard_relative");
+        let real = dir.join("real/config.toml");
+        write_real(&real);
+        let link = dir.join("config.toml");
+        if win_links::symlink_file("real\\config.toml", &link) {
+            save_through(&link);
+            assert!(is_link(&link));
+            assert!(
+                std::fs::read_to_string(&real)
+                    .unwrap()
+                    .contains("wireframe = true")
+            );
+            no_tmp_files(&dir);
+            no_tmp_files(&dir.join("real"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chained_symlink_save() {
+        let dir = temp_dir("hard_chain");
+        let real = dir.join("real/config.toml");
+        write_real(&real);
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        let link1 = dir.join("b/link1.toml");
+        let link2 = dir.join("a/config.toml");
+        if win_links::symlink_file("..\\real\\config.toml", &link1) {
+            assert!(win_links::symlink_file("..\\b\\link1.toml", &link2));
+            save_through(&link2);
+            assert!(is_link(&link2));
+            assert!(is_link(&link1));
+            assert!(
+                std::fs::read_to_string(&real)
+                    .unwrap()
+                    .contains("wireframe = true")
+            );
+            for d in ["a", "b", "real"] {
+                no_tmp_files(&dir.join(d));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dangling_symlink_save_creates_target() {
+        let dir = temp_dir("hard_dangling");
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let target = dir.join("real/config.toml");
+        let link = dir.join("config.toml");
+        if win_links::symlink_file("real\\config.toml", &link) {
+            assert!(!target.exists());
+            let cfg = AppConfig {
+                wireframe: true,
+                ..AppConfig::default()
+            };
+            cfg.save(&link).unwrap();
+            assert!(is_link(&link));
+            assert!(target.is_file());
+            assert!(
+                std::fs::read_to_string(&target)
+                    .unwrap()
+                    .contains("wireframe = true")
+            );
+            assert!(AppConfig::load(&link).config.wireframe);
+            no_tmp_files(&dir);
+            no_tmp_files(&dir.join("real"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn symlink_loop_save_errors() {
+        let dir = temp_dir("hard_loop");
+        let a = dir.join("a.toml");
+        let b = dir.join("b.toml");
+        if win_links::symlink_file("b.toml", &a) {
+            assert!(win_links::symlink_file("a.toml", &b));
+            let cfg = AppConfig::default();
+            assert!(cfg.save(&a).is_err());
+            assert!(is_link(&a) && is_link(&b));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A non-Unicode `last_table` / `tables_dir` (ill-formed UTF-16) is
+    /// omitted and never fails the save; the other settings survive.
+    #[test]
+    fn non_unicode_last_table_does_not_fail_save() {
+        let dir = temp_dir("hard_utf16");
+        let path = dir.join("config.toml");
+        let mut cfg = AppConfig {
+            wireframe: true,
+            playfield_display: 2,
+            ..AppConfig::default()
+        };
+        let bad = |head: &str, tail: &[u16]| {
+            let mut w: Vec<u16> = head.encode_utf16().collect();
+            w.extend_from_slice(tail);
+            PathBuf::from(OsString::from_wide(&w))
+        };
+        cfg.last_table = Some(bad("\\tables\\caf", &[0xDC00]));
+        cfg.tables_dir = Some(bad("\\tables\\dir", &[0xD800, 0x0041]));
+        assert!(cfg.last_table.as_ref().unwrap().to_str().is_none());
+        assert!(cfg.tables_dir.as_ref().unwrap().to_str().is_none());
         let before = cfg.clone();
         assert!(cfg.to_toml_string().is_ok());
         cfg.save(&path).unwrap();

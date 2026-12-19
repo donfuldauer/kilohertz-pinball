@@ -4,6 +4,9 @@
 
 #[path = "fixtures/support.rs"]
 mod support;
+#[cfg(windows)]
+#[path = "fixtures/win_links.rs"]
+mod win_links;
 
 use pin_assets::{AssetError, ValidationError, Vfs, ZipLimits, load_table};
 use std::io::Write;
@@ -262,6 +265,36 @@ fn n6_symlinked_folders_are_neither_listed_nor_read() {
         Some(AssetError::Symlink("link/a.txt".into()))
     );
     assert!(!vfs.exists("link/a.txt"));
+    assert_eq!(vfs.read("real/a.txt").unwrap(), b"a");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The same on Windows: a junction (any user can make one) and, where the
+/// privilege allows, a directory symlink to a folder inside the bundle are
+/// neither descended into by `list` nor read through.
+#[cfg(windows)]
+#[test]
+fn n6_symlinked_folders_are_neither_listed_nor_read_on_windows() {
+    let dir = temp_dir("dirlink_inside");
+    write_dir(
+        &dir,
+        &[
+            ("table.toml".into(), b"t".to_vec()),
+            ("real/a.txt".into(), b"a".to_vec()),
+        ],
+    );
+    win_links::junction(&dir.join("real"), &dir.join("link"));
+    let mut links = vec!["link"];
+    if win_links::symlink_dir(dir.join("real"), &dir.join("dlink")) {
+        links.push("dlink");
+    }
+    let vfs = Vfs::open(&dir).unwrap();
+    assert_eq!(vfs.list(), vec!["real/a.txt", "table.toml"]);
+    for link in links {
+        let p = format!("{link}/a.txt");
+        assert_eq!(vfs.read(&p).err(), Some(AssetError::Symlink(p.clone())));
+        assert!(!vfs.exists(&p));
+    }
     assert_eq!(vfs.read("real/a.txt").unwrap(), b"a");
     let _ = std::fs::remove_dir_all(dir);
 }
