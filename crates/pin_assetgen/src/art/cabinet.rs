@@ -170,6 +170,30 @@ fn surface_mm(cab: &CabinetGeometry, surface: Surface) -> (f64, f64) {
     }
 }
 
+/// The coin door's box `[x0, y0, x1, y1]` on the cabinet front image
+/// (`w` x `h` pixels at `s` px/mm): centred on the body's centre line at
+/// the door's `x` offset, its `z` measured up from the body bottom.
+fn door_px(cab: &CabinetGeometry, w: u32, h: u32, s: f64) -> [i64; 4] {
+    let cd = &cab.controls.coin_door;
+    let f = f64::from;
+    let (w, h) = (f64::from(w), f64::from(h));
+    let px = |v: f64, hi: f64| -> i64 {
+        if v.is_finite() {
+            libm::round(v.clamp(0.0, hi)) as i64
+        } else {
+            0
+        }
+    };
+    let (cx, cz) = (f(cd.centre[0]) * s + w / 2.0, f(cd.centre[2]) * s);
+    let (hw, hh) = (f(cd.width) * s / 2.0, f(cd.height) * s / 2.0);
+    [
+        px(cx - hw, w),
+        px(h - (cz + hh), h),
+        px(cx + hw, w),
+        px(h - (cz - hh), h),
+    ]
+}
+
 /// Pixel size and px/mm scale of a `w_mm` × `h_mm` surface.
 fn pixel_size(w_mm: f64, h_mm: f64) -> (u32, u32, f64) {
     let cap = f64::from(PLAYFIELD_MAX_SIDE_PX);
@@ -332,7 +356,10 @@ pub(crate) fn cabinet_print(
             }
         }
         Surface::CabinetFront => match (print, look.house()) {
-            (Some(print), Some(_)) => print.front(&mut img, meta, mark_title, look),
+            (Some(print), Some(_)) => {
+                let door = door_px(cabinet, w, h, s);
+                print.front(&mut img, meta, mark_title, look, door)
+            }
             _ => cabinet_front(&mut img, &mut rng, p, &title),
         },
         Surface::BackboxSide(side) => match (print, look.house()) {

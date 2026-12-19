@@ -768,10 +768,8 @@ pub struct LabelSize {
 pub fn label_sizes(layout: &LayoutManifest, table: &TableManifest) -> Vec<LabelSize> {
     let theme = table.effective_theme();
     let look = super::look::Look::of(&theme);
-    let (Some(house), Some(_)) = (
-        look.house(),
-        super::poster::Print::for_motif(&theme.motif),
-    ) else {
+    let (Some(house), Some(_)) = (look.house(), super::poster::Print::for_motif(&theme.motif))
+    else {
         return Vec::new();
     };
     let hand = if look.label == super::look::Hand::Legacy {

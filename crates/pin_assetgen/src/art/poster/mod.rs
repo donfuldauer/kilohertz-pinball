@@ -292,6 +292,31 @@ fn stamp(img: &mut Image, plate: &Image, region: [i64; 4], dest: [i64; 4], opaci
     }
 }
 
+/// [`stamp`] turned a quarter: the region's width runs up the destination
+/// (`up`, reading from the bottom) or down it.
+fn stamp_turned(img: &mut Image, plate: &Image, region: [i64; 4], dest: [i64; 4], up: bool) {
+    let d = i64::from(plate.width / 512);
+    let [sx, sy, sw, sh] = region.map(|v| v * d);
+    let [dx, dy, dw, dh] = dest;
+    if dw <= 0 || dh <= 0 {
+        return;
+    }
+    for y in dy.max(0)..(dy + dh).min(img.height.into()) {
+        for x in dx.max(0)..(dx + dw).min(img.width.into()) {
+            let (along, across) = if up {
+                (dh - 1 - (y - dy), x - dx)
+            } else {
+                (y - dy, dw - 1 - (x - dx))
+            };
+            let u = sx + along * sw / dh;
+            let v = sy + across * sh / dw;
+            let off = ((u + v * i64::from(plate.width)) * 3) as usize;
+            let rgb = [plate.data[off], plate.data[off + 1], plate.data[off + 2]];
+            img.blend(x, y, rgb, 255);
+        }
+    }
+}
+
 impl Print {
     pub(super) fn mark(
         self,
@@ -306,7 +331,10 @@ impl Print {
         let border = 2 * i64::from(density);
         let [top, bottom] = band;
         let w = i64::from(img.width);
-        p.rect(p.pal.dark, 0, 0, 512, 104);
+        let ground = look
+            .house()
+            .map_or(p.pal.dark, |house| title_band(&p, house));
+        p.rect(ground, 0, 0, 512, 104);
         p.wordmark(self, title);
         let h = bottom - top;
         if matches!(self, Self::Historical(Era::Ocean)) {
@@ -412,7 +440,14 @@ fn title_band(p: &Plate, house: Hand) -> Ink {
 impl Print {
     /// The cabinet front of a table with a house style: a crop of the
     /// scenery, the house ornament bands and the wordmark.
-    pub(super) fn front(self, img: &mut Image, meta: &TableMeta, title: &str, look: Look) {
+    pub(super) fn front(
+        self,
+        img: &mut Image,
+        meta: &TableMeta,
+        title: &str,
+        look: Look,
+        door: [i64; 4],
+    ) {
         let Some(house) = look.house() else {
             return;
         };
@@ -422,12 +457,42 @@ impl Print {
         stamp(img, &p.img, [0, 120, 512, 264], [0, 0, w, h], 255);
         img.fill_rect(0, 0, w, h, p.pal.dark, 96);
         let inks = p.inks();
-        for (a, b) in [(6, 13), (87, 94)] {
-            super::look::trim::ornament(img, house, inks, h * a / 100, h * b / 100);
-        }
         let band = title_band(&p, house);
         p.rect(band, 0, 0, 512, 105);
         p.wordmark(self, title);
+        let [dx0, dy0, dx1, dy1] = door;
+        if dx0 >= w * 15 / 100 && w - dx1 >= w * 15 / 100 && dy1 > dy0 {
+            // The coin door covers the middle: ornaments above and below
+            // it and the wordmark up the left flank and down the right.
+            let top = (dy0 - h / 100).max(0);
+            if top >= h * 5 / 100 {
+                super::look::trim::ornament(img, house, inks, top / 6, top - top / 6);
+            }
+            let bottom = (dy1 + h / 100).min(h);
+            if h - bottom >= h * 4 / 100 {
+                let pad = (h - bottom) / 6;
+                super::look::trim::ornament(img, house, inks, bottom + pad, h - pad);
+            }
+            for (x0, x1, up) in [(0, dx0, true), (dx1, w, false)] {
+                let fw = x1 - x0;
+                let len = (h * 92 / 100).min(fw * 512 * 80 / (104 * 100));
+                let thick = len * 104 / 512;
+                let dest = [x0 + (fw - thick) / 2, (h - len) / 2, thick, len];
+                img.fill_rect(
+                    dest[0] - 2,
+                    dest[1] - 2,
+                    dest[0] + thick + 2,
+                    dest[1] + len + 2,
+                    band,
+                    255,
+                );
+                stamp_turned(img, &p.img, [0, 0, 512, 104], dest, up);
+            }
+            return;
+        }
+        for (a, b) in [(6, 13), (87, 94)] {
+            super::look::trim::ornament(img, house, inks, h * a / 100, h * b / 100);
+        }
         let bw = w * 92 / 100;
         let bh = bw * 104 / 512;
         stamp(

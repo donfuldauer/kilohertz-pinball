@@ -5,6 +5,7 @@ use super::Hand;
 use super::pen::{Mask, Nib, ink_path};
 use super::trim::rounded;
 use crate::art::{BLACK, Image, luma, mix};
+use pin_core::fmath::max_f64;
 
 type Ink = [u8; 3];
 
@@ -17,11 +18,12 @@ pub(crate) fn text_colours(house: Hand, stroke: Ink) -> (Ink, Ink) {
         Hand::Tuscan => ([255, 238, 196], [140, 30, 22]),
         Hand::Brush => ([255, 242, 206], [18, 62, 50]),
         Hand::Inline => {
-            let dark = [28, 10, 44];
-            if (i32::from(luma(stroke)) - i32::from(luma(dark))).abs() >= 110 {
-                (dark, stroke)
+            // Light letters tinted by the lamp on a deep capsule.
+            let light = mix(stroke, [255, 250, 230], 150);
+            if luma(light) >= 150 {
+                (light, [28, 10, 44])
             } else {
-                (dark, mix(stroke, [255, 250, 230], 150))
+                ([255, 246, 226], [28, 10, 44])
             }
         }
         Hand::Neon => ([28, 26, 48], [246, 232, 196]),
@@ -192,9 +194,20 @@ pub(crate) fn tag(
             );
         }
         Hand::Inline => {
-            let cap = rounded(x0, y0, x1, y1, th / 2.0);
-            fill(img, &cap, back);
-            stroke(img, &cap, 0.5 * kf, mix(back, BLACK, 150));
+            // A deep capsule ringed twice in the lamp colour, at least
+            // half again as wide as it is tall.
+            let grow = max_f64(0.0, 1.6 * th - (x1 - x0)) / 2.0;
+            let (l, r) = (x0 - grow, x1 + grow);
+            let cap = rounded(l - kf, y0 - kf, r + kf, y1 + kf, th / 2.0 + kf);
+            fill(img, &cap, stroke_ink);
+            let inner = rounded(l, y0, r, y1, th / 2.0);
+            fill(img, &inner, back);
+            stroke(
+                img,
+                &rounded(l + kf, y0 + kf, r - kf, y1 - kf, th / 2.0 - kf),
+                0.3 * kf,
+                stroke_ink,
+            );
         }
         Hand::Neon => {
             // A ticket stub: notched ends and a perforated edge.
@@ -294,6 +307,7 @@ pub(crate) fn tag(
     let side = match house {
         Hand::Tuscan => 5.0 * kf,
         Hand::Instrument => 4.0 * kf,
+        Hand::Inline => 2.0 * kf + max_f64(0.0, 1.6 * th - (x1 - x0)) / 2.0,
         _ => kf,
     };
     [
