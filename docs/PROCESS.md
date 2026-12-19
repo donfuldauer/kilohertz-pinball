@@ -21,7 +21,7 @@ process rule. Where older text (`contracts/CHANGE_REQUESTS.md`, code comments, g
 
 | Source | Role | Who writes it |
 |---|---|---|
-| GitHub issues (`work-unit`) | **The plan and the requirements.** One issue per reviewable PR. Title `KP-NNN: <title>`; first body line `> **Plan ID:** KP-NNN · **Phase:** … · **Milestone:** … (tracking issue #…) · **Expected tier:** …`; then Summary, **Depends on** (the only dependency record), Requirements (stated in the issue itself), Deliverables, Acceptance criteria, Owned paths, Notes (`.github/ISSUE_TEMPLATE/work-unit.md`). The issue body is the unit's whole specification: nothing is cited from another document, and requirements are not tracked anywhere else. Plan IDs are zero-padded and number the issues in topological plan order. Labels: status `ready` / `blocked` / `in-progress` / `status:blocked-failure`; `type:feature`, `type:fix`, `type:infra`, `type:docs`, `type:content`; `area:*`; `phase:NN-name`; `tier:T1` / `tier:T2` (expected tier; T3 is never planned); `review:gate` on an issue the plan designates to carry a gate review (P6). The retired per-PR review labels (`review:skip` / `review:sanity` / `review:full`) and any review-mode notes in older issue bodies are ignored. | `plan-from-request`; new issues for discovered work by any Orchestrator, with dependencies filled in. |
+| GitHub issues (`work-unit`) | **The plan and the requirements.** One issue per reviewable PR. Title `KP-NNN: <title>`; first body line `> **Plan ID:** KP-NNN · **Phase:** … · **Milestone:** … (tracking issue #…) · **Expected tier:** …`; then Summary, **Depends on** (the only dependency record), Requirements (stated in the issue itself), Deliverables, Acceptance criteria, Owned paths, Notes (`.github/ISSUE_TEMPLATE/work-unit.md`). The issue body is the unit's whole specification: nothing is cited from another document, and requirements are not tracked anywhere else. Plan IDs are zero-padded and number the issues in topological plan order. Status: the issue's GitHub status (Backlog, Todo, In progress, In review, Done, Not planned; "Statuses" below), never a label. Labels: `status:blocked-failure` (the P7 hold); `type:feature`, `type:fix`, `type:infra`, `type:docs`, `type:content`; `area:*`; `phase:NN-name`; `tier:T1` / `tier:T2` (expected tier; T3 is never planned); `review:gate` on an issue the plan designates to carry a gate review (P6). The retired per-PR review labels (`review:skip` / `review:sanity` / `review:full`) and any review-mode notes in older issue bodies are ignored. | `plan-from-request`; new issues for discovered work by any Orchestrator, with dependencies filled in. |
 | Tracking issues (`tracking`) | The milestones: #79 M1 — Play experience (must be complete before the owner repeats final acceptance) and #80 M2 — Backlog, plus any tracking issue the owner opens for a request. Their sub-issues are the work units. A tracking issue is not a work unit (no Plan ID line) and closes when its last sub-issue closes. "Milestone" in this file and in the skills means a tracking issue. | The owner, or `plan-from-request`. |
 | `human` issues (`human` + `p8:<kind>`) | The P8 items: actions only a person can carry out (P8), never decisions. Not work units: no Plan ID line, never in a "Depends on" list, never a blocker. | Any agent files one (P8); a person closes it when done. |
 | Pull requests | A routine PR's description records the unit's evidence, its **Decisions** (every judgement call, R8), new issues and model routing (`[Fable wanted]` / `[T3 wanted]` notes, T3 use). A gate review PR records each round's `fix paths` (a comment per round) and, in its closing comment, the gate's reviewed head (or `unreviewed`), rounds, `capped` when it applies, deferred issues and the phase-gate result (P6). | The Orchestrator. |
@@ -62,8 +62,8 @@ nothing tracks requirements separately. Each record has one home:
 
 Claude Code sessions (and Gemini / Antigravity sessions with a GitHub MCP server) use the GitHub
 MCP tools (`mcp__github__*`) for issues, comments, labels and pull requests, and use the `gh` CLI
-for searches that filter by label:
-`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:issue label:<label> …' -F per_page=100 -F page=<N>`,
+for searches that filter by label or status:
+`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:issue label:<label> status:"<status>" …' -F per_page=100 -F page=<N>`,
 paged explicitly until a page returns fewer than 100 items (never `gh api --paginate`: a session
 proxy can block the numeric-ID links it follows). Gemini / Antigravity sessions without GitHub MCP
 tools use the official `gh` CLI (`gh issue`, `gh pr`, `gh run`, `gh api`) for all GitHub
@@ -81,16 +81,42 @@ same repository conventions apply in both harnesses:
   `gh api -X PATCH repos/donfuldauer/kilohertz-pinball/issues/comments/<comment_id> -f body='Released: <reason>'`)
   to `Released: <reason>`; a released claim does not count. Claim ordering is in the `work-issue`
   skill §1 step 4.
+- **Statuses.** Where a work unit stands is its GitHub issue status, never a label:
+  - **Backlog:** a dependency is not merged yet (or a person holds the issue with an empty
+    "Depends on" list);
+  - **Todo:** every dependency is merged; the issue can be claimed;
+  - **In progress:** a session claimed it;
+  - **In review:** a PR that closes it is open and ready for review. GitHub sets this itself when
+    the linked PR opens; the session sets it if GitHub did not;
+  - **Done:** merged and closed (GitHub sets it when the issue closes as completed);
+  - **Not planned:** abandoned or cancelled (GitHub sets it when the issue closes as not planned).
+
+  GitHub also moves statuses itself (issue statuses are a public preview): linking an open, ready
+  PR with a closing keyword moves an issue to In review; closing that last ready PR unmerged, or
+  turning it into a draft, moves it back to In progress; closing the issue sets Done or Not
+  planned; assigning a person moves Backlog to Todo. So **Todo is not proof that the dependencies
+  are merged**: the "Depends on" check (merged-PR rule, P6 routine step 3) stays authoritative and
+  a claim re-reads it. Statuses are read and changed with
+  `python3 scripts/issue_status.py <n> <status> [--if <status> …]` (also `get <n>` and
+  `list <status> [--label work-unit]`): it matches names against
+  `GET repos/donfuldauer/kilohertz-pinball/planning-statuses` by id at run time (GitHub warns that
+  names can change), reads the issue first, never moves a closed issue, makes the write
+  conditional with `--if` (a claim is `<n> "In progress" --if Todo`; an unblock is
+  `<n> Todo --if Backlog`) and writes with
+  `PATCH repos/donfuldauer/kilohertz-pinball/issues/<n>` and `status=<name>`. A search by status
+  uses the qualifier `status:"<name>"` (for example `status:Todo`) with the explicit paging above.
+  New issues get their status when created (`status` in the create call) or right after, with
+  `issue_status.py <n> <status> --if none`.
 - **Labels.** In Claude Code, every add or remove goes through
   `python3 scripts/issue_labels.py <n> +<label> … -<label> … [--skip-if <label> …]`: it reads the
   current list and writes the whole new one with a single `PUT`, never a `DELETE`
   (`.claude/settings.json` denies `gh api -X DELETE *`, and the script is allowed explicitly so an
   unattended session is never refused a label change). Do not hand-build `DELETE` or `PUT`
   label calls instead. Other harnesses use `issue_write` (MCP `labels` sets the whole list, so read
-  the current list first) or `gh issue edit --add-label ... --remove-label ...`. When a
-  `work-unit` issue closes, `.github/workflows/issue-closed-labels.yml` removes `in-progress`,
-  `ready` and `blocked` from it, so a merge needs no label clean-up; `status:blocked-failure`
-  stays for a person. Every label exists before the first issue that uses it is created.
+  the current list first) or `gh issue edit --add-label ... --remove-label ...`. Progress is not a
+  label; the one progress-adjacent label is `status:blocked-failure`, the P7 hold that only a
+  person clears: it is added on top of the issue's status, which stays where it was when the hold
+  was set. Every label exists before the first issue that uses it is created.
 
 ### Unattended sessions
 
@@ -542,8 +568,9 @@ explicitly on a gate review PR.)
    Then the Orchestrator merges with a merge commit (`merge_pull_request`, method `merge`, or
    `gh pr merge <P> --merge --match-head-commit <sha>`), does not delete the branch (the repository
    deletes merged branches automatically), unsubscribes from the PR if subscribed, and **unblocks
-   dependents**: every open `work-unit` issue whose **Depends on** entries are now all satisfied
-   swaps its `blocked` label for `ready`, with a comment "Unblocked by #<N> (PR #<P>)". The **merged-PR rule:** a dependency
+   dependents**: every open `work-unit` issue at status Backlog whose **Depends on** entries are
+   now all satisfied moves to Todo (`scripts/issue_status.py <n> Todo --if Backlog`, skipping an
+   issue labelled `status:blocked-failure`), with a comment "Unblocked by #<N> (PR #<P>)". The **merged-PR rule:** a dependency
    is satisfied only if it is closed as completed by a merged PR (via MCP: `issue_read`
    `closed_by_pull_requests.references` + `pull_request_read` `merged` true; via `gh` CLI:
    `gh issue view <n> --json state,stateReason,closedByPullRequestsReferences` + `gh pr view <p> --json mergedAt`
@@ -810,9 +837,10 @@ second gate and does not wait.
    tier up from a fresh brief plus the failure history. This can reach T3 (Fable 5.2 on Claude Code
    or high-tier escalation on Gemini / Antigravity) only if the P4 T3 / Fable rule holds, including
    allowance/quota; otherwise it stays at T2 (`Opus 5.5` / `Pro`).
-3. Then the unit is blocked: the issue gets the `status:blocked-failure` label (and loses `in-progress`) and a comment with the failure
-   history; the session releases its claim. A person clears the label by replacing it with
-   `ready`.
+3. Then the unit is blocked: the issue gets the `status:blocked-failure` label, its status is left
+   where it was, and it gets a comment with the failure history; the session releases its claim
+   (`Released: blocked-failure`). A person clears the hold by removing the label; the status they
+   leave stays (a person who reopens a closed issue for more work sets it to Todo).
 4. A blocked issue outside M1 (#79), or one that only adds an optional or restored feature (its
    issue says so), is skipped along with its dependents; the run continues.
 5. A blocked *core* issue (an M1 issue on the way to Gate A3) halts only its dependents. All

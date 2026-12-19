@@ -24,6 +24,9 @@
     in `.claude/agents/` only through custom subagents mirrored into local `.gemini/agents/`.
 - **GitHub:** use the GitHub MCP tools when configured, or the `gh` CLI (`gh issue`, `gh pr`,
   `gh run`, `gh api`) when connected via the Antigravity GitHub plugin (`docs/PROCESS.md` P1).
+  Issue statuses (Backlog, Todo, In progress, In review) go through
+  `python3 scripts/issue_status.py`, the same helper Claude Code uses (`docs/PROCESS.md` P1
+  "Statuses"); progress is never a label.
 - **Settings:** Antigravity stores personal configuration under `~/.gemini/config/`. Gemini CLI
   uses `~/.gemini/settings.json` for user settings and `.gemini/settings.json` for project
   settings (`.gemini/settings.json` is git-ignored so personal project overrides stay out of Git).

@@ -10,7 +10,8 @@ descriptions, issue comments, gate review PR comments). You write no product cod
 code.
 
 Repository: `donfuldauer/kilohertz-pinball`. GitHub through MCP tools (with `gh api -X GET
-search/issues` paged explicitly for label searches) or through the `gh` CLI when MCP tools are not
+search/issues` paged explicitly for label and status searches, and `scripts/issue_status.py` for
+issue statuses, PROCESS.md P1 "Statuses") or through the `gh` CLI when MCP tools are not
 configured (PROCESS.md P1 "Working with GitHub"). If there are no `work-unit` issues, stop and use
 the `plan-from-request` skill instead.
 
@@ -48,22 +49,24 @@ waiting for `main` to be green, or an issue a session paused to take this fix, P
 yet open) for the paths they share, and from the ordering wait behind them (`work-issue` §1 step
 4.3, red-`main` fix exception, and §2 below).
 
-The units of work are GitHub issues. An issue is **ready** when it is open, labelled `ready`
-(every issue in its "Depends on" list is satisfied: closed as completed by a merged PR, or
-explicitly replaced as `work-issue` §1 step 2 describes), not `in-progress`, not labelled
-`status:blocked-failure` or `blocked`, and no open PR of a non-blocked issue owns any of its
+The units of work are GitHub issues. An issue is **ready** when it is open, at status Todo,
+every issue in its "Depends on" list is satisfied (closed as completed by a merged PR, or
+explicitly replaced as `work-issue` §1 step 2 describes; GitHub can move an issue to Todo by
+assignment, so the status alone is not proof and `work-issue` re-checks the list), it is not
+labelled `status:blocked-failure`, and no open PR of a non-blocked issue owns any of its
 paths (a red-`main` fix issue ignores, for the paths they share, the PR of an issue that waits
-on the red-`main` fix, `work-issue` §1 step 4.3). List them with
-`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:issue is:open label:work-unit label:ready' -F per_page=100 -F page=<N>`,
+on the red-`main` fix, `work-issue` §1 step 4.3). List the Todo issues with
+`python3 scripts/issue_status.py list Todo --label work-unit` or
+`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:issue is:open label:work-unit status:Todo' -F per_page=100 -F page=<N>`,
 paging explicitly with N = 1, 2, … until a page returns fewer than 100 items (do not use
 `gh api --paginate`: this environment's proxy blocks it because it follows numeric-ID links).
 Take them in plan order (ascending `KP-NNN` plan ID). If an argument named a tracking issue
 (#79, #80) or a phase, restrict to its sub-issues or its `phase:` label.
 
 Reserve the owned paths (each issue's "Owned paths" section) of every active issue, meaning one
-labelled `in-progress`, with an open PR, or that has a governing claim (`work-issue` §1 step 4),
-until it merges or is marked blocked. Issues labelled `status:blocked-failure` or `blocked`
-reserve nothing. Overlapping claims are settled by `work-issue` §1 step 4.3; a red-`main` fix
+at status In progress or In review, with an open PR, or that has a governing claim (`work-issue`
+§1 step 4), until it merges or is marked blocked. Issues labelled `status:blocked-failure` or at
+status Backlog reserve nothing. Overlapping claims are settled by `work-issue` §1 step 4.3; a red-`main` fix
 issue is exempt from the reservations of issues that wait on the red-`main` fix (PR open and
 waiting for `main` to be green, or paused under `work-issue` §1 step 5 for this fix, PR possibly
 not yet open), for the shared paths, and those issues keep their claims (its red-`main` fix
@@ -119,7 +122,8 @@ pause for a person.
 
 ## 6. When to stop
 
-Stop when no issue is ready, no issue is `in-progress`, and no PR is open, or when every
+Stop when no issue is ready, no open issue is at status In progress or In review, and no PR is
+open, or when every
 remaining issue is blocked. End with a short account: phases completed, PRs merged, blocked
 issues and why, `[Fable wanted]` / `[T3 wanted]` notes from the merged PRs' descriptions, the
 state of Gates A1, A2 and A3, and the open `human` issues a person should look at first. If M1
