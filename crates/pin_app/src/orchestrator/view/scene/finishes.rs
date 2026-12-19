@@ -42,6 +42,7 @@ pub(super) struct Finishes {
     light: Ink,
     dark: Ink,
     metal: Ink,
+    flipper: Ink,
     rubber: [f32; 3],
     stock: Option<PartLibrary>,
     images: Vec<(Print, usize)>,
@@ -69,6 +70,7 @@ impl Finishes {
                     light: l.light,
                     dark: l.dark,
                     metal: l.metal,
+                    flipper: l.flipper,
                     rubber: l.rubber,
                     ..kit
                 },
@@ -92,6 +94,7 @@ impl Finishes {
             light: IVORY,
             dark: INK,
             metal: SILVER,
+            flipper: IVORY,
             rubber: livery::KIT_RUBBER,
             stock: None,
             images: Vec::new(),
@@ -603,18 +606,18 @@ impl Finishes {
                 } else if (u - u.clamp(10., 58.)).hypot(y * 11.) < 1.05 {
                     if y > 0.025 { [255; 3] } else { [199, 190, 172] }
                 } else {
-                    self.light
+                    self.flipper
                 }
             }
             Print::Bat => {
-                // Quiet ivory moulding with a narrow, debossed centre rib.
+                // Quiet moulding with a narrow, debossed centre rib.
                 // Avoid another bright striped patch over the inlane art.
                 if b > 0.87 {
                     self.metal
                 } else if a + b * 1.4 < 0.50 && b < 0.10 {
                     [211, 202, 180]
                 } else {
-                    self.light
+                    self.flipper
                 }
             }
             Print::Target => {

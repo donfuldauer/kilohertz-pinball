@@ -558,10 +558,13 @@ fn themed_tables_have_their_own_finishes() {
         assert_eq!(table.meta.id, id);
         let kit = Finishes::for_table(&table, None);
         assert_eq!(
-            (
-                kit.light, kit.dark, kit.metal, kit.accent, kit.trim, kit.rubber
-            ),
-            (l.light, l.dark, l.metal, l.accent, l.trim, l.rubber),
+            (kit.light, kit.dark, kit.metal, kit.flipper),
+            (l.light, l.dark, l.metal, l.flipper),
+            "{id}"
+        );
+        assert_eq!(
+            (kit.accent, kit.trim, kit.rubber),
+            (l.accent, l.trim, l.rubber),
             "{id}"
         );
         assert_ne!(kit.trim, [78, 198, 248], "{id}: shared trim");
@@ -594,8 +597,8 @@ fn themed_tables_have_their_own_finishes() {
 fn tables_without_a_livery_keep_the_shared_kit() {
     let kit = Finishes::new(&[]);
     assert_eq!(
-        (kit.light, kit.dark, kit.metal, kit.rubber),
-        (IVORY, INK, SILVER, livery::KIT_RUBBER)
+        (kit.light, kit.dark, kit.metal, kit.flipper, kit.rubber),
+        (IVORY, INK, SILVER, IVORY, livery::KIT_RUBBER)
     );
     assert_eq!((kit.accent, kit.trim), ([245, 74, 36], [78, 198, 248]));
     let three = Finishes::new(&[[1, 2, 3], [40, 50, 60], [7, 8, 9]]);
