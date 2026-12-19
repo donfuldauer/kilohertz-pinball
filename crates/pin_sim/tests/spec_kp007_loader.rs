@@ -1,4 +1,4 @@
-//! KP-007 (#87) independent spec tests, REQ-FEEL-001 (SPEC §7.4a, CR-014):
+//! KP-007 (#87) independent spec tests, (CR-014):
 //! the loader passes a table's resolved coil constants to the flipper set.
 //!
 //! The grey-box bundle (`tables/greybox/build.sh`, or `GREYBOX_BUNDLE` when
@@ -241,8 +241,8 @@ fn all() -> &'static All {
     })
 }
 
-/// REQ-FEEL-001 (a): the unchanged grey box strokes its left flipper from
-/// rest to EOS within the Appendix C window (20–35 ms).
+/// The unchanged grey box strokes its left flipper from
+/// rest to EOS within the window (20–35 ms).
 #[test]
 fn req_feel_001_greybox_stroke_inside_window() {
     let w = PhysicsDefaults::builtin()
@@ -251,7 +251,7 @@ fn req_feel_001_greybox_stroke_inside_window() {
     assert_eq!((w.min, w.max), (20.0, 35.0), "Appendix C stroke window");
     let m = &all().base[0];
     let t = m.stroke.expect("EOS opens");
-    println!("REQ-FEEL-001 grey-box stroke: {t} ms (EOS switch)");
+    println!("grey-box stroke: {t} ms (EOS switch)");
     assert!((20..=35).contains(&t), "stroke {t} ms outside 20–35 ms");
     let shipped = PhysicsDefaults::builtin().resolve(None);
     assert_eq!(
@@ -264,7 +264,7 @@ fn req_feel_001_greybox_stroke_inside_window() {
     );
 }
 
-/// REQ-FEEL-001 (b): a `[physics]` `flipper_coil_rise_ms = 40` copy strokes
+/// A `[physics]` `flipper_coil_rise_ms = 40` copy strokes
 /// strictly slower than the unchanged bundle, a `= 4` copy no slower than
 /// it and strictly faster than the 40 ms copy: the loader passes the
 /// table's resolved tunables into the flipper set.
@@ -274,9 +274,7 @@ fn req_feel_001_greybox_coil_override_reaches_flipper() {
     let base = a.base[0].stroke.expect("base stroke");
     let slow = a.rise40[0].stroke.expect("40 ms stroke");
     let fast = a.rise4[0].stroke.expect("4 ms stroke");
-    println!(
-        "REQ-FEEL-001 grey-box stroke: rise 4 → {fast} ms, base → {base} ms, rise 40 → {slow} ms"
-    );
+    println!("grey-box stroke: rise 4 → {fast} ms, base → {base} ms, rise 40 → {slow} ms");
     assert!(slow > base, "rise 40: {slow} ms not longer than {base} ms");
     assert!(fast <= base, "rise 4: {fast} ms longer than {base} ms");
     assert!(
@@ -291,7 +289,7 @@ fn req_feel_001_greybox_coil_override_reaches_flipper() {
     );
 }
 
-/// REQ-FEEL-001 (c): writing the shipped coil values explicitly
+/// Writing the shipped coil values explicitly
 /// (`flipper_coil_rise_ms = 10.2`, `flipper_coil_fall_ms = 2`) behaves
 /// bit-identically to the unchanged bundle: same stroke, same stroke
 /// trace, same `state_hash` after the scripted 2,000 ticks.
@@ -300,7 +298,7 @@ fn req_feel_001_greybox_explicit_shipped_coil_is_identical() {
     let a = &all();
     let (b, e) = (&a.base[0], &a.explicit[0]);
     println!(
-        "REQ-FEEL-001 grey-box explicit 10.2/2: stroke {:?} vs {:?}, hash {:#018x} vs {:#018x}",
+        "grey-box explicit 10.2/2: stroke {:?} vs {:?}, hash {:#018x} vs {:#018x}",
         e.stroke, b.stroke, e.session_hash, b.session_hash
     );
     assert_eq!(e.stroke, b.stroke, "stroke");
@@ -312,7 +310,7 @@ fn req_feel_001_greybox_explicit_shipped_coil_is_identical() {
     );
 }
 
-/// REQ-FEEL-001 (d, R3): every measurement of (a)–(c) repeats
+/// D, R3: every measurement of (a)–(c) repeats
 /// bit-identically on a second load and run.
 #[test]
 fn req_feel_001_greybox_measurements_are_deterministic() {

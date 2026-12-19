@@ -1,4 +1,4 @@
-//! REQ-WEB-001: exact dependency pins of the web engine, mirrored in versions.toml.
+//! Exact dependency pins of the web engine, mirrored in versions.toml.
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(format!("{}/../../{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()

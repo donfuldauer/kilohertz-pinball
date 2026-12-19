@@ -1360,7 +1360,7 @@ fn min_load_fuel(src: &str) -> u64 {
     hi
 }
 
-/// D9 (macOS CI regression): whether a module loads depends only on its
+/// MacOS CI regression: whether a module loads depends only on its
 /// start function's cost, never on its data or element segments. wasmtime
 /// fills linear memory from a copy-on-write image where the host supports
 /// one (Linux memfd) and with metered start-up code elsewhere (macOS,

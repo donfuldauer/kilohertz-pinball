@@ -1,4 +1,4 @@
-"""REQ-GATE-001. Fail-closed evidence checks independent of a GPU or a long soak."""
+"""Fail-closed evidence checks independent of a GPU or a long soak."""
 from io import StringIO
 import json
 import os

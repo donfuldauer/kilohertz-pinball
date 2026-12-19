@@ -1,8 +1,8 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
 # Build the browser version: both engine module artifacts (WebGPU primary, WebGL2 fallback) and
-# the table bundles, into target/web/dist/ with SHA256SUMS (#178 KP-084; D43, REQ-WEB-010..012,
-# REQ-WEB-026, design W20). Linux x86_64 (incl. WSL2), macOS arm64 and macOS x86_64; any other
+# the table bundles, into target/web/dist/ with SHA256SUMS (#178 KP-084; design W20). Linux x86_64
+# (incl. WSL2), macOS arm64 and macOS x86_64; any other
 # host stops with a message and exit code 3.
 #
 # usage: sh scripts/web/build_web.sh [--out DIR] [--artifact webgpu|webgl|both] [--skip-tables]
@@ -134,7 +134,7 @@ WO=${KHZ_BINARYEN:-}/bin/wasm-opt
 # One variable per artifact: the pin_web feature list it builds with (`--no-default-features
 # --features <list>`). The render features `webgpu` / `webgl` come with the web render units;
 # until pin_web declares them, both artifacts build the engine without a renderer
-# (DECISIONS.md "#178 KP-084 — Artifacts before the render features").
+# (issue #178, KP-084: artifacts before the render features).
 has_feature() {
   awk -v f="$1" '
     /^\[features\]/ { s = 1; next }
@@ -161,7 +161,7 @@ cargo_features() {
   if [ "$1" = default ]; then echo ""; else echo "--no-default-features --features $1"; fi
 }
 
-# REQ-WEB-012. WebGL ships the shader translator. Optimise the rules
+# WebGL ships the shader translator. Optimise the rules
 # parsers, shader translation and asset loading for size on that backend.
 # Keep the simulation, audio, rule interpreter and render loop on the
 # common release profile. Headless reproductions use that profile too.
@@ -227,7 +227,7 @@ except m.PackagingError as e:
     sys.exit(f"error: {e}")
 ' "$KHZ_WEB_REPO/scripts/package.py" "$name" "$work/tables/$name" "$out/tables/$name.pinbundle" >> "$log" 2>&1 ||
       { tail -n 5 "$log" >&2; khz_die "bundle packaging failed: $name (log $log)"; }
-    # SPEC 3.5: the web accepts a bundle file of at most 32 MiB.
+    # The web accepts a bundle file of at most 32 MiB.
     size=$(khz_size "$out/tables/$name.pinbundle")
     [ "$size" -le 33554432 ] || khz_die "$name.pinbundle is $size bytes, above the web limit of 32 MiB"
     echo "table bundle $name.pinbundle: $size bytes" | tee -a "$log"

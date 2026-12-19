@@ -1,4 +1,4 @@
-// REQ-WEB-014. A supported release can still have no adapter or a disabled
+// A supported release can still have no adapter or a disabled
 // driver. Probe hardware separately and never infer a successful draw here.
 export function floors(ua, androidVersion) {
   let family, version, minimumGL, minimumGPU;

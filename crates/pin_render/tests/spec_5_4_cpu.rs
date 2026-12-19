@@ -3,7 +3,7 @@
 //! Written from the 5.4 brief alone, without reading the implementation
 //! (`src/raytrace/**`) or the Implementer's tests. Contract under test:
 //!
-//! * `ReflectionQuality { Off, BallsOnly, BallsAndClearCoat }`, `Default == Off` (D33),
+//! * `ReflectionQuality { Off, BallsOnly, BallsAndClearCoat }`, `Default == Off`,
 //!   `FromStr` / `Display` as `"off" | "balls" | "balls_and_clearcoat"`;
 //! * `RayQueryConfig::default().ray_roughness_cutoff == 0.3`;
 //! * the `raytrace` module rustdoc carries the backend survey: it names
@@ -25,7 +25,7 @@ const ALL: [(ReflectionQuality, &str); 3] = [
 
 #[test]
 fn default_quality_is_off() {
-    // D33: ray-query reflections ship off by default.
+    // Ray-query reflections ship off by default.
     assert_eq!(ReflectionQuality::default(), ReflectionQuality::Off);
 }
 
@@ -134,7 +134,7 @@ fn raytrace_rustdoc_carries_the_backend_survey() {
         doc.contains("31.0.0"),
         "the raytrace module rustdoc must name the pinned wgpu version 31.0.0"
     );
-    // A survey names backends: Vulkan (lavapipe reports the bit, DECISIONS Q3) and at
+    // A survey names backends: Vulkan (lavapipe reports the bit, Q3) and at
     // least one other backend.
     assert!(doc.contains("Vulkan"), "survey must cover Vulkan");
     assert!(

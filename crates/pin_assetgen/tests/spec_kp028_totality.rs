@@ -1,6 +1,5 @@
 //! #109 (KP-028) Independent Tester spec tests (R11): the playfield art is
-//! total over every parseable `layout.toml` and stays bounded
-//! (REQ-VIS-003).
+//! total over every parseable `layout.toml` and stays bounded.
 
 mod spec_kp028_support;
 
@@ -118,7 +117,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// R11 / REQ-VIS-003: random layouts (0..40 lanes and inserts,
+    /// R11 /: random layouts (0..40 lanes and inserts,
     /// coordinates +/-6000 mm, zero/negative/huge sizes, widths to 1000 mm,
     /// playfields 1 to 5000 mm): `playfield_from_layout` and `title_band_mm`
     /// never panic, the image is at most 2048 px a side with width*height*3

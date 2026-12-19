@@ -1,4 +1,4 @@
-//! REQ-FEEL-001. Independent measurements on the shipped Sky Deck.
+//! Independent measurements on the shipped Sky Deck.
 //! SI throughout. The first three trials place steel on layer 0, then
 //! run the complete machine. Both upper-deck drops use cabinet inputs alone.
 mod sky_deck_support;

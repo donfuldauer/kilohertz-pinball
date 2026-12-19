@@ -1,8 +1,7 @@
-//! #118 KP-037 render evidence for the Apex Circuit v2 (R12, D30; SPEC
-//! Appendix F.4, REQ-TBL-001, REQ-VIS-006, REQ-TBL-002), Standard camera at
+//! #118 KP-037 render evidence for the Apex Circuit v2 (R12), Standard camera at
 //! 1920x1080 on the GPU (lavapipe on CI), one ball in play.
 //!
-//! D30 order: the analytic assertions come first (the playfield region is
+//! Order: the analytic assertions come first (the playfield region is
 //! not flat, no playfield region is the clear colour, every lit arrow insert
 //! and the lit magnet insert are brighter than unlit; the ball's contact
 //! shadow is measured and printed; in Full Machine (iii) the score display's
@@ -185,7 +184,7 @@ fn playfield_grid() -> Vec<[f32; 3]> {
     v
 }
 
-/// Appendix F.4 (D30a), REQ-TBL-001: in the Standard view with one ball in
+/// In the Standard view with one ball in
 /// play (i) the playfield region is not flat: luma standard deviation over
 /// the 990-point grid above 12 (of 255); (ii) the ball's contact shadow:
 /// the playfield ring 15..19 mm from its contact point (pixels outside the
@@ -369,7 +368,7 @@ fn chroma(c: [f64; 3]) -> [f64; 3] {
     c.map(|v| v / s)
 }
 
-/// Appendix F.4 (D30a) (iii), REQ-TBL-001, REQ-CAB-006: in the Full Machine
+/// Iii: in the Full Machine
 /// preset (the backbox in frame; 960x540, the #115 neutral post chain:
 /// linear tone map, no bloom, blur or AA, exposure 0.5):
 ///
@@ -746,8 +745,7 @@ fn measure_art(
     (m, art)
 }
 
-/// Appendix F.4 (v) (D30a), REQ-VIS-003 as applied to Apex Circuit
-/// (REQ-TBL-001): in the top-down view the art under every insert of the
+/// (v), as applied to Apex Circuit: in the top-down view the art under every insert of the
 /// layout lies within 1 mm of the insert. For each `inserts[i]` a close-up
 /// looks straight down the playfield normal at the insert mesh's
 /// bounding-box centre (480 px over 60 mm, 8 px/mm; see [`measure_art`]

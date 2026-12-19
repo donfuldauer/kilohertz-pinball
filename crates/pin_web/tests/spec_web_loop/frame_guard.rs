@@ -1,5 +1,5 @@
 //! #179 KP-085 Independent Tester: the 8 ms frame guard and the "rules too
-//! slow" signal (REQ-WEB-018; D44 "an 8 ms per-frame script-time guard
+//! slow" signal ("an 8 ms per-frame script-time guard
 //! applies").
 //!
 //! Black-box tests of `pin_web::frame` from the #179 brief alone: the guard
@@ -10,7 +10,7 @@
 //! latch, and the CI fixture's replay hashes unchanged however the loop
 //! splits, stops or drops time.
 //!
-//! Every clock is an injected fake (R6, D8): nothing sleeps and nothing
+//! Every clock is an injected fake (R6): nothing sleeps and nothing
 //! reads `Instant` or `SystemTime`.
 
 use pin_core::input::InputEvent;
@@ -92,7 +92,7 @@ impl Scripted {
 
 // ------------------------------------------------------- the 8 ms guard
 
-/// REQ-WEB-018: the guard stops after the step that makes
+/// The guard stops after the step that makes
 /// `clock() - t0 >= 8.0`: 7.999 ms does not stop, 8.0 does (with t0 = 0 and
 /// t0 = 1000); `guard_stopped` and `owed` are reported; the clock is read
 /// once at the start and once after each executed tick.
@@ -128,7 +128,7 @@ fn req_web_018_guard_stops_at_8_ms_not_before() {
     }
 }
 
-/// REQ-WEB-018: at least one tick runs when one is due, however slow it is;
+/// At least one tick runs when one is due, however slow it is;
 /// the guard does not "stop" a frame whose last due tick crossed 8 ms.
 #[test]
 fn req_web_018_guard_runs_at_least_one_tick() {
@@ -150,7 +150,7 @@ fn req_web_018_guard_runs_at_least_one_tick() {
     assert!(!r.too_slow);
 }
 
-/// REQ-WEB-018, REQ-WEB-017: owed ticks are not dropped; they are due again
+/// Owed ticks are not dropped; they are due again
 /// at the next frame, where the 50-tick cap applies afresh; a frame with
 /// nothing due never reads the clock.
 #[test]
@@ -213,7 +213,7 @@ impl SimStep for Fuel<'_> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// REQ-WEB-018 (acceptance: "a module using 99 999 fuel per callback
+    /// (acceptance: "a module using 99 999 fuel per callback
     /// never runs more than one callback past 8 ms"): over many frames and
     /// costs, in every frame at most ONE step ends at or past 8 ms of
     /// script time, no step starts after that, and stepping resumes in the
@@ -284,7 +284,7 @@ fn hundreds(from: u32, to: u32) -> Vec<f64> {
     (from..=to).map(|k| f64::from(k) * 100.0).collect()
 }
 
-/// REQ-WEB-018: after 2 s of consecutive throttled frames (here: cap drops)
+/// After 2 s of consecutive throttled frames (here: cap drops)
 /// the report says `too_slow`: false at 1999.9 ms, true at 2000.0 ms, and
 /// the message says the rules are too slow.
 #[test]
@@ -330,7 +330,7 @@ fn req_web_018_too_slow_after_2_s_of_throttling() {
     assert!(!fl.too_slow());
 }
 
-/// REQ-WEB-018: one non-throttled frame in the middle resets the run; a
+/// One non-throttled frame in the middle resets the run; a
 /// hide/resume resets it.
 #[test]
 fn req_web_018_throttle_run_resets() {
@@ -363,7 +363,7 @@ fn req_web_018_throttle_run_resets() {
     assert!(r.too_slow);
 }
 
-/// REQ-WEB-018: guard stops count as throttling as well as cap drops: one
+/// Guard stops count as throttling as well as cap drops: one
 /// frame per ms, each owing a tick because every tick costs 10 ms of script
 /// time, goes "too slow" at 2000 ms and never drops.
 #[test]
@@ -526,7 +526,7 @@ fn assert_hashes_unchanged(p: Pressure, hashes: &[(u64, u64, u64)]) {
     );
 }
 
-/// REQ-WEB-018 ("replay hashes are unchanged"): with the guard stopping
+/// "replay hashes are unchanged": with the guard stopping
 /// frames early, every tick's `state_hash` and `ext_hash` equal
 /// `headless::replay`'s, and tick 10 000 equals the golden.
 #[test]
@@ -537,7 +537,7 @@ fn req_web_018_hashes_unchanged_under_guard() {
     assert_hashes_unchanged(Pressure::Guard, &h);
 }
 
-/// REQ-WEB-018, REQ-WEB-017: with the 50-tick cap dropping time on every
+/// With the 50-tick cap dropping time on every
 /// frame, the hashes are unchanged (dropping moves the epoch, never a tick
 /// number).
 #[test]
@@ -547,7 +547,7 @@ fn req_web_018_hashes_unchanged_under_cap_drops() {
     assert_hashes_unchanged(Pressure::Cap, &h);
 }
 
-/// REQ-WEB-018, D44: with no guard pressure and no drops the hashes are
+/// With no guard pressure and no drops the hashes are
 /// unchanged.
 #[test]
 fn req_web_018_hashes_unchanged_without_pressure() {

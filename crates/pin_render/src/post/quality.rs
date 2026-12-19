@@ -1,4 +1,4 @@
-//! Shared render budgets for native and browser players (REQ-VIS-005).
+//! Shared render budgets for native and browser players.
 
 use super::{AaMode, PostConfig};
 use crate::pbr::{ShadowFilter, ShadowSettings};

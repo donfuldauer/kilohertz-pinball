@@ -130,8 +130,7 @@ fn sweep(dir: &Path, cases: &[(usize, Vec<Start>)]) -> Vec<(usize, [f32; 2])> {
         .collect()
 }
 
-/// The best measured bounds (docs/decisions/2026-11-19-6.4-a2fix.md
-/// "6.4-a2-inlane"); the target for both is 0. Every residual is a lone
+/// The best measured bounds ("6.4-a2-inlane"); the target for both is 0. Every residual is a lone
 /// ball balanced on the guard's free top end: a ball whose centre is
 /// within about 0.9 mm of straight up-table of a free wall end stays there,
 /// because the playfield's rolling resistance outweighs the small sideways

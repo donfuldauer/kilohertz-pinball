@@ -1,4 +1,4 @@
-//! REQ-TBL-004 and REQ-TBL-005. Guard the shared guest and nested game guests.
+//! Guard the shared guest and nested game guests.
 use spec_ci::{repo_root, workflow_text};
 use yaml_rust2::YamlLoader;
 

@@ -156,7 +156,7 @@ fn simple_body() -> Vec<I<'static>> {
     ]
 }
 
-/// SPEC §3.4 / D10: the engine config charges the start-up call (1).
+/// The engine config charges the start-up call (1).
 #[test]
 fn config_engine_req_web_006() {
     assert_eq!(Config::engine(100_000).start_fuel, 99_999);
@@ -167,7 +167,7 @@ fn config_engine_req_web_006() {
     assert_eq!(WHY_DEPTH, 2);
 }
 
-/// REQ-WEB-006: every section survives, the helpers and globals are added
+/// Every section survives, the helpers and globals are added
 /// under the documented names, and the output validates.
 #[test]
 fn sections_preserved_req_web_006() {

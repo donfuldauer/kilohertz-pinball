@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-073 (#167), REQ-WEB-005, SPEC D10 KHZ 30: builds lkhznum_selftest.c against
+# KP-073 (#167), KHZ 30: builds lkhznum_selftest.c against
 # the vendored lua-5.4.9/lkhznum.c with gcc (-std=gnu99 -Wall -Wextra), once
 # plain (-O2) and once with -fsanitize=address,undefined, and runs each over
 # N random cases (default 2 000 000). Then checks every reported parse

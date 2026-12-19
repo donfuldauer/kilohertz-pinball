@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D10, R3: `pin_script::rng` equals a reference model of the
+//! R3: `pin_script::rng` equals a reference model of the
 //! Lua 5.4 `project` algorithm, and (Lua backend on) `math.random`.
 
 use pin_core::{Pcg32, Rng, SeedableRng};
@@ -176,7 +176,7 @@ end
             .expect("persist write present")
     }
 
-    /// REQ-WEB-001, D10, R3: Lua `math.random` equals `pin_script::rng`.
+    /// R3: Lua `math.random` equals `pin_script::rng`.
     #[test]
     fn req_web_001_math_random_matches_rng_module() {
         for seed in [0u64, 1, 42, 0xDEAD_BEEF, u64::MAX] {

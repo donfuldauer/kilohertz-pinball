@@ -1,5 +1,4 @@
-//! Black-box harness for the #174 KP-080 wasmi spec tests (REQ-WEB-006,
-//! SPEC §0 D10, SPEC §3.4, D25, D45).
+//! Black-box harness for the #174 KP-080 wasmi spec tests.
 //!
 //! The KP-079 harness (`spec_web_sandbox_support`, included read-only as
 //! [`web`]) is typed against the native `WasmScriptBackend`. This module
@@ -467,7 +466,7 @@ fn draws_in(r: &Run, idx: usize, before: usize) -> usize {
     draws_until(SEED, r.recs[idx].rng, 0, 1023, 300_000).expect("draw count") - before
 }
 
-/// The KP-079 per-tick budget measurement (D45), on `engine`: the same text
+/// The KP-079 per-tick budget measurement, on `engine`: the same text
 /// format as `tests/spec_fixtures/web_sandbox/tick_budget.txt`, with every
 /// assertion of the KP-079 test applied on this engine.
 pub fn tick_budget_text(engine: Engine) -> String {
@@ -543,7 +542,7 @@ pub fn tick_budget_text(engine: Engine) -> String {
             for (i, rec) in r.recs[..prefix.len()].iter().enumerate() {
                 assert_eq!(
                     rec.outcome, "ok",
-                    "D45 {engine:?} {name}: callback {i} completes"
+                    "{engine:?} {name}: callback {i} completes"
                 );
             }
             r
@@ -562,18 +561,18 @@ pub fn tick_budget_text(engine: Engine) -> String {
         let nstar = lo;
         assert!(
             2 * fk + f_n(nstar) <= TICK_BUDGET,
-            "D45 {engine:?} {name}: a tick's callbacks never use more than 200 000"
+            "{engine:?} {name}: a tick's callbacks never use more than 200 000"
         );
         assert!(
             2 * fk + f_n(nstar + 1) + 2 * d > TICK_BUDGET,
-            "D45 {engine:?} {name}: the third callback is stopped only when the allowance is gone"
+            "{engine:?} {name}: the third callback is stopped only when the allowance is gone"
         );
         let killed = third(nstar + 1);
         let last = killed.recs.len() - 1;
         assert_eq!(
             killed.recs[last].err,
             Some(ScriptError::BudgetExceeded),
-            "D45 {engine:?} {name}: the third callback is killed with BudgetExceeded"
+            "{engine:?} {name}: the third callback is killed with BudgetExceeded"
         );
         let c = draws_in(&killed, last, before);
         let _ = writeln!(out, "tick_budget {name} nstar={nstar} kill_draws={c}");
@@ -591,13 +590,13 @@ pub fn tick_budget_text(engine: Engine) -> String {
             assert_eq!(
                 draws_in(&alone, 1, 0),
                 c,
-                "D45 {engine:?} {name}: killed where a per-callback budget of {b} kills"
+                "{engine:?} {name}: killed where a per-callback budget of {b} kills"
             );
         }
         assert_eq!(
             *seen.get_or_insert(nstar),
             nstar,
-            "D45 {engine:?} {name}: same n*"
+            "{engine:?} {name}: same n*"
         );
     }
     let r = run(
@@ -619,7 +618,7 @@ pub fn tick_budget_text(engine: Engine) -> String {
     assert_eq!(
         r.recs[3].err,
         Some(ScriptError::BudgetExceeded),
-        "D45 {engine:?}: on_tick shares the tick's allowance with the edges"
+        "{engine:?}: on_tick shares the tick's allowance with the edges"
     );
     let c = draws_in(&r, 3, init_n as usize + 2 * usize::from(k));
     let _ = writeln!(out, "tick_budget on_tick_third kill_draws={c}");

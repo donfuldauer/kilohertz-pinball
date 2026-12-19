@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# #164 KP-070: one feature per backend (D10 amended, REQ-WEB-001). The default
+# #164 KP-070: one feature per backend (amended). The default
 # keeps every native build unchanged; `--no-default-features` builds only the
 # engine-neutral modules (`config`, `rng`, `budget`, the Wasm pre-scan and the
 # name tables), which compile for wasm32-unknown-unknown.
@@ -162,7 +162,7 @@ required-features = ["lua", "wasmtime"]
 name = "wasm_parity"
 required-features = ["lua", "wasmtime"]
 
-# #171 KP-077: instrumented-module fuel spec tests (REQ-WEB-006).
+# #171 KP-077: instrumented-module fuel spec tests.
 [[test]]
 name = "spec_instr_fuel_exact"
 required-features = ["wasmtime"]
@@ -183,18 +183,18 @@ required-features = ["wasmtime"]
 name = "spec_instr_differential"
 required-features = ["wasmtime"]
 
-# #316 KP-143: wasm-smith fuel differential (REQ-WEB-006).
+# #316 KP-143: wasm-smith fuel differential.
 [[test]]
 name = "wasm_instr_smith"
 required-features = ["wasmtime"]
 
 # #173 KP-079: the native backend runs the instrumented module; adversarial
-# corpus against the base commit's golden (REQ-WEB-006).
+# corpus against the base commit's golden.
 [[test]]
 name = "spec_web_sandbox"
 required-features = ["lua", "wasmtime"]
 
-# #174 KP-080: wasmi backend spec tests (REQ-WEB-003, REQ-WEB-006).
+# #174 KP-080: wasmi backend spec tests.
 [[test]]
 name = "spec_wasmi_corpus"
 required-features = ["lua", "wasmtime", "wasmi"]

@@ -1,10 +1,9 @@
 //! What a shipped bundle draws, read from its glTF (black-box: the
 //! generated `playfield.glb` through `pin_assets::load_gltf`, the merged
 //! `table.toml` and the validated runtime config), and the independent
-//! pose maths of SPEC Appendix A.5 (REQ-VIS-002).
+//! pose maths.
 //!
-//! **Drawn nodes** (the brief's definition, docs/DECISIONS.md "#108 KP-027
-//! (tester) — What counts as drawn"): every non-collider node named
+//! **Drawn nodes** (the brief's definition): every non-collider node named
 //! `visual:*` (static parts and details), `mech:<id>.<part>` (moving parts,
 //! posed by slot `i` = the mech's `[[mechs]]` index), the flipper bat nodes
 //! (`flipper:<id>` / `visual:flipper:<id>` with `#rubber` and `#shaft`,
@@ -58,7 +57,7 @@ pub enum Role {
     NotDrawn,
 }
 
-/// How a slot moves a mech's parts (SPEC Appendix A.5; the per-kind rule
+/// How a slot moves a mech's parts (the per-kind rule
 /// wins over the "world transform" header).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PoseRule {
@@ -194,8 +193,7 @@ impl Bat {
     }
 
     /// Whether a ball of radius `r` centred at `c` lies within the bat's
-    /// reach (docs/DECISIONS.md "#108 KP-027 (tester) — Flipper contact
-    /// classification"): its centre at most the bat height + `r` above the
+    /// reach: its centre at most the bat height + `r` above the
     /// bat's plane, within `length + half-width + r + margin` of the
     /// (zipper-moved) pivot, and inside the swept sector from the rest to
     /// the end angle widened on both sides by [`SECTOR_MARGIN_DEG`] (a

@@ -1,6 +1,6 @@
 //! 6.1 T1: the Apex Circuit table builds from `tables/apex_circuit`, passes
 //! `pin_app::orchestrator::load_validated` (manifests, 2.8 clearance for
-//! every declared ball profile) with no warnings, and declares what PLAN 6.1
+//! every declared ball profile) with no warnings, and declares what
 //! and Gate A2 ask for (G1..G7, C1..C3).
 
 mod apex_support;
@@ -170,7 +170,7 @@ fn mechanisms_switches_and_coils() {
         }
     }
     // The magnet, and the Powerball detector: an eddy and an opto switch on
-    // the same spot. #118 (REQ-TBL-002): the magnet is off the plunge path,
+    // the same spot. #118: the magnet is off the plunge path,
     // so the detector (on it) is out of the magnet's range.
     assert_eq!(m.magnets.len(), 1);
     let mag = &m.magnets[0];
@@ -182,10 +182,7 @@ fn mechanisms_switches_and_coils() {
     assert_eq!(eddy.position, opto.position);
     let p = eddy.position.unwrap();
     let d = ((p[0] - mag.position[0]).powi(2) + (p[1] - mag.position[1]).powi(2)).sqrt();
-    assert!(
-        d > mag.range + 13.5,
-        "detector out of the magnet's range (REQ-TBL-002)"
-    );
+    assert!(d > mag.range + 13.5, "detector out of the magnet's range");
     // Wireform ramp with a made switch on its layer.
     assert!(m.splines.iter().any(|s| s.kind == SplineKind::Wireform));
     assert_eq!(sw("ramp_made").layer, 2);
@@ -217,8 +214,8 @@ fn mechanisms_switches_and_coils() {
     assert_eq!(coil_numbers.len(), m.coils.len(), "duplicate coil numbers");
 }
 
-/// G6, G7: the glass, backglass and the display scenes. #118
-/// (REQ-VIS-006): walls are 35 mm, not a seal under the glass (the old 90
+/// G6, G7: the glass, backglass and the display scenes. #118: walls are 35 mm, not a seal under
+/// the glass (the old 90
 /// mm walls under a 112 mm glass were); the glass is lower than before.
 #[test]
 fn glass_backglass_and_scenes() {

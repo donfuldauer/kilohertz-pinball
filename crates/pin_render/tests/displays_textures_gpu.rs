@@ -1,6 +1,6 @@
-//! KP-017 Independent Tester, GPU tests of the display textures
-//! (REQ-VIEW-002, SPEC §7.1): the translite and the score display drawn into
-//! sampleable `Rgba8Unorm` textures with a mip chain. D30: analytic and
+//! KP-017 Independent Tester, GPU tests of the display textures: the translite and the score
+//! display drawn into
+//! sampleable `Rgba8Unorm` textures with a mip chain.: analytic and
 //! oracle-based assertions only (no new snapshots); mip 0, mip 1 and the last
 //! mip are written to `$CARGO_TARGET_TMPDIR/kp017_images/` for the verifier.
 #![cfg(feature = "gpu-tests")]
@@ -166,7 +166,7 @@ fn assert_matches_oracle(what: &str, got: &Img, want: &RgbaImage) {
     }
     assert!(
         worst <= 2 && off1 as f64 <= 0.005 * got.px.len() as f64,
-        "{what}: REQ-VIEW-002 level 0 vs existing renderer: worst {worst}, {off1} channels > 1"
+        "{what}: level 0 vs existing renderer: worst {worst}, {off1} channels > 1"
     );
 }
 
@@ -236,7 +236,7 @@ fn assert_box_chain(what: &str, levels: &[Img]) {
         assert_eq!(
             bad,
             0,
-            "{what}: REQ-VIEW-002 level {k} is not the box average of level {}",
+            "{what}: level {k} is not the box average of level {}",
             k - 1
         );
     }
@@ -269,13 +269,13 @@ fn assert_mean_chain(what: &str, levels: &[Img]) {
             let b = mean(lv, lx0, ly0, lx1, ly1);
             assert!(
                 max_diff4(a, b) <= 2.0,
-                "{what}: REQ-VIEW-002 level {k} region mean {b:?} vs level 0 {a:?}"
+                "{what}: level {k} region mean {b:?} vs level 0 {a:?}"
             );
         }
     }
     assert!(
         max_diff4(mean_all(base), mean_all(last)) <= 3.0,
-        "{what}: REQ-VIEW-002 last level {:?} vs global mean {:?}",
+        "{what}: last level {:?} vs global mean {:?}",
         mean_all(last),
         mean_all(base)
     );
@@ -348,7 +348,7 @@ fn lcd_oracle(ctx: &GpuContext, spec: LcdSpec, list: &LcdDrawList, w: u32, h: u3
 
 // ---------- 1. DMD: change only touches the texture ----------
 
-/// REQ-VIEW-002 (acceptance 1): all lit vs all off changes only the texture
+/// Acceptance 1: all lit vs all off changes only the texture
 /// and its region means match the dot texture within 1/255.
 #[test]
 fn req_view_002_dmd_all_lit_vs_off_region_means() {
@@ -381,7 +381,7 @@ fn req_view_002_dmd_all_lit_vs_off_region_means() {
             let o = mean(&want, x0, y0, x1, y1);
             assert!(
                 max_diff4(m, o) <= 1.0,
-                "REQ-VIEW-002 DMD {name} region ({x0},{y0},{x1},{y1}) mean {m:?} vs dot texture {o:?}"
+                "DMD {name} region ({x0},{y0},{x1},{y1}) mean {m:?} vs dot texture {o:?}"
             );
         }
     }
@@ -400,11 +400,11 @@ fn req_view_002_dmd_all_lit_vs_off_region_means() {
     for c in 0..3 {
         assert!(
             (f32::from(pl[c]) - want_lit[c] * 255.0).abs() <= 2.0,
-            "REQ-VIEW-002 lit centre {pl:?} vs {want_lit:?}"
+            "lit centre {pl:?} vs {want_lit:?}"
         );
         assert!(
             (f32::from(pu[c]) - want_off[c] * 255.0).abs() <= 2.0,
-            "REQ-VIEW-002 unlit centre {pu:?} vs {want_off:?}"
+            "unlit centre {pu:?} vs {want_off:?}"
         );
     }
     let luma =
@@ -422,7 +422,7 @@ fn req_view_002_dmd_all_lit_vs_off_region_means() {
         for c in 0..3 {
             assert!(
                 (f32::from(p[c]) - DMD_BACKGROUND[c] * 255.0).abs() <= 2.0,
-                "REQ-VIEW-002 gap pixel {p:?}"
+                "gap pixel {p:?}"
             );
         }
     }
@@ -430,7 +430,7 @@ fn req_view_002_dmd_all_lit_vs_off_region_means() {
 
 // ---------- 2. Redraw only on change ----------
 
-/// REQ-VIEW-002: a DMD texture redraws only when the frame changes.
+/// A DMD texture redraws only when the frame changes.
 #[test]
 fn req_view_002_dmd_redraw_only_on_change() {
     let (_g, ctx) = setup!("req_view_002_dmd_redraw_only_on_change");
@@ -468,7 +468,7 @@ fn req_view_002_dmd_redraw_only_on_change() {
     assert_eq!(t.redraw_count(), n + 2);
 }
 
-/// REQ-VIEW-002: an LCD texture redraws only when the draw list changes.
+/// An LCD texture redraws only when the draw list changes.
 #[test]
 fn req_view_002_lcd_redraw_only_on_change() {
     let (_g, ctx) = setup!("req_view_002_lcd_redraw_only_on_change");
@@ -506,7 +506,7 @@ fn req_view_002_lcd_redraw_only_on_change() {
 
 // ---------- 3. Translite lamp toggle ----------
 
-/// REQ-VIEW-002 (acceptance 2): a lamp toggle changes only its mask region.
+/// Acceptance 2: a lamp toggle changes only its mask region.
 #[test]
 fn req_view_002_translite_lamp_toggle_only_mask_region() {
     let (_g, ctx) = setup!("req_view_002_translite_lamp_toggle_only_mask_region");
@@ -530,10 +530,7 @@ fn req_view_002_translite_lamp_toggle_only_mask_region() {
             outside_diff += usize::from(a.at(x, y) != b.at(x, y));
         }
     }
-    assert_eq!(
-        outside_diff, 0,
-        "REQ-VIEW-002 texels outside the mask changed"
-    );
+    assert_eq!(outside_diff, 0, "texels outside the mask changed");
     let inside_a = mean(&a, 0, 0, 128, 256);
     let inside_b = mean(&b, 0, 0, 128, 256);
     assert!(
@@ -573,7 +570,7 @@ fn req_view_002_translite_lamp_toggle_only_mask_region() {
     assert_eq!(t.redraw_count(), n + 1);
 }
 
-/// REQ-VIEW-002: a flasher layer adds about half its colour at level 0.5
+/// A flasher layer adds about half its colour at level 0.5
 /// inside its mask and nothing outside.
 #[test]
 fn req_view_002_translite_flasher_additive() {
@@ -591,7 +588,7 @@ fn req_view_002_translite_flasher_additive() {
         .map(|(a, b)| a.abs_diff(*b))
         .max()
         .unwrap();
-    assert!(worst <= 3, "REQ-VIEW-002 flasher vs oracle: worst {worst}");
+    assert!(worst <= 3, "flasher vs oracle: worst {worst}");
     for c in 0..3 {
         let expect = f64::from(BASE[c]) + 0.5 * f64::from(FLASH[c]);
         assert!(
@@ -607,7 +604,7 @@ fn req_view_002_translite_flasher_additive() {
 
 // ---------- 4. Level 0 equals the existing renderers ----------
 
-/// REQ-VIEW-002: level 0 equals `render_backglass_to_image`.
+/// Level 0 equals `render_backglass_to_image`.
 #[test]
 fn req_view_002_level0_equals_backglass_renderer() {
     let (_g, ctx) = setup!("req_view_002_level0_equals_backglass_renderer");
@@ -621,7 +618,7 @@ fn req_view_002_level0_equals_backglass_renderer() {
     }
 }
 
-/// REQ-VIEW-002: level 0 equals `render_dmd_to_image` for a text frame.
+/// Level 0 equals `render_dmd_to_image` for a text frame.
 #[test]
 fn req_view_002_level0_equals_dmd_renderer() {
     let (_g, ctx) = setup!("req_view_002_level0_equals_dmd_renderer");
@@ -644,7 +641,7 @@ fn req_view_002_level0_equals_dmd_renderer() {
     );
 }
 
-/// REQ-VIEW-002: level 0 equals `render_lcd_to_image` for the score view.
+/// Level 0 equals `render_lcd_to_image` for the score view.
 #[test]
 fn req_view_002_level0_equals_lcd_renderer() {
     let (_g, ctx) = setup!("req_view_002_level0_equals_lcd_renderer");
@@ -657,7 +654,7 @@ fn req_view_002_level0_equals_lcd_renderer() {
 
 // ---------- 5. Mip chain ----------
 
-/// REQ-VIEW-002: the DMD mip chain (count, sizes, box filter, means), and
+/// The DMD mip chain (count, sizes, box filter, means), and
 /// every level is regenerated after a content change.
 #[test]
 fn req_view_002_dmd_mip_chain() {
@@ -689,14 +686,14 @@ fn req_view_002_dmd_mip_chain() {
     let last = levels_n as usize - 1;
     assert!(
         max_diff4(mean_all(&lit[last]), mean_all(&off[last])) >= 10.0,
-        "REQ-VIEW-002 the 1x1 level moved: {:?} vs {:?}",
+        "the 1x1 level moved: {:?} vs {:?}",
         lit[last].at(0, 0),
         off[last].at(0, 0)
     );
     save_mips(ctx, "dmd_lit", t.texture(), w, h, levels_n);
 }
 
-/// REQ-VIEW-002: the LCD mip chain.
+/// The LCD mip chain.
 #[test]
 fn req_view_002_lcd_mip_chain() {
     let (_g, ctx) = setup!("req_view_002_lcd_mip_chain");
@@ -711,7 +708,7 @@ fn req_view_002_lcd_mip_chain() {
     save_mips(ctx, "lcd_score", t.texture(), w, h, t.mip_level_count());
 }
 
-/// REQ-VIEW-002: the translite mip chain, lamp off and on, regenerated.
+/// The translite mip chain, lamp off and on, regenerated.
 #[test]
 fn req_view_002_backglass_mip_chain() {
     let (_g, ctx) = setup!("req_view_002_backglass_mip_chain");
@@ -734,17 +731,17 @@ fn req_view_002_backglass_mip_chain() {
     let last = n as usize - 1;
     assert!(
         max_diff4(mean_all(&on[1]), mean_all(&off[1])) >= 10.0,
-        "REQ-VIEW-002 level 1 regenerated after the lamp change"
+        "level 1 regenerated after the lamp change"
     );
     assert!(
         max_diff4(mean_all(&on[last]), mean_all(&off[last])) >= 10.0,
-        "REQ-VIEW-002 last level regenerated after the lamp change"
+        "last level regenerated after the lamp change"
     );
 }
 
 // ---------- 6. Texture facts ----------
 
-/// REQ-VIEW-002: format, usages and mip count of the textures.
+/// Format, usages and mip count of the textures.
 #[test]
 fn req_view_002_texture_facts() {
     let (_g, ctx) = setup!("req_view_002_texture_facts");
@@ -763,7 +760,7 @@ fn req_view_002_texture_facts() {
             wgpu::TextureUsages::TEXTURE_BINDING,
             wgpu::TextureUsages::COPY_SRC,
         ] {
-            assert!(tex.usage().contains(u), "REQ-VIEW-002 {name} usage {u:?}");
+            assert!(tex.usage().contains(u), "{name} usage {u:?}");
         }
         assert_eq!((tex.width(), tex.height()), size, "{name}");
         assert_eq!(tex.mip_level_count(), levels, "{name}");
@@ -911,7 +908,7 @@ fn sample_mip1(
     read_level(ctx, &target, lw, lh, 0)
 }
 
-/// #163 gate round 13, finding 21 (REQ-VIEW-002): the public `view()` of
+/// #163 gate round 13, finding 21: the public `view()` of
 /// both display textures exposes the whole mip chain to a material that
 /// binds it once. Each view is bound into one bind group; mip 1 is read
 /// through it after content A and again, through the same bind group, after
@@ -982,7 +979,7 @@ fn req_view_002_view_samples_mip1_through_one_binding() {
     }
 }
 
-/// REQ-VIEW-002: a non-power-of-two size constructs, updates and reads back
+/// A non-power-of-two size constructs, updates and reads back
 /// with the documented level sizes.
 #[test]
 fn req_view_002_non_power_of_two() {
@@ -999,18 +996,14 @@ fn req_view_002_non_power_of_two() {
     for (name, tex, n) in [("backglass", b.texture(), 8), ("score", s.texture(), 8)] {
         for k in 0..n {
             let lv = read_level(ctx, tex, w, h, k);
-            assert_eq!(
-                (lv.w, lv.h),
-                level_size(w, h, k),
-                "REQ-VIEW-002 {name} level {k}"
-            );
+            assert_eq!((lv.w, lv.h), level_size(w, h, k), "{name} level {k}");
         }
     }
 }
 
 // ---------- 7. Validation ----------
 
-/// REQ-VIEW-002, R11: bad sizes and bad images are refused, never a panic.
+/// R11: bad sizes and bad images are refused, never a panic.
 #[test]
 fn req_view_002_validation_refuses_bad_input() {
     let (_g, ctx) = setup!("req_view_002_validation_refuses_bad_input");
@@ -1056,7 +1049,7 @@ fn req_view_002_validation_refuses_bad_input() {
     );
 }
 
-/// #163 gate round 13, finding 16 (REQ-VIEW-002, D25): `DmdSpec` has public
+/// #163 gate round 13, finding 16: `DmdSpec` has public
 /// fields, so a caller can bypass `DmdSpec::new`. A DMD spec outside its
 /// bounds (16..=512 x 8..=256 dots) is refused by `ScoreTexture::new` with
 /// `InvalidArgument` for a valid output size, never a wgpu panic on a
@@ -1102,7 +1095,7 @@ fn req_view_002_score_texture_refuses_invalid_dmd_spec() {
     ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(LcdSpec::default()), 128, 72).unwrap();
 }
 
-/// #163 gate round 13, finding 16, LCD part (D25): the LCD renderer creates
+/// #163 gate round 13, finding 16, LCD part: the LCD renderer creates
 /// no canvas-sized texture (the canvas only scales the draw list), so a zero
 /// or over-limit `LcdSpec` built with its public fields never reaches a wgpu
 /// panic: `ScoreTexture::new` either refuses it with `InvalidArgument` or
@@ -1207,7 +1200,7 @@ fn rgb_close(what: &str, got: [f64; 4], want: [u8; 4], tol: f64) {
 
 const BG_RGBA: [u8; 4] = [IMG_BG[0], IMG_BG[1], IMG_BG[2], 255];
 
-/// #97 / SPEC §7 (F.4), REQ-VIEW-002, R12 (a): an image registered with
+/// #97 / (F.4), R12 (a): an image registered with
 /// `ScoreTexture::set_image` renders in its layer's rectangle (region mean =
 /// the image colour), the rest shows the background, and mip levels 0, 1
 /// and 2 agree on both means.
@@ -1307,7 +1300,7 @@ fn req_view_002_lcd_image_set_later_and_replaced() {
     save("lcd_image_replaced_mip0", &b);
 }
 
-/// #97, D25, R11: an invalid or oversized image is refused with
+/// #97, R11: an invalid or oversized image is refused with
 /// `InvalidArgument` (never a panic), does not mark the display changed,
 /// and the previous image of that file stays. A DMD score texture refuses
 /// every image (it has no image layers).
@@ -1451,7 +1444,7 @@ fn assert_chain_is_oracle(what: &str, levels: &[Img]) {
         assert_eq!(
             bad,
             0,
-            "{what}: REQ-VIEW-002 level {k} differs from the area-weighted average of level {} in {bad} channels",
+            "{what}: level {k} differs from the area-weighted average of level {} in {bad} channels",
             k - 1
         );
     }
@@ -1468,7 +1461,7 @@ fn opaque(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 3]) -> RgbaImage {
     RgbaImage::from_rgba(w, h, data).unwrap()
 }
 
-/// REQ-VIEW-002 (review 6070807835): a 3x1 image `[0, 0, 255]` red has the
+/// Review 6070807835: a 3x1 image `[0, 0, 255]` red has the
 /// whole-image average 85 as its 1x1 mip (the old 2x2 taps gave 0).
 #[test]
 fn req_view_002_odd_mip_3x1_is_whole_average() {
@@ -1478,11 +1471,11 @@ fn req_view_002_odd_mip_3x1_is_whole_average() {
     assert_eq!(t.mip_level_count(), 2);
     let levels = read_all(ctx, t.texture(), 3, 1, 2);
     assert_eq!(levels[0].px, img.pixels, "level 0 is the image");
-    assert_eq!(levels[1].at(0, 0), [85, 0, 0, 255], "REQ-VIEW-002 1x1 mip");
+    assert_eq!(levels[1].at(0, 0), [85, 0, 0, 255], "1x1 mip");
     assert_chain_is_oracle("3x1", &levels);
 }
 
-/// REQ-VIEW-002 (review 6070807835): an edge-only 5x3 image (255 only in
+/// Review 6070807835: an edge-only 5x3 image (255 only in
 /// the last column and the last row) keeps its edge in every level.
 #[test]
 fn req_view_002_odd_mip_edge_only_5x3() {
@@ -1499,27 +1492,15 @@ fn req_view_002_odd_mip_edge_only_5x3() {
     // Level 1 is 2x1: x weights (2, 2, 1)/5 and (1, 2, 2)/5, y (1, 1, 1)/3.
     // Left: only row 2 is lit, weight 5/15 -> 85. Right: x = 4 in rows 0
     // and 1 (2/15 each) plus row 2 (5/15) -> 9/15 of 255 = 153.
-    assert_eq!(
-        levels[1].at(0, 0),
-        [85, 85, 85, 255],
-        "REQ-VIEW-002 level 1 left"
-    );
-    assert_eq!(
-        levels[1].at(1, 0),
-        [153, 153, 153, 255],
-        "REQ-VIEW-002 level 1 right"
-    );
+    assert_eq!(levels[1].at(0, 0), [85, 85, 85, 255], "level 1 left");
+    assert_eq!(levels[1].at(1, 0), [153, 153, 153, 255], "level 1 right");
     assert_chain_is_oracle("5x3 edge", &levels);
     // Whole-image average: 7 lit of 15 texels -> 7 * 255 / 15 = 119.
     let last = levels[2].at(0, 0);
-    assert_eq!(
-        last,
-        [119, 119, 119, 255],
-        "REQ-VIEW-002 1x1 mip of the edge-only image"
-    );
+    assert_eq!(last, [119, 119, 119, 255], "1x1 mip of the edge-only image");
 }
 
-/// REQ-VIEW-002 (review 6070807835): a 255x129 odd chain (a gradient with a
+/// Review 6070807835: a 255x129 odd chain (a gradient with a
 /// bright last column and row, and a pseudo-random image) equals the
 /// area-weighted oracle at every level; the 1x1 level is the whole-image
 /// average computed level by level (each level rounded to nearest, so within
@@ -1555,7 +1536,7 @@ fn req_view_002_odd_mip_chain_255x129() {
         let (avg, last) = (mean_all(&levels[0]), mean_all(&levels[n as usize - 1]));
         assert!(
             max_diff4(avg, last) <= 1.5,
-            "{name}: REQ-VIEW-002 1x1 mip {last:?} vs whole-image average {avg:?}"
+            "{name}: 1x1 mip {last:?} vs whole-image average {avg:?}"
         );
         for (k, lv) in levels.iter().enumerate() {
             save(&format!("{name}_mip{k}"), lv);
@@ -1563,7 +1544,7 @@ fn req_view_002_odd_mip_chain_255x129() {
     }
 }
 
-/// REQ-VIEW-002 (review 6070807835): exact 2:1 reductions keep the
+/// Review 6070807835: exact 2:1 reductions keep the
 /// four-texel average `(sum + 2) / 4` byte for byte (a pseudo-random 64x64
 /// image, so every level is an exact 2:1 reduction on both axes).
 #[test]
@@ -1589,7 +1570,7 @@ fn req_view_002_even_mip_chain_is_four_texel_average() {
                     assert_eq!(
                         u32::from(dst.at(x, y)[c]),
                         (sum + 2) / 4,
-                        "REQ-VIEW-002 level {k} ({x},{y}) ch {c}"
+                        "level {k} ({x},{y}) ch {c}"
                     );
                 }
             }

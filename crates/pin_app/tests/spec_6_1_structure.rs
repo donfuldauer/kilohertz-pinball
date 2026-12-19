@@ -242,7 +242,7 @@ fn slings_bumpers_drops_spinner_scoop() {
 
 /// One magnet, one eddy sensor and one opto pair (the Powerball detector:
 /// the eddy sensor and the opto nearest it, within 60 mm of each other).
-/// REQ-TBL-002 (Apex Circuit v2, #118 KP-037): the magnet is a visible
+/// (Apex Circuit v2, #118 KP-037): the magnet is a visible
 /// feature off the plunge path and "Powerball detection uses the eddy
 /// sensor and opto pair alone", so the detector no longer sits at the
 /// magnet. Asserted instead: a plunged steel ball (the shooter lane at the
@@ -429,7 +429,7 @@ fn top_lane_rollovers() {
     }
 }
 
-/// The glass and the wall heights. REQ-VIS-006 (Apex Circuit v2, #118
+/// The glass and the wall heights. (Apex Circuit v2, #118
 /// KP-037): only the cabinet's inner walls rise to the glass; walls and
 /// guides inside the cabinet are as tall as their part style says (35 mm
 /// default, at least 1.2 ball diameters = 32.4 mm for a guide that must
@@ -462,7 +462,7 @@ fn perimeter_walls_reach_within_a_ball_of_the_glass() {
     let pf = &layout().playfield;
     let (w, l) = (pf.width * 1.0e-3, pf.length * 1.0e-3);
     let edge = 0.005;
-    // REQ-VIS-006: at least 1.2 ball diameters for a containing guide.
+    // At least 1.2 ball diameters for a containing guide.
     let min_guide = 1.2 * BALL_DIAMETER_M - 1.0e-4;
     let mut outer = 0;
     let mut inner = 0;

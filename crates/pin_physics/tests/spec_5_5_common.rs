@@ -112,7 +112,7 @@ impl Mount {
     }
 }
 
-/// A left flipper (Appendix C defaults, 76 mm capsule, rest −30°, sweep
+/// A left flipper (defaults, 76 mm capsule, rest −30°, sweep
 /// +50°) with its pivot at the table-frame origin, mounted on `mount`, with
 /// the coil's power torque scaled by `power_scale`.
 pub fn left_flipper(id: u16, mount: Mount, power_scale: f32) -> FlipperConfig {
@@ -226,8 +226,7 @@ fn c23_layer_bit(layer: u8) -> u8 {
 }
 
 /// A test-local staging router with the documented semantics of the
-/// staging modes (pin_input `staging`, DECISIONS "3.1 dual-stage
-/// semantics"): `DedicatedButton(i)` / `ParallelLinked(i)` are energised
+/// staging modes (pin_input `staging`): `DedicatedButton(i)` / `ParallelLinked(i)` are energised
 /// iff cabinet input `i` is pressed; a `DualStageThreshold` flipper is
 /// energised iff its axis is at or above its threshold (the lower-stage
 /// flipper uses `lower_threshold`, the upper-stage one `upper_threshold`).

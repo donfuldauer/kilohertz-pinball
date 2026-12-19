@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::profiles` (PLAN.md §3.2, Appendix C).
+//! Black-box spec tests for `pin_core::profiles`.
 
 use pin_core::fmath::max_f32;
 use pin_core::profiles::{BallProfile, builtin_profile};
@@ -18,7 +18,7 @@ struct Row {
     magnus: f32,
 }
 
-/// The table of §3.2, with uv_globall's magnus_coeff from Appendix C.
+/// The table of §3.2, with uv_globall's magnus_coeff.
 const TABLE: [Row; 7] = [
     Row {
         name: "standard_steel",

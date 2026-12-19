@@ -1,6 +1,6 @@
 //! #109 (KP-028) Independent Tester spec tests, deliverable 4 (R11):
 //! untrusted layouts never make the playfield art or `generate_with_art`
-//! panic, and the art stays bounded (REQ-VIS-003).
+//! panic, and the art stays bounded.
 
 mod spec_kp028_support;
 
@@ -132,7 +132,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// R11 / REQ-VIS-003 (brief 4): random layouts (0..40 elements per kind
+    /// R11 / (brief 4): random layouts (0..40 elements per kind
     /// mix, coordinates +/-6000 mm, zero/negative/huge sizes, playfields 1 to
     /// 5000 mm): the art, the title band and `generate_with_art` never panic;
     /// the image is at most 2048 px a side with width*height*3 bytes; the
@@ -199,7 +199,7 @@ fn r11_random_bytes_through_parse_layout_bytes() {
     );
 }
 
-/// R11 / REQ-VIS-003 (brief 4): a 5000 x 5000 mm playfield is scaled below
+/// R11 / (brief 4): a 5000 x 5000 mm playfield is scaled below
 /// 1 px/mm and stays within 2048 px a side; 1 px/mm up to 2048 mm.
 #[test]
 fn r11_huge_playfield_is_scaled_down() {

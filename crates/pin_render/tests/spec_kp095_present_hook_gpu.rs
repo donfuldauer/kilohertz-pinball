@@ -1,9 +1,9 @@
-//! REQ-LAT-003 / KP-095: the playfield-present callback of
+//! KP-095: the playfield-present callback of
 //! `SurfaceSet::render_with_present_hook` on real windows (gpu-tests; SDL
 //! windows under Xvfb and lavapipe, pattern of `gpu_surface_hooks_window.rs`).
 //!
-//! The latency trace stamps a frame's present time at the playfield present
-//! (SPEC §7.5 REQ-LAT-003). The callback must therefore fire exactly once in a
+//! The latency trace stamps a frame's present time at the playfield present. The callback must
+//! therefore fire exactly once in a
 //! frame in which the playfield presents, strictly after the playfield's
 //! `overlay` and `wrap_submit`, strictly before the `wrap_submit` of any
 //! secondary surface drawn in that frame and before `end_frame`, and never in
@@ -301,7 +301,7 @@ fn run() -> pin_testmain::Outcome {
             logged: 0,
         };
 
-        // REQ-LAT-003 (KP-095) 2a/2b: drive frames until at least 5 playfield
+        // (KP-095) 2a/2b: drive frames until at least 5 playfield
         // presents were checked, including one that also drew the secondary
         // (the first frames draw it; later ones on a redraw request).
         let (mut paced, mut unpaced) = (0u32, 0u32);
@@ -406,6 +406,6 @@ fn run() -> pin_testmain::Outcome {
     }
     drop(backglass);
     drop(playfield);
-    println!("[spec_kp095_present_hook_gpu] REQ-LAT-003 KP-095 ok");
+    println!("[spec_kp095_present_hook_gpu] KP-095 ok");
     pin_testmain::Outcome::Passed
 }

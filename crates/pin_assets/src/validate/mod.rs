@@ -35,7 +35,7 @@ pub const TABLE_FILE: &str = "table.toml";
 /// File name of the backglass manifest at the bundle root.
 pub const BACKGLASS_FILE: &str = "backglass.toml";
 
-/// Height in mm of a guide spline for both collision and drawing (SPEC A.5).
+/// Height in mm of a guide spline for both collision and drawing.
 /// Pass the result of `table.all_parts(layout)`. A lane's two generated
 /// guides share its style. A direct spline binding precedes a ramp binding.
 /// The underside of a window still limits headroom, even with a taller style.

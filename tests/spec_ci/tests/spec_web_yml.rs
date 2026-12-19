@@ -1,7 +1,7 @@
-//! Structure of `.github/workflows/web.yml` (#184 KP-090; D43, SPEC §4 Phase 9 `WEB`):
-//! REQ-WEB-026 (the POSIX-sh build recipe with pinned tools on Linux, macOS arm64 and macOS
-//! x86_64), REQ-WEB-002 / REQ-WEB-003 (Node parity against the committed goldens, alloc check),
-//! REQ-WEB-011 / REQ-WEB-012 (module checks and brotli budgets), REQ-WEB-024 (Gate A4: the web
+//! Structure of `.github/workflows/web.yml` (#184 KP-090; `WEB`):
+//! (the POSIX-sh build recipe with pinned tools on Linux, macOS arm64 and macOS
+//! x86_64), (Node parity against the committed goldens, alloc check),
+//! (module checks and brotli budgets), (Gate A4: the web
 //! checks run in CI and are hard, JavaScriptCore and SpiderMonkey included).
 //!
 //! Each check is a function of the workflow text, so the mutation tests at the end can show that
@@ -466,7 +466,7 @@ fn check_pins(text: &str, rust: &str, node: &str) -> Check {
     Ok(())
 }
 
-/// REQ-WEB-012 / #371: `web-build` and `web-build-macos` remove a stale `target/web/dist`
+/// #371: `web-build` and `web-build-macos` remove a stale `target/web/dist`
 /// (restored by rust-cache without its `.khz-web-dist` marker) after the cache restore and before
 /// `build_web.sh`, so the build always starts from a clean output directory.
 fn check_clean_before_build(text: &str) -> Check {
@@ -863,8 +863,8 @@ const GIT_STUB: &str = "git() {\n  echo \"$*\" > \"$STUB_DIR/git.args\"\n  [ \"$
 /// Process-wide counter that makes every [`unique_stub_dir`] name distinct (#380).
 static STUB_DIR_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Creates and returns a fresh, empty directory for one [`run_changes`] call (#380,
-/// REQ-WEB-024). The name is pid + a process-wide atomic counter, so parallel calls in one test
+/// Creates and returns a fresh, empty directory for one [`run_changes`] call (#380). The name is
+/// pid + a process-wide atomic counter, so parallel calls in one test
 /// binary never share a directory (the old pid + wall-clock-nanos name could repeat across
 /// threads).
 fn unique_stub_dir() -> std::path::PathBuf {
@@ -933,7 +933,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         }
     }
     for unrelated in [
-        &["docs/SPEC.md"][..],
+        &["docs/AUTHORING.md"][..],
         &["docs/DEVELOPMENT.md", "crates/pin_editor/src/lib.rs"][..],
         &[".github/workflows/ci.yml", "crates/pin_webx/a.rs"][..],
     ] {
@@ -942,7 +942,7 @@ fn check_changes_behaviour(text: &str) -> Check {
             return Err(format!("pull request changing {unrelated:?}: web={web}"));
         }
     }
-    let (web, args) = run_changes(text, "push", Some(&["docs/SPEC.md"]), "p0");
+    let (web, args) = run_changes(text, "push", Some(&["docs/AUTHORING.md"]), "p0");
     if web != "false" || !args.contains("p0..a2") {
         return Err(format!("push of docs only: web={web}, git {args}"));
     }
@@ -951,7 +951,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         return Err(format!("push of pin_sim: web={web}"));
     }
     let zeros = "0000000000000000000000000000000000000000";
-    if run_changes(text, "push", Some(&["docs/SPEC.md"]), zeros).0 != "true" {
+    if run_changes(text, "push", Some(&["docs/AUTHORING.md"]), zeros).0 != "true" {
         return Err("push without a before commit does not fail closed".into());
     }
     if run_changes(text, "pull_request", None, "x").0 != "true" {
@@ -961,7 +961,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         return Err("an empty diff does not fail closed".into());
     }
     for ev in ["schedule", "workflow_dispatch"] {
-        if run_changes(text, ev, Some(&["docs/SPEC.md"]), "x").0 != "true" {
+        if run_changes(text, ev, Some(&["docs/AUTHORING.md"]), "x").0 != "true" {
             return Err(format!("{ev} does not always run the web jobs"));
         }
     }
@@ -1098,7 +1098,7 @@ const ENGINE_TIERS: [&str; 12] = [
 /// adv, the per-tick budget cases).
 const ENGINE_KINDS: [&str; 5] = ["sim", "corpus", "selftest", "micro", "adv"];
 
-/// (8) #365 KP-157 (REQ-WEB-003, REQ-WEB-024, D43): web-engines runs the full default plan of
+/// (8) #365 KP-157: web-engines runs the full default plan of
 /// `run_engines.sh` (no `--engines`, `--only` or plan variables in the run step), and that
 /// default plan (`run_engines` = the script's text, `job` = engines/job.sh's) has every
 /// engine:tier of [`ENGINE_TIERS`] with its tier flags, every kind of [`ENGINE_KINDS`], and the
@@ -1198,7 +1198,7 @@ fn path_filter_runs_on_web_paths_only_and_fails_closed_req_web_024() {
     check_changes_behaviour(&text()).unwrap();
 }
 
-/// #380 regression (REQ-WEB-024): stub directories from many parallel calls are all distinct and
+/// #380 regression: stub directories from many parallel calls are all distinct and
 /// freshly created. Each call drops a marker naming its (thread, call); a shared directory would
 /// hold two markers or repeat a path.
 #[test]
@@ -1244,7 +1244,7 @@ fn run_changes_dirs_are_unique_under_parallel_calls_req_web_024() {
     }
 }
 
-/// #380 regression (REQ-WEB-024), deterministic: a name source that repeats values (as a
+/// #380 regression, deterministic: a name source that repeats values (as a
 /// wall clock that has not advanced between two calls does) still yields distinct, freshly
 /// created directories, because an existing directory is never reused.
 #[test]
@@ -1270,7 +1270,7 @@ fn stub_dirs_stay_unique_when_the_name_source_repeats_req_web_024() {
     }
 }
 
-/// #380 regression (REQ-WEB-024): concurrent `run_changes` calls with different file lists each
+/// #380 regression: concurrent `run_changes` calls with different file lists each
 /// get their own `web=` result.
 #[test]
 fn run_changes_is_correct_under_concurrent_calls_req_web_024() {
@@ -1280,7 +1280,7 @@ fn run_changes_is_correct_under_concurrent_calls_req_web_024() {
             let text = std::sync::Arc::clone(&text);
             std::thread::spawn(move || {
                 let (file, want) = if t % 2 == 0 {
-                    ("docs/SPEC.md", "false")
+                    ("docs/AUTHORING.md", "false")
                 } else {
                     ("crates/pin_sim/src/lib.rs", "true")
                 };
@@ -1461,7 +1461,7 @@ fn engine_shell_pins_are_the_s10_pins_req_web_024() {
     }
 }
 
-/// KP-184 (#431), REQ-WEB-024: the native ARM64 leg exercises all SpiderMonkey
+/// KP-184 (#431): the native ARM64 leg exercises all SpiderMonkey
 /// tiers on the same Linux artifact as x86_64. Each leg keeps its own results.
 #[test]
 fn engine_matrix_runs_native_linux_arm64_and_x86_64_req_web_024() {
@@ -1889,7 +1889,7 @@ fn browser_gates_use_the_same_linux_build_and_references() {
     }
 }
 
-/// REQ-WEB-015. A new release table must get a native reference without
+/// A new release table must get a native reference without
 /// updating a second list in the browser job.
 #[test]
 fn browser_references_render_the_shipping_archives() {

@@ -207,7 +207,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// SPEC §3.4 / REQ-WEB-006: the zero-cost operators are exactly
+    /// The zero-cost operators are exactly
     /// wasmtime's list; `if` costs 1.
     #[test]
     fn operator_cost_classes_req_web_006() {
@@ -244,7 +244,7 @@ mod tests {
         }
     }
 
-    /// SPEC §3.4: flush and save points are `fuel_before_op`'s.
+    /// Flush and save points are `fuel_before_op`'s.
     #[test]
     fn flush_points_req_web_006() {
         assert_eq!(before(&Operator::Unreachable), Before::FlushAndSave);
@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(before(&Operator::I32Add), Before::Buffer);
     }
 
-    /// SPEC §3.4: constants up to 128 are charged up front, larger and
+    /// Constants up to 128 are charged up front, larger and
     /// run-time sizes are deferred; values above `i64::MAX` saturate.
     #[test]
     fn bulk_charge_threshold_req_web_006() {

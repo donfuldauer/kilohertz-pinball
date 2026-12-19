@@ -1,5 +1,5 @@
 //! Subphase 5.5 spec tests (Independent Tester), GPU: the backbox scene
-//! composited between translite layers, under the image test policy D30
+//! composited between translite layers, under the image test policy
 //! (analytic pixel assertions first; a regression snapshot is compared, or
 //! stored, only after the analytic assertions of the same image pass).
 //!
@@ -140,7 +140,7 @@ fn fixture_path(name: &str, w: u32, h: u32) -> std::path::PathBuf {
         .join(format!("{name}_{w}x{h}.rgba8"))
 }
 
-/// Secondary evidence (D30): compare with the stored snapshot; it is
+/// Secondary evidence: compare with the stored snapshot; it is
 /// written only under `SPEC_5_5_BLESS=1` (a missing one fails). Call only after the analytic
 /// assertions on `img` passed. Tolerance as in 5.3 (rasterisers differ on
 /// edges): at most 1 % of channels off by more than 6 levels, none by more

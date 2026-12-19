@@ -1,4 +1,4 @@
-//! REQ-MEDIA-001. Fixed wire records shared by the two isolated browser
+//! Fixed wire records shared by the two isolated browser
 //! modules. JavaScript transports bytes, never lossy numeric ids or ticks.
 
 use crate::scene::{Hardware, TrackCommand};

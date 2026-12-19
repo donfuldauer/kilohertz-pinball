@@ -1,6 +1,6 @@
 //! `pin_tablegen`: Procedural table generator: layout.toml to .glb, clearance checks, backbox.
 //!
-//! Module directories are pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); each
+//! Module directories are pre-stubbed by Subphase 1.1; each
 //! module names the subphase that owns it.
 //!
 //! [`layout`] (Subphase 4.3) turns a declarative `layout.toml` and a base
@@ -10,7 +10,7 @@
 //! Authoring rules: `docs/AUTHORING.md`.
 //! [`cabinet`] (KP-029) turns a resolved `cabinet.toml` geometry into `cabinet.glb`.
 //! [`parts`] (KP-024) is the parts kit: visual meshes generated from the colliders'
-//! parameters and the REQ-VIS-001 / REQ-VIS-006 bundle validator rules.
+//! parameters and the bundle validator rules.
 
 pub mod backbox;
 pub mod cabinet;

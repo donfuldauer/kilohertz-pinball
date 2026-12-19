@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-072 (#166), REQ-WEB-005: the repo's Lua suites (pin_script, lua feature
+# KP-072 (#166): the repo's Lua suites (pin_script, lua feature
 # only) built for wasm32-wasip1 (the same vendored Lua C through lua-src's wasi
 # arm and wasi-sdk) and run under Node's node:wasi, one binary at a time,
 # --test-threads=1. Then the budget-edge lines of spec_kp072_budget_edge are
@@ -216,7 +216,7 @@ echo "newer Lua suites ($OPTIONAL): passed=${GP[newer]} failing suites=${GF[newe
 echo "TOTAL wasm32-wasip1: passed=$passed failed=$failed skipped=$skipped"
 [ "${GP[s2]}" -ge "$MIN_PASSED" ] || bad="$bad S2-suites(${GP[s2]} passed < $MIN_PASSED)"
 
-echo "== budget edge: native vs wasm32-wasip1 (REQ-WEB-005)"
+echo "== budget edge: native vs wasm32-wasip1"
 grep -oE '(^|\.\.\. )[a-z0-9_]+ n_max=[0-9]+' "$LOGS/spec_kp072_budget_edge.log" | sed 's/^\.\.\. //' > "$SCRATCH/budget_edge_wasip1.txt"
 ( cd "$REPO" && cargo test -q -p pin_script --test spec_kp072_budget_edge -- --nocapture --test-threads=1 ) \
   > "$LOGS/native_budget_edge.log" 2>&1 || bad="$bad native-budget-edge"

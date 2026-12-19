@@ -1,7 +1,7 @@
 //! Independent spec tests for Subphase 5.3 — score formatting (GPU-free).
 //!
-//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract (DECISIONS
-//! "5.3 — Displays public API") without reading the implementation. Covers: thousands
+//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract without reading
+//! the implementation. Covers: thousands
 //! separators, negative and huge values, player rows, credit / ball status lines, and the
 //! `HostCommandQueue::scores` hand-off.
 

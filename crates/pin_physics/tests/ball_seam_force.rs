@@ -1,7 +1,7 @@
 //! Seam task 2.2-S, force context: `ExternalForce::force_in` sees the
 //! solver's magnets (with remanence τ) and the sub-step time; hooks are told
 //! when balls are added and removed; a hook returning exactly zero is
-//! bit-identical to no hook. A prototype of the PLAN.md §3.2 remanence model
+//! bit-identical to no hook. A prototype of the remanence model
 //! shows the seam is enough for Subphase 2.7.
 
 #[path = "ball_util.rs"]
@@ -226,7 +226,7 @@ fn hooks_follow_ball_lifetimes() {
     );
 }
 
-/// PLAN.md §3.2 remanence as a 2.7 hook would write it: per-ball M that
+/// Remanence as a 2.7 hook would write it: per-ball M that
 /// rises toward P inside a magnet's range and decays with τ otherwise;
 /// residual pull `c·ρ·M·K·d̂/max(d³, d_min³)`.
 struct Remanence {

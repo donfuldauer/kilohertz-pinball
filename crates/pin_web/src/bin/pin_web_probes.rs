@@ -3,8 +3,7 @@
 //! `pin_web_probes zip_check <file>...` prints `<file name> <line>` per
 //! file (`pin_web::loader::zip_check` on the file's bytes; a file over the
 //! 32 MiB web limit is refused from its size, before it is read): the
-//! native side of the Node probes check (REQ-WEB-005, REQ-WEB-006,
-//! REQ-WEB-007). Exit 1 with the error on stderr on failure.
+//! native side of the Node probes check. Exit 1 with the error on stderr on failure.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_arch = "wasm32"))]

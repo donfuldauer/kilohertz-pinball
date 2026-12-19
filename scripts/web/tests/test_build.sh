@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC1 (REQ-WEB-026, D43, REQ-WEB-011, REQ-WEB-012) and AC9's Node checks: build_web.sh
+# #178 KP-084 AC1 and AC9's Node checks: build_web.sh
 # builds both artifacts (webgpu, webgl) and all nine table bundles from a clean checkout of the
 # current tree (no target/, a fresh target directory) and records SHA256SUMS that verifies against
 # the files of target/web/dist/ (re-hashed through lib.sh; every file listed exactly once).
@@ -78,16 +78,16 @@ for a in webgpu webgl; do
     sh "$CO/scripts/web/check_module.sh" "$DIST/$a/pin_web_bg.wasm" "--$a" --tools "$CO/target/web-tools" > "$T_WORK/check_$a.out" 2>&1
     rc=$?
     if [ "$rc" = 0 ]; then
-      t_row "$N" "REQ-WEB-011/012 check_module.sh --$a on the optimised module: PASS" PASS "$(grep -E '^ok   (imports|exceptions|size)' "$T_WORK/check_$a.out" | cut -c6- | tr '\n' ';')"
+      t_row "$N" "check_module.sh --$a on the optimised module: PASS" PASS "$(grep -E '^ok   (imports|exceptions|size)' "$T_WORK/check_$a.out" | cut -c6- | tr '\n' ';')"
     else
       t_row "$N" "check_module.sh --$a" FAIL "$(grep -E '^FAIL' "$T_WORK/check_$a.out" | head -n 3)"
     fi
   fi
 done
 if sh "$CO/scripts/web/size_report.sh" "$DIST" > "$T_WORK/size.out" 2>&1; then
-  t_row "$N" "REQ-WEB-012 size_report.sh: both artifacts within budget" PASS "$(grep -E '^\| web' "$T_WORK/size.out" | awk -F'|' '{ printf "%s raw %s B, brotli %s B (%s MiB) %s;", $2, $3, $6, $7, $8 }')"
+  t_row "$N" "size_report.sh: both artifacts within budget" PASS "$(grep -E '^\| web' "$T_WORK/size.out" | awk -F'|' '{ printf "%s raw %s B, brotli %s B (%s MiB) %s;", $2, $3, $6, $7, $8 }')"
 else
-  t_row "$N" "REQ-WEB-012 size_report.sh" FAIL "$(cat "$T_WORK/size.out")"
+  t_row "$N" "size_report.sh" FAIL "$(cat "$T_WORK/size.out")"
 fi
 for a in webgpu webgl; do
   [ -f "$DIST/$a/pin_web_bg.wasm" ] && echo "module sha256 ($a, remap, clean checkout): $(t_sha256 "$DIST/$a/pin_web_bg.wasm")"

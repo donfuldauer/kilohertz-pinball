@@ -35,7 +35,7 @@ pub fn meta(title: &str, palette: &[[u8; 3]], seed: u64) -> TableMeta {
     }
 }
 
-/// Appendix A example metadata: "Apex Circuit", palette #0b1d3a #f2a900 #e63946.
+/// Example metadata: "Apex Circuit", palette #0b1d3a #f2a900 #e63946.
 pub const APEX_PALETTE: [[u8; 3]; 3] = [[0x0b, 0x1d, 0x3a], [0xf2, 0xa9, 0x00], [0xe6, 0x39, 0x46]];
 
 pub fn apex_meta() -> TableMeta {

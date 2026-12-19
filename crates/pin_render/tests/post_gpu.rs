@@ -361,8 +361,7 @@ fn bloom_is_energy_conserving_at_every_position_and_odd_size() {
                 halos.push(halo);
             } else {
                 // Borders: mirrored levels; exact at edges that stay even
-                // through the levels, else within 30 % of the scattered part
-                // (DECISIONS "5.2 — fix round 1").
+                // through the levels, else within 30 % of the scattered part.
                 let tol = if w % 2 == 0 && h % 2 == 0 { 0.01 } else { 0.3 };
                 assert!(
                     err.abs() < tol,
@@ -380,8 +379,8 @@ fn bloom_is_energy_conserving_at_every_position_and_odd_size() {
     }
 }
 
-/// SPEC §5.2, REQ-VIS-005. Check individual halo pixels against the
-/// separable binomial impulse response (DECISIONS 5.2 B1/N1). A constant
+/// Check individual halo pixels against the
+/// separable binomial impulse response (5.2 B1/N1). A constant
 /// field or a total-energy test cannot detect a misplaced tap.
 #[test]
 fn bloom_impulses_match_two_level_kernel_near_high_edges() {

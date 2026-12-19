@@ -1,4 +1,4 @@
-//! Parts kit III (issue #107, KP-026, SPEC §7.4 REQ-VIS-001 / REQ-VIS-004)
+//! Parts kit III (issue #107, KP-026)
 //! through the public API and the `pin_tablegen validate` command: a
 //! bundle with a wireform, a GI bulb, a plastic, an apron and a trough
 //! cover generates and validates clean; renaming the wireform's
@@ -86,7 +86,7 @@ fn failed_text(r: Result<(String, Vec<String>), CliError>) -> String {
     }
 }
 
-/// REQ-VIS-001 / REQ-VIS-004: every kit-III node is present, after the
+/// Every kit-III node is present, after the
 /// pre-existing nodes, a non-collider; the bundle validates clean through
 /// `validate_bundle` and `pin_tablegen validate`.
 #[test]
@@ -122,7 +122,7 @@ fn req_vis_001_kit3_bundle_validates_clean() {
     assert!(validate_cli_output(&b.arg()).is_ok());
 }
 
-/// REQ-VIS-001: the wireform's node renamed in place is an
+/// The wireform's node renamed in place is an
 /// UndrawnCollider naming the spline at `table.toml: splines[i]`, through
 /// `validate_bundle` and the `validate` command.
 #[test]
@@ -153,7 +153,7 @@ fn req_vis_001_validate_rejects_an_undrawn_wireform() {
     );
 }
 
-/// REQ-VIS-001 / REQ-VIS-004: a plastic raised 1 mm in the glb (every
+/// A plastic raised 1 mm in the glb (every
 /// vertex) is a ColliderVisualMismatch naming `part:plastic_k`.
 #[test]
 fn req_vis_004_validate_rejects_a_raised_plastic() {

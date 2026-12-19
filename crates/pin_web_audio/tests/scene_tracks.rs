@@ -1,4 +1,4 @@
-//! REQ-MEDIA-001, REQ-WEB-022. End-to-end worklet record parity with
+//! End-to-end worklet record parity with
 //! native PCM, including interruption, replacement and exact resumed seeks.
 use pin_audio::scene::{Hardware, TrackCommand};
 use pin_audio::web_track::{TRACK_BYTES, decode, encode};

@@ -1,4 +1,4 @@
-//! Size-proportional bulk charges (SPEC §3.4, REQ-WEB-006): every bulk
+//! Size-proportional bulk charges: every bulk
 //! operator × every size source × sizes around the up-front threshold, in
 //! straight-line code and in loops; instrumented fuel and kill point equal
 //! native wasmtime's, including failing grows and trapping copies.
@@ -143,7 +143,7 @@ fn check(op: &(&str, &str, &str), n: u32, src: &str, body: &str) {
     pair.assert_parity("run", &[Val::I32(n.cast_signed())], BIG, &what);
 }
 
-/// SPEC §3.4 / REQ-WEB-006: sizes 0, 1, 127, 128, 129 (and 31, 300) from
+/// Sizes 0, 1, 127, 128, 129 (and 31, 300) from
 /// every source, straight-line.
 #[test]
 fn bulk_sizes_straight_req_web_006() {
@@ -156,7 +156,7 @@ fn bulk_sizes_straight_req_web_006() {
     }
 }
 
-/// SPEC §3.4 / REQ-WEB-006: the loop-header rule (a constant set before
+/// The loop-header rule (a constant set before
 /// the loop and read inside it is unknown there; one set inside the loop is
 /// constant).
 #[test]

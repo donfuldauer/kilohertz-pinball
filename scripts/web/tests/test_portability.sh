@@ -1,5 +1,5 @@
 #!/bin/bash
-# #178 KP-084 AC2 (REQ-WEB-026) and the unsupported-host part of AC1 (D43): shell portability of
+# #178 KP-084 AC2 and the unsupported-host part of AC1: shell portability of
 # every scripts/web/*.sh (rewritten from spike S11's test_portability.sh for this repository).
 #   - static: every scripts/web/*.sh starts with #!/bin/sh; no bashism ([[, arrays, `local`,
 #     `echo -e`, `source`, $'..', process substitution, `function`, ==, pipefail); ShellCheck
@@ -362,7 +362,7 @@ for name in $SHELL_LIST; do
     else
       t_row "$name" "build_web.sh --dry-run on Linux" FAIL "rc=$rc $(printf '%s\n' "$out" | tail -n 2)"
     fi
-    # REQ-WEB-012: use the size profiles only for the GL renderer.
+    # Use the size profiles only for the GL renderer.
     for package in wast naga pin_assets gltf-json wasmparser toml image read-fonts skrifa zip; do
       level=z
       if [ "$package" = wast ]; then level=s; fi

@@ -4,9 +4,9 @@
 use pin_core::schema::SchemaError;
 use pin_core::{LayoutManifest, TableManifest};
 
-/// The SPEC Appendix A.5 example (committed verbatim).
+/// The example (committed verbatim).
 pub const PARTS_TABLE: &str = include_str!("../fixtures/parts_table.toml");
-/// The SPEC Appendix A.3 example layout.
+/// The example layout.
 pub const LAYOUT: &str = include_str!("../../fixtures/layout.toml");
 
 /// The four shipped tables: (name, table.toml, layout.toml).

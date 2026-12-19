@@ -1,4 +1,4 @@
-//! Portable `min`/`max` for `f32` and `f64` with target-independent bits (D9, CR-010, REQ-WEB-002).
+//! Portable `min`/`max` for `f32` and `f64` with target-independent bits (CR-010).
 //!
 //! Std `f32::min`/`max` lower to different instructions per ISA (`minss`/`maxss` on x86_64,
 //! `fminnm`/`fmaxnm` on aarch64, `f32.min`/`f32.max` on wasm32), so the sign of a zero tie differs:
@@ -23,7 +23,7 @@
 //! The brief assumed both-NaN returns the second operand; the measurement shows the first, so the
 //! measurement wins.
 
-/// Minimum of `a` and `b`, bit-identical on every target (D9, CR-010).
+/// Minimum of `a` and `b`, bit-identical on every target (CR-010).
 ///
 /// Equals `a.min(b)` of std on x86_64. Rules, using plain comparisons only:
 /// a NaN operand yields the other operand; if both are NaN the FIRST operand `a` is returned with
@@ -43,7 +43,7 @@ pub fn min_f32(a: f32, b: f32) -> f32 {
     }
 }
 
-/// Maximum of `a` and `b`, bit-identical on every target (D9, CR-010).
+/// Maximum of `a` and `b`, bit-identical on every target (CR-010).
 ///
 /// Equals `a.max(b)` of std on x86_64. Rules, using plain comparisons only:
 /// a NaN operand yields the other operand; if both are NaN the FIRST operand `a` is returned with
@@ -63,7 +63,7 @@ pub fn max_f32(a: f32, b: f32) -> f32 {
     }
 }
 
-/// Minimum of `a` and `b`, bit-identical on every target (D9, CR-010).
+/// Minimum of `a` and `b`, bit-identical on every target (CR-010).
 ///
 /// Equals `a.min(b)` of std on x86_64. Rules, using plain comparisons only:
 /// a NaN operand yields the other operand; if both are NaN the FIRST operand `a` is returned with
@@ -83,7 +83,7 @@ pub fn min_f64(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Maximum of `a` and `b`, bit-identical on every target (D9, CR-010).
+/// Maximum of `a` and `b`, bit-identical on every target (CR-010).
 ///
 /// Equals `a.max(b)` of std on x86_64. Rules, using plain comparisons only:
 /// a NaN operand yields the other operand; if both are NaN the FIRST operand `a` is returned with
@@ -200,7 +200,7 @@ mod tests {
         if b.is_nan() || a > b { a } else { b }
     }
 
-    /// D9 / CR-010: zero ties return the second operand, bit-exact, for all four functions.
+    /// CR-010: zero ties return the second operand, bit-exact, for all four functions.
     #[test]
     fn zero_ties_return_second_operand() {
         assert_eq!(min_f32(0.0, -0.0).to_bits(), 0x8000_0000);
@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(max_f64(-0.0, 0.0).to_bits(), 0);
     }
 
-    /// D9 / CR-010: infinities, extremes, subnormals and equal values.
+    /// CR-010: infinities, extremes, subnormals and equal values.
     #[test]
     fn ordinary_and_extreme_values() {
         assert_eq!(min_f32(f32::NEG_INFINITY, f32::MIN), f32::NEG_INFINITY);
@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(max_f64(3.5, 3.5).to_bits(), 3.5f64.to_bits());
     }
 
-    /// D9 / CR-010: a NaN operand yields the other; both NaN yields the first, bits unchanged.
+    /// CR-010: a NaN operand yields the other; both NaN yields the first, bits unchanged.
     #[test]
     fn nan_handling() {
         for &nb in &F32_NANS {
@@ -312,7 +312,7 @@ mod tests {
     }
 
     proptest! {
-        /// D9 / CR-010: arbitrary bit patterns match the comparison-only reference.
+        /// CR-010: arbitrary bit patterns match the comparison-only reference.
         #[test]
         fn f32_matches_reference(x in any::<u32>(), y in any::<u32>()) {
             let (a, b) = (f32::from_bits(x), f32::from_bits(y));

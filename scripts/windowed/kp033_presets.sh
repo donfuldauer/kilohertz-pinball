@@ -1,12 +1,12 @@
 #!/bin/sh
-# The whole-machine windowed evidence of #114 KP-033 (SPEC §7.1 REQ-VIEW-001,
-# REQ-VIEW-005; PROCESS.md R12): builds the grey-box bundle and the release
+# The whole-machine windowed evidence of #114 KP-033 (PROCESS.md R12): builds the grey-box bundle
+# and the release
 # pin_app, runs the app under its own Xvfb on lavapipe, selects every camera
 # preset and captures the X root window (the app's presented frames, not a
 # readback):
 #   scripts/windowed/kp033_presets.sh <out_dir>
 # Captures (PNG, never committed):
-#   <out_dir>/preset_<NN>_<name>.png   NN 01..12: F1..F12 (REQ-CAM-001 order),
+#   <out_dir>/preset_<NN>_<name>.png   NN 01..12: F1..F12 (order),
 #                                      13 custom and 14 cabinet (config.toml
 #                                      `camera_preset`, one app start each)
 #   <out_dir>/held_none.png            Standard, no key held
@@ -208,7 +208,7 @@ for name in standard standard_low full_machine high_overhead top_down close_play
   capture "$out/preset_$(printf %02d "$n")_$name.png"
   n=$((n + 1))
 done
-# Standard again, then the held controls (REQ-VIEW-005).
+# Standard again, then the held controls.
 key tap F1
 sleep "$settle"
 capture "$out/held_none.png"
@@ -217,7 +217,7 @@ sleep 1
 capture "$out/held_left_flipper.png"
 key up code:50
 sleep 1
-# Launch (REQ-VIEW-005): Space is the Launch cabinet switch, which the
+# Launch: Space is the Launch cabinet switch, which the
 # grey-box rules turn into a 300 ms plunger-coil pulse only during a game,
 # and the auto-plunger rod moves only during that pulse (about two frames
 # on lavapipe). So: Right Three-Quarter (the rod in frame, seen from the

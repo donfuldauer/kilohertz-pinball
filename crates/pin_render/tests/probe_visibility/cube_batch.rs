@@ -1,4 +1,4 @@
-//! #467 / KP-199, SPEC §§5.1–5.2. Compare separate renderer and atlas lifetimes.
+//! #467 / KP-199. Compare separate renderer and atlas lifetimes.
 use super::*;
 use pin_render::pbr::{
     KeyLight, MAX_LIGHTS, ShadowSettings, ShadowSphere, TextureImage, TextureWrap,

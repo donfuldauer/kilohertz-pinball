@@ -1,4 +1,4 @@
-//! REQ-TBL-005. Observe real contacts through the production solver.
+//! Observe real contacts through the production solver.
 #[path = "mech_util.rs"]
 mod util;
 use glam::Vec3;
@@ -125,7 +125,7 @@ fn bank_senses_only_the_front_panel_at_a_detent_and_wraps() {
     }
 }
 
-/// SPEC §4, KP-206. Tilt temporarily shares a face switch. Both rebinding
+/// KP-206. Tilt temporarily shares a face switch. Both rebinding
 /// to another switch and disabling the bob must retain tower ownership.
 #[test]
 fn kp206_rebinding_tilt_preserves_indexed_target_switch() {

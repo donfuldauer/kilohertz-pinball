@@ -1,4 +1,4 @@
-//! Subphase 2.5 deliverable 1: the PLAN.md §2.2 tick order, observed from a
+//! Subphase 2.5 deliverable 1: the tick order, observed from a
 //! rules script.
 
 mod sim_support;

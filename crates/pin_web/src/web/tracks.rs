@@ -1,4 +1,4 @@
-//! REQ-MEDIA-001. Only the authoritative simulation advances this timeline.
+//! Only the authoritative simulation advances this timeline.
 //! Rendering a second viewport or retrying a busy GPU cannot trigger a cue.
 
 use pin_audio::scene::{Scheduler, TrackCommand};

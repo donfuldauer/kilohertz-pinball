@@ -1,4 +1,4 @@
-//! Unit tests of the parts kit (SPEC §7.4: REQ-VIS-001, REQ-VIS-006).
+//! Unit tests of the parts kit.
 
 use super::flipper::{banana_profile, capsule_profile, pose, rubber_band};
 use super::validate::{ball_diameter_m, spline_samples, validate_with_budget};
@@ -205,7 +205,7 @@ fn check_flipper(c: &FlipperConfig) {
     }
 }
 
-/// REQ-VIS-001 acceptance 1: straight capsules of several sizes (base
+/// Straight capsules of several sizes (base
 /// wider, equal and narrower than the tip), both mirror images, tilted
 /// normals, 9 angles, both zipper offsets.
 #[test]
@@ -245,7 +245,7 @@ fn req_vis_001_straight_flipper_agrees_with_the_physics_bat() {
     }
 }
 
-/// REQ-VIS-001 acceptance 1: bananas of several arc radii, both signs of
+/// Bananas of several arc radii, both signs of
 /// `sweep_angle_deg` and `arc_sweep_deg`, both zipper offsets.
 #[test]
 fn req_vis_001_banana_flipper_agrees_with_the_physics_bat() {
@@ -262,7 +262,7 @@ fn req_vis_001_banana_flipper_agrees_with_the_physics_bat() {
     }
 }
 
-/// REQ-VIS-001: outlines are counter-clockwise and their triangles tile
+/// Outlines are counter-clockwise and their triangles tile
 /// them exactly once.
 #[test]
 fn req_vis_001_profiles_are_counter_clockwise_and_triangulated() {
@@ -582,7 +582,7 @@ fn names(r: &VisualReport) -> Vec<(VisualRule, String)> {
     r.errors.iter().map(|e| (e.rule, e.part.clone())).collect()
 }
 
-/// REQ-VIS-001, REQ-VIS-006, REQ-BUILD-005: the generator draws every
+/// The generator draws every
 /// covered part with the right extras, details stay inside the post
 /// radius, style heights move collider and visual alike, materials come
 /// from the library, and the bundle validates clean.
@@ -734,7 +734,7 @@ fn req_vis_001_generator_draws_every_covered_part() {
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-001 sim neutrality: for every shipped table the collider nodes
+/// Sim neutrality: for every shipped table the collider nodes
 /// (indeed every node of before) and `table.toml` are exactly what `main`
 /// generated. Method: the colliders-only generator is pinned to `main`'s
 /// `playfield.glb` and `table.toml` digests (length, FNV-1a-64; computed on
@@ -818,7 +818,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             "{name}: every node of before, first and unchanged"
         );
         // #106: a mech's moving parts are named `mech:<id>.<part>` (the
-        // REQ-VIS-002 slot-binding contract), not `visual:...`.
+        // slot-binding contract), not `visual:...`.
         assert!(
             a.scene.meshes[n..].iter().all(|m| {
                 (m.name.starts_with(VISUAL_PREFIX) || m.name.starts_with(MECH_PREFIX))
@@ -843,7 +843,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     }
 }
 
-/// REQ-VIS-001: an undrawn collider is an error naming the part (posts,
+/// An undrawn collider is an error naming the part (posts,
 /// walls, guides, flippers, rollovers), with file and key path.
 #[test]
 fn req_vis_001_undrawn_collider_names_the_part() {
@@ -951,7 +951,7 @@ fn shift(scene: &mut GltfScene, name: &str, all: bool, d: [f32; 3]) {
     }
 }
 
-/// REQ-VIS-001: a visual moved off its collider by more than 0.5 mm is a
+/// A visual moved off its collider by more than 0.5 mm is a
 /// mismatch, in either direction; a detail beyond the post radius too.
 #[test]
 fn req_vis_001_mismatch_beyond_half_a_millimetre() {
@@ -1085,7 +1085,7 @@ fn crossing(tag: &str, z: f32, deck_z: Option<f32>) -> Loaded {
     load_generated(&g, tag)
 }
 
-/// REQ-VIS-006: a ramp or deck through (or too close over) a drawn wall is
+/// A ramp or deck through (or too close over) a drawn wall is
 /// rejected naming the part, the wall and the numbers; at wall top + d it
 /// passes (boundaries just below and just above).
 #[test]
@@ -1205,7 +1205,7 @@ fn req_vis_006_pass_through_work_is_bounded() {
     );
 }
 
-/// REQ-VIS-006: the ball is the largest declared profile, else the
+/// The ball is the largest declared profile, else the
 /// standard ball.
 #[test]
 fn req_vis_006_ball_diameter_is_the_largest_profile() {
@@ -1258,7 +1258,7 @@ fn req_vis_001_cli_reports_visual_errors() {
     );
 }
 
-/// REQ-VIS-006 is enforced by `pin_tablegen validate` (issue #279): a ramp
+/// Is enforced by `pin_tablegen validate` (issue #279): a ramp
 /// through a drawn layer-0 wall fails with exit code 1 and a line naming the
 /// part and the wall; a ramp that clears the wall by one ball diameter
 /// passes with a `clearance ok` summary.
@@ -1567,7 +1567,7 @@ thread_local! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
 
-    /// REQ-VIS-001 (property): random posts, walls, flippers and lane
+    /// Random posts, walls, flippers and lane
     /// guides generate a bundle whose visuals validate clean, and dropping
     /// any one visual node names exactly its part.
     #[test]
@@ -1758,7 +1758,7 @@ fn mech_node_names(def: &pin_core::schema::table::MechDef) -> Vec<String> {
         .collect()
 }
 
-/// REQ-VIS-001, REQ-VIS-002: the generator draws every mech of the table
+/// The generator draws every mech of the table
 /// with the contract's names, `collider: false`, the mech's layer and
 /// `visual_of`, after every other node, in `[[mechs]]` then `[[magnets]]`
 /// order; the gate copies its bound collider; the bundle validates clean.
@@ -1846,7 +1846,7 @@ fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-001: a mech whose nodes were removed is an UndrawnCollider
+/// A mech whose nodes were removed is an UndrawnCollider
 /// naming `mech:<id>`, file `table.toml`, path `mechs[<i>]` (every kind);
 /// keeping any one of its nodes counts as drawn.
 #[test]
@@ -1893,10 +1893,10 @@ fn req_vis_001_undrawn_mech_names_the_mech() {
     );
 }
 
-/// REQ-VIS-001: a moved or scaled contact node disagrees with the
+/// A moved or scaled contact node disagrees with the
 /// collider beyond 0.1 mm (a ColliderVisualMismatch naming the mech and
 /// the node); within 0.1 mm it is clean; a static piece lifted off the
-/// playfield where nothing collides breaks REQ-VIS-006.
+/// playfield where nothing collides breaks.
 #[test]
 fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
     let (_, l) = mech_bundle("mech_mismatch");
@@ -2005,7 +2005,7 @@ fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
 
 /// The validator skips `tablegen:backbox.*` mechs and mechs the solver
 /// refuses (the loader reports those), and gives no finding for a sensor
-/// `target` switch with a position (it has no collider, REQ-VIS-006; a
+/// `target` switch with a position (it has no collider; a
 /// stand-up target with a collider is a `standup_target` mech since #282,
 /// see `req_vis_001_standup_mech_is_drawn_and_validated`).
 #[test]
@@ -2053,7 +2053,7 @@ fn hostile_mechs_are_gen_errors_naming_the_entry() {
     assert_eq!(e.element, "magnets[0]");
 }
 
-/// REQ-VIS-001 (#106 acceptance): every mech of the four shipped tables
+/// #106 acceptance: every mech of the four shipped tables
 /// is drawn with the contract's nodes, each mech under the vertex budget,
 /// inside the loader's glb budgets (generation checks them), and the
 /// mech rules are clean (with the shipped `physics_defaults.toml`).
@@ -2144,7 +2144,7 @@ fn standup_bundle(tag: &str) -> (GeneratedTable, Loaded) {
     (g, l)
 }
 
-/// REQ-VIS-001, REQ-VIS-002 (#282): a `standup_target` mech is drawn as
+/// #282: a `standup_target` mech is drawn as
 /// `mech:<id>.face` (its contact part, the bound part's material) and
 /// `visual:mech:<id>#base`, after the other mechs in `[[mechs]]` order;
 /// the face bounds equal the collider footprint within 0.1 mm; the bundle
@@ -2344,7 +2344,7 @@ fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
     );
 }
 
-/// SPEC A.5, REQ-VIS-006. Material and size edits go through the complete
+/// Material and size edits go through the complete
 /// manifest -> GLB -> bundle loader path. A style-only change must not
 /// introduce any of the kit's nominal dimensions into the physics model.
 #[test]
@@ -2468,7 +2468,7 @@ overrides = {{ height = 42.0, color = "#008000" }}
     );
 }
 
-/// SPEC A.5 and REQ-VIS-006. A free part owns a single set of triangles,
+/// A free part owns a single set of triangles,
 /// in world coordinates, and can be hit without any second proxy.
 #[test]
 fn standalone_solids_and_switch_bound_mechanisms() {
@@ -2536,7 +2536,7 @@ overrides = {{ trim_material = "brushed_steel", height = 41.0 }}
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-006. Turn surfaces into finite solids without moving the
+/// Turn surfaces into finite solids without moving the
 /// playfield-relative centreline or rolling face. Back faces are contacts.
 #[test]
 fn wall_and_deck_thickness_use_the_collision_mesh() {

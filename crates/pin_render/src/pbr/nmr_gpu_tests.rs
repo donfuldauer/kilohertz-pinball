@@ -1,5 +1,5 @@
 //! Normal, metallic-roughness and occlusion textures on a real adapter
-//! (REQ-VIS-004; #94 KP-014), D30 order: analytic pixel assertions first,
+//! (#94 KP-014), order: analytic pixel assertions first,
 //! then the sample images of the visual checklist (PNG files in the system
 //! temp directory, never the repository). SKIP without an adapter unless
 //! PIN_REQUIRE_GPU=1.
@@ -214,7 +214,7 @@ impl Scene {
     }
 }
 
-/// REQ-VIS-004 acceptance: an identity normal map, a constant white
+/// An identity normal map, a constant white
 /// metallic-roughness texture, a constant white occlusion texture and a
 /// black occlusion texture at strength 0 each render byte-identical to the
 /// set without them (opaque, double-sided, mirrored, transparent; also
@@ -363,7 +363,7 @@ fn window() -> f32 {
     (1.0 - ratio.powi(4)).powi(2)
 }
 
-/// REQ-VIS-004 acceptance: a normal map tilted 30° (towards +x, and
+/// A normal map tilted 30° (towards +x, and
 /// towards −x) under a distant light at angle θ in the xz plane gives the
 /// Lambert radiance (albedo / π) · E · cos(θ − tilt) within 3 % over the
 /// quad interior, for θ in −30°..60°; the flat quad gives cos θ.
@@ -444,7 +444,7 @@ fn req_vis_004_tilted_normal_map_matches_cosine_law() {
     }
 }
 
-/// REQ-VIS-004 acceptance: a constant metallic-roughness texture
+/// A constant metallic-roughness texture
 /// (G = g/255, B = b/255) renders like the untextured draw with roughness
 /// × g/255 and metallic × b/255, within one f16 ULP per channel (and the
 /// textured draw clearly differs from the factors alone, so the texture
@@ -504,7 +504,7 @@ fn req_vis_004_constant_metallic_roughness_matches_uniform_draw() {
     }
 }
 
-/// REQ-VIS-004 acceptance: a constant occlusion texture c at strength s
+/// A constant occlusion texture c at strength s
 /// scales an environment-only render by 1 + s (c − 1) within 1 %, and
 /// leaves a lights-only render (with emission) byte-identical.
 #[test]
@@ -578,7 +578,7 @@ fn req_vis_004_constant_occlusion_scales_only_the_environment() {
     }
 }
 
-/// REQ-VIS-004 (deliverable 8): every invalid input is `InvalidArgument`
+/// Deliverable 8: every invalid input is `InvalidArgument`
 /// and creates nothing (the next valid id is the next index).
 #[test]
 fn req_vis_004_invalid_sets_are_errors() {
@@ -944,7 +944,7 @@ fn req_vis_004_visual_checklist_images() {
     );
 }
 
-/// REQ-VIS-004: the bitangent follows increasing v in world space also for
+/// The bitangent follows increasing v in world space also for
 /// a mirroring model matrix (`vs_main_tex` negates w when det < 0): a
 /// normal map tilted towards +B (G > 128) brightens the quad under a light
 /// on the −y side (B = −y for this UV layout), both for the identity model

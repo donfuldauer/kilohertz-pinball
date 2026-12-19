@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #106 brief requirement 6), Independent
+//! (issue #106 brief requirement 6), Independent
 //! Tester, black box: `pin_tablegen::parts::validate_visuals` /
 //! `validate_bundle` stay clean on a freshly generated fixture with every
 //! mech kind; report exactly one UndrawnCollider (`mech:<id>`, `table.toml`,
@@ -151,7 +151,7 @@ fn quad(name: &str, layer: u8, x: [f32; 2], y: [f32; 2], z_mm: f32) -> MeshData 
 
 // ------------------------------------------------------------------ (a)
 
-/// REQ-VIS-001 (a): the freshly generated fixture (every mech kind, a
+/// The freshly generated fixture (every mech kind, a
 /// magnet) gives no UndrawnCollider and no ColliderVisualMismatch, in memory
 /// and as a bundle.
 #[test]
@@ -166,7 +166,7 @@ fn req_vis_001_generated_fixture_with_every_mech_kind_is_clean() {
 
 // ------------------------------------------------------------------ (b)
 
-/// REQ-VIS-001 (b): removing every node of one mech gives exactly one
+/// Removing every node of one mech gives exactly one
 /// finding, an UndrawnCollider with part `mech:<id>`, file `table.toml`,
 /// path `mechs[<i>]`; for each mech of the fixture in turn (every kind), in
 /// memory and through a re-serialised bundle (`validate_bundle`).
@@ -223,7 +223,7 @@ fn req_vis_001_undrawn_mech_is_one_undrawn_collider_naming_it() {
 
 // ------------------------------------------------------------------ (c)
 
-/// REQ-VIS-001 (c): the contact nodes of a collider-bearing mech translated
+/// The contact nodes of a collider-bearing mech translated
 /// by 1 mm (along x, y and z) or scaled by 1.01 about the table origin give
 /// a ColliderVisualMismatch naming the mech (and only that mech);
 /// translated by 0.05 mm they give no finding.
@@ -287,7 +287,7 @@ fn req_vis_001_moved_contact_node_is_a_mismatch_naming_the_mech() {
 
 // ------------------------------------------------------------------ (d)
 
-/// REQ-VIS-001 (d): a `tablegen:backbox.*` mech and flipper need no visual;
+/// A `tablegen:backbox.*` mech and flipper need no visual;
 /// a plain undrawn mech beside them is still reported.
 #[test]
 fn req_vis_001_backbox_mechs_and_flippers_are_skipped() {
@@ -327,7 +327,7 @@ fn req_vis_001_backbox_mechs_and_flippers_are_skipped() {
 
 // ------------------------------------------------------------------ (e)
 
-/// REQ-VIS-001 (e): the kinds still pending never produce a finding: the
+/// The kinds still pending never produce a finding: the
 /// floor, a generated deck and ramp (layout `[[decks]]`, `[[ramps]]` over a
 /// wireform spline), a hand-authored wireform, trough switches, and a deck
 /// collider node added to the scene; all with every mech kind present.

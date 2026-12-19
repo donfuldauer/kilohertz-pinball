@@ -1,6 +1,6 @@
 //! #108 KP-027 Implementer integration tests (GPU-free): the generated
 //! part nodes of real bundles are bound to their slots and flippers once
-//! each (SPEC §7.4 REQ-VIS-001, REQ-VIS-002; Appendix A.5), the posed bat
+//! each, the posed bat
 //! is the solver's bat at the published angle within 1 mm over bot play,
 //! the backbox scene is loaded and placed (Subphase 5.5), and the backbox
 //! scene loader survives random bytes (R11).
@@ -38,7 +38,7 @@ fn bundles() -> [(&'static str, PathBuf); 3] {
     ]
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / A.5: every `mech:<id>.<part>` node is bound
+/// A.5: every `mech:<id>.<part>` node is bound
 /// to the slot of `<id>` (its `[[mechs]]` index, below the published
 /// `dynamic_mesh_count` after a short run); every `visual:flipper:<id>`
 /// node to its flipper; every part node is one mesh, drawn once; every
@@ -169,7 +169,7 @@ fn check_cap(points: &[[f32; 3]], body: &pin_tablegen::parts::PartMesh, n: usize
     assert!(deepest > 0.0035);
 }
 
-/// REQ-VIS-002 (acceptance: flipper contacts within 1 mm of the drawn bat):
+/// Acceptance: flipper contacts within 1 mm of the drawn bat:
 /// over bot play on Apex Circuit, every drawn bat body (the rest node posed
 /// by the published angle and zipper offset) is the solver's bat at that
 /// angle (`flipper_visual`) within 0.1 mm, vertex for vertex.

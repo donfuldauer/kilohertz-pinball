@@ -21,7 +21,7 @@ fn load_text(table: &str) -> Result<LoadedTable, AssetError> {
     load_table(&vfs)
 }
 
-/// The Appendix A table with its wireform replaced by a spline of `kind`
+/// The table with its wireform replaced by a spline of `kind`
 /// through `points` (mm).
 fn table_with(kind: &str, points: &[[f64; 3]]) -> String {
     let list: Vec<String> = points

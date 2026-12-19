@@ -3,7 +3,7 @@
 //! into 8-channel audio for bass shakers / exciters mounted under the
 //! playfield.
 //!
-//! # Channel map (Orchestrator decision, DECISIONS "Wave 4 brief decisions")
+//! # Channel map (Orchestrator decision)
 //! SMPTE 7.1 order: [`CH_FL`] 0, [`CH_FR`] 1, [`CH_FC`] 2, [`CH_LFE`] 3,
 //! [`CH_BL`] 4, [`CH_BR`] 5, [`CH_SL`] 6, [`CH_SR`] 7. The playfield exciters
 //! are the front corners (low y, near the flippers) on SL (left) / SR (right)

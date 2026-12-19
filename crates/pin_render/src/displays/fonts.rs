@@ -1,4 +1,4 @@
-//! The DMD / LCD bitmap fonts of a table (SPEC §4 5.3, D32): the kit's
+//! The DMD / LCD bitmap fonts of a table: the kit's
 //! built-in 5×7 and 8×16 fonts, or a bundle's `font_dmd_5x7` /
 //! `font_dmd_8x16` sheets (parsed by
 //! [`BitmapFont::from_sheet_png`](pin_assetgen::fonts::BitmapFont::from_sheet_png)).
@@ -91,7 +91,7 @@ impl DisplayFonts {
         self.f8x16.get()
     }
 
-    /// The fonts of a table bundle (D32: real assets replace the
+    /// The fonts of a table bundle (real assets replace the
     /// placeholders by id). `read` returns a bundle file's bytes (the bundle
     /// VFS). The sheets of the asset ids `font_dmd_5x7` / `font_dmd_8x16`
     /// are found through `assets.toml` ([`KitManifest`]); when it is
@@ -187,7 +187,7 @@ mod tests {
         (f, w)
     }
 
-    /// D32: sheets found by asset id through assets.toml replace the
+    /// Sheets found by asset id through assets.toml replace the
     /// built-in fonts; the conventional paths are the fallback.
     #[test]
     fn d32_from_bundle_by_id_and_by_conventional_path() {
@@ -211,7 +211,7 @@ mod tests {
         assert!(f.font_8x16().glyph('Q').unwrap().pixel(0, 0));
     }
 
-    /// D32 / R11: a bad sheet falls back to the built-in font with one
+    /// R11: a bad sheet falls back to the built-in font with one
     /// warning; the other sheet is unaffected.
     #[test]
     fn d32_r11_from_bundle_bad_sheets_fall_back() {

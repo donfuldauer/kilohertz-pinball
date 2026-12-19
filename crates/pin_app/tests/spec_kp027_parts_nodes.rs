@@ -1,5 +1,5 @@
 //! #108 KP-027 Independent Tester spec tests (GPU-free), item 6:
-//! REQ-VIS-001 (SPEC §7.4) "every collider and mechanism the simulation
+//! "every collider and mechanism the simulation
 //! uses has a visual mesh … a bundle with a collider that has no visual is
 //! a validation error", on the four shipped tables.
 //!
@@ -33,7 +33,7 @@ fn names(t: Shipped) -> Vec<String> {
         .collect()
 }
 
-/// REQ-VIS-001: no part warning from `TableVisuals::of` on any shipped
+/// No part warning from `TableVisuals::of` on any shipped
 /// table.
 #[test]
 fn req_vis_001_visuals_have_no_missing_part_warnings() {
@@ -57,7 +57,7 @@ fn req_vis_001_visuals_have_no_missing_part_warnings() {
     }
 }
 
-/// REQ-VIS-001: every `[[mechs]]` entry is drawn by a node of the generated
+/// Every `[[mechs]]` entry is drawn by a node of the generated
 /// glTF, and the bundle's mechs are the source table's mechs (same ids, same
 /// order) plus generated `tablegen:` entries.
 #[test]
@@ -107,7 +107,7 @@ fn req_vis_001_every_mech_has_a_drawn_node() {
     }
 }
 
-/// REQ-VIS-001 / REQ-VIS-002: every flipper has a drawn bat node; every
+/// Every flipper has a drawn bat node; every
 /// moving-part node is bound to a `[[mechs]]` entry; every mech of a moving
 /// kind has at least one moving part (slot `i` has something to move).
 #[test]
@@ -165,7 +165,7 @@ fn req_vis_002_bats_and_moving_parts_are_bound() {
     }
 }
 
-/// REQ-VIS-007: the floor triangles must stop at the capture opening.
+/// The floor triangles must stop at the capture opening.
 /// A drawn cup below an intact playfield would remain hidden at all angles.
 #[test]
 fn req_vis_007_generated_floor_exposes_scoop_and_vuk_interiors() {

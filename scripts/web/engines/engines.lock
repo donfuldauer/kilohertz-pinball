@@ -20,7 +20,7 @@
 #                   <dir>/js)
 #
 # Pin policy: a pin changes only together with a re-verification against the publisher's checksum
-# file and a docs/DECISIONS.md entry. Values verified on 2026-12-05 (#184): sha256 and sizes from
+# file and a note of the re-verification in the PR description. Values verified on 2026-12-05 (#184): sha256 and sizes from
 # the downloads, each equal to the publisher's checksum line.
 #
 # JavaScriptCore: WebKitGTK JSC CLI bundle, WebKit trunk 327409@main (x86_64 release). The server

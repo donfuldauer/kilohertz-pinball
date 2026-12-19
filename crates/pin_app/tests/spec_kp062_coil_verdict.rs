@@ -1,4 +1,4 @@
-//! KP-062 (#148), REQ-LAT-005, REQ-LAT-004 and REQ-LAT-001 (SPEC §7.5): the
+//! KP-062 (#148): the
 //! windowed verdict's check a bounds a flipper press's apply-to-coil
 //! (`coil_tick - apply_tick <= coil_energise_ticks`) and coil-to-move
 //! (`move_tick - coil_tick <= coil_to_move_ticks`) legs separately, in ticks,
@@ -104,7 +104,7 @@ fn names_coil(v: &Verdict) -> bool {
     v.a.failures.iter().any(|f| f.contains("coil_tick"))
 }
 
-/// REQ-LAT-005: the head-shaped row (coil in the applying tick, the bat at
+/// The head-shaped row (coil in the applying tick, the bat at
 /// 1 degree 6 ticks later) passes check a.
 #[test]
 fn req_lat_005_head_shaped_row_passes_check_a() {
@@ -122,7 +122,7 @@ fn req_lat_005_head_shaped_row_passes_check_a() {
     );
 }
 
-/// REQ-LAT-005 / REQ-LAT-001 ACCEPTANCE: a coil energised late (more than
+/// ACCEPTANCE: a coil energised late (more than
 /// `coil_energise_ticks` after the applying tick) with the bat still at
 /// 1 degree within the old total bound (apply + 8 ticks) fails check a, and
 /// the failure names `coil_tick`.
@@ -147,7 +147,7 @@ fn req_lat_005_acceptance_late_coil_within_old_total_bound_fails() {
     assert!(ok.a.passed(), "{:?}", ok.a.failures);
 }
 
-/// REQ-LAT-005: the apply-to-coil bound is inclusive: `coil_energise_ticks`
+/// The apply-to-coil bound is inclusive: `coil_energise_ticks`
 /// passes, one more fails.
 #[test]
 fn req_lat_005_apply_to_coil_bound_is_inclusive() {
@@ -159,7 +159,7 @@ fn req_lat_005_apply_to_coil_bound_is_inclusive() {
     assert!(names_coil(&v), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-005: coil at the applying tick and `move - coil ==
+/// Coil at the applying tick and `move - coil ==
 /// coil_to_move_ticks` passes; one more fails.
 #[test]
 fn req_lat_005_coil_to_move_bound_is_inclusive() {
@@ -172,7 +172,7 @@ fn req_lat_005_coil_to_move_bound_is_inclusive() {
     assert!(names_coil(&v), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-005: a move before the coil fails (with the default legs and with
+/// A move before the coil fails (with the default legs and with
 /// a widened apply-to-coil leg, where the move still follows the applying
 /// tick).
 #[test]
@@ -192,7 +192,7 @@ fn req_lat_005_move_before_coil_fails() {
     assert!(names_coil(&v), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-005: a coil before the applying tick fails.
+/// A coil before the applying tick fails.
 #[test]
 fn req_lat_005_coil_before_apply_fails() {
     let v = eval(press(Some(APPLY - 1), Some(APPLY)), &params());
@@ -200,7 +200,7 @@ fn req_lat_005_coil_before_apply_fails() {
     assert!(names_coil(&v), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-005: a press with a move but no `coil_tick` fails (outside the
+/// A press with a move but no `coil_tick` fails (outside the
 /// end tail) and the failure names `coil_tick`.
 #[test]
 fn req_lat_005_missing_coil_with_move_fails() {
@@ -218,7 +218,7 @@ fn eval_with_end(row: Row, run_end: u64, p: &Params) -> Verdict {
     eval_rows(vec![row], run_end, vec![], p)
 }
 
-/// REQ-LAT-005: a press with no `coil_tick` (and no move) passes only when
+/// A press with no `coil_tick` (and no move) passes only when
 /// its applying tick ended within the tail of `run_end_ns` and it was
 /// stamped at or before `run_end_ns`.
 #[test]
@@ -238,7 +238,7 @@ fn req_lat_005_missing_coil_passes_only_in_end_tail() {
     assert!(!v.a.passed(), "stamped after run_end_ns");
 }
 
-/// REQ-LAT-005: a press with a coil but no move follows the same tail rule.
+/// A press with a coil but no move follows the same tail rule.
 #[test]
 fn req_lat_005_coil_without_move_follows_the_tail_rule() {
     let p = params();
@@ -272,7 +272,7 @@ fn stalled(c: u64, m: u64) -> Row {
     }
 }
 
-/// REQ-LAT-004 / REQ-LAT-005: a stall adds no allowance to either tick leg.
+/// A stall adds no allowance to either tick leg.
 #[test]
 fn req_lat_005_stall_adds_no_allowance_to_the_tick_legs() {
     let p = params();
@@ -306,7 +306,7 @@ fn frames_after(move_tick: u64) -> Vec<Frame> {
     f
 }
 
-/// REQ-LAT-001: a late coil does not fail check b when the frame data are
+/// A late coil does not fail check b when the frame data are
 /// fine (check b keeps `move_tick`): check b is the same as for the in-time
 /// row with the same move.
 #[test]
@@ -332,7 +332,7 @@ fn req_lat_001_late_coil_does_not_fail_check_b() {
     assert_eq!(late.b, ok.b);
 }
 
-/// REQ-LAT-005: releases and non-flipper presses are ignored by the coil
+/// Releases and non-flipper presses are ignored by the coil
 /// rules (no `coil_tick`, or one far out of bounds).
 #[test]
 fn req_lat_005_release_and_non_flipper_rows_are_ignored() {
@@ -447,7 +447,7 @@ fn text(header: &str, row: &str) -> String {
     )
 }
 
-/// REQ-LAT-005: the parser accepts 20 columns (`coil_tick` parsed, empty
+/// The parser accepts 20 columns (`coil_tick` parsed, empty
 /// accepted as `None`), and rejects a 19-column trace, a non-integer
 /// `coil_tick` and a 21-field row.
 #[test]
@@ -522,7 +522,7 @@ proptest! {
         let _ = parse_trace(&full[..at]);
     }
 
-    /// REQ-LAT-005 (R7, property): a clean press with `coil = apply + c` and
+    /// R7, property: a clean press with `coil = apply + c` and
     /// `move = coil + m` passes check a iff `c <= coil_energise_ticks` and
     /// `m <= coil_to_move_ticks`.
     #[test]

@@ -1,4 +1,4 @@
-//! UDP telemetry v1 (PLAN.md Appendix B) and opt-in v2 (TELEMETRY_PROTOCOL §9).
+//! UDP telemetry v1 and opt-in v2 (TELEMETRY_PROTOCOL §9).
 //!
 //! Little-endian. Header (16 bytes): magic `"PNTL"` (4) · version `u8` = 1 ·
 //! flags `u8` · entry count `u16` · tick `u64`. Entry (8 bytes): kind `u8` ·

@@ -1,4 +1,4 @@
-//! `table.toml` (PLAN.md Appendix A.1). Lengths mm, masses g, angles degrees;
+//! `table.toml`. Lengths mm, masses g, angles degrees;
 //! elements referenced by name.
 
 use super::parts::{MaterialDef, PartDef, PartStyleDef, ThemeDef};
@@ -9,7 +9,7 @@ use crate::ids::{CoilId, FlipperId, SwitchId};
 use crate::input::{CabinetAxis, CabinetInput};
 use serde::{Deserialize, Serialize};
 
-/// Default playfield pitch, degrees (§3.2).
+/// Default playfield pitch, degrees.
 pub const DEFAULT_PITCH_DEG: f32 = 6.5;
 
 fn default_pitch() -> f32 {
@@ -79,17 +79,17 @@ pub struct TableManifest {
     /// Optional `[dof]` (Subphase 3.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dof: Option<DofSection>,
-    /// Optional `[theme]`: what the art generators draw (SPEC A.5; see
+    /// Optional `[theme]`: what the art generators draw (see
     /// [`TableManifest::effective_theme`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeDef>,
-    /// `[[materials]]`: entries added to (or replacing) the built-in material library (SPEC A.5).
+    /// `[[materials]]`: entries added to (or replacing) the built-in material library.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<MaterialDef>,
-    /// `[[part_styles]]`: table part styles (SPEC A.5).
+    /// `[[part_styles]]`: table part styles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part_styles: Vec<PartStyleDef>,
-    /// `[[parts]]`: placed or bound styled parts (SPEC A.5).
+    /// `[[parts]]`: placed or bound styled parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartDef>,
 }
@@ -138,7 +138,7 @@ pub struct TableMeta {
     pub palette: Vec<String>,
 }
 
-/// Script backend chosen by the extension of `script_entry` (§3.4).
+/// Script backend chosen by the extension of `script_entry`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ScriptBackendKind {
     /// `.lua`
@@ -187,7 +187,7 @@ pub struct BallRestriction {
     pub area: Vec<[f32; 2]>,
 }
 
-/// `[cabinet_switches]`: switch numbers of the eight reserved inputs (§3.4).
+/// `[cabinet_switches]`: switch numbers of the eight reserved inputs.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CabinetSwitches {
@@ -238,7 +238,7 @@ pub enum SwitchKind {
     Opto,
     /// Rollover: closes for every ball.
     Rollover,
-    /// Eddy sensor: closes only for conductive balls (D12).
+    /// Eddy sensor: closes only for conductive balls.
     Eddy,
     /// Leaf switch.
     Leaf,
@@ -354,10 +354,10 @@ pub struct LampDef {
     pub response: LampResponse,
     /// Scene position, mm, playfield coordinates (the frame of `MagnetDef::position` and
     /// `MechDef::position`). Omit when the lamp is bound through glTF extras or has no scene
-    /// position. Lets GI bulbs, inserts and flashers light the 3D scene (REQ-VIS-004).
+    /// position. Lets GI bulbs, inserts and flashers light the 3D scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f32; 3]>,
-    /// Light and bloom reach, mm. Flashers only; ignored for other kinds (REQ-VIS-004).
+    /// Light and bloom reach, mm. Flashers only; ignored for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f32>,
 }
@@ -502,7 +502,7 @@ pub enum FlipperStagingDef {
 }
 
 /// `[[flippers]]`: the fields of [`FlipperConfig`] in on-disk units. Lengths are
-/// mm without a suffix (as in Appendix A); torque/inertia keep their SI suffixes.
+/// mm without a suffix; torque/inertia keep their SI suffixes.
 /// Omitted physical parameters default from `physics_defaults.toml`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -651,13 +651,13 @@ impl FlipperDef {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplineKind {
-    /// Wire ramp, modelled as two rails (D13).
+    /// Wire ramp, modelled as two rails.
     Wireform,
     /// Guide rail.
     Guide,
 }
 
-/// `[[splines]]`: C² interpolating spline through `points` (D13).
+/// `[[splines]]`: C² interpolating spline through `points`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplineDef {

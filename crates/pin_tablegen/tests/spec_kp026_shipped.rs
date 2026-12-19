@@ -1,4 +1,4 @@
-//! REQ-VIS-001 sim neutrality and R3 determinism (SPEC §7.4, issue #107
+//! Sim neutrality and R3 determinism (issue #107
 //! brief requirements 7 and 8), Independent Tester, black box:
 //!
 //! * On the four shipped tables and the #106 synthetic fixture (the cases
@@ -38,7 +38,7 @@ fn is_drawing(name: &str, t: &TableManifest) -> bool {
     is_mech_drawing(name) || kit3_class(name, t).is_some()
 }
 
-/// REQ-VIS-001 (brief requirement 7): pre-existing nodes and `table.toml`
+/// Brief requirement 7: pre-existing nodes and `table.toml`
 /// are unchanged and come first.
 #[test]
 fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
@@ -149,7 +149,7 @@ fn order_problems(tag: &str, scene: &GltfScene, t: &TableManifest) -> Vec<String
     bad
 }
 
-/// REQ-VIS-001 (contract order): on the fixture (every group present) and
+/// Contract order: on the fixture (every group present) and
 /// the shipped tables, kit III nodes come last, in the contract's order;
 /// their new materials come after the existing ones. On the fixture each
 /// group is non-empty and the lamp and part nodes are those of the lamps

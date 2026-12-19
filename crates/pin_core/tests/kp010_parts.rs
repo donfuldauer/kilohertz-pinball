@@ -1,6 +1,5 @@
 //! KP-010 (#90) acceptance A, D, E: `[[part_styles]]` / `[[parts]]` round trip and unknown
-//! keys, style precedence (REQ-BUILD-003), binds, and placement in the playfield frame
-//! (REQ-BUILD-001, REQ-BUILD-002).
+//! keys, style precedence, binds, and placement in the playfield frame.
 
 mod kp010_common;
 
@@ -40,7 +39,7 @@ fn resolved(t: &TableManifest, id: &str) -> pin_core::schema::parts::ResolvedPar
 
 // ---------------------------------------------------------------- A. round trip, unknown keys
 
-/// REQ-BUILD-005: the A.5 example parses and round-trips equal.
+/// The A.5 example parses and round-trips equal.
 #[test]
 fn req_build_005_parts_example_round_trips() {
     let t = table(PARTS_TABLE).unwrap();
@@ -52,7 +51,7 @@ fn req_build_005_parts_example_round_trips() {
     assert_eq!(table(&text).unwrap(), t);
 }
 
-/// REQ-BUILD-005: an unknown key at every nesting level of every new section is a parse error.
+/// An unknown key at every nesting level of every new section is a parse error.
 #[test]
 fn req_build_005_unknown_keys_rejected_at_every_level() {
     let lines: Vec<&str> = PARTS_TABLE.lines().collect();
@@ -88,7 +87,7 @@ fn req_build_005_unknown_keys_rejected_at_every_level() {
     assert!(matches!(table(&src), Err(SchemaError::Parse(_))));
 }
 
-/// REQ-BUILD-005: a wrong `schema_version` is still `UnsupportedVersion`.
+/// A wrong `schema_version` is still `UnsupportedVersion`.
 #[test]
 fn req_build_005_wrong_schema_version() {
     let src = PARTS_TABLE.replacen("schema_version = 1", "schema_version = 2", 1);
@@ -101,7 +100,7 @@ fn req_build_005_wrong_schema_version() {
     ));
 }
 
-/// REQ-BUILD-005: non-finite floats in the new sections are rejected naming the key path.
+/// Non-finite floats in the new sections are rejected naming the key path.
 #[test]
 fn req_build_005_non_finite_rejected_naming_path() {
     for (from, to, path) in [
@@ -140,7 +139,7 @@ fn req_build_005_non_finite_rejected_naming_path() {
     }
 }
 
-/// REQ-BUILD-005: `layout.toml` keeps its keys; style keys on its elements stay unknown
+/// `layout.toml` keeps its keys; style keys on its elements stay unknown
 /// (styles come from `table.toml` `[[parts]]` with `bind`).
 #[test]
 fn req_build_005_layout_has_no_style_keys() {
@@ -173,7 +172,7 @@ fn req_build_005_layout_has_no_style_keys() {
 
 // ---------------------------------------------------------------- D. kinds and precedence
 
-/// REQ-BUILD-003: the kind list is the REQ-BUILD-003 part list plus `wall`, `lane_guide`,
+/// The kind list is the part list plus `wall`, `lane_guide`,
 /// `deck` (layout elements) and `decoration`.
 #[test]
 fn req_build_003_part_kind_list() {
@@ -226,7 +225,7 @@ fn req_build_003_part_kind_list() {
     );
 }
 
-/// REQ-BUILD-003: every kind has a built-in default style (id = kind name, no base), and every
+/// Every kind has a built-in default style (id = kind name, no base), and every
 /// built-in style resolves to its kind.
 #[test]
 fn req_build_003_every_kind_has_a_builtin_default_and_every_builtin_resolves() {
@@ -248,7 +247,7 @@ fn req_build_003_every_kind_has_a_builtin_default_and_every_builtin_resolves() {
     assert!(lib.resolve_style("nope").is_err());
 }
 
-/// REQ-BUILD-003: kind default layer (no style named).
+/// Kind default layer (no style named).
 #[test]
 fn req_build_003_precedence_kind_default() {
     let t = ok_table(&part("b", "pop_bumper", ""));
@@ -258,7 +257,7 @@ fn req_build_003_precedence_kind_default() {
     assert_eq!(r.material.unwrap().def.id, "plastic_white");
 }
 
-/// REQ-BUILD-003: a built-in style over the kind default.
+/// A built-in style over the kind default.
 #[test]
 fn req_build_003_precedence_builtin_style() {
     let t = ok_table(&part("p", "post", "style = \"post_chrome\""));
@@ -269,7 +268,7 @@ fn req_build_003_precedence_builtin_style() {
     assert_eq!(r.fields.shape, Some(Shape::Round));
 }
 
-/// REQ-BUILD-003: a table style (with a built-in base) over the built-in style.
+/// A table style (with a built-in base) over the built-in style.
 #[test]
 fn req_build_003_precedence_table_style() {
     let t = ok_table(&format!(
@@ -281,7 +280,7 @@ fn req_build_003_precedence_table_style() {
     assert_eq!(r.material.unwrap().def.id, "chrome");
 }
 
-/// REQ-BUILD-003: the part instance over the table style.
+/// The part instance over the table style.
 #[test]
 fn req_build_003_precedence_instance_override() {
     let t = ok_table(&format!(
@@ -297,7 +296,7 @@ fn req_build_003_precedence_instance_override() {
     assert_eq!(r.material.unwrap().def.id, "brass");
 }
 
-/// REQ-BUILD-003: a table style with a built-in id overrides it field by field, and parts
+/// A table style with a built-in id overrides it field by field, and parts
 /// and styles based on it see the change.
 #[test]
 fn req_build_003_table_overrides_builtin_field_by_field() {
@@ -322,7 +321,7 @@ fn req_build_003_table_overrides_builtin_field_by_field() {
     assert_eq!(lib.style("post_chrome").unwrap().diameter, Some(9.0));
 }
 
-/// REQ-BUILD-003: the four layers in one sweep over every kind (material field, which every
+/// The four layers in one sweep over every kind (material field, which every
 /// kind accepts).
 #[test]
 fn req_build_003_precedence_sweep_every_kind() {
@@ -374,7 +373,7 @@ fn req_build_003_precedence_sweep_every_kind() {
     }
 }
 
-/// REQ-BUILD-003: `base` cycles are errors naming the style.
+/// `base` cycles are errors naming the style.
 #[test]
 fn req_build_003_base_cycle_names_the_style() {
     let m = invalid_table(
@@ -386,7 +385,7 @@ fn req_build_003_base_cycle_names_the_style() {
     assert!(m.contains("cycle") && m.contains("`self`"), "{m}");
 }
 
-/// REQ-BUILD-003, R11: chains are bounded at `MAX_STYLE_DEPTH` styles.
+/// R11: chains are bounded at `MAX_STYLE_DEPTH` styles.
 #[test]
 fn req_build_003_chain_depth_bounded() {
     let chain = |n: usize| {
@@ -407,7 +406,7 @@ fn req_build_003_chain_depth_bounded() {
     assert!(m.contains("deeper") && m.contains("`s0`"), "{m}");
 }
 
-/// REQ-BUILD-003: style errors name the style.
+/// Style errors name the style.
 #[test]
 fn req_build_003_style_errors_name_the_style() {
     for (src, want) in [
@@ -450,7 +449,7 @@ fn req_build_003_style_errors_name_the_style() {
     }
 }
 
-/// REQ-BUILD-003: a field that does not apply to the kind is an error naming part and field.
+/// A field that does not apply to the kind is an error naming part and field.
 #[test]
 fn req_build_003_field_not_applicable_names_part_and_field() {
     let m = invalid_table(&part("left_wall", "wall", "overrides = { diameter = 5.0 }"));
@@ -494,7 +493,7 @@ fn req_build_003_field_not_applicable_names_part_and_field() {
     }
 }
 
-/// REQ-BUILD-003: value ranges of style fields.
+/// Value ranges of style fields.
 #[test]
 fn req_build_003_field_ranges() {
     for (kind, o, want) in [
@@ -514,7 +513,7 @@ fn req_build_003_field_ranges() {
         ),
         ("plastic", "outline = [[6000.0, 0.0]]", "outline[0]"),
         ("star_post", "diameter = 5.0", "__ok__"),
-        // SPEC A.5: `star` (needs `star_points`), for every kind (gate r1 finding 4).
+        // `star` (needs `star_points`), for every kind (gate r1 finding 4).
         ("decoration", "shape = \"star\"", "needs `star_points`"),
         ("post", "shape = \"star\"", "needs `star_points`"),
         ("decoration", "shape = \"star\", star_points = 5", "__ok__"),
@@ -536,7 +535,7 @@ fn req_build_003_field_ranges() {
     assert!(m.contains("1025"), "{m}");
 }
 
-/// REQ-BUILD-003: ring sizes supply inner diameter and section unless given.
+/// Ring sizes supply inner diameter and section unless given.
 #[test]
 fn req_build_003_ring_sizes() {
     let lib = PartLibrary::builtin().unwrap();
@@ -571,7 +570,7 @@ fn req_build_003_ring_sizes() {
     assert!(m.contains("r3") && m.contains("ring_0"), "{m}");
 }
 
-/// REQ-BUILD-003: part-level errors name the part.
+/// Part-level errors name the part.
 #[test]
 fn req_build_003_part_errors_name_the_part() {
     for (src, want) in [
@@ -602,7 +601,7 @@ fn req_build_003_part_errors_name_the_part() {
 
 // ---------------------------------------------------------------- binds
 
-/// REQ-BUILD-001: binds to table elements place the part at the element.
+/// Binds to table elements place the part at the element.
 #[test]
 fn req_build_001_bind_to_table_elements() {
     let t = a1_with(
@@ -628,7 +627,7 @@ fn req_build_001_bind_to_table_elements() {
     assert_eq!(TableManifest::from_toml_str(&text).unwrap(), t);
 }
 
-/// REQ-BUILD-001: bind errors name the part.
+/// Bind errors name the part.
 #[test]
 fn req_build_001_bind_errors_name_the_part() {
     for (src, want) in [
@@ -701,7 +700,7 @@ fn req_build_001_bind_errors_name_the_part() {
     table(&qual).unwrap();
 }
 
-/// REQ-BUILD-001: a layout bind applies the part to the element and is checked against it.
+/// A layout bind applies the part to the element and is checked against it.
 #[test]
 fn req_build_001_layout_bind() {
     let t = table(PARTS_TABLE).unwrap();
@@ -730,7 +729,7 @@ fn req_build_001_layout_bind() {
     l.check_parts(&t).unwrap();
 }
 
-/// REQ-BUILD-001: every layout section accepts its bind kinds.
+/// Every layout section accepts its bind kinds.
 #[test]
 fn req_build_001_layout_bind_every_section() {
     let t = a1_with(
@@ -766,7 +765,7 @@ fn req_build_001_layout_bind_every_section() {
 
 // ---------------------------------------------------------------- E. placement
 
-/// REQ-BUILD-001, REQ-BUILD-002: every kind, visual-only included, round-trips position and
+/// Every kind, visual-only included, round-trips position and
 /// rotation; the default rotation is zero.
 #[test]
 fn req_build_002_every_kind_round_trips_placement() {
@@ -809,7 +808,7 @@ fn close(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-12)
 }
 
-/// REQ-BUILD-002: the documented rotation convention (A.5): about fixed x, then y, then z,
+/// The documented rotation convention (A.5): about fixed x, then y, then z,
 /// counter-clockwise from the positive axis.
 #[test]
 fn req_build_002_rotation_convention_analytic() {
@@ -854,7 +853,7 @@ fn req_build_002_rotation_convention_analytic() {
     }
 }
 
-/// REQ-BUILD-002: placement out of range is an error naming the part.
+/// Placement out of range is an error naming the part.
 #[test]
 fn req_build_002_placement_out_of_range() {
     for (pos, rot, want) in [
@@ -880,7 +879,7 @@ fn req_build_002_placement_out_of_range() {
     ));
 }
 
-/// REQ-BUILD-003: the public resolver is usable directly.
+/// The public resolver is usable directly.
 #[test]
 fn req_build_003_library_resolve_direct() {
     let t = table(PARTS_TABLE).unwrap();
@@ -895,7 +894,7 @@ fn req_build_003_library_resolve_direct() {
     p.validate(0).unwrap();
 }
 
-/// REQ-BUILD-003: the public layering helpers, used directly.
+/// The public layering helpers, used directly.
 #[test]
 fn req_build_003_public_helpers_direct() {
     let mut lower = StyleFields {

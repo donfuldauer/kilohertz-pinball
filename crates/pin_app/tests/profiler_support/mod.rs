@@ -476,7 +476,7 @@ where
     (result_of(step.inner(), &info), reader.snapshot())
 }
 
-/// A wall clock for report-only timing (never asserted, D8): ns since the
+/// A wall clock for report-only timing (never asserted): ns since the
 /// first call.
 pub fn wall_ns() -> u64 {
     pin_app::orchestrator::monotonic_now_ns()

@@ -57,7 +57,7 @@ fn headless_small_counts() {
 }
 
 /// 200 s of simulated time. On simulated time this is quick; a build that slept in real
-/// time would hang here (no wall-clock assertion, D8).
+/// time would hang here (no wall-clock assertion).
 #[test]
 fn headless_long_run_uses_simulated_time() {
     check(200_000);

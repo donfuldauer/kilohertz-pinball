@@ -1,4 +1,4 @@
-"""#365 KP-157 (D45, REQ-WEB-003): self-test of adv.py, run by scripts/web/run_engines.sh before
+"""#365 KP-157: self-test of adv.py, run by scripts/web/run_engines.sh before
 it builds the per-tick budget cases (`python3 -I adv_test.py`; exit 0 = every test passed).
 
 Checks the recording bytes against pin_sim::replay::Recording's format (header, 24-byte events,

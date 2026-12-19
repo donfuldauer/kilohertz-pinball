@@ -1,9 +1,8 @@
-//! KP-128 parameter search for the flipper feel defaults (REQ-FEEL-001,
-//! SPEC Appendix C bounds).
+//! KP-128 parameter search for the flipper feel defaults (bounds).
 //!
 //! `feel_search_report` is a tool, not a check: it runs a deterministic
 //! coarse-to-fine grid search over the flipper tunables within the
-//! Appendix C bounds (no wall clock, no randomness) by passing candidate
+//! bounds (no wall clock, no randomness) by passing candidate
 //! `FlipperConfig` / `FlipperTuning` values to the rig (it never edits
 //! `physics_defaults.toml`), and prints the report quoted in the PR:
 //!
@@ -14,10 +13,9 @@
 //! The non-ignored tests check that the shipped defaults are inside
 //! every bound and satisfy the 2.3 checks.
 //!
-//! Selection rule (DECISIONS "#87 KP-007 — Flipper feel defaults: search
-//! and chosen values"):
+//! Selection rule:
 //!
-//! 1. Hard constraints: every tunable inside its Appendix C bound, the
+//! 1. Hard constraints: every tunable inside its bound, the
 //!    unloaded stroke strictly inside 20–35 ms on the 1 ms grid (EOS opens
 //!    at tick 21..=34), the Subphase 2.3 criteria pass (checked on the
 //!    ranked candidates in order).
@@ -37,11 +35,11 @@ use pin_core::fmath::{max_f32, min_f32};
 use pin_core::schema::physics::Tunable;
 use pin_physics::ball::BallHandle;
 
-/// Target exit speed of the cradled full shot, m/s (REQ-FEEL-001).
+/// Target exit speed of the cradled full shot, m/s.
 const TARGET: f32 = 5.0;
 /// Its tolerance, m/s.
 const TOLERANCE: f32 = 0.5;
-/// Stroke-time window, ms (Appendix C).
+/// Stroke-time window, ms.
 const STROKE: (f32, f32) = (20.0, 35.0);
 /// Scores closer than this count as equal; the smaller departure wins.
 const TIE: f32 = 0.02;
@@ -337,7 +335,7 @@ struct Criteria {
 }
 
 impl Criteria {
-    /// The 2.3 gate (DECISIONS "Orchestrator — 2.3 criterion 1": a dead
+    /// The 2.3 gate (a dead
     /// spot of at most 50 % of the held rebound; the 25 % depth is
     /// reported).
     fn pass(&self) -> bool {
@@ -515,7 +513,7 @@ fn feel_search_report() {
     let prev = evaluate(previous());
     let shipped = evaluate(Candidate::shipped()).expect("shipped defaults evaluate");
     let (best_score, fastest) = envelope(&coarse());
-    println!("KP-128 flipper feel parameter search (REQ-FEEL-001, Appendix C bounds)");
+    println!("KP-128 flipper feel parameter search (Appendix C bounds)");
     println!(
         "Targets: cradled full shot {TARGET} ± {TOLERANCE} m/s at 50–70 %, ≥4 m/s at 35–85 %, samples {:?} of the 76 mm bat; unloaded stroke rest → EOS strictly inside {}–{} ms; Subphase 2.3 criteria 1–3 pass in this rig (dead spot ≤ 50 % of held at 50 % and 70 % contact with a flip beating held, drop catch, monotone shot spread; the zipper is geometry only).",
         FRACTIONS, STROKE.0, STROKE.1
@@ -604,7 +602,7 @@ fn feel_search_report() {
     );
 }
 
-/// CR-014 / Appendix C: the shipped flipper defaults (including the coil
+/// CR-014 /: the shipped flipper defaults (including the coil
 /// time constants) lie inside every search bound, and the flipper rubber
 /// keeps the steel–rubber pair.
 #[test]

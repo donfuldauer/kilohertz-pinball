@@ -1,7 +1,7 @@
 //! Work item vuk-remove-ball: `MechSet::release_ball` drops a VUK's hold on
 //! a ball the caller removed from the solver, so a ball added to the same
 //! slot afterwards is free and is captured only through the normal capture
-//! path (DECISIONS.md "vuk-remove-ball — hold release on ball removal").
+//! path.
 
 #[path = "mech_util.rs"]
 mod util;

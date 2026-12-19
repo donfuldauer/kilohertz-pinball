@@ -1,4 +1,4 @@
-"""REQ-MEDIA-001 SDK smoke tests. All source imagery and audio are synthetic fixtures."""
+"""SDK smoke tests. All source imagery and audio are synthetic fixtures."""
 
 import io
 from pathlib import Path

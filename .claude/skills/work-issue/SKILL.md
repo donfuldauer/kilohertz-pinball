@@ -7,8 +7,10 @@ description: "Takes one Kilohertz Pinball GitHub issue from start to merge: chec
 
 You are the **Orchestrator** (PROCESS.md P5) for exactly one GitHub issue. The issue is the unit
 of work and its own spec; the plan is the set of `work-unit` issues (sub-issues of the tracking
-issues #79 M1 and #80 M2), never a repository file. You route, spawn, commit, open the PR, drive
-review, merge and log. You write no product code and review no code (R9).
+issues #79 M1 and #80 M2, or another tracking issue), never a repository file. The issue states
+its own requirements, deliverables and acceptance criteria; nothing else holds them. You route,
+spawn, commit, open the PR, drive review, merge and record (PR description, issue comments, gate
+review PR comments). You write no product code and review no code (R9).
 
 Repository: `donfuldauer/kilohertz-pinball`. In Claude Code (and Gemini / Antigravity sessions with
 a GitHub MCP server), use the GitHub MCP tools (`mcp__github__*`) for issues, comments, labels and
@@ -25,8 +27,8 @@ not available there. Every label change below, adding or removing, is one call t
 current list and writes the whole new one with a single `PUT`, never a `DELETE` (settings deny
 `gh api -X DELETE *`). Do not hand-build label `DELETE` or `PUT` calls instead. Where a step below
 says `issue_write` or `gh issue edit`, that is the other harnesses' equivalent. If the script is
-refused anyway, skip that label step, record it in the RUN_LOG row and carry on; never retry it
-another way.
+refused anyway, skip that label step, note it in a comment on the issue (and in the PR
+description once it is open) and carry on; never retry it another way.
 
 ## 1. Load and check the issue
 
@@ -37,8 +39,8 @@ another way.
      search, explicit paging) before choosing. The comment is "Unblocked by #<N> (PR #<P>)"
      (PROCESS.md P6), naming the dependency whose merged PR satisfied it last (a replacement issue
      counts, §1 step 2). If no such issue and PR can be identified (for example the last open
-     entry was a "None" condition), change the label without a comment and say so in the RUN_LOG
-     row.
+     entry was a "None" condition), change the label without a comment and say so in this
+     session's PR description (or its final message if it opens none).
    - **Red `main` comes first.** Read `main`'s last push CI run (`gh run list --workflow ci --branch main
      --event push --limit 1`). If it is red, apply §1 step 5's check; when it says to take the
      fix, the fix issue is this session's candidate before any other (claim it with step 4).
@@ -84,8 +86,10 @@ another way.
    ones, and which of them are themselves ready to start. Do not start blocked work. Without an
    issue number, exclude this candidate instead and continue with the next one under step 0
    (abandoned candidates first, then ready issues).
-3. Read the issues it depends on, `docs/DEVELOPMENT.md`, the SPEC sections and REQ IDs the issue
-   names, and any `docs/DECISIONS.md` entries its area touches.
+3. Read the issues it depends on (bodies, and the decision comments on them and on their merged
+   PRs), `docs/DEVELOPMENT.md`, and the code the issue's owned paths and deliverables name. The
+   issue's Requirements, Deliverables and Acceptance criteria are the whole specification; no
+   other document is read for requirements.
 4. **Claim, then verify.** This applies whether or not the prompt named the issue. GitHub has
    no atomic lock, so the earliest claim wins, ordered by **comment ID**. Comment IDs are unique
    and increase over time, so there are no ties. A claim posted after yours always has a higher
@@ -262,8 +266,8 @@ single-checkout fallback below). One branch, one PR, one issue.
    `type:docs` and `type:content`, ask for one Implementer brief whose TESTS REQUIRED include the
    issue's acceptance tests.
 3. If the classifier wanted T3 but the allowance was not `sufficient`, use its T2 brief and put
-   the `[Fable wanted]` (Claude Code) or `[T3 wanted]` (Gemini / Antigravity) note in this issue's
-   RUN_LOG row. Never ask the owner about allowance or wait for one.
+   the `[Fable wanted]` (Claude Code) or `[T3 wanted]` (Gemini / Antigravity) note in the PR
+   description's **Model routing** section. Never ask the owner about allowance or wait for one.
 4. Spawn the agents the classifier names with the briefs verbatim and its model tier overrides
    (keeping `inherit` in Antigravity if the harness policy requires it); Implementer and
    Independent Tester in parallel.
@@ -274,29 +278,30 @@ single-checkout fallback below). One branch, one PR, one issue.
    (`sub_issue_write`, method `add`, or `gh api` sub-issues endpoint, with the new issue's numeric
    `id`: #79 when M1 needs it, else #80), and linked from the PR. When this issue cannot merge
    without the new one, add the new issue to this issue's "Depends on" list at once (the §5
-   step 2 ordering check reads only those lists, never PR bodies). Never a queue line. No
-   third-party pinball names in the issue (DECISIONS.md "Planning — No third-party names in
-   planning text").
+   step 2 ordering check reads only those lists, never PR bodies). An action only a person can
+   carry out (an executor's "suggested human issue", PROCESS.md P8) becomes a `human` issue
+   labelled `p8:<kind>` (search the open ones first; P8), linked from the PR; a judgement call
+   never does. No third-party pinball names in any issue.
 6. Commit the work (one commit per role or deliverable, subject `<type>(<scope>): <summary> (#<N>)`:
    Conventional Commits type `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
    `style` or `chore`; scope the crate or area, e.g. `fix(pin_core): … (#<N>)`), unless the brief
-   said the executor commits. DECISIONS.md "Process — commit subjects".
+   said the executor commits.
    Run `./scripts/install-git-hooks.sh` first (idempotent) so the `commit-msg` hook credits the
    contributor; after committing, `git log -1 --format=%B | grep -iF "Co-authored-by: $(git config
    kilohertz.coauthor)"` must match on every agent-authored commit. Never use `--no-verify`.
 
-## 4. Log and verify
+## 4. Verify
 
-First add the run-log row(s) for this issue to `docs/RUN_LOG.md` (phase = the issue's `phase:`
-label, work item = `#<N>`, T3 / Fable notes in Notes) and commit, so the verified commit is the one
-the PR opens on. Any later fix commit updates the row and is verified again.
+Collect the executors' reported decisions (Decision / Rationale / Alternatives), suggested
+`human` issues and model-routing notes for the PR description (§5 step 3); nothing is written to
+a repository file for them.
 
-Then spawn `work-verifier` with every brief and report, the branch and the base `origin/main`. On
+Spawn `work-verifier` with every brief and report, the branch and the base `origin/main`. On
 `fail`: investigator if the cause is unclear, then classifier → Fixer → verify again, under the
 P7 failure policy. Three failed attempts plus one tier-up attempt → mark the issue blocked
 (label `status:blocked-failure`, remove `in-progress`, release this session's claim with
-`Released: blocked-failure`), comment the failure history on the issue, add a
-`docs/RUN_LOG.md` row, and stop.
+`Released: blocked-failure`), comment the failure history on the issue (each attempt: tier,
+brief summary, verifier or investigator result), and stop.
 
 ## 5. Open the PR
 
@@ -325,7 +330,12 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
    `review:*` label. The body follows `.github/pull_request_template.md`, starts with
    `Closes #<N>`, says under `## Work item` whether this is a gate issue (and links its gate review
    PR once open) or "routine (no code review)", and fills every section (write "not applicable"
-   with a reason rather than leaving one empty). Bot names go in backticks.
+   with a reason rather than leaving one empty): each acceptance criterion with its evidence,
+   the **Decisions** section (every reported judgement call, or "none"), new `work-unit` and
+   `human` issues, and **Model routing** (T3 use with its P4 evidence, `[Fable wanted]` /
+   `[T3 wanted]`, fast-path items). Bot names go in backticks. Then post the Decisions section as
+   one comment on issue `#<N>` (or "No decisions."); a decision made in a later fix round is added
+   to the PR description and posted on the issue the same way.
 4. Watch the PR:
    - **Claude Code:** subscribe to its activity (`subscribe_pr_activity`), and to the gate review
      PR too. If the session cannot subscribe, schedule a check-in with `send_later` (3–5 minutes
@@ -344,16 +354,23 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
   `work-verifier` are green. If CodeRabbit posted findings anyway (a person asked it to), account
   for them as below first.
 - **Gate issues:** run the gate review of PROCESS.md P6 before merging:
-  1. Base: the `reviewed <sha>` in the newest gate-review row of `docs/RUN_LOG.md`, which is the
-     previous gate's reviewed head, never a merge commit (if that is not recorded yet, the
-     previous gate's reviewed head: the commit CodeRabbit's approving review covered on its
-     review PR, from §7 step 4; if there is no gate review yet, `4113e42`). Push
+  1. Base: the reviewed head named in the closing comment of the previous gate review PR
+     (`Gate <gate> closed: reviewed <sha>`; PROCESS.md P6 "Review PR" step 1): list the closed
+     PRs titled `Gate review: …` newest first
+     (`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:pr is:closed in:title "Gate review"' -f sort=updated -F per_page=100 -F page=<N>`,
+     paged explicitly) and take the first closing comment that names a reviewed head, skipping
+     `unreviewed` gates. Never a merge commit. If the previous gate's closing comment is not
+     written yet, use its reviewed head: the commit CodeRabbit's approving review covered on its
+     review PR (§7 step 4). If no gate review PR closed under this rule names one, the base is
+     `00f0434` (the `11-contracts` gate, review PR #269; PROCESS.md "Transition note"). Push
      `review-base/<gate>` at it
      (`git push origin <sha>:refs/heads/review-base/<gate>`), where `<gate>` is the phase label
      without `phase:` (for example `12-rendering`) or the milestone (`M1`). No git tags (D39).
   2. Open the review-only PR: head `<branch>` (this issue's branch), base `review-base/<gate>`,
-     title `Gate review: <phase or milestone> (do not merge)`, body linking this issue's PR, the
-     issues closed since the base, and the phase or milestone exit criteria. Post
+     title `Gate review: <phase or milestone> (do not merge)` (area PRs use the same title prefix),
+     body linking this issue's PR, the issues closed since the base, and the phase or milestone
+     exit criteria (the acceptance criteria of the phase's issues and of the tracking issue, and
+     the automated gates). Post
      `@coderabbitai full review` on it. If CodeRabbit says the diff is too large, split it into
      area review PRs as P6 "Gate reviews" step 3 describes: rebuild each area PR from the
      current head after every fix push, record the head SHA it was built from in its description
@@ -364,14 +381,16 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        PR's reviews, review comments and threads, issue comments (CodeRabbit's summary), and the
        head commit's status and check runs.
      - Fixes are committed on `<branch>`, so they land in both PRs; gate-review Fixer briefs may
-       own paths outside the issue's owned paths (contracts still change only under R2); list
-       each round's fix-brief OWNED PATHS in its RUN_LOG round row (`fix paths: <paths>`) so the
-       owned-path check of every verifier run of the gate allows them (P5 unit gate item 8). A
+       own paths outside the issue's owned paths (contracts still change only under R2); post
+       each round's fix-brief OWNED PATHS as one comment on the review PR
+       (`fix paths: <paths>`) before that round's verifier run, so the owned-path check of every
+       verifier run of the gate allows them (P5 unit gate item 8). A
        missed gate has no `<branch>`: its fixes go through review fix issues merged to `main` as
        routine PRs, never to the review branch (P6 "Gate issue", "Review fix issues").
      - Every finding gets exactly one disposition (Fixed / Not a defect / Deferred) recorded as a
        reply (`add_reply_to_pull_request_comment` or `gh api` review-comment reply), reason and
-       evidence first. Deferred items become new `work-unit` issues in a later phase or milestone;
+       evidence first. Deferred items become new `work-unit` issues in a later phase or milestone
+       (or a decision posted as a comment on the review PR);
        security (R11), verified correctness, R3/R4 and contract defects are never deferred.
      - Resolve with `resolve_review_thread`, GraphQL `resolveReviewThread` via `gh api graphql`,
        or the REST route
@@ -384,7 +403,8 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        other finding without a fix attempt into one new `work-unit` issue per round, link it from
        each thread reply, and resolve. After round 8, a gate with every thread resolved, no
        blocking finding open and approval still withheld after `@coderabbitai approve` is
-       recorded as `capped` in RUN_LOG and merges on the other conditions (P6 step 6).
+       recorded as `capped` in the review PR's closing comment and merges on the other
+       conditions (P6 step 6).
      - Do not merge `main` into the gate branch while the review is open unless the PR conflicts
        with `main` or a required check needs it; later work belongs to the next gate.
      - Batch fix commits, push once per round, re-run `work-verifier`, then post
@@ -395,12 +415,13 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        push and one re-ask): ask at most once per head and never after a rate-limit notice; do not
        wait out the quota, sleep-poll or schedule check-ins for it, and never stop or ask a person.
        Disposition and resolve the threads it already posted, then merge the gate as `unreviewed`
-       (P6 "Gate reviews" step 6, "Unreviewed gate"; the RUN_LOG row records the reason) and
-       no `reviewed <sha>`, so the next gate's review covers it.
+       (P6 "Gate reviews" step 6, "Unreviewed gate"; the review PR's closing comment reads
+       `Gate <gate> closed: unreviewed (<reason>)`) with no reviewed head, so the next gate's
+       review covers it.
      - When CodeRabbit's approval is all that is missing, post `@coderabbitai approve`.
-  4. Commit the gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues, and the
-     round rows' `fix paths` if not committed yet) before the final verifier run. A missed gate
-     has no `<branch>`: its row goes through a documentation-only PR off `main` (§7 step 3).
+  4. Nothing is committed to record the gate: the round's `fix paths` comments are on the review
+     PR, and the closing comment (§7 step 4) records the reviewed head, rounds and deferred
+     issues. The final verifier run is on the reviewed head itself.
 
 ## 7. Merge
 
@@ -410,8 +431,7 @@ work-verifier result `pass` for the head; for a gate issue, the pre-merge condit
 reviews" step 6: CodeRabbit approved the gate's reviewed head on every review PR of the gate
 (area PRs built from the reviewed head) with no outstanding change request, every thread replied
 to and resolved (or, for an `unreviewed` gate, every posted thread resolved and the approval and
-reviewed-head conditions waived); the head that merges is either that reviewed head or the reviewed head plus the
-single documentation-only RUN_LOG-row commit of §6 step 4, which is not itself reviewed; CI with
+reviewed-head conditions waived); the head that merges is that reviewed head; CI with
 `pr-checks`, the last work-verifier `pass`, and the phase's automated gates, and a milestone's
 exit criteria, are on that final head, and the merge names it; the P5 phase gate on `main` is
 confirmed after the merge):
@@ -442,17 +462,16 @@ wait; step 0's gate test still applies.
    is one review), a gate was missed (unless a review of that gate G is already open: then the
    backstop does not fire for G, and a review fix issue of that review is never a gate issue; P6
    "Gate issue", "Review fix issues"): open its review now as P6 "Gate issue" (3) describes (`review/<gate>-missed` at the merge commit,
-   against `review-base/<gate>`), one gate review at a time, and record no phase-gate row until
+   against `review-base/<gate>`), one gate review at a time, and record no phase-gate result until
    it is approved. That review PR is never merged. Its candidate head is its reviewed head (the
    commit CodeRabbit last approved on it; for a split review, the gate-head SHA the area PRs
    record as built-from), and CI, `main`'s last push CI, the last work-verifier `pass` and the
    phase's automated gates must hold on that head before the approval is recorded. Then close
    it out as P6 "Gate reviews" step 6 ("Missed gate") says, in place of step 4's gate-issue
-   close-out: close every review PR unmerged with a comment naming the reviewed head and linking
-   the review fix PRs, leave the review branches in place (never delete a branch, PROCESS.md P6
-   "Gate reviews" step 7), and commit the gate's RUN_LOG row (with
-   `reviewed <reviewed head sha>`) on a fresh branch off `main` through an ordinary
-   documentation-only PR. Then **unblock dependents.** List the open issues labelled `work-unit` and `blocked` (label search,
+   close-out: close every review PR unmerged with the closing comment (first line
+   `Gate <gate> closed: reviewed <reviewed head sha>`, then the review PR links, rounds, deferred
+   issues and the review fix PRs) and leave the review branches in place (never delete a branch,
+   PROCESS.md P6 "Gate reviews" step 7); nothing is committed for it. Then **unblock dependents.** List the open issues labelled `work-unit` and `blocked` (label search,
    explicit paging) and re-check each one's "Depends on" list, whether or not it names `#<N>`
    (a dependency on a cancelled issue can be covered by a replacement issue). For each whose
    dependencies are now all satisfied (§1 step 2, replacements included), replace its `blocked`
@@ -478,23 +497,24 @@ wait; step 0's gate test still applies.
    `Closes #<N>`, and `.github/workflows/issue-closed-labels.yml` then removes `in-progress` (and
    any `ready` / `blocked`) from it; do not remove it yourself. If the issue still shows
    `in-progress` when you next read it (the workflow failed or has not run yet), run
-   `python3 scripts/issue_labels.py <N> -in-progress` once; if that is refused, note it in the
-   RUN_LOG row and carry on.
-   For a gate issue, also close every gate review PR without merging (comment with the merge
-   commit), leave `review-base/<gate>` and any `review/<gate>-*` branches in place (they are
-   inert; never delete a branch), and record `reviewed <reviewed head sha>` for the gate in the next PR's
-   RUN_LOG row, linking the merge commit separately (P6 "Gate reviews" steps 6 and 7). The
+   `python3 scripts/issue_labels.py <N> -in-progress` once; if that is refused, note it in a
+   comment on the issue and carry on.
+   For a gate issue, also close every gate review PR without merging, with the closing comment:
+   first line `Gate <gate> closed: reviewed <reviewed head sha>` (or
+   `Gate <gate> closed: unreviewed (<reason>)`), then the merge commit, the review PR links, the
+   rounds, `capped` when it applies, and the deferred issues (P6 "Gate reviews" steps 6 and 7);
+   it is the base of the next gate review. Leave `review-base/<gate>` and any `review/<gate>-*`
+   branches in place (they are inert; never delete a branch). The phase-gate result on `main`
+   (commit SHA and CI run) is posted on the same review PR once it runs (`run-plan` §5). The
    reviewed head is the commit CodeRabbit last reviewed and approved, never the merge commit:
    capture it **before** the step 1 merge call with
    `gh pr view <R> --json headRefOid,reviews --jq '{head: .headRefOid, approved: [.reviews[] | select(.author.login == "coderabbitai" and .state == "APPROVED") | .commit.oid] | last}'`
-   on the step-2 review PR `<R>` (`approved` must equal `head`, or `head` may be one
-   documentation-only commit adding the gate's RUN_LOG row on top of `approved`; record
-   `approved`); for a split review, record the gate-head SHA the approved area PRs record as
+   on the step-2 review PR `<R>` (`approved` must equal `head`; record `approved`); for a split review, record the gate-head SHA the approved area PRs record as
    built-from. Do not read the head after the merge or use the merge commit.
 5. Remove the issue's worktree from the main checkout (if a worktree was used):
    `git worktree remove ../kilohertz-issue-<N>`.
 6. Tell the user: what merged, the PR link, the issues it unblocked, and the next ready issues
-   in plan order. The merge commit goes in the RUN_LOG row of the next PR.
+   in plan order.
 7. Do nothing to start the next session (§8).
 
 ## 8. Next session
@@ -507,8 +527,8 @@ session can neither fire nor edit a task it did not create. The chain runs until
 or until a session ends without merging an `issue/` branch; the owner then restarts it with the
 task's "Run now". In **Gemini / Antigravity**, there is no native GitHub-merge webhook trigger;
 start the next session manually (or use a persistent polling `/automation` job or `/run-plan`). If
-no scheduled task exists yet, nothing starts automatically: see the P8 line in
-`docs/HUMAN_QUEUE.md` and DECISIONS.md "Process — Next session starts from a merged issue/ PR".
+no scheduled task exists yet, nothing starts automatically: creating it is a person's action
+(PROCESS.md P8, `p8:setting`); if no open `human` issue covers it, file one, and carry on.
 
 ## Never
 
@@ -516,7 +536,8 @@ Start a session to chain to the next issue; archive, delete or interrupt a sessi
 fire, update or delete a scheduled task (PROCESS.md P1 "Unattended sessions"); delete a branch,
 local or remote, or rewrite git history (reset, rebase, force-push); start an issue whose dependencies are not
 satisfied; push to `main`; merge with a failing required check or an unresolved thread; skip,
-ignore or weaken a test; leave a judgement call in `docs/HUMAN_QUEUE.md` instead of
-`docs/DECISIONS.md`; ask a person to resolve a review thread; wait for, or ask, a person to test
-anything by hand or on physical hardware (record it for final acceptance and carry on, PROCESS.md
-P8 "Manual and physical testing").
+ignore or weaken a test; leave a decision for a person (a judgement call is decided, recorded
+in the PR description's Decisions section and an issue comment, never filed as a `human` issue
+or asked; R8); ask a person to resolve a review thread; wait for, or ask, a person to test
+anything by hand or on physical hardware (file it as a `p8:hardware` `human` issue for final
+acceptance and carry on, PROCESS.md P8 "Manual and physical testing").

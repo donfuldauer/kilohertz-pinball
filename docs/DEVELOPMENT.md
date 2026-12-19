@@ -2,17 +2,18 @@
 
 This file holds the layout, commands, environment, gates and contract owners. The plan is the
 set of GitHub issues labelled `work-unit` (tracking issues #79 M1 — Play experience and #80 M2 —
-Backlog). Process rules are in `docs/PROCESS.md` (P1–P8, R1–R12); what the engine must do is in
-`docs/SPEC.md` (its section, subphase and D-numbers are those of the former `docs/PLAN.md`).
-Any issue whose change makes a section here stale updates it in its own PR.
+Backlog). Process rules are in `docs/PROCESS.md` (P1–P8, R1–R12); what the engine must do is
+stated in the `work-unit` issues themselves (each carries its own requirements and acceptance
+criteria). D-numbers and subphase numbers below are plain labels of earlier decisions and build
+steps. Any issue whose change makes a section here stale updates it in its own PR.
 
 ## Toolchain and pins
 
 - Rust is pinned to exactly **1.97.0**: `versions.toml` `[toolchain]` (`rust = "1.97.0"`, edition
   2024) and every workflow (`RUST_VERSION: "1.97.0"` and `dtolnay/rust-toolchain@1.97.0`; each
   job fails unless `rustc --version` is exactly that). There is no `rust-toolchain.toml`. Bump the
-  version in `versions.toml` and the workflow lines together, as a recorded decision in
-  `docs/DECISIONS.md` ("Orchestrator — 1.2 review B1").
+  version in `versions.toml` and the workflow lines together, as a decision recorded in the PR
+  description (PROCESS.md R8).
 - Workspace (`Cargo.toml`): resolver 3, edition 2024, `rust-version = "1.97"`,
   `license = "MIT OR Apache-2.0"`, `publish = false`; members `crates/*` and
   `crates/pin_script/guest-sdk`; `spikes/` is a separate workspace and excluded.
@@ -28,7 +29,7 @@ Any issue whose change makes a section here stale updates it in its own PR.
   `# #<N> KP-NNN additions`). Crates use `<name>.workspace = true`. The wasm-bindgen family is
   pinned at the root without features; the crates that use it declare it under
   `[target.'cfg(target_arch = "wasm32")'.dependencies]` and choose the web-sys features.
-- `pin_script` backend features (D10, REQ-WEB-001): `lua` (mlua, libm), `wasmtime` (wasmtime,
+- `pin_script` backend features: `lua` (mlua, libm), `wasmtime` (wasmtime,
   wat, notify; hot reload needs `lua` and `wasmtime`) and `wasmi` (the web Wasm engine, default
   features off with `std`, `validate`, `auto-dispatch`, `deterministic`); the default is `lua` +
   `wasmtime`, so native builds are unchanged. With `--no-default-features` only the engine-neutral
@@ -55,7 +56,7 @@ Any issue whose change makes a section here stale updates it in its own PR.
 - Targets: `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin` (CI);
   release adds `x86_64-apple-darwin` for the universal macOS package; `wasm32-unknown-unknown`
   for the table rule ports (`tables/*/rules-wasm`). The DOF bridge needs the .NET 8 SDK (Windows).
-- Browser build (D43, REQ-WEB-026; #178 KP-084): POSIX `sh` scripts in `scripts/web/` build the
+- Browser build (#178 KP-084): POSIX `sh` scripts in `scripts/web/` build the
   engine module on **Linux x86_64 (incl. WSL2), macOS arm64 and macOS x86_64** from the same pins;
   `scripts/web/lib.sh` picks the platform key from `uname -s`/`-m` (an x86_64 shell under Rosetta
   2, `sysctl.proc_translated = 1`, uses the `darwin-arm64` tools) and any other host stops with a
@@ -66,7 +67,7 @@ Any issue whose change makes a section here stale updates it in its own PR.
   nothing. A pin changes only together with a re-verification against its publisher
   (`KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh`, which compares wasi-sdk with the
   GitHub release asset digests, binaryen with its `.sha256` files, Node with `SHASUMS256.txt` and
-  the cargo tools with the crates.io index) and a `docs/DECISIONS.md` entry. The scripts use no
+  the cargo tools with the crates.io index) and a decision in the PR description. The scripts use no
   GNU-only tool or flag (no `sha256sum`-only hashing, `nproc`, `realpath`, `readlink -f`,
   `stat -c`, `sed -i`/`-r`, `grep -P`, `date -d`, `xargs -r`); hashing goes through Node, then
   `shasum -a 256`, then `sha256sum`. The build flags live in `scripts/web/wasm_env.sh`, not in a
@@ -121,7 +122,7 @@ branch inside the checkout when a sandbox restricts sibling directories); the ab
 kilohertz-pinball/
 ├── Cargo.toml                     # Workspace, exact pins, [patch.crates-io] for the vendored crates
 ├── versions.toml                  # Toolchain and dependency pins from the 0.1 spikes (unchanged)
-├── physics_defaults.toml          # Global tunables (SPEC Appendix C); data-only tuning happens here
+├── physics_defaults.toml          # Global tunables and bounds; data-only tuning happens here
 ├── contracts/CHANGE_REQUESTS.md   # Contract-change queue (PROCESS.md R2)
 ├── AGENTS.md                      # Canonical agent instructions (Claude Code & Gemini/Antigravity)
 ├── CLAUDE.md                      # Claude Code entry point (imports AGENTS.md)
@@ -132,27 +133,22 @@ kilohertz-pinball/
 ├── .claude/
 │   ├── settings.json              # Shared Claude Code sandbox and permission defaults
 │   ├── agents/                    # Canonical subagent prompts (work-classifier, task-executor, work-verifier, issue-investigator)
-│   └── skills/                    # Canonical skill procedures (work-issue, run-plan, plan-from-spec, triage)
+│   └── skills/                    # Canonical skill procedures (work-issue, run-plan, plan-from-request, triage)
 ├── .coderabbit.yaml               # CodeRabbit configuration (path filters, path instructions)
 ├── .github/
 │   ├── workflows/                 # ci.yml, release.yml, rules-wasm.yml, soak.yml, spikes.yml
-│   ├── ISSUE_TEMPLATE/work-unit.md
+│   ├── ISSUE_TEMPLATE/           # work-unit.md, human.md (P8 actions)
 │   └── pull_request_template.md
 ├── docs/
-│   ├── SPEC.md                    # Normative specification (was PLAN.md; numbering unchanged)
 │   ├── PROCESS.md                 # How work is done: P1–P8, R1–R12
 │   ├── DEVELOPMENT.md             # This file
 │   ├── BRIEF_TEMPLATE.md          # The delegation brief
-│   ├── DECISIONS.md               # Decision log (append only)
-│   ├── HUMAN_QUEUE.md             # P8 items for a person (append only)
-│   ├── RUN_LOG.md                 # Attempts, gates, merges (append only)
-│   ├── HUMAN_ACCEPTANCE.md        # Final acceptance checklist, generated by scripts/human_acceptance.py
 │   ├── AUTHORING.md               # Table authoring with layout.toml and pin_tablegen
-│   ├── TELEMETRY_PROTOCOL.md      # UDP telemetry protocol v1 (normative copy of Appendix B)
+│   ├── TELEMETRY_PROTOCOL.md      # UDP telemetry protocol v1
 │   ├── THREAT_MODEL.md            # Untrusted bundles and accepted risks
 │   └── briefs/                    # Kept delegation briefs (wave5/, wave6/ are history)
-├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py · human_acceptance.py
-│                                  # package.py · req_coverage.py · tests/ (unittest suites)
+├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py
+│                                  # package.py · tests/ (unittest suites)
 │   └── web/                       # Browser build (POSIX sh): lib.sh · tools.lock · fetch_tools.sh · wasm_env.sh
 │                                  # build_web.sh · check_module.sh · size_report.sh · serve.cjs · tests/ (run_all.sh)
 ├── spikes/                        # Subphase 0.1 dependency probes (separate workspace) and spec_0_1 log tests
@@ -176,7 +172,7 @@ kilohertz-pinball/
 │   └── pin_testmain/   # Dev-only: libtest-compatible arguments for `harness = false` test targets
 ├── tests/
 │   ├── spec_ci/        # Standalone crate: workflow conformance (ci.yml, spikes.yml, …) and the proptest tripwire
-│   └── spec_7_2/       # Python spec tests: packaging, release workflow, acceptance generator
+│   └── spec_7_2/       # Python spec tests: packaging, release workflow
 ├── third_party/
 │   ├── lua-src/        # Vendored Lua 5.4.9 build crate with hardening patches (KHZ_PATCHES.md); workspace-excluded standalone package
 │   ├── lewton/         # Vendored Ogg Vorbis decoder with hardening patches (KHZ_PATCHES.md)
@@ -192,17 +188,17 @@ kilohertz-pinball/
 
 | Crate | GPU-free (R5) | Coverage floor | Binaries / features | Notes |
 |---|---|---|---|---|
-| `pin_core` | yes | 85 % | — | Contracts only; changes through `contracts/CHANGE_REQUESTS.md` (R2). Clippy bans std transcendentals (CR-009). Fixtures in `crates/pin_core/fixtures/`; `tests/schema_fixtures.rs` reads SPEC Appendix A verbatim. |
-| `pin_physics` | yes | 85 % | — | Module-level ownership (D3): one owner per module directory. |
+| `pin_core` | yes | 85 % | — | Contracts only; changes through `contracts/CHANGE_REQUESTS.md` (R2). Clippy bans std transcendentals (CR-009). Fixtures in `crates/pin_core/fixtures/`; `tests/schema_fixtures.rs` checks the schema fixtures. |
+| `pin_physics` | yes | 85 % | — | Module-level ownership: one owner per module directory. |
 | `pin_input` | yes | 85 % | — | |
-| `pin_script` | yes | 85 % | features `lua`, `wasmtime` (default), `wasmi` | Sandbox and budgets (R11); `tests/attack_corpus/`. Engine-neutral `config` (limits), `rng` (both backends' random helpers), `budget` (per-tick budget, D45) and the Wasm pre-scan build with `--no-default-features` (wasm32). |
+| `pin_script` | yes | 85 % | features `lua`, `wasmtime` (default), `wasmi` | Sandbox and budgets (R11); `tests/attack_corpus/`. Engine-neutral `config` (limits), `rng` (both backends' random helpers), `budget` (per-tick budget) and the Wasm pre-scan build with `--no-default-features` (wasm32). |
 | `pin_assets` | yes | 85 % | — | VFS, zip hardening, glTF loader, validation and lints. |
 | `pin_tablegen` | yes | 85 % | `pin_tablegen` | `<layout.toml> --table <table.toml> --out <dir>`; `validate <bundle>`. |
 | `pin_sim` | yes | 85 % | `pin_sim` | Headless simulation, replay, state hash, autoplay and soak. |
 | `pin_assetgen` | yes | none set | `pin_assetgen` | `--title <t> --palette <hex,…> --out <dir>`. |
 | `pin_render` | no | 60 % | feature `gpu-tests` | Adapter-dependent tests behind the feature. |
 | `pin_audio` | no | 60 % | feature `sdl` (default) | SDL output stream behind `sdl`. |
-| `pin_web_audio` | no (one test needs a browser) | 60 % | cdylib | Browser audio (D43, REQ-WEB-022): `pin_audio::Mixer` without SDL in an AudioWorklet wasm module (cdylib); `pwa_*` C ABI and trigger record protocol; main-thread fallback. `www/` holds `worklet.js`, `fallback-worklet.js` and `audio.js`. The Chromium parity test `tests/wa_browser.rs` needs node, Playwright, Chromium and the wasm32 target; `PIN_REQUIRE_BROWSER=1` turns a missing one into a failure instead of a skip (same convention as `PIN_REQUIRE_GPU`). |
+| `pin_web_audio` | no (one test needs a browser) | 60 % | cdylib | Browser audio: `pin_audio::Mixer` without SDL in an AudioWorklet wasm module (cdylib); `pwa_*` C ABI and trigger record protocol; main-thread fallback. `www/` holds `worklet.js`, `fallback-worklet.js` and `audio.js`. The Chromium parity test `tests/wa_browser.rs` needs node, Playwright, Chromium and the wasm32 target; `PIN_REQUIRE_BROWSER=1` turns a missing one into a failure instead of a skip (same convention as `PIN_REQUIRE_GPU`). |
 | `pin_engine` | yes | none set | `native-backends` (default), `lua`, `wasmi` | [Embedding API](EMBEDDING.md). |
 | `pin_web` | browser host | none set | cdylib, rlib | Browser reference player. |
 | `pin_app` | no | 60 % | `pin_app`; feature `gpu-tests` | Desktop reference player. |
@@ -221,10 +217,10 @@ Only `pin_app` (and `pin_render`'s window tests) use SDL video.
   `crates/<crate>/tests/<prefix>_*.rs`. Independent Tester spec tests are
   `crates/<crate>/tests/spec_<id>_*.rs` (`<id>` is the subphase for the v5 suites, `spec_2_5_*`,
   and the lower-case plan ID for issues, `spec_kp001_*`), or the paths the brief assigns.
-- Tests that name a SPEC requirement put its REQ ID in the test name or doc comment, so
-  `scripts/req_coverage.py --tests` finds it.
+- A test's name or doc comment says which requirement or acceptance criterion of its issue it
+  checks.
 - Committed fixtures: `crates/*/tests/fixtures/`, `crates/*/tests/spec_fixtures/`,
-  `crates/pin_core/fixtures/` (Appendix A examples), the replay-hash fixture
+  `crates/pin_core/fixtures/` (schema examples), the replay-hash fixture
   `crates/pin_sim/tests/fixtures/replay_table`, `tools/dof_bridge/tests/fixtures/` (recorded
   telemetry), and committed `*.proptest-regressions` seed files.
 - SDL tests run headless with `SDL_VIDEO_DRIVER=dummy`, `SDL_AUDIO_DRIVER=dummy`,
@@ -242,7 +238,7 @@ Only `pin_app` (and `pin_render`'s window tests) use SDL video.
 
 ## Render thread: device-loss recovery
 
-The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (SPEC §4 Subphase
+The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (Subphase
 1.4) and rebuilds it after a GPU device loss (#133, #239, #232):
 
 - **Detection.** `GpuContext` registers the device's single device-lost callback; it sets a loss
@@ -259,7 +255,7 @@ The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (S
 - **Dissolving the dead presenter.** The table presenter breaks into its surfaces with
   `AppSurfaces::into_sources`: renderers, menu overlay and GPU timer are dropped (the timer is
   taken first, `take_gpu_timer`), and every surface comes back as a `SurfaceSource` with its window
-  guard and current pixel size. A presenter-thread backglass or score window (D19) comes back too:
+  guard and current pixel size. A presenter-thread backglass or score window comes back too:
   closing its hand-off ends `run_presenter`, which returns its surface; the thread is joined and
   the surface handed back. The surface is always dropped before its window guard. Only a presenter
   thread that panicked (the surface was dropped while unwinding) or did not stop within
@@ -302,11 +298,8 @@ The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (S
   `SYNC-HAZARD-READ-AFTER-WRITE` (a vertex read after a buffer copy) and, in
   `presenter_thread_window`, one `UNASSIGNED-Threading-MultipleThreads-Write` (`vkDeviceWaitIdle`
   on the queue while a presenter thread uses it); both also occurred without any device loss. Their
-  causes and fixes are in the DECISIONS entries "#312 KP-141 — Root cause of the
-  SYNC-HAZARD-READ-AFTER-WRITE: a validation-layer range error on instance-rate vertex buffers
-  (display quads)" and "#312 KP-141 — gpu_lock discipline: presents under the lock, presenter
-  retired before its surfaces drop" (they land in `docs/DECISIONS.md` with #312; the fixes landed
-  first with #430: display-quad instance padding, presents under the `gpu_lock`, presenter threads
+  causes (#312 KP-141: a validation-layer range error on instance-rate vertex buffers for the
+  display quads, and the `gpu_lock` discipline) were fixed with #430: display-quad instance padding, presents under the `gpu_lock`, presenter threads
   joined before an `AppSurfaces` drops its surfaces), and the check runs in the `vulkan-validation`
   job of `windowed.yml` (also landing with #312). After #430 the layer reports no error-level
   message on `device_loss_window` and `presenter_thread_window`.
@@ -340,13 +333,13 @@ xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 \
   cargo nextest run -p pin_render --features gpu-tests -p pin_audio -p pin_app     # GPU crates, Linux, as CI
 cargo test --manifest-path tests/spec_ci/Cargo.toml                                 # workflow conformance
 cargo test --manifest-path third_party/lua-src/Cargo.toml                         # vendored lua-src unit tests (excluded from the workspace)
-# Browser audio (REQ-WEB-022). Prerequisites: node 22, `playwright` resolvable by node (for example
+# Browser audio. Prerequisites: node 22, `playwright` resolvable by node (for example
 # NODE_PATH=<dir>/node_modules), `playwright install chromium`, `rustup target add wasm32-unknown-unknown`.
 cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
 cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p pin_web_audio --all-targets -- -D warnings
 PIN_REQUIRE_BROWSER=1 cargo test -p pin_web_audio                                   # without it a missing prerequisite skips
-# Web engine (D43, REQ-WEB-001..007). Native tests need python3 (zip corpus). The wasm32 Lua
+# Web engine. Native tests need python3 (zip corpus). The wasm32 Lua
 # build needs wasi-sdk 32.0 (WASI_SDK, or KHZ_WASI_SYSROOT + CC_/AR_wasm32_unknown_unknown) and
 # wasm-bindgen-cli 0.2.130. The full browser build is scripts/web/build_web.sh (below), which
 # supersedes the #177 stop-gap crates/pin_web/node/build_for_node.sh; both write a pkg directory
@@ -361,13 +354,13 @@ PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/parity_node.mj
 # (ticks, last line, FNV-1a 64 of the text); no native pin_web_headless run, only the fixture writer.
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 PIN_WEB_GOLDENS=crates/pin_web/tests/fixtures/goldens node crates/pin_web/node/parity_node.mjs
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/probes_node.mjs     # corpora, probes, zip corpus
-# Startup self-test (REQ-WEB-009, REQ-WEB-017). Needs the same toolchain as the build above
+# Startup self-test. Needs the same toolchain as the build above
 # (wasi-sdk 32, wasm-bindgen-cli 0.2.130, rustup target wasm32-unknown-unknown) and Node 22;
 # <pkg_dir> is from scripts/web/build_web.sh (target/web/dist/webgpu) or build_for_node.sh.
 PIN_WEB_PKG=<pkg_dir> node crates/pin_web/node/selftest_node.mjs   # one `selftest PASS|FAIL ...` line + frame_tick_count lines; exit 1 on failure
 # The Node-gated test pair: skips without PIN_WEB_PKG or node; PIN_REQUIRE_NODE=1 makes that a failure.
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 cargo test -p pin_web --test spec_web_selftest_node --test impl_selftest_node
-# Web build (D43, REQ-WEB-010..012, REQ-WEB-026; scripts/web/). Linux x86_64 or macOS arm64/x86_64
+# Web build (scripts/web/). Linux x86_64 or macOS arm64/x86_64
 # (other hosts: exit 3). Prerequisites: rustup toolchain 1.97.0 with the wasm32-unknown-unknown
 # target, Node 22, python3, curl, tar; on macOS the Xcode Command Line Tools (xcode-select -p).
 sh scripts/web/fetch_tools.sh                      # pinned tools -> target/web-tools/ (sha256 + size checked; --node: Node too)
@@ -385,6 +378,7 @@ PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell
 sh scripts/web/run_engines.sh run --engines "v8:default jsc:default sm160:default" --only "adv"   # the per-tick budget cases alone (seconds)
 python3 -I -B scripts/web/engines/adv/adv_test.py  # self-test of the per-tick budget case builder (run_engines.sh runs it too)
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
+python3 -I scripts/citation_check.py [--list]                                       # no citation of the deleted spec and record documents (exit 1 on a hit; --list also shows the allow-list)
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
 # Coverage (unit gate item 4); per-file lines show the owned modules
@@ -427,13 +421,6 @@ DRY=1 TABLES="apex_circuit" scripts/gate_a2.sh
 
 # Release and acceptance
 python3 -I scripts/package.py --target x86_64-unknown-linux-gnu --out target/package --dry-run
-python3 -I scripts/human_acceptance.py            # regenerate docs/HUMAN_ACCEPTANCE.md
-python3 -I scripts/human_acceptance.py --check    # exit 1 when stale
-
-# Plan traceability (every REQ ID in docs/SPEC.md traced by a work-unit issue)
-python3 -I scripts/req_coverage.py
-python3 -I scripts/req_coverage.py --milestone 79 --tests crates tests scripts/tests
-python3 -I scripts/req_coverage.py --plan-file <draft.md>
 
 # DOF bridge (Windows, .NET 8)
 dotnet build tools/dof_bridge/src/KilohertzDofBridge/KilohertzDofBridge.csproj -c Release
@@ -443,19 +430,11 @@ dotnet test tools/dof_bridge/tests/<project>/<project>.csproj -c Release
 **Tick-time benchmark** (phase gate): callgrind instructions per tick (Ir) of `pin_sim` in release
 on the replay-hash fixture, 10 000 and 100 000 ticks minus a 100-tick run, compared with the
 previous phase gate's commit on `main`'s first-parent line. Wall-clock medians move 5–9 % between
-sessions on the agent VM and cannot resolve the 10 % limit (DECISIONS.md "wave6-gate-benchmark — tick benchmark baseline and method (2026-11-16)").
-
-`scripts/req_coverage.py` (standard library plus the `gh` CLI): reads every
-`REQ-<AREA>-<NNN>` ID in `docs/SPEC.md` (lines marked `WITHDRAWN` excepted) and checks each is
-named by a `work-unit` issue body (`gh api -X GET search/issues`, explicit paging) or, with
-`--plan-file`, by a local draft. `--milestone` takes a tracking issue (`79` or `#79`) or its title;
-`--allow` lists IDs deferred by a recorded decision; `--tests [roots]` also requires each ID in
-test code. Exit 0 all traced, 1 a missing or unknown ID, 2 a usage, input or GitHub error. It runs
-in the advisory `req-coverage` CI job (KP-045, #126), which is not part of `pr-checks`.
+sessions on the agent VM and cannot resolve the 10 % limit.
 
 ## Web build (`scripts/web/`)
 
-The browser version (D43, design W20; #178 KP-084). Commands are in "Commands"; the rules:
+The browser version (design W20; #178 KP-084). Commands are in "Commands"; the rules:
 
 - `build_web.sh` runs the recipe: `wasm_env.sh` (removes host `CFLAGS`, `TARGET_CFLAGS`, `CPATH`,
   `C_INCLUDE_PATH`, `CCC_OVERRIDE_OPTIONS`, `RUSTFLAGS` and the rest of its list; wasi-sdk clang
@@ -467,16 +446,16 @@ The browser version (D43, design W20; #178 KP-084). Commands are in "Commands"; 
   `target/web/dist/tables/<name>.pinbundle`, `target/web/dist/SHA256SUMS`; log
   `target/web/dist.log`. Until the web render units add `pin_web`'s `webgpu` / `webgl` features,
   both artifacts build `--no-default-features --features lua,wasmi` and the script prints a NOTE
-  (DECISIONS "#178 KP-084 — Artifacts before the render features").
+  (#178 KP-084).
 - With the default remap the module sha256 does not depend on the checkout path, `CARGO_HOME`,
   `HOME` or the target directory (`scripts/web/tests/repro_paths.sh`); `--no-remap` embeds them.
   Across host architectures the sha256 is reported, not required; Node per-tick parity is the gate.
-- `check_module.sh` (REQ-WEB-011, REQ-WEB-012) fails, naming the check, on a module that does not
+- `check_module.sh` fails, naming the check, on a module that does not
   validate with the pinned feature list, imports anything but its wasm-bindgen glue
   (`./pin_web_bg.js`; no `env.*`, no `wasi_*`), uses `try_table` or mixes it with legacy `try`,
   uses a relaxed-SIMD opcode, or is above its brotli budget (quality 11, lgwin 24: WebGPU 2.5 MiB,
   WebGL2 3.0 MiB).
-- `serve.cjs` (REQ-WEB-010; Node 22 built-ins only) binds 127.0.0.1 by default; every response
+- `serve.cjs` (Node 22 built-ins only) binds 127.0.0.1 by default; every response
   carries the strict CSP, `.wasm` is `application/wasm` with an ETag, paths stay inside the root,
   and there is no COOP/COEP (`--coop` adds them for profiling only). `--host 0.0.0.0` on macOS may
   make the application firewall ask whether `node` may accept incoming connections. `--tls CERT
@@ -486,7 +465,7 @@ The browser version (D43, design W20; #178 KP-084). Commands are in "Commands"; 
   packages; shellcheck-py and Debian's busybox are fetched hash-pinned into `target/`). No CI job
   runs it yet.
 
-**Build hosts (REQ-WEB-026; #184 KP-090).** The recipe is supported on **Linux x86_64 (and
+**Build hosts (#184 KP-090).** The recipe is supported on **Linux x86_64 (and
 WSL2)**, **macOS arm64** and **macOS x86_64**, all from the same pins of `scripts/web/tools.lock`.
 CI proves each one in `web.yml` (`web-build` on `ubuntu-latest`, `web-build-macos` on `macos-15`
 for arm64 and on `macos-26-intel` for Intel). Intel coverage lasts while GitHub offers an Intel
@@ -505,7 +484,7 @@ natively there. The module sha256 on macOS against Linux is reported in the job 
 gated. Safari through `safaridriver` belongs to the `web-safari-firefox` job (W27, a later unit),
 which uses the Linux artifact.
 
-**Engine shells (`web-engines`; REQ-WEB-024).** `scripts/web/run_engines.sh` runs the web
+**Engine shells (`web-engines`).** `scripts/web/run_engines.sh` runs the web
 artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned Linux shells
 (`scripts/web/engines/engines.lock`): JavaScriptCore of the WebKitGTK JSC CLI bundle, WebKit trunk
 **327409@main** (tiers default, `bbq`, `omg`, and the interpreter tiers `ipint`, the in-place Wasm
@@ -515,16 +494,15 @@ cases against the committed goldens, the Lua corpus (79), audit probes (14), bud
 corpus (82) and the 33-file zip corpus against the native `pin_web_probes` lines, the startup
 self-test, the 115-op float micro-test against a native C reference (`scripts/web/engines/micro/`),
 and the eight per-tick budget cases (`adv`, #365: six Lua and two Wasm rules mixes of
-`scripts/web/engines/adv/` that exhaust the tick's shared 200 000 units, D45) against the native
+`scripts/web/engines/adv/` that exhaust the tick's shared 200 000 units) against the native
 `pin_web_headless` lines tick by tick. `jsc:nojit` runs four of the 20 parity cases (`NOJIT_SIM`);
 every other tier runs every unit: 404 units, about 13 minutes at `PAR=2` once built. The
 interpreter tiers dominate (`jsc:ipint` about 14 minutes of unit time, 24 times `jsc:default`; its
 600 000-tick soak about 3.5 minutes, started first). The JSC server keeps about a month of
 builds, so CI keeps the verified zips in the actions cache (key: `engines.lock`); when the pinned
 build is gone and the cache is cold, `fetch` fails and the pin moves to a newer build
-(re-verified against its `.sha256sum`, with a DECISIONS.md entry). What of spike S10 is not
-ported, and why, is in DECISIONS "#184 KP-090 — web-engines subset" and the "#365 KP-157"
-entries (op-level probes, EH variants and separate probe units covered elsewhere; aarch64
+(re-verified against its `.sha256sum`, with a decision in the PR description). What of spike
+S10 is not ported, and why, is recorded on #184 KP-090 and #365 KP-157 and their PRs (op-level probes, EH variants and separate probe units covered elsewhere; aarch64
 SpiderMonkey under qemu not ported).
 
 The Linux ARM64 leg (#431) runs natively on `ubuntu-24.04-arm` using the Linux x86_64
@@ -540,9 +518,8 @@ The full web build's host requirements are unchanged.
 
 Workflows live in `.github/workflows/`. The single required status check on `main` is
 **`pr-checks`** (PROCESS.md P6 routine step 3); changing that set is a repository setting (P8).
-`req-coverage` is advisory: it is not in `pr-checks` and blocks nothing.
 
-**D40 split.** Pull requests run the Linux set only: `fmt`, `clippy` (Linux), `core-tests`
+**Pull request split.** Pull requests run the Linux set only: `fmt`, `clippy` (Linux), `core-tests`
 (Linux), `replay-hash` (Linux), and `gpu-tests` (lavapipe), `dof-bridge`, `replay-hash-aarch64`
 (qemu-user) and `web-audio-browser` (Chromium) only when their paths change. Pushes to `main` and `workflow_dispatch` run everything: the Windows and macOS legs (the
 `*-cross` jobs), all GPU adapters and coverage. A red `main` stops merges until a fix or revert
@@ -551,7 +528,7 @@ cancelled (`cancel-in-progress` is false for those events); a pending one waitin
 replaced by a newer run in the same group (workflow, ref and event), so only the newest queued
 run is guaranteed to run.
 
-**Test runner and slow tier** (D40 as amended by DECISIONS.md
+**Test runner and slow tier** (as amended by
 "CI — nextest and main-only slow-test tier (amends D40)"). The Linux `core-tests` and `gpu-tests` jobs and the Windows/macOS `gpu-tests-cross` job run their tests with
 cargo-nextest, pinned to exactly 0.9.152 (`NEXTEST_VERSION` in `ci.yml`; the job fails on any
 other version). nextest runs each test in its own process and test binaries in parallel; its
@@ -577,34 +554,34 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 
 | Workflow / job | Runs | What it does |
 |---|---|---|
-| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`, `.config/nextest.toml`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
+| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`, `.config/nextest.toml`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
 | `ci.yml` `fmt` | code | `cargo fmt --all --check`, and for `tests/spec_ci`. |
 | `ci.yml` `clippy` / `clippy-cross` | code; cross on main | `cargo clippy --workspace --all-targets -- -D warnings` on Linux; Windows MSVC and macOS arm64 on main. |
 | `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates (`--workspace --exclude pin_render --exclude pin_audio --exclude pin_app`). Linux: `cargo nextest run --profile pr` on pull requests (slow tier left out) and `cargo nextest run --profile default` (full set) on push and dispatch, then `cargo test --doc` for the doctests; also `tests/spec_ci` clippy and tests, and clippy and unit tests of `third_party/lua-src` (`cargo test`). Windows and macOS (`core-tests-cross`, main only): `cargo test`. |
 | `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `-p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: on Linux `xvfb-run -a cargo nextest run --profile default` on lavapipe (the full set on every event; window and adapter tests serialised in the `gpu-serial` test group); WARP (Windows) and Metal (macOS) `cargo nextest run --profile default` on main (the full set, no doc step because the three crates have no doctests; the build step `cargo nextest run --no-run` and the test step keep their budgets and timeouts). |
-| `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (D9 reference set). |
+| `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (reference set). |
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
-| `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | REQ-WEB-022 (D43): node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
+| `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
 | `ci.yml` `dof-bridge` | code and dof | `dotnet build` and every `tools/dof_bridge/tests/*/*.csproj` on Windows; .NET coverage reported. |
 | `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of an eight-leg matrix: one leg per core crate for six crates, and `pin_sim` split by test target into `pin_sim-slow` (`drop_reset_escape`, `autoplay_fixtures`) and `pin_sim-rest` (lib, bin and every other target; spec_ci checks the two cover each `crates/pin_sim/tests/*.rs` exactly once). pin_sim legs are predicted at about 16-21 min (was 22-27 as one leg), the others at 11 min or less, all inside a 40-minute timeout with at least 25 % headroom; non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
-| `ci.yml` `req-coverage` | every pull request (documentation-only too), push to `main`, dispatch | `python3 scripts/req_coverage.py` with `permissions: contents: read, issues: read` and `GH_TOKEN: ${{ github.token }}`: every SPEC REQ ID is named by a `work-unit` issue. Advisory, not in `pr-checks`; becoming required is a P8 setting decision (KP-045). |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
-| `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
-| `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `human_acceptance.py --check` as a warning, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
+| `ci.yml` `citation-guard` | every PR (no path filter, documentation-only PRs included), `permissions: contents: read` | Fails if any of the five deleted specification and record documents (listed in the job) exists again, then runs `python3 -I scripts/citation_check.py` (exit 1 on any citation of the deleted documents or requirement ids in a tracked file). In `pr-checks` `needs`. |
+| `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`, `citation-guard`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
+| `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
 | `rules-wasm.yml` | PRs and main pushes touching rule ports, `pin_script` or the parity tests | Builds every guest twice in fresh directories and checks both copies against committed bytes, including shared and game-specific guests in `tables/generations/`. Runs guest formatting, Clippy and tests, checks the assembled games and compares Lua and Wasm play. |
 | `soak.yml` | weekly, dispatch, main pushes touching sim, physics, script, app or tables | `cargo test --release -p pin_app --test profiler_soak -- --ignored` on each OS: 10-minute multiball replays per table, `SOAK_HASH` lines compared across OSes (report only). |
 | `windowed.yml` | PRs touching `crates/`, `Cargo.toml`, `Cargo.lock`, `tables/`, `scripts/windowed/` or the workflow; every push to `main`; dispatch | The windowed latency harness (KP-002): the release `pin_app` with the grey-box table for 60 s under Xvfb on lavapipe (`LP_NUM_THREADS=2`), flipper presses through XTest, checks a to d on its latency trace (see "Windowed latency harness"). Artifact `windowed-latency`. Not in `pr-checks`: it becomes required only when the owner makes it a required check (P8 setting). |
 | `web.yml` `changes` | every PR, push to `main`, weekly schedule, dispatch | The web path filter (#184): `web=true` when a PR (merge base, three dots) or a push to `main` (`before..after`) changes `crates/pin_web/**`, `crates/pin_core/**`, `crates/pin_physics/**`, `crates/pin_input/**`, `crates/pin_sim/**`, `crates/pin_script/**`, `crates/pin_assets/**`, `third_party/lua-src/**`, `tables/**`, `scripts/web/**`, `Cargo.toml`, `Cargo.lock`, `versions.toml` or `.github/workflows/web.yml`; fail closed (any doubt is `true`); always `true` on schedule (Monday 03:41 UTC) and dispatch. `web.yml` is outside `pr-checks`. |
-| `web.yml` `web-build` | web paths | Linux x86_64 (REQ-WEB-026, -011, -012): rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
-| `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | REQ-WEB-026, -002, -003: every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
-| `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
-| `web.yml` `web-browser` | web paths | REQ-WEB-015. For each shipped `.pinbundle`, `web-parity` captures a native 640×360 frame on lavapipe. Chromium renders the same archive through WebGPU and WebGL2, checks playfield detail and compares each frame with its native reference. The two browser frames may differ by more than 2 in an RGB channel on at most 4 pixels, with a peak difference of 26. |
-| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary-x86_64` and `web-engines-summary-aarch64`). |
-| `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
+| `web.yml` `web-build` | web paths | Linux x86_64: rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
+| `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
+| `web.yml` `web-parity` | web paths | Node on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
+| `web.yml` `web-browser` | web paths | For each shipped `.pinbundle`, `web-parity` captures a native 640×360 frame on lavapipe. Chromium renders the same archive through WebGPU and WebGL2, checks playfield detail and compares each frame with its native reference. The two browser frames may differ by more than 2 in an RGB channel on at most 4 pixels, with a peak difference of 26. |
+| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary-x86_64` and `web-engines-summary-aarch64`). |
+| `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml` or the workflow; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.
 
-**Replay-hash golden (D9, R3).** `crates/pin_sim/tests/fixtures/replay_table.golden` holds the
+**Replay-hash golden (R3).** `crates/pin_sim/tests/fixtures/replay_table.golden` holds the
 x86_64-linux `state_hash=<16 hex digits>` of the replay-hash fixture at 10 000 ticks, and
 `ball_seam_bitident`'s `EXPECTED` holds the seam digests. x86_64 Linux, aarch64 (qemu-user and
 macOS arm64), Windows x86_64 and x86_64 macOS under Rosetta 2 must reproduce both; other cross-OS
@@ -631,21 +608,21 @@ gate.
 
 ## Gate scripts
 
-- **Gate A1** (SPEC §4 Phase 6): `scripts/gate_a1.sh`. Physics reference suite on the grey box
+- **Gate A1**: `scripts/gate_a1.sh`. Physics reference suite on the grey box
   (analytic checks, feel windows, 1,000-game soak at three skill levels, tick time). Environment:
   `OUT` (default `target/gate_a1`), `GAMES` (default 1000), `SEED` (default 1); the criteria and
   the test targets behind them are in the script header. CI: `ci.yml` job `gate-a1`
   (`workflow_dispatch`, 135-minute limit for all three serial soaks).
-- **Gate A2** (SPEC §4 Phase 6): `scripts/gate_a2.sh`, verdict computed by
+- **Gate A2**: `scripts/gate_a2.sh`, verdict computed by
   `scripts/gate_a2_verdict.py` into `$OUT/gate_a2_verdict.txt`. Every table with a `build.sh`
   except the grey box, 1,000 games at each skill level, sampled replays. Environment: `OUT`,
   `GAMES`, `SEED`, `THREADS`, `TABLES`, `REPLAYS`, `PATTERN_TICKS`, `DRY=1` (smoke run, never a
   pass), `READINESS=0`; `scripts/gate_a2.sh --verdict-only OUT` recomputes the verdict. Only a run
   with `GAMES>=1000`, `REPLAYS>=20` and no `DRY` prints `GATE A2: PASS`.
-- **Gate A3** (SPEC §7.7, REQ-GATE-001): run `scripts/gate_a3.sh` on Linux or dispatch
+- **Gate A3** (#124 KP-043): run `scripts/gate_a3.sh` on Linux or dispatch
   `gate-a3.yml`. The gate validates each shipped bundle from the release manifest and checks
   117 screenshots under `target/gate_a3/screenshots/<table>/` (12 landscape presets and
-  portrait Standard per table, SPEC Appendix F.4). A2 still runs the full soak for Apex
+  portrait Standard per table). A2 still runs the full soak for Apex
   Circuit, Feature Lab and Sky Deck. The workflow runs the three soaks in parallel with
   presentation checks and the four Sky Deck readiness tests. The final job verifies all
   revisions, views, latency and readiness results, recomputes the Sky Deck partial verdict
@@ -653,12 +630,20 @@ gate.
   the final verdict. A play artifact alone cannot pass A3. Its
   latency part reuses the windowed harness (`windowed.yml`, `scripts/windowed/run.sh` and the
   `--latency-trace` file; see "Windowed latency harness").
-- **Windowed latency harness** (KP-002, SPEC §7.5): `scripts/windowed/run.sh [<out_dir>]`, run
+- **Gate review base** (no script reads it): the base of a gate review is the reviewed head named
+  in the closing comment of the previous gate review PR (`docs/PROCESS.md` P6), never a repository
+  file. Find it with
+  `gh api -X GET "repos/donfuldauer/kilohertz-pinball/issues/<review-pr>/comments?per_page=100"`
+  and read the closing comment's first line, `Gate <gate> closed: reviewed <sha>` (or
+  `Gate <gate> closed: unreviewed (<reason>)`, which names no reviewed head; add `&page=2` and so on when the
+  review PR has more than 100 comments). A tool that needs the base takes it as an explicit input,
+  `--base <sha>` or the environment variable `GATE_BASE`; no script's self-test calls the network.
+- **Windowed latency harness** (KP-002): `scripts/windowed/run.sh [<out_dir>]`, run
   by `windowed.yml`; see the next section.
 
 ## Windowed latency harness
 
-What it measures (SPEC §7.5, R12): a player's flipper press in the real windowed app. The release
+What it measures (R12): a player's flipper press in the real windowed app. The release
 `pin_app` runs the grey-box table (`--table target/greybox --latency-trace <file> --run-ms
 60000`) under Xvfb with lavapipe (`WGPU_BACKEND=vulkan`, `PIN_FORCE_FALLBACK_ADAPTER=1` so wgpu
 takes the software adapter or fails, `SDL_VIDEODRIVER=x11`). Xvfb is needed only when `DISPLAY` is
@@ -683,9 +668,9 @@ missing before the first frame, the driver falls back to the spawn time and logs
 latency trace: run started" line before the first frame; deadlines from the spawn`. The driver's
 mirror constant `driver::RUN_START_MARKER` is pinned to the app's by
 `req_lat_001_harness_deadlines_from_the_run_start` in `crates/pin_app/tests/windowed/main.rs`
-(DECISIONS.md "#246 — Run-start marker for the windowed driver").
+(#246).
 
-**Press schedule** (DECISIONS.md "#82 — Windowed press schedule"): seeded and deterministic
+**Press schedule** (#82): seeded and deterministic
 (`KP_WINDOWED_SEED`), all times in microseconds so never aligned to ticks. Each key presses on its
 own timeline, the right one phase-shifted, so left and right alternate and overlap: every hold is
 at least three frame intervals (`KP_WINDOWED_FRAME_MS`, default 125 ms, i.e. 375 ms; capped at
@@ -727,11 +712,10 @@ with a failure status, `summary.txt` keeps the measurement report (its own verdi
 so the artifact agrees with the job. The run fails when
 fewer than 3 screenshots were captured or none was taken with a flipper held. Code:
 `crates/pin_app/tests/windowed/` (`verdict.rs`: the pure checks, unit-tested in plain `cargo test`;
-`driver.rs`: Xvfb, the app, xdotool, screenshots, the press plan). DECISIONS.md "#82 — Windowed
-latency check definitions" records the checks.
+`driver.rs`: Xvfb, the app, xdotool, screenshots, the press plan). The checks are defined below
+(#82).
 
-**Receipt stamp and first eligible tick** (#147, REQ-LAT-003, REQ-LAT-004; DECISIONS.md "#147 —
-Receipt stamp and first eligible tick in the windowed trace"). With `--latency-trace` the
+**Receipt stamp and first eligible tick** (#147). With `--latency-trace` the
 main-thread forwarder (`EventForwarder::enable_receipt_stamps`) reads the SDL clock at each push
 into the input ring (for a retained release, at the retry push that succeeded) and pushes that
 stamp into a parallel side ring of `u64` (`INPUT_RING_CAPACITY + 4` slots, so it is never full
@@ -740,8 +724,7 @@ event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops
 delivered event (buttons and axes), after the event, so the stamp is always there; `InputEvent`
 is unchanged and the pop is allocation-, lock- and I/O-free. That receipt stamp (t0) is only a
 lower bound on when the sim could see the event (a main-thread pre-emption between the clock read
-and the push can span a tick's drain), so since #374 (DECISIONS.md "#374 — First eligible tick
-uses a post-push publish stamp (KP-159)") the forwarder also reads the clock after the event push
+and the push can span a tick's drain), so since #374 (KP-159) the forwarder also reads the clock after the event push
 and pushes that publish stamp (t1) into a second side ring of the same capacity
 (`EventForwarder::take_publish_stamps` → `SimTraceWriter::set_publish_stamps`): the order is
 stamp t0, event, stamp t1, one t1 per event sent (a retained release's retry too); a full input
@@ -770,7 +753,7 @@ verdict's `Summary::buffer_deferred_presses`, reported on their own `buffer-defe
 a and in `summary.txt` (`buffer_deferred_presses`). A late arrival (received after its own tick
 drained) has `first_eligible_tick == apply_tick` and passes.
 
-**The latency trace** (`pin_app --latency-trace <file>`, REQ-LAT-003): CSV, `\n` line ends,
+**The latency trace** (`pin_app --latency-trace <file>`): CSV, `\n` line ends,
 integers only; an event table (one row per delivered button event: `event_seq, input, down,
 sdl_ts_ns, apply_tick, apply_tick_end_sdl_ns, prev_tick_end_sdl_ns, drain_sdl_ns,
 prev_drain_sdl_ns, dropped_ticks_at_apply, stall, move_tick, frame, frame_snap_tick, present_ns,
@@ -787,7 +770,7 @@ are stable (Gate A3 and KP-043 read them). All times are on SDL's clock (`SDL_Ge
 (the sign of the flipper's sweep); a bat still returning from an earlier release never sets it,
 and a press's watch ends at its release (a raise at the release tick still counts; a later press's
 raise never does).
-`coil_tick` (#148, REQ-LAT-005) is, for a press of an input bound to flippers, the first executed
+`coil_tick` (#148) is, for a press of an input bound to flippers, the first executed
 tick from the applying tick on (inclusive) whose published snapshot shows at least one of the
 press's flippers with its coil energised; its source is `FlipperState::coil_energised` (CR-016),
 which the sim writes every tick from `FlipperSet::is_energised` after the tick's physics step
@@ -797,8 +780,7 @@ or 5 000 ticks after the applying tick), and it is recorded whether or not the b
 It is empty for a release, an unbound input and a press whose flippers were never energised in
 the watch. The sim thread's writer watches it in a second fixed table beside the move watches and
 pushes it into its own preallocated ring; a lost coil record counts under the trailer's `move`
-counter and a press that finds a watch table full counts once under `pending` (DECISIONS.md "#148
-— Coil tick storage in the latency trace").
+counter and a press that finds a watch table full counts once under `pending` (#148).
 `frame` is the first presented frame, in present order, whose snapshot tick lies between
 `move_tick` and the `apply_tick` of the next release of the same input and whose snapshot shows the
 bat displaced at least 1 degree in the energised direction from the press's applying-tick base (a
@@ -813,8 +795,7 @@ the batch's first tick. A late tick later in the same batch (the sim thread pree
 catch-up ticks) extends the window to its own drain and keeps the window's start. A late first
 tick of a batch starts a new window from the previous drain and never extends the old one. An
 on-time first tick keeps the old window only while the catch-up goes on (its tick was already due
-at the previous drain, `end_ns <= prev drain`); otherwise it clears the window (DECISIONS.md "#246
-— Latency trace stall window bounded by the scheduler batch"). On both presenters `present_ns` is the SDL clock read
+at the previous drain, `end_ns <= prev drain`); otherwise it clears the window (#246). On both presenters `present_ns` is the SDL clock read
 immediately after the playfield `queue.present` returned, before a suboptimal surface is
 reconfigured and before the backglass and score surfaces are drawn. The windowed harness runs a
 table, so it uses the table presenter; `--debug-overlay` only draws the debug lines over the PBR image
@@ -836,8 +817,7 @@ guarantee is the Unix mode bits only: on Linux a directory default ACL gets the 
 nothing; on macOS extended ACL entries inherited from the directory are not removed and can grant
 other accounts access; on Windows no mode is set, so the trace takes the DACL inherited from its
 directory (std's default file creation) and there is no owner-only guarantee. Directory-inherited ACLs are accepted as
-the directory owner's choice (owner decision "Accept folder ACLs", DECISIONS "#163 gate review
-round 6 — directory-inherited ACLs on macOS and Windows"). It
+the directory owner's choice (owner decision "Accept folder ACLs", #163 gate review round 6). It
 is written on the main thread after every
 sim, render and audio thread was joined, also when the run failed (run cap not met, a thread join
 error), so a failed run's trace can be diagnosed; a run that ends before that point (a startup
@@ -849,20 +829,18 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
 
 **Checks** (presses = down events of the four flipper inputs; `TICK` = 1 ms):
 
-- **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** (1) `apply_tick_end_sdl_ns >= sdl_ts_ns`; (2)
-  the lateness split at the press's receipt (`received_sdl_ns`; #243, DECISIONS.md "#243 —
-  Windowed check a attributes forwarding delay separately (KP-114)"): the engine part
+- **a. Key to coil.** (1) `apply_tick_end_sdl_ns >= sdl_ts_ns`; (2)
+  the lateness split at the press's receipt (`received_sdl_ns`; #243, KP-114): the engine part
   `apply_tick_end_sdl_ns - max(sdl_ts_ns, received_sdl_ns) <= TICK + 2 ms` (the 2 ms tolerance
   covers the sim thread's wake-up), plus, for a press with `stall = 1`, the stall `drain_sdl_ns -
   prev_drain_sdl_ns` and no more (a failure says `after receipt`); and the forwarding part
   `received_sdl_ns - sdl_ts_ns` (the main thread's delay from SDL's stamp to the input ring, which
-  REQ-LAT-004 adds on top of the engine bound) `<= 10 ms` (`Params::forwarding_bound_ns`; a failure
+  adds on top of the engine bound) `<= 10 ms` (`Params::forwarding_bound_ns`; a failure
   says `forwarding delay`). A row without a receipt stamp has no forwarding part, so its whole
   lateness is held to the engine bound. Check a's third info line and the summary table print the
   max, p99 and p99.9 of both parts over all presses; (3) the press takes effect in the applying
-  tick, in two legs (#148; DECISIONS.md "#148 — Check a splits into apply-to-coil and
-  coil-to-move"): (i) apply to coil, `coil_tick >= apply_tick` and `coil_tick - apply_tick <= 0`
-  ticks (`Params::coil_energise_ticks`; REQ-LAT-005: the coil is energised in the applying tick);
+  tick, in two legs (#148): (i) apply to coil, `coil_tick >= apply_tick` and `coil_tick - apply_tick <= 0`
+  ticks (`Params::coil_energise_ticks`: the coil is energised in the applying tick);
   (ii) coil to move, `coil_tick <= move_tick` and `move_tick - coil_tick <= 8` ticks
   (`Params::coil_to_move_ticks`). The two defaults sum to 8 ticks, the press-to-raise bound that
   the render thread's 11 ms late-latch lag rests on. Both are tick counts of the sim, so a stall
@@ -876,13 +854,13 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
   after the previous executed tick, or after dropped ticks) and was applied in that tick or a later
   tick of the same catch-up batch: the sim thread's own scheduling and the timestamp, never the
   lateness being checked. That the applying tick is the first executed tick that received the
-  press is verified by the deterministic SimLoop tests, not by this run (DECISIONS.md); the sim
+  press is verified by the deterministic SimLoop tests, not by this run; the sim
   pops every ring event stamped at or before the tick end up to the per-tick input buffer of 256
   events (`INPUT_BUFFER_CAPACITY`), and eligible events beyond 256 are applied in a later executed
   tick (the next one, or later ones when more than 256 remain; the app input ring holds 1,024).
   A press whose timestamp is later than the trace's `run_end_ns` marker is a failure and gets
   neither the end-of-run excuse nor the end exclusion.
-- **b. Key to photon in frames (REQ-LAT-001, CI form).** For each press except those stamped
+- **b. Key to photon in frames (CI form).** For each press except those stamped
   within 500 ms of `run_end_ns` (excluded and counted): the raw count `n_raw = frame - F0`, `F0` the
   last presented frame at or before `sdl_ts_ns` (`n_raw = frame + 1` for a press before the first
   presented frame: the count starts at frame index 0), must be `<= 2`. The raw count is the only
@@ -898,9 +876,9 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
   acquire returns at once, so without the lag a press just before a present returned was shown
   only by the frame after next. The playfield still queues at most one frame ahead
   (`desired_maximum_frame_latency` 1); on lavapipe the lag costs about a fifth of the frame rate.
-- **c. Real time (REQ-LAT-002, CI form).** From `pin_app: N sim ticks (D dropped), ...`:
+- **c. Real time (CI form).** From `pin_app: N sim ticks (D dropped), ...`:
   `D / (N + D) <= 0.001`, and `N` within 1 % of 60 000. The simulated-to-wall ratio `N / (N + D)`
-  is printed. On lavapipe the app now starts lean (REQ-LAT-006, #83: MSAA, bloom and motion blur
+  is printed. On lavapipe the app now starts lean (#83: MSAA, bloom and motion blur
   off, one warning line on stderr naming only those three), and the worker-thread cap also
   applies. The full Low preset (render scale, probe captures) arrives with KP-035; until then the
   warning does not claim them.
@@ -912,7 +890,7 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
   1, 2, ... with no gap, duplicate or reordering: the verdict reports the first missing id (a
   row's id too large) or the first unexpected id (a duplicate or out-of-order id). An empty event
   table is valid. This catches a lost interior row; a lost release row is otherwise accepted
-  (DECISIONS.md "#246 — event_seq continuity in check d; one-row verdict fixture numbered from 0").
+  (#246).
 
 **The lavapipe cap.** lavapipe's worker threads are capped with `LP_NUM_THREADS=2` (the workflow
 env and `run.sh`'s default), so on a 4-vCPU GitHub runner the sim thread keeps a core next to the
@@ -923,7 +901,7 @@ render, main and audio threads and lavapipe's two workers. Measured on the 4-cor
 scripts/windowed/run.sh target/windowed_lp<n>` for each `n`, discard every setting whose
 `summary.txt` does not pass checks a to d, then among the passing settings choose the one whose
 `dropped ratio` row stays well under 0.1 % (use the ratio only to compare settings that pass;
-DECISIONS.md "#82 — LP_NUM_THREADS cap").
+#82).
 
 **Running it locally** (from the repository root, with the agent environment):
 
@@ -974,36 +952,39 @@ JavaScript on actual browser engines.
 
 ## Owned paths and shared files
 
-Each issue lists its owned paths (PROCESS.md R1); change nothing outside them. A gate-review fix brief may own paths outside the gate issue's owned paths; the Orchestrator records them as `fix paths` in the gate's `docs/RUN_LOG.md` round rows, and the owned-path check of the gate's verifier runs allows them (P5 unit gate item 8). The shared
-append-only files are `docs/DECISIONS.md`, `docs/HUMAN_QUEUE.md`, `docs/RUN_LOG.md` and
-`contracts/CHANGE_REQUESTS.md`; every issue may append to them (P5 unit gate item 8), and a merge
-conflict in one of them is resolved by keeping both sides in order. New exact pins go in the root
-`Cargo.toml` under a comment naming the issue. `docs/HUMAN_ACCEPTANCE.md` is regenerated, never
-hand-edited. Contract changes after the owning unit merges go through
+Each issue lists its owned paths (PROCESS.md R1); change nothing outside them. A gate-review fix
+brief may own paths outside the gate issue's owned paths; the Orchestrator posts them as a
+`fix paths: <paths>` comment on the gate review PR, and the owned-path check of the gate's
+verifier runs allows them (P5 unit gate item 8). The only shared append-only file is
+`contracts/CHANGE_REQUESTS.md`; every issue may append to it (P5 unit gate item 8), and a merge
+conflict in it is resolved by keeping both sides in order. New exact pins go in the root
+`Cargo.toml` under a comment naming the issue. No repository file holds decisions, human-action
+items or work records: they live in PR descriptions, issue comments and `human` issues
+(PROCESS.md P1 "Records"). Contract changes after the owning unit merges go through
 `contracts/CHANGE_REQUESTS.md` (R2). Blast-radius levels are defined in PROCESS.md P3.
 
 ## Contracts (PROCESS.md P3) and owners
 
-v5 subphases are SPEC §4 numbers; `CR-NNN` entries are in `contracts/CHANGE_REQUESTS.md`; `KP-NNN`
+v5 subphase numbers (1.1, 2.4, …) are plain labels of the earlier build steps; `CR-NNN` entries are in `contracts/CHANGE_REQUESTS.md`; `KP-NNN`
 are work-unit issues.
 
 | Contract | Where | Owner |
 |---|---|---|
-| IDs, units, ball profiles, flipper contract, scripting contract, `InputEvent`, `CabinetInput`, `CabinetAxis`, `MaterialPair`, unit helpers (SPEC §3) | `crates/pin_core/src/` | 1.1; later changes by CR |
+| IDs, units, ball profiles, flipper contract, scripting contract, `InputEvent`, `CabinetInput`, `CabinetAxis`, `MaterialPair`, unit helpers | `crates/pin_core/src/` | 1.1; later changes by CR |
 | SPSC ring | `pin_core::spsc` | CR-001 (with 1.3) |
 | `SimStep` | `pin_core::sim` | CR-002 (with 1.4) |
 | `HapticsTelemetryEvent` | `pin_core::haptics` | 1.1; rich event CR-003 (with 3.4) |
 | `FrameStateSnapshot`, `TripleBuffer` | `pin_core::snapshot`, `pin_core::triple_buffer` | 1.1; mech motion slots and lamp positions KP-008 (#88) |
 | `HostCommandQueue` clearing rule | `pin_core::script` | 1.1; doc CR-008 |
-| `table.toml`, `backglass.toml`, `layout.toml` (SPEC Appendix A.1–A.3) | `pin_core::schema`, fixtures `crates/pin_core/fixtures/` | 1.1; `[[mechs]]` parameters CR-004 (2.4); `[balls] restrict` area CR-005 (2.8); `[dof]` 3.5 |
-| `glass.toml` (SPEC Appendix A.3a) | `pin_core::schema::glass` | CR-007 (PR #26) |
-| `cabinet.toml` (SPEC Appendix A.4), presets `crates/pin_core/data/cabinet_presets.toml` (SPEC Appendix E), `playfield_attitude` | `pin_core::schema::cabinet` | CR-012 (KP-009, #89) |
-| Part styles, material library, table theme, part placement (SPEC Appendix A.5), built-ins `crates/pin_core/data/materials.toml` and `part_styles.toml` | `pin_core::schema::parts` | CR-013 (KP-010, #90) |
-| `physics_defaults.toml` and bounds (SPEC Appendix C) | repository root | 1.1; `[mechs]` CR-004; steel–acrylic pair CR-006; feel defaults KP-007 (#87), data only |
-| UDP telemetry protocol v1 (SPEC Appendix B) | `pin_core::telemetry`, `pin_audio::telemetry`, `docs/TELEMETRY_PROTOCOL.md` | 1.1 (packet types); 3.4 (encoder, sender, written protocol) |
+| `table.toml`, `backglass.toml`, `layout.toml` | `pin_core::schema`, fixtures `crates/pin_core/fixtures/` | 1.1; `[[mechs]]` parameters CR-004 (2.4); `[balls] restrict` area CR-005 (2.8); `[dof]` 3.5 |
+| `glass.toml` | `pin_core::schema::glass` | CR-007 (PR #26) |
+| `cabinet.toml`, presets `crates/pin_core/data/cabinet_presets.toml`, `playfield_attitude` | `pin_core::schema::cabinet` | CR-012 (KP-009, #89) |
+| Part styles, material library, table theme, part placement, built-ins `crates/pin_core/data/materials.toml` and `part_styles.toml` | `pin_core::schema::parts` | CR-013 (KP-010, #90) |
+| `physics_defaults.toml` and bounds | repository root | 1.1; `[mechs]` CR-004; steel–acrylic pair CR-006; feel defaults KP-007 (#87), data only |
+| UDP telemetry protocol v1 | `pin_core::telemetry`, `pin_audio::telemetry`, `docs/TELEMETRY_PROTOCOL.md` | 1.1 (packet types); 3.4 (encoder, sender, written protocol) |
 | Replay file format (`*.khzrec`, game recordings) | `pin_sim::replay` | 2.5; game recordings with Gate A2 (PR #61) |
 | `.pinbundle` layout and its hardening | `pin_assets::vfs`, `pin_assets::zip`; packages `scripts/package.py` | 4.1; release layout 7.2 |
-| Asset manifest IDs (`assets.toml`, D32) | `pin_assetgen` | 4.6 |
+| Asset manifest IDs (`assets.toml`) | `pin_assetgen` | 4.6 |
 | Lua `pinball` module, sandbox, budgets | `pin_script::lua` | 4.2 |
 | Wasm `pinball` imports, guest exports, sandbox | `pin_script::wasm` | 4.5 |
 | Guest SDK | `crates/pin_script/guest-sdk` (`pin_guest_sdk`) | 4.5; used by 6.3 |
@@ -1012,14 +993,12 @@ are work-unit issues.
 | DOF bridge input (`[dof]` map, telemetry replay) | `tools/dof_bridge` | 3.5 |
 | Latency trace (`--latency-trace`) | `pin_app` | KP-002 (#82) |
 | Toolchain and dependency pins | `versions.toml`, root `Cargo.toml` | 0.1; root pins 1.1 |
-| CI workflow and the `pr-checks` aggregator | `.github/workflows/ci.yml`, `tests/spec_ci` | 1.2; `pr-checks` PR #37 (D40) |
+| CI workflow and the `pr-checks` aggregator | `.github/workflows/ci.yml`, `tests/spec_ci` | 1.2; `pr-checks` PR #37 |
 | Release workflow and package layout | `.github/workflows/release.yml`, `scripts/package.py` | 7.2 |
 | Rule ports and their workflow | `tables/*/rules-wasm`, `.github/workflows/rules-wasm.yml` | 6.3 |
 | Soak workflow | `.github/workflows/soak.yml` | 7.1 |
-| Final acceptance generator | `scripts/human_acceptance.py` | 7.2; new layout KP-044 (#125) |
 | Gate A2 runner and verdict | `scripts/gate_a2.sh`, `scripts/gate_a2_verdict.py` | Gate A2 runner (PR #61) |
 | Gate A3 runner | `scripts/gate_a3.sh`, `scripts/gate_a3/run.py` | KP-043 (#124) |
-| Plan traceability check | `scripts/req_coverage.py` | process migration; advisory CI job `req-coverage` (KP-045, #126) |
 
 ## Cache and fixture paths
 

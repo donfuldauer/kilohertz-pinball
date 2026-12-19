@@ -1,4 +1,4 @@
-//! REQ-VIS-001 and REQ-VIS-006 (SPEC §7.4, issue #104 acceptance 2),
+//! (issue #104 acceptance 2),
 //! Independent Tester, black box: `pin_tablegen::parts::validate_visuals`
 //! rejects an undrawn collider, a visual that leaves its collider by more
 //! than 0.5 mm, and a ramp, wireform or deck that passes over a layer-0 wall
@@ -268,7 +268,7 @@ fn wall_top(i: usize, scene: &GltfScene) -> f32 {
 
 // ------------------------------------------------------------------ (a)
 
-/// REQ-VIS-001 (a): the clean generated fixture passes, in memory and as a
+/// The clean generated fixture passes, in memory and as a
 /// bundle (`parts::validate_bundle`).
 #[test]
 fn req_vis_001_clean_generated_bundle_passes() {
@@ -280,7 +280,7 @@ fn req_vis_001_clean_generated_bundle_passes() {
 
 // ------------------------------------------------------------------ (b)
 
-/// REQ-VIS-001 acceptance 2 (b): removing one visual node gives exactly one
+/// Removing one visual node gives exactly one
 /// UndrawnCollider naming that part: a post, a wall, the hand-authored guide,
 /// a generated lane rail, a flipper and a rollover, each on its own.
 #[test]
@@ -318,7 +318,7 @@ fn req_vis_001_undrawn_collider_is_rejected_naming_the_part() {
 
 // ------------------------------------------------------------------ (c)
 
-/// REQ-VIS-001 (c): a visual vertex moved 1.0 mm off its collider is a
+/// A visual vertex moved 1.0 mm off its collider is a
 /// ColliderVisualMismatch naming the part; moved 0.3 mm it is still clean.
 #[test]
 fn req_vis_001_visual_off_its_collider_by_more_than_half_a_millimetre_is_rejected() {
@@ -430,7 +430,7 @@ fn req_vis_001_visual_off_its_collider_by_more_than_half_a_millimetre_is_rejecte
 
 // ------------------------------------------------------------------ (d)
 
-/// REQ-VIS-006 acceptance 2 (d): a layer-1 ramp `ramp_a` crossing walls[0]
+/// A layer-1 ramp `ramp_a` crossing walls[0]
 /// below wall top + d (d = the declared standard ball's diameter, 27 mm) is a
 /// DrawnPassThrough naming the ramp and the wall; above it, or not crossing
 /// any wall, it is clean.
@@ -481,7 +481,7 @@ fn req_vis_006_ramp_through_a_drawn_wall_is_rejected_naming_ramp_and_wall() {
     );
 }
 
-/// REQ-VIS-006: a layer-0 wireform is a ramp too, the wall top is the wall's
+/// A layer-0 wireform is a ramp too, the wall top is the wall's
 /// own (bound 35 mm) height, and d is the largest declared ball.
 #[test]
 fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
@@ -544,7 +544,7 @@ fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
     );
 }
 
-/// REQ-VIS-006 (d): a deck (collider on layer >= 1) lower than wall top + d
+/// A deck (collider on layer >= 1) lower than wall top + d
 /// over a layer-0 wall is a DrawnPassThrough naming the deck and the wall; a
 /// deck high enough is clean (and needs no visual of its own yet).
 #[test]
@@ -574,7 +574,7 @@ fn req_vis_006_deck_too_low_over_a_wall_is_rejected_naming_the_deck() {
 
 // ------------------------------------------------------------------ (e), (f)
 
-/// REQ-VIS-001 (e): kinds not yet covered are skipped silently: the floor,
+/// Kinds not yet covered are skipped silently: the floor,
 /// a deck as a drawn part and a ramp's own visual give no error and no
 /// warning. (#106 moved mechs out of the pending kinds: the bumper mech is
 /// now drawn, as `mech:bumper_1.<part>`, and validates clean. #107 moved
@@ -608,7 +608,7 @@ fn req_vis_001_pending_kinds_give_no_finding() {
     );
 }
 
-/// REQ-VIS-001 (f): a flipper whose id starts `tablegen:backbox.` needs no
+/// A flipper whose id starts `tablegen:backbox.` needs no
 /// visual; any other undrawn flipper is an UndrawnCollider naming it.
 #[test]
 fn req_vis_001_backbox_flippers_need_no_visual() {

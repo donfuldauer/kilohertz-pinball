@@ -1,8 +1,8 @@
 # Apex Circuit (v2, #118 KP-037)
 
 A single-player table on the `classic_standard` cabinet (514 × 1070 mm
-playfield, 6.5° pitch), redesigned in v2 to the table design rules of SPEC
-Appendix F (layout and flow, art) from the Subphase 6.1 table built on the
+playfield, 6.5° pitch), redesigned in v2 (layout and flow, art) from
+the Subphase 6.1 table built on the
 grey box's Gate A1 geometry (`tables/greybox`). It has:
 
 * two 76 mm lower flippers, `left_flipper` and `right_flipper`, with Zipper
@@ -39,9 +39,7 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a dispenser `feed` (four steel balls, then the ceramic Powerball), the
   plunger, a two-switch trough and the tilt switch.
 
-See `docs/DECISIONS.md` for the design choices behind #118.
-
-Walls, posts and guides are 35 mm tall (REQ-VIS-006); only the cabinet's
+Walls, posts and guides are 35 mm tall; only the cabinet's
 outer wall rises to the 90 mm glass. No ramp, wireform or deck passes over a
 wall, and no playfield ball can get under the wire or the deck (they are
 inside the ramp enclosure), so no ball is ever drawn through them.

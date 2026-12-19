@@ -1,5 +1,5 @@
-//! Parts kit III (issue #107, KP-026) on the four shipped tables, SPEC §7.4
-//! REQ-VIS-001 / REQ-VIS-004 / REQ-VIS-006, analytic evidence: every
+//! Parts kit III (issue #107, KP-026) on the four shipped tables
+//! analytic evidence: every
 //! wireform spline is drawn as two tubes on the physics rails (ring centres
 //! and chord midpoints within 0.5 mm, every vertex within the tube radius +
 //! 0.5 mm, at most 3000 vertices), the apron and the trough cover lie in
@@ -33,7 +33,7 @@ fn polyline_distance(line: &[DVec3], p: DVec3) -> f64 {
         .fold(f64::INFINITY, min_f64)
 }
 
-/// REQ-VIS-001 / REQ-VIS-006 on greybox, apex_circuit, sky_deck and
+/// On greybox, apex_circuit, sky_deck and
 /// feature_lab: wireform tubes on the physics rails, apron and trough cover
 /// off the playfield, every kit-III node a non-collider after the
 /// pre-existing nodes.

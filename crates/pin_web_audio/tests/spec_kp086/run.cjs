@@ -1,10 +1,10 @@
-// Independent Tester, KP-086 (#180), REQ-WEB-022 / D43: Chromium runner.
+// Independent Tester, KP-086 (#180): Chromium runner.
 //
 // Usage: node run.cjs <config.json>
 // The config (written by tests/spec_kp086_browser.rs) names the mode
 // (digest | protocol | gesture), the directories to serve and the natively
 // computed expected digests. Serves 127.0.0.1 on an ephemeral port with the
-// D43 CSP (no COOP/COEP) and drives the page with Playwright.
+// CSP (no COOP/COEP) and drives the page with Playwright.
 // Prints `KP086 <key> <json>` lines. Exit 0 = pass, 1 = fail, 77 = the
 // environment cannot run the test (playwright or Chromium unavailable).
 'use strict';

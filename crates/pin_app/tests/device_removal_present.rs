@@ -1,6 +1,5 @@
 //! #242 (KP-113): a panic caused by device removal while the render thread
-//! presents is contained and treated as a device loss (SPEC §4 Subphase 6.0
-//! deliverable 1, D19; the R12 windowed evidence).
+//! presents is contained and treated as a device loss (the R12 windowed evidence).
 //!
 //! The render thread's test seam `RenderConfig::inject_present_panic` models
 //! the upstream behaviour (wgpu-core 30.0.1 unwraps `Err(Lost)` while presenting
@@ -32,10 +31,10 @@ use support::{greybox_bundle, on_big_stack};
 const TAG: &str = "[device_removal_present]";
 
 /// Hang guard and start-up budget: counter polls (a `yield_now` and an SDL
-/// pump each) for any one wait. It is a count (D8), not a requirement and
+/// pump each) for any one wait. It is a count, not a requirement and
 /// NOT a wall-clock bound. Sized so the slowest observed WARP render
 /// start-up (about 1.8 s, 70-100 % of the former 5_000_000 guard) fits with
-/// ample margin; see DECISIONS.md `#384 KP-162`.
+/// ample margin; see `#384 KP-162`.
 const MAX_POLLS: u64 = 50_000_000;
 /// Frames presented before an injection.
 const WARM_UP_FRAMES: u64 = 10;
@@ -265,7 +264,7 @@ fn run() -> pin_testmain::Outcome {
     pin_testmain::Outcome::Passed
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1 (D19), requirement 7: the seam is
+/// Requirement 7: the seam is
 /// opt-in, and a run without it shows no device loss.
 fn inert_default(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
     assert!(RenderConfig::default().inject_present_panic.is_none());
@@ -281,7 +280,7 @@ fn inert_default(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
     println!("{TAG} inert default ok");
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1 (D19), scenario A (requirements 1, 2, 6):
+/// Scenario A (requirements 1, 2, 6):
 /// table presenter, two injected device-removal panics on the same run, each
 /// counted once, rebuilt, frames resume within the bound, clean shutdown.
 fn scenario_a_table_presenter(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
@@ -293,7 +292,7 @@ fn scenario_a_table_presenter(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
     println!("{TAG} scenario A ok");
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1 (D19), scenario B (requirement 3): the
+/// Scenario B (requirement 3): the
 /// debug presenter (no table) recovers from one injected device-removal panic.
 fn scenario_b_debug_presenter(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
     let r = rig(video, "device removal debug", false, false, true);
@@ -303,7 +302,7 @@ fn scenario_b_debug_presenter(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
     println!("{TAG} scenario B ok");
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1 (D19), scenario C (requirement 4): with
+/// Scenario C (requirement 4): with
 /// both `force_device_loss` and `inject_present_panic` set, a forced loss is
 /// counted and rebuilt once and the idle cell adds no extra loss.
 fn scenario_c_forced_loss_with_cell(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
@@ -330,7 +329,7 @@ fn scenario_c_forced_loss_with_cell(video: &sdl3::VideoSubsystem, pump: &mut sdl
     println!("{TAG} scenario C ok");
 }
 
-/// SPEC §4 Subphase 6.0 deliverable 1 (D19), scenario D (requirement 5): a
+/// Scenario D (requirement 5): a
 /// panic that is not a device removal is not swallowed: the render thread
 /// exits, no loss or rebuild is counted, and shutdown reports the panic.
 fn scenario_d_unrelated_panic(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {

@@ -1,4 +1,4 @@
-//! Subphase 2.9 spec tests (Independent Tester), T3: determinism (D9).
+//! Subphase 2.9 spec tests (Independent Tester), T3: determinism.
 //! Same (bundle, seed, skill, games) => byte-identical `to_json()` outside
 //! the `"timing"` section, for repeated runs and any thread count; different
 //! seeds play differently; a manually driven `Bot` gives identical

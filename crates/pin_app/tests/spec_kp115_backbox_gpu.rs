@@ -1,6 +1,5 @@
 //! #115 KP-034 spec tests (Independent Tester): the backglass and the score
-//! display drawn on the 3D backbox (SPEC §7.1 REQ-VIEW-002, REQ-VIEW-003;
-//! D30 image-test order, REQ-VIS-003), on a real adapter (gpu-tests; never
+//! display drawn on the 3D backbox (image-test order), on a real adapter (gpu-tests; never
 //! skips: PIN_REQUIRE_GPU=1, lavapipe in CI).
 //!
 //! Black-box: the grey box is rendered through the public `TableRenderer`
@@ -13,10 +12,9 @@
 //! rendered with.
 //!
 //! Neutral post chain (linear tone map, no bloom, blur or AA, exposure 0.5)
-//! wherever pixels are compared or decoded (docs/DECISIONS.md "#114 KP-033
-//! (tester) — Identity checks with bloom off"; "#115 KP-034 (tester) — …").
+//! wherever pixels are compared or decoded ("#115 KP-034 (tester) — …").
 //!
-//! D30 order: every test asserts on pixels first; the images go to
+//! Order: every test asserts on pixels first; the images go to
 //! `<CARGO_TARGET_DIR>/images/kp115/` after the analytic checks ran.
 #![cfg(feature = "gpu-tests")]
 
@@ -139,7 +137,7 @@ fn dmd_renders() -> &'static DmdRenders {
     })
 }
 
-/// REQ-VIEW-002 (deliverable 1; issue acceptance "DMD all lit vs all off
+/// (deliverable 1; issue acceptance "DMD all lit vs all off
 /// changes only pixels inside the projected display quad (outside ≤
 /// 1/255)"): the grey box from the Standard preset (960×540, neutral post
 /// chain, no ball) with the score display overridden by an all-lit and an
@@ -244,7 +242,7 @@ fn tex_means(spec: DmdSpec, p: Pattern, dot_px: u32) -> (f64, f64) {
     (luma_lin(mean_linear_all(&img)), luma_lin(enc_decoded))
 }
 
-/// REQ-VIEW-002 (deliverable 2; issue acceptance "the HDR mean ratio
+/// (deliverable 2; issue acceptance "the HDR mean ratio
 /// matches the texture ratio within 10 %"): over the visible display quad
 /// shrunk by 2 px, the ratio of the mean linear luma (8-bit sRGB decoded;
 /// the linear tone map and exposure cancel in the ratio) of the all-lit and
@@ -252,8 +250,7 @@ fn tex_means(spec: DmdSpec, p: Pattern, dot_px: u32) -> (f64, f64) {
 /// texture rendered by the public DMD renderer, R_tex. The lit frame must
 /// not clip (no 255 channel in the region). Beyond the brief, the
 /// off-independent quotient (half − off) / (lit − off) of a checkerboard
-/// frame also matches the texture's within 10 % (docs/DECISIONS.md "#115
-/// KP-034 (tester) — HDR ratio of the backbox DMD").
+/// frame also matches the texture's within 10 %.
 #[test]
 fn req_view_002_dmd_hdr_ratio_matches_texture_ratio() {
     let d = dmd_renders();
@@ -410,7 +407,7 @@ fn snap_with_lamp(level: f32) -> FrameStateSnapshot {
     s
 }
 
-/// REQ-VIEW-002 (deliverable 3): the translite is drawn upright and follows
+/// Deliverable 3: the translite is drawn upright and follows
 /// its lamps inside its quad only. A translite whose art is white in its
 /// upper-left quadrant and black elsewhere, seen from the Standard camera
 /// (neutral post chain): over the visible `cabinet.backbox.translite`
@@ -557,7 +554,7 @@ fn no_cabinet(v: &TableVisuals) -> TableVisuals {
     n
 }
 
-/// REQ-VIEW-002 (deliverable 4): `backbox_shows_displays()` is
+/// Deliverable 4: `backbox_shows_displays()` is
 /// (translite on the backbox, score display on the backbox): `(true, true)`
 /// for the grey box with the default options; `(false, false)` with
 /// `backbox_displays: false`, without a cabinet, or without display assets;
@@ -632,7 +629,7 @@ fn req_view_002_backbox_shows_displays_reports_what_is_drawn() {
     );
 }
 
-/// REQ-VIEW-002 (deliverable 5, redraw only on change): the same snapshot
+/// Deliverable 5, redraw only on change: the same snapshot
 /// with the same override rendered twice gives the same frame byte for
 /// byte; another override frame changes the frame (inside the display
 /// quad); going back restores the first frame byte for byte.
@@ -679,7 +676,7 @@ fn req_view_002_display_redraw_only_on_change() {
     );
 }
 
-/// REQ-VIEW-002 / REQ-VIS-003 (deliverable 6, byte identity): with
+/// Deliverable 6, byte identity: with
 /// `backbox_displays: false` the grey box's frame (an override set, empty
 /// routes) equals the frame of the same visuals with `displays: None` byte
 /// for byte (the backbox keeps the generator's plain materials), with the
@@ -771,8 +768,8 @@ fn req_view_002_req_vis_003_no_backbox_display_frames_are_byte_identical() {
     assert!(fails.is_empty(), "byte identity:\n{}", fails.join("\n"));
 }
 
-/// REQ-VIEW-003 (deliverable 8, GPU part): the playfield frame of
-/// multi-monitor cabinet mode (the Cabinet camera preset, REQ-CAM-004,
+/// Deliverable 8, GPU part: the playfield frame of
+/// multi-monitor cabinet mode (the Cabinet camera preset,
 /// renderer built with `backbox_displays: false`) equals the frame of the
 /// same visuals with `displays: None` byte for byte (no display texture is
 /// drawn on the backbox), with and without an override set, for the

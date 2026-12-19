@@ -1,5 +1,5 @@
 //! #179 KP-085 implementer tests of the web loop's input placement and
-//! allocation behaviour (D44; REQ-WEB-017, REQ-WEB-019, REQ-LAT-004 on the
+//! allocation behaviour (on the
 //! browser clock; R4).
 //!
 //! The placement tests drive `pin_input`'s `InputIngest` and
@@ -148,19 +148,19 @@ fn check_placement(start: f64, stamps: &[f64]) {
     }
 }
 
-/// REQ-WEB-019, REQ-LAT-004: start 0, all three staging modes.
+/// Start 0, all three staging modes.
 #[test]
 fn placement_exact_start_zero_req_web_019() {
     check_placement(0.0, &[0.0, 50.25, 100.0, 150.5, 200.75, 1000.0]);
 }
 
-/// REQ-WEB-019, REQ-LAT-004: a nonzero start (1234.5 ms).
+/// A nonzero start (1234.5 ms).
 #[test]
 fn placement_exact_nonzero_start_req_web_019() {
     check_placement(1234.5, &[1234.0, 1300.5, 1400.0, 1500.25, 1612.0]);
 }
 
-/// REQ-WEB-019, REQ-LAT-004, REQ-WEB-017: after ticks were dropped the
+/// After ticks were dropped the
 /// epoch absorbs the drop; an event stamped after it is placed on the new
 /// epoch, and one stamped inside the dropped time is applied by the next
 /// executed tick.

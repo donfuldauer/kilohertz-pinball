@@ -1,10 +1,10 @@
-//! The random-number helpers both backends draw through (R3, SPEC §3.4).
+//! The random-number helpers both backends draw through (R3).
 //!
 //! Lua's `math.random` / `pinball.random` and the Wasm `pinball.random`
 //! import use exactly these functions over the sim-owned [`Pcg32`], so the
 //! two backends produce the same draw sequence for the same seed. They
 //! follow Lua 5.4's `math.random` (`project` by masked rejection, `I2d` for
-//! floats) and are built under every feature combination (REQ-WEB-001).
+//! floats) and are built under every feature combination.
 
 use pin_core::{Pcg32, Rng};
 

@@ -1,4 +1,4 @@
-//! External-force hooks: Magnus effect and magnetic remanence (PLAN.md §3.2).
+//! External-force hooks: Magnus effect and magnetic remanence.
 //!
 //! Owner: Subphase 2.7.
 //!

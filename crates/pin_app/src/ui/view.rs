@@ -6,7 +6,7 @@
 //! state (so the state machine stays the single source of truth) and also
 //! returned. The focused row is highlighted, so cabinet navigation is visible.
 //!
-//! Large lists stay cheap (SPEC §4 Subphase 4.4, D25):
+//! Large lists stay cheap:
 //! * the table list is virtualised: rows have a fixed height (`table_row_height`:
 //!   a title line plus an author / badges line, clipped to the row) and only
 //!   the rows inside the scroll viewport are laid out, so 4,096 tables cost
@@ -822,7 +822,7 @@ fn hint_font(ui: &egui::Ui) -> egui::FontId {
     )
 }
 
-/// Height to reserve for the footer (SPEC §4 Subphase 4.4, #350): the notice
+/// Height to reserve for the footer (#350): the notice
 /// line plus the hint laid out at the available width (it wraps to several
 /// rows in a narrow window), never less than the old three-line budget.
 fn footer_height(ui: &egui::Ui) -> f32 {
@@ -875,7 +875,7 @@ fn button_name(button: pin_input::GamepadButton) -> &'static str {
     }
 }
 
-/// The whole menu footer hint line (SPEC §4 Subphase 4.4): the navigation
+/// The whole menu footer hint line: the navigation
 /// clauses followed by the rescan clause, separated by ` · `. The rescan key
 /// and button names are derived from [`MENU_RESCAN_SCANCODE`] and
 /// [`MENU_RESCAN_BUTTON`], so the hint follows the bindings.
@@ -1040,7 +1040,7 @@ mod tests {
         assert!(card_texture(&f.ctx, &image).is_none());
     }
 
-    /// SPEC §4 Subphase 4.4 (#350): the hint names the rescan inputs derived
+    /// #350: the hint names the rescan inputs derived
     /// from the bindings.
     #[test]
     fn spec_4_4_hint_names_rescan_inputs() {
@@ -1053,7 +1053,7 @@ mod tests {
         assert_eq!(button_name(pin_input::GamepadButton::South), "button");
     }
 
-    /// SPEC §4 Subphase 4.4 (#350): every pre-existing clause survives, in
+    /// #350: every pre-existing clause survives, in
     /// order, before the rescan clause.
     #[test]
     fn spec_4_4_hint_keeps_existing_clauses_in_order() {
@@ -1074,7 +1074,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#350): an open-menu frame renders the rescan
+    /// #350: an open-menu frame renders the rescan
     /// words in the footer text shapes and the footer stays within its area.
     #[test]
     fn spec_4_4_frame_shows_rescan_hint() {
@@ -1090,7 +1090,7 @@ mod tests {
         assert!(all.contains("rescan"));
     }
 
-    /// SPEC §4 Subphase 4.4 (#350): at 480 px wide the hint wraps to several
+    /// #350: at 480 px wide the hint wraps to several
     /// rows and its whole galley (so "rescan") lies inside the clip rect of
     /// the footer and the screen; at 1280x720 it stays one row.
     #[test]
@@ -1135,7 +1135,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): with 4,096 tables one frame lays out
+    /// #131: with 4,096 tables one frame lays out
     /// only the rows in view: a bounded number of shapes, about what a
     /// screenful of 40 tables costs.
     #[test]
@@ -1160,7 +1160,7 @@ mod tests {
         assert!(b <= a + 10, "4,096 tables: {b} shapes, 40 tables: {a}");
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): a focus change scrolls the focused row
+    /// #131: a focus change scrolls the focused row
     /// into view even when it was never laid out (far down a long list).
     #[test]
     fn spec_4_4_focus_scrolls_into_view() {
@@ -1182,7 +1182,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): focusing more tables than the
+    /// #131: focusing more tables than the
     /// texture budget holds keeps the uploaded bytes within
     /// `PREVIEW_TEXTURE_BUDGET_BYTES` after every frame, always keeps the
     /// focused one, and evicts least recently used first.
@@ -1221,7 +1221,7 @@ mod tests {
         assert!(f.view.preview_texture_bytes() <= PREVIEW_TEXTURE_BUDGET_BYTES);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): textures of tables that are no longer
+    /// #131: textures of tables that are no longer
     /// listed are dropped on the next frame, and the byte count follows.
     #[test]
     fn spec_4_4_removed_tables_drop_their_textures() {

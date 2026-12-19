@@ -5,7 +5,7 @@ See [Choosing and tuning pinball parts](PARTS.md) for the hardware cross-referen
 See [Customizing a table](CUSTOM_PARTS.md) for import, materials, hit switches,
 levelers and tilt settings. Use [CAD export](CAD.md) to inspect the built geometry.
 
-## `layout.toml` (input to `pin_tablegen`, PLAN.md Appendix A.3)
+## `layout.toml` (input to `pin_tablegen`)
 
 Run `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`. The
 base `table.toml` holds switches, coils, lamps, rules and hand-made splines;
@@ -85,8 +85,7 @@ loader) before shipping.
 
 ## Rules scripts (Lua)
 
-Rules run under the sandbox and budgets below. Each rule names the
-`docs/DECISIONS.md` section it comes from.
+Rules run under the sandbox and budgets below.
 
 - **Use an explicit order.** Never depend on `pairs` order, even for string or
   integer keys. Iterate a dense array in index order or sort keys first.
@@ -105,19 +104,15 @@ Rules run under the sandbox and budgets below. Each rule names the
 - **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
   instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
   stays at 1 M instructions and 16 MiB.
-  (DECISIONS.md "4.2 — fix round 3 (review B10–B14, N9, N10)")
 - **Strings over 64 KiB.** Creating a string longer than 64 KiB raises a Lua
   error (a `Runtime` fault, not a memory abort). The cap bounds the cost of
   `..`, `==`, `string.rep`, `upper`, `find` and every other per-byte operation.
-  (DECISIONS.md "4.2 — fix round 1 (review B1–B6, N1–N4)")
 - **Memory guidance.** Under the engine config a script that keeps more than
   about 1.2 MB live while allocating about 1.6 MB of garbage per tick faults
   (a full collection costs heap/64), and 60 strings of 65 KB in one callback
-  exceed the instruction budget. This figure comes from the 4.2 review note in
-  `docs/HUMAN_QUEUE.md` (moved to issue #127); `docs/DECISIONS.md` holds no
-  section with the 1.2 MB and 1.6 MB figures, so the measurements that are in
-  it follow.
-  (HUMAN_QUEUE.md "[4.2 review, non-blocking] Table authors", no DECISIONS.md section)
+  exceed the instruction budget. This figure comes from the 4.2 review note (moved to
+  issue #127), which holds no section with the 1.2 MB and 1.6 MB
+  figures, so the measurements that are in it follow.
 - **Measured heap behaviour.** In real allocator bytes, a script that fills
   tables per tick had a live heap of 1 419 345 B after 14 000 tables and
   1 579 451 B after 16 000, which is 517 701 B below the 2 MiB cap, and jumped
@@ -125,16 +120,13 @@ Rules run under the sandbox and budgets below. Each rule names the
   that makes every collection an emergency one faulted with `BudgetExceeded`
   from a live heap of about 1.1 MB up, and ran clean at about 0.65 MB and
   below and on an empty heap.
-  (DECISIONS.md "KP-068 — emergency_gc_is_charged sizing after KHZ 34")
 - **What the cap counts.** The cap counts logical LP64 sizes (`Table` 56 bytes,
   `CallInfo` 64, `TString` header 24, and so on), the same on every target,
   not the real allocator bytes of the measurement above; the host's own
   bookkeeping words are not charged.
-  (DECISIONS.md "#168 KP-074 — Logical size table and where each allocation is accounted")
 - **Allocation inside the Lua VM.** The Lua VM allocates inside its capped
   arena during a tick; this is an accepted exemption to the "no allocation on
   the sim thread" rule for Lua only. Wasm rules are not exempt.
-  (DECISIONS.md "2.5 — allocation guard and the Lua arena")
 
 ## Rules modules (Wasm)
 
@@ -150,21 +142,18 @@ is compiled; a module over any limit is a load error naming the limit.
 - **Build guests in release.** Rules must be built in release. The headroom
   figures below were measured on a release and an `opt-level=s` build of a
   realistic guest.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Accepted proposals.** Wasm 1.0 plus mutable globals, sign extension,
   saturating float-to-int, multi-value, bulk memory and reference types.
   SIMD (`+simd128`), relaxed SIMD, tail calls and extended-const are rejected,
   as is everything else that is off. A guest built for `wasm32` with rustc
   uses bulk memory (`memory.fill` for `memset`) and reference types
   (`call_indirect` table-index encoding) by default, so both stay enabled.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Compile-cost limits.** Each operator is charged by cost class (weight 1
   for plain operators, 8 for calls, 64 for `call_indirect`, table access, bulk
   and library operators). Limits: `MAX_OPERATOR_COST` 131 072 (sum of
   weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29 (per function, the
   sum of the squares of the weights inside loops), `MAX_NESTING` 512 nested
   blocks, loops nested at most 32 deep.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Other size limits.** Binary at most 1 MiB; WAT text at most 4 MiB; at most
   2 048 functions; function body at most 256 KiB; locals 1 024 per function and
   65 536 in all; operators 65 536 per function; 4 096 blocks, loops and ifs in
@@ -174,26 +163,21 @@ is compiled; a module over any limit is a load error naming the limit.
   elements in all; 1 024 element items in all; merge work 65 536, branch work
   2 097 152 and pressure work 8 388 608. Round 3 replaced the operator and
   nesting rows of this table (above); the other rows stand.
-  (DECISIONS.md "4.5 — fix round 2 (review B1 compile cost, N7)")
 - **Stack.** Recursion deeper than 256 KiB of Wasm stack (`MAX_WASM_STACK_BYTES`)
   traps and is a normal fault; the host thread that calls a Wasm backend needs
   at least 2 MiB of stack (`MIN_HOST_STACK_BYTES`).
-  (DECISIONS.md "4.5 — fix round 1 (review B1, N1–N5)")
 - **Memory, tables and state.** `memory.grow` past the memory cap returns -1 to
   the guest (no trap); a declared initial memory above the cap is a load
   error; at most 4 tables of at most 65 536 elements each; a save-state blob
   over 64 KiB means "no state".
-  (DECISIONS.md "4.5 — Wasm backend: sandbox, state protocol and load-time rules")
 - **Headroom of a realistic guest** (release / `opt-level=s`): merge work
   7.0 % / 4.0 % of its limit (the closest), branch work 3.4 % / 1.5 %,
   operator cost 2.9 % / 2.3 %, nesting 33 / 37 of 512, imports 17 of 64,
   everything else below 10 %.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Not the same feature set as the browser build.** The audit module of the
   browser build of the Lua VM is validated against a different list that
   allows `+simd128` and Wasm exception handling. That list does not apply to
   rules modules, which may not use SIMD.
-  (DECISIONS.md "KP-072 — Independent Tester: the pinned Wasm feature list of the module audit")
 
 ## Bundles
 
@@ -210,8 +194,7 @@ inside. The player does not need the build scripts.
   looks at exactly one end record, so a comment that contains the signature
   does not confuse it. To repair a file that has data in front of the
   archive, run `zip -A <file>` (this repair advice comes from
-  `docs/HUMAN_QUEUE.md`, moved to issue #127).
-  (DECISIONS.md "4.1 — fix task H, review round 1 (B1–B4 and follow-ups)")
+  a review note, moved to issue #127).
 - **A collider's physics material comes from its glTF material name.** Every
   collider node (extras `collider: true`) gets the physics material named by
   its glTF PBR material: one of `steel`, `ceramic`, `plastic`, `resin`,
@@ -219,7 +202,6 @@ inside. The player does not need the build scripts.
   not one of those seven (`Paint`, `Rubber`, `Material.001`), the collider is
   silently wood. The playfield mesh and the backbox colliders use the same
   rule.
-  (DECISIONS.md "w7pre-backbox-colliders — backbox colliders in the runtime world (2026-11-17)")
 - **The `material` node extra overrides the name rule.** A node (or its mesh)
   may carry extras `material`: a string equal to one of the seven names above,
   in lower case. It sets the collider's physics material whatever the glTF
@@ -237,12 +219,10 @@ inside. The player does not need the build scripts.
   { "collider": true, "collision_layer": 2, "material": "rubber" }
   ```
 
-  (DECISIONS.md "#127 — Authoring rules and the `material` glTF extra")
 - **Generated tables already agree.** `pin_tablegen` writes each collider's
   extras `material` equal to its glTF material name (`Material::name()`), so
   the extra and the name rule give the same material and generated tables load
   as before.
-  (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
 
 ## Tuning pop bumpers
 
@@ -376,17 +356,14 @@ For independent buttons, keep `DedicatedButton` with `left_upper` or
   rolling floor from abutting cuboids: a ball hops at the seam of two flush
   cuboids. Generated tables use triangle meshes, where the welded-edge rule
   applies.
-  (DECISIONS.md "Orchestrator — 2.2 review round 1 rulings")
 - **Flippers on inverted playfield planes use exactly -Z.** A flipper's angle 0
   is world +X carried along by the shortest rotation taking world +Z to the
   mounting normal, and +angles are counter-clockwise seen from the tip of the
   normal; the one normal with no shortest rotation, -Z, uses the half turn about
   +X. So mount an inverted flipper with the normal exactly (0, 0, -1).
-  (DECISIONS.md "2.3 — Flipper solver (standard, upper, zipper, Thing Flip)")
 - **Normals near -Z.** Normals with z below -0.999999 (up to about 0.08 degrees
   off -Z) use a fixed frame instead of the shortest-rotation one. Use exactly -Z
   rather than a nearly -Z normal.
-  (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
 
 ## Higher-resolution playfield prints
 
@@ -772,8 +749,28 @@ GENERATION_BUNDLES="$PWD/target/eras" cargo test -p pin_sim --test generations -
 
 Copy [Deep Current's motor manifest](../tables/generations/deep_current/motors.toml)
 to the bundle root. Remove any unwanted assembly. The file may contain up to eight
-motors and must fit in 64 KiB. See [SPEC A.3b](SPEC.md#a3b-motorstoml-optional-bundle-file-cr-021-and-cr-022)
-for limits and orientation conventions.
+motors and must fit in 64 KiB. The limits and orientation conventions:
+
+- `schema_version = 1`. Both arrays, `[[discs]]` and `[[indexed_targets]]`, are
+  optional; a missing file adds no bodies, switches or slots.
+- Each body has a unique `id`, a declared `coil`, a `position` in mm (absolute
+  coordinate limit 5000 mm) and an optional collision `layer` (0–7, default 0).
+  Drive it with the existing coil pulse and hold commands.
+- A disc's centre lies on the playing surface. `radius` is 10–125 mm, the `rpm`
+  magnitude 1–360 about +Z, and `spin_up_ms` (spin-up and run-down) 10–10,000 ms.
+- An indexed target pivots around its base centre. Its square is 12–150 mm wide
+  (`width`) and 10–200 mm tall (`height`). The live face points at `angle_deg`
+  in −360..360, measured counter-clockwise from +X. A rising coil edge at rest
+  starts a 90° positive rotation lasting `step_ms`, 80–5000 ms. Only the
+  presented face scores at a detent. The four `switches` are distinct, listed in
+  activation order. A player cannot skip a detent by holding the coil on.
+- Both mechanisms need clearance for their entire swept volumes.
+- Dynamic snapshot slots after the ordinary mechs hold the discs, then the
+  targets, in declaration order; a manifest whose slots exceed the snapshot
+  capacity is rejected. Each published position is the absolute pivot in metres,
+  and its quaternion rotates local +X around +Z. The target's first face is local
+  +X, the next local −Y. The initial angle is included in the published target
+  orientation.
 
 1. Set each pivot in millimetres at its deck surface and match the collision
    layer. Leave room for the disc radius or the square bank's half diagonal

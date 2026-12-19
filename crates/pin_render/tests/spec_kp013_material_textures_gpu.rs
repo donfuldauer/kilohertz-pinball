@@ -1,6 +1,6 @@
 //! #93 KP-013 independent spec tests (GPU): material textures on the PBR path
-//! (REQ-VIS-003, docs/SPEC.md §7.4; REQ-CAB-002, §7.3), black-box and
-//! analytic only (image policy D30: no stored snapshots; sample renders go to
+//! black-box and
+//! analytic only (image policy: no stored snapshots; sample renders go to
 //! the system temp directory for the verifier's visual checklist).
 //!
 //! Scene: `MeshGeometry::quad(1.0)` face-on at z = 0, camera on +z looking at
@@ -382,7 +382,7 @@ fn lit_checker_sweep(zone: Zone, centre: bool, blocks: bool, sample: &str) {
     }
 }
 
-/// REQ-VIS-003 acceptance 1: a 2x2 sRGB checker (four solid 32x32 blocks of
+/// A 2x2 sRGB checker (four solid 32x32 blocks of
 /// a 64x64 texture, so linear magnification is exact inside each quadrant)
 /// under one light; each
 /// quadrant's interior region mean (>= 3 px from the quad edge and from the
@@ -393,7 +393,7 @@ fn req_vis_003_srgb_checker_quadrant_means() {
     lit_checker_sweep(full_quadrant, false, true, "checker_lit");
 }
 
-/// REQ-VIS-003 acceptance 1 (on-axis-equivalent form): the pixel at the
+/// Acceptance 1 (on-axis-equivalent form): the pixel at the
 /// centre of each quadrant (it samples the texel centre exactly) equals
 /// decoded albedo x I/(pi d^2) x (d/r)^3 within 3 %.
 #[test]
@@ -401,7 +401,7 @@ fn req_vis_003_srgb_checker_quadrant_centres() {
     lit_checker_sweep(full_quadrant, true, false, "checker_lit_centres");
 }
 
-/// REQ-VIS-003 acceptance 1, filter-agnostic variant: the same analytic
+/// Acceptance 1, filter-agnostic variant: the same analytic
 /// comparison on the outer part of each quadrant (quad edge to texel
 /// centre), where nearest and bilinear magnification agree.
 #[test]
@@ -409,7 +409,7 @@ fn req_vis_003_srgb_checker_outer_zone_means() {
     lit_checker_sweep(flat_zone, false, false, "checker_lit_outer");
 }
 
-/// REQ-VIS-003 / REQ-CAB-002: texel (0,0) is the top-left quadrant, (1,0)
+/// Texel (0,0) is the top-left quadrant, (1,0)
 /// top-right, (0,1) bottom-left, (1,1) bottom-right (row 0 of the data is
 /// the top row, v down).
 #[test]
@@ -519,7 +519,7 @@ fn emissive_sweep(zone: Zone, blocks: bool) {
     }
 }
 
-/// REQ-VIS-003 acceptance 2: emissive texture only, black environment and no
+/// Emissive texture only, black environment and no
 /// lights: every pixel of each quadrant interior renders decoded value x scale
 /// (1 % + 2e-3), scale sweep {0.5, 1, 3}; scale 0 is exactly black.
 #[test]
@@ -527,7 +527,7 @@ fn req_vis_003_emissive_texture_adds_decoded_value_times_scale() {
     emissive_sweep(full_quadrant, true);
 }
 
-/// REQ-VIS-003 acceptance 2, filter-agnostic variant on the outer zone of each
+/// Acceptance 2, filter-agnostic variant on the outer zone of each
 /// quadrant (quad edge to texel centre).
 #[test]
 fn req_vis_003_emissive_texture_outer_zone() {
@@ -629,14 +629,14 @@ fn additive_sweep(zone: Zone, blocks: bool) {
     }
 }
 
-/// REQ-VIS-003: the draw's own emissive adds to texture x scale; with a base
+/// The draw's own emissive adds to texture x scale; with a base
 /// texture under a light the result is base-lit term + emissive term (3 %).
 #[test]
 fn req_vis_003_emissive_is_additive() {
     additive_sweep(full_quadrant, true);
 }
 
-/// REQ-VIS-003: the additivity check on the outer zone of each quadrant
+/// The additivity check on the outer zone of each quadrant
 /// (filter-agnostic).
 #[test]
 fn req_vis_003_emissive_is_additive_outer_zone() {
@@ -655,7 +655,7 @@ fn big_checker() -> Vec<u8> {
     v
 }
 
-/// REQ-VIS-003 acceptance 3 / REQ-CAB-002: a minified 1-pixel checker
+/// Acceptance 3 /: a minified 1-pixel checker
 /// averages 0.5 +- 2 % with no tile variance. Footprint sweep: 7 px (36 texels
 /// per pixel, region mean), 6 px, 20 px and 48 px (5.3 texels per pixel; every
 /// 4x4 sub-block mean within 2 %).
@@ -724,7 +724,7 @@ fn req_vis_003_minified_checker_averages_half() {
     }
 }
 
-/// REQ-VIS-003: mips are not over-selected. An 8x8 checker magnified onto a
+/// Mips are not over-selected. An 8x8 checker magnified onto a
 /// 100-pixel quad shows near-1 / near-0 at each texel centre (0.9 / 0.1).
 #[test]
 fn req_vis_003_magnified_checker_not_blurred() {
@@ -783,7 +783,7 @@ fn cell_pixel(cam: &Cam, c: u32, r: u32) -> (u32, u32) {
     cam.pixel_of(x, y)
 }
 
-/// REQ-CAB-002 (art surfaces) / REQ-VIS-003: UVs scaled to [0,2]: Repeat
+/// (art surfaces) /: UVs scaled to [0,2]: Repeat
 /// shows four copies of the 2x2 pattern, Clamp extends the last texel over
 /// the right and bottom halves.
 #[test]
@@ -832,7 +832,7 @@ fn req_cab_002_repeat_and_clamp_wrap() {
     }
 }
 
-/// REQ-CAB-002: base Repeat and emissive Clamp in one material behave
+/// Base Repeat and emissive Clamp in one material behave
 /// independently (each keeps its own sampler).
 #[test]
 fn req_cab_002_mixed_wrap_modes_are_independent() {
@@ -1052,16 +1052,14 @@ fn req_vis_003_f16_helper_rejects_infinity() {
     f32_to_f16_bits(f32::NEG_INFINITY);
 }
 
-/// REQ-VIS-003 acceptance 4: with no textures bound the textured entry point
+/// With no textures bound the textured entry point
 /// renders bit-identically to `render_to_image`. A `Some(id)` made from
 /// (None, None, 1.0) matches within one Rgba16Float ULP on c0..c2 with exact
 /// alpha, and at most 1 % of all channels may differ at all: the textured
 /// and untextured shaders are different pipelines (vs_main_tex / fs_opaque_tex
 /// against fs_opaque) that the driver compiles separately (e.g. Metal with
 /// fast math on), so a few f32 ULP can flip an f16 rounding even though the
-/// multiply by 1.0 and add of 0.0 are exact. See docs/DECISIONS.md
-/// "#386 KP-167 — Default-texture identity is asserted to one Rgba16Float
-/// ULP" (and "#93 KP-013 — material texture binding").
+/// multiply by 1.0 and add of 0.0 are exact.
 #[test]
 fn req_vis_003_untextured_path_is_unchanged() {
     let ctx = need_gpu!();
@@ -1085,7 +1083,7 @@ fn req_vis_003_untextured_path_is_unchanged() {
     assert_eq!(reference.pixels.len(), dflt.pixels.len());
     let total = reference.pixels.len() * 4;
     let budget = total / 100;
-    // D30 analytic guard: the reference is not blank, so the 1 % budget
+    // Analytic guard: the reference is not blank, so the 1 % budget
     // cannot pass on an empty render (clear colour f.clear = [0.02, 0.03,
     // 0.04, 1]).
     let clear = [0.02f32, 0.03, 0.04];
@@ -1126,7 +1124,7 @@ fn req_vis_003_untextured_path_is_unchanged() {
     );
 }
 
-/// R11 / REQ-VIS-003: bad arguments are errors, never panics, and leave the
+/// R11 /: bad arguments are errors, never panics, and leave the
 /// renderer usable.
 #[test]
 fn r11_errors_and_robustness() {
@@ -1233,7 +1231,7 @@ fn r11_errors_and_robustness() {
     assert!(img.pixels.iter().all(|p| p.iter().all(|v| v.is_finite())));
 }
 
-/// REQ-VIS-003: 50 textured materials, ids distinct, each renders its own
+/// 50 textured materials, ids distinct, each renders its own
 /// colour.
 #[test]
 fn req_vis_003_fifty_materials_distinct() {

@@ -1,5 +1,5 @@
 //! KP-131 (issue #282), Independent Tester, black box: the `standup_target`
-//! mech kind (SPEC §7.4 REQ-VIS-001, Appendix A.1 `[[mechs]]`).
+//! mech kind (`[[mechs]]`).
 //!
 //! `kind = "standup_target"` parses to `MechKind::StandupTarget` and
 //! serialises back to the same string; every previous kind string still parses
@@ -32,7 +32,7 @@ fn parse(kind: &str, extra: &str) -> Result<MechDef, toml::de::Error> {
     toml::from_str::<MechDef>(&def_text(kind, extra))
 }
 
-/// REQ-VIS-001: `standup_target` parses to `MechKind::StandupTarget`, with
+/// `standup_target` parses to `MechKind::StandupTarget`, with
 /// the stand-up's own keys.
 #[test]
 fn req_vis_001_standup_target_parses() {
@@ -54,7 +54,7 @@ fn req_vis_001_standup_target_parses() {
     assert!(d.length.is_none() && d.height.is_none() && d.thickness.is_none());
 }
 
-/// REQ-VIS-001: serialising a stand-up gives `kind = "standup_target"` and
+/// Serialising a stand-up gives `kind = "standup_target"` and
 /// the result parses back to an equal entry.
 #[test]
 fn req_vis_001_standup_target_round_trips() {
@@ -68,7 +68,7 @@ fn req_vis_001_standup_target_round_trips() {
     assert_eq!(back, d);
 }
 
-/// REQ-VIS-001: every previous kind string still parses to its variant and
+/// Every previous kind string still parses to its variant and
 /// serialises back to the same string; no previous kind became the new one.
 #[test]
 fn req_vis_001_previous_kinds_are_unchanged() {
@@ -81,7 +81,7 @@ fn req_vis_001_previous_kinds_are_unchanged() {
     }
 }
 
-/// REQ-VIS-001: an unknown kind (and near misses of the new one) is an error.
+/// An unknown kind (and near misses of the new one) is an error.
 #[test]
 fn req_vis_001_unknown_kind_is_an_error() {
     for s in [
@@ -99,7 +99,7 @@ fn req_vis_001_unknown_kind_is_an_error() {
     }
 }
 
-/// REQ-VIS-001: an unknown key on a stand-up entry is still rejected.
+/// An unknown key on a stand-up entry is still rejected.
 #[test]
 fn req_vis_001_unknown_key_on_a_standup_is_rejected() {
     assert!(parse("standup_target", "").is_ok());
@@ -108,7 +108,7 @@ fn req_vis_001_unknown_key_on_a_standup_is_rejected() {
     assert!(parse("standup_target", "drop_speed = 3.0\n").is_err());
 }
 
-/// REQ-VIS-001: through a whole table: the Tester's fixture table parses to a
+/// Through a whole table: the Tester's fixture table parses to a
 /// stand-up between the other two mechs, serialises with
 /// `kind = "standup_target"`, re-parses equal, and an unknown key added to
 /// the stand-up's entry makes the table an error.

@@ -1,5 +1,5 @@
 //! #103 implementer tests: the simulation publishes mech motion
-//! (REQ-VIS-002, SPEC Appendix A "Dynamic mesh slot convention").
+//! ("Dynamic mesh slot convention").
 //!
 //! `FrameStateSnapshot::dynamic_meshes[i]` is the slot of the i-th
 //! `[[mechs]]` entry. The fixture table already has one mech (`bumper`,
@@ -314,7 +314,7 @@ fn assert_slots_sane(sim: &Simulation) {
     }
 }
 
-/// REQ-VIS-002 / Appendix A: one slot per mech in `table.toml` order
+/// One slot per mech in `table.toml` order
 /// (count == mechs; bumper, VUK identity; kinds in order as the mech set
 /// sees them), and the load snapshot already has the slots.
 #[test]
@@ -379,7 +379,7 @@ fn all_kinds_count_and_order() {
     });
 }
 
-/// REQ-VIS-002 / Appendix A: a table with no mechs publishes count 0.
+/// A table with no mechs publishes count 0.
 #[test]
 fn no_mechs_publishes_zero() {
     let b = no_mechs_bundle();
@@ -392,7 +392,7 @@ fn no_mechs_publishes_zero() {
     });
 }
 
-/// REQ-VIS-002 / Appendix A: 70 mechs publish 64 slots (the 65th..70th
+/// 70 mechs publish 64 slots (the 65th..70th
 /// are unpublished); 64 mechs publish all 64.
 #[test]
 fn more_than_64_mechs_publish_64() {
@@ -413,7 +413,7 @@ fn more_than_64_mechs_publish_64() {
     }
 }
 
-/// REQ-VIS-002 acceptance "A drop target hit lowers its slot by the target
+/// Acceptance "A drop target hit lowers its slot by the target
 /// height within 1 tick of the drop": the slot z is 0 while up, −height
 /// (30 mm override) on the tick `drop_target_down` turns true, and rises
 /// monotonically to 0 (never below −height) while the reset raises it.
@@ -469,7 +469,7 @@ fn drop_target_slot_drops_by_height_and_rises() {
     });
 }
 
-/// REQ-VIS-002 acceptance "the spinner angle matches its state within
+/// Acceptance "the spinner angle matches its state within
 /// 1e-5": a ball shot through the spinner spins it; on every tick of the
 /// spin-down the slot's rotation about the spinner axis equals
 /// `spinner_state` (mod 2π) within 1e-5, it is a pure rotation about that
@@ -500,7 +500,7 @@ fn spinner_slot_matches_state() {
     });
 }
 
-/// REQ-VIS-002 / Appendix A (sling, kickback: arm translation along the
+/// (sling, kickback: arm translation along the
 /// kick axis; plunger: rod translation along the launch axis, negative =
 /// pulled back): the slot is `u · slider_state.0` within 1e-6 on every
 /// tick of a kick and of a pull and release, with identity orientation.
@@ -551,8 +551,8 @@ fn slider_slots_follow_the_slider() {
     });
 }
 
-/// REQ-VIS-002 / Appendix A (gate and diverter: angle about the hinge,
-/// translation = hinge): identity while closed / off, the documented angle
+/// Gate and diverter: angle about the hinge,
+/// translation = hinge: identity while closed / off, the documented angle
 /// about `−(z × u)` while open / on, position = mech position.
 #[test]
 fn gate_and_diverter_slots() {
@@ -602,8 +602,8 @@ fn gate_and_diverter_slots() {
     });
 }
 
-/// REQ-VIS-002 / Appendix A (newton_ball: the cradle frame, swing within
-/// ±NEWTON_SWING_RANGE_RAD): 0 swing at rest (the load snapshot, ball on
+/// Newton_ball: the cradle frame, swing within
+/// ±NEWTON_SWING_RANGE_RAD: 0 swing at rest (the load snapshot, ball on
 /// its rest point); on every tick the swing is `newton_swing_rad` of the
 /// captive ball's displacement along the path, about the hinge axis and in
 /// range; after a free ball strikes the captive ball it is clearly
@@ -648,7 +648,7 @@ fn newton_ball_slot_swings_in_range() {
     });
 }
 
-/// REQ-VIS-002 (R4/R3 safety): every published quaternion is finite and
+/// R4/R3 safety: every published quaternion is finite and
 /// unit length within 1e-6, and every position finite, on every tick of a
 /// 4 000-tick soak of the all-kinds table with every mech driven.
 #[test]

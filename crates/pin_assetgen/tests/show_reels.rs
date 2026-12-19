@@ -1,4 +1,4 @@
-//! REQ-MEDIA-001. Audit the authored timeline and the generated files together.
+//! Audit the authored timeline and the generated files together.
 use pin_assetgen::media::write_scene_media;
 use pin_core::TableManifest;
 use std::collections::BTreeSet;

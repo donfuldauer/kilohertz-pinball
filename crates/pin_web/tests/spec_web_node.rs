@@ -1,6 +1,5 @@
 //! #177 KP-083 Independent Tester: the Node parity check of the real wasm32
-//! engine module (REQ-WEB-002, REQ-WEB-003, REQ-WEB-005, REQ-WEB-006,
-//! REQ-WEB-007; D43; acceptance "20/20 per-tick parity in Node").
+//! engine module (acceptance "20/20 per-tick parity in Node").
 //!
 //! This wrapper generates everything natively into a scratch folder (the
 //! included bundles with `rules.lua` and `rules.wasm`, per table a 60 000-tick
@@ -256,7 +255,7 @@ fn prepare(dir: &Path) -> PathBuf {
     p
 }
 
-/// REQ-WEB-002/003/005/006/007 in Node: 20/20 per-tick parity (3 tables ×
+/// In Node: 20/20 per-tick parity (3 tables ×
 /// {bot60, pat60, mb8} × {Lua, rules.wasm}, the CI fixture, the 600 000-tick
 /// soak), the committed recordings, `alloc_check` allocs=0 for 3 tables × 2
 /// backends over 60 000 ticks, the Lua stream check, the four corpora line

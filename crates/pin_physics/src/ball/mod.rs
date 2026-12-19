@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 2.2. Stub created by Subphase 1.1.
 //!
-//! The ball dynamics core (PLAN.md §3.2), SI units and `f32` throughout:
+//! The ball dynamics core, SI units and `f32` throughout:
 //!
 //! * [`BallSolver`]: up to [`MAX_BALLS`] free balls; one
 //!   [`step`](BallSolver::step) per 1 ms tick with swept-sphere continuous

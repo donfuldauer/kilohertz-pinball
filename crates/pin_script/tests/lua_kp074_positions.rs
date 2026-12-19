@@ -1,6 +1,6 @@
 #![cfg(feature = "lua")]
-//! #168 KP-074, KHZ 35: SPEC §3.4 (Lua sandbox), D25, REQ-WEB-005 (SPEC §4
-//! Phase 9). String positions of 2^32 and above saturate where `size_t` is
+//! #168 KP-074, KHZ 35: (Lua sandbox). String positions of 2^32 and above saturate where `size_t`
+//! is
 //! 32-bit (wasm32), so `string.sub`, `string.byte`, `string.find` and the
 //! `utf8` functions give the 64-bit build's results for every position: on
 //! wasm32 the stock cast wrapped 2^32 + k to k, and `string.sub("hello",
@@ -196,7 +196,7 @@ fn check(p: i64) {
     }
 }
 
-/// KHZ 35 (REQ-WEB-005): the acceptance example and the integer limits.
+/// KHZ 35: the acceptance example and the integer limits.
 #[test]
 fn khz35_req_web_005_sub_at_2_pow_32_is_empty() {
     assert_eq!(lua_eval("string.sub, 'hello', 2^32"), "");
@@ -247,7 +247,7 @@ fn positions() -> impl Strategy<Value = i64> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
 
-    /// KHZ 35 (SPEC §3.4, REQ-WEB-005): every probed string/utf8 position
+    /// KHZ 35: every probed string/utf8 position
     /// function gives the 64-bit result (no wrap, no read outside the
     /// string, no error where the 64-bit build has none).
     #[test]

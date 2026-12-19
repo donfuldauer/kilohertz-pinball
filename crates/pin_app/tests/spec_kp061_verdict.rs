@@ -1,4 +1,4 @@
-//! KP-061 (#147), REQ-LAT-004 (SPEC §7): the windowed verdict's check a
+//! KP-061 (#147): the windowed verdict's check a
 //! fails a flipper press applied after its first eligible executed tick,
 //! passes a genuine late arrival, and tolerates a press the per-tick input
 //! buffer (256 events) deferred by one to three ticks. Black-box tests of the
@@ -93,7 +93,7 @@ fn mentions_first_eligible(v: &Verdict) -> bool {
         .any(|f| f.contains("first eligible tick"))
 }
 
-/// REQ-LAT-004: a press first eligible in N but applied in N+1 (not
+/// A press first eligible in N but applied in N+1 (not
 /// buffer-deferred) fails check a with the rule named; b, c, d unchanged.
 #[test]
 fn req_lat_004_skipped_eligible_tick_fails_check_a() {
@@ -107,7 +107,7 @@ fn req_lat_004_skipped_eligible_tick_fails_check_a() {
     assert_eq!(v.d, base.d);
 }
 
-/// REQ-LAT-004: a late arrival (received after the drain of every earlier
+/// A late arrival (received after the drain of every earlier
 /// tick) applied in its first eligible tick passes, lateness within the
 /// existing bound.
 #[test]
@@ -125,7 +125,7 @@ fn req_lat_004_late_arrival_in_first_eligible_tick_passes() {
     assert_eq!(v.summary.buffer_deferred_presses, 0);
 }
 
-/// REQ-LAT-004: a buffer-deferred press one tick after its first eligible
+/// A buffer-deferred press one tick after its first eligible
 /// tick passes, is counted and named in the info text.
 #[test]
 fn req_lat_004_buffer_deferred_one_tick_passes_and_is_counted() {
@@ -137,7 +137,7 @@ fn req_lat_004_buffer_deferred_one_tick_passes_and_is_counted() {
     assert_eq!(none.summary.buffer_deferred_presses, 0);
 }
 
-/// REQ-LAT-004: buffer deferral of two and three ticks passes (counted); four
+/// Buffer deferral of two and three ticks passes (counted); four
 /// ticks fails.
 #[test]
 fn req_lat_004_buffer_deferred_multi_tick_bounds() {
@@ -151,7 +151,7 @@ fn req_lat_004_buffer_deferred_multi_tick_bounds() {
     assert!(!v.a.passed(), "4 ticks of deferral must fail");
 }
 
-/// REQ-LAT-004: inconsistent flags fail: deferred with apply == first;
+/// Inconsistent flags fail: deferred with apply == first;
 /// first > apply with and without the flag.
 #[test]
 fn req_lat_004_inconsistent_flags_fail() {
@@ -168,7 +168,7 @@ fn req_lat_004_inconsistent_flags_fail() {
     }
 }
 
-/// REQ-LAT-004: a stalled press follows the same rule; skip fails, equal
+/// A stalled press follows the same rule; skip fails, equal
 /// passes (existing stall allowance still applies).
 #[test]
 fn req_lat_004_stalled_press_follows_first_eligible_rule() {
@@ -238,7 +238,7 @@ fn text_with(row: &str) -> String {
     )
 }
 
-/// REQ-LAT-004 / REQ-LAT-003: the parser accepts 20 columns (#148) and
+/// The parser accepts 20 columns (#148) and
 /// exposes the three values; rejects 16, 18 and 19 fields and a non-integer
 /// received stamp.
 #[test]
@@ -288,7 +288,7 @@ fn req_lat_004_parse_20_columns() {
     );
 }
 
-/// REQ-LAT-004: the text path carries the rule: a skipped press in CSV fails
+/// The text path carries the rule: a skipped press in CSV fails
 /// check a, an equal one passes.
 #[test]
 fn req_lat_004_text_path_applies_the_rule() {
@@ -327,7 +327,7 @@ proptest! {
         let _ = parse_trace(&text_with(&csv_row(&f)));
     }
 
-    /// REQ-LAT-004: with `first <= apply <= first + 3` and the flag set iff
+    /// With `first <= apply <= first + 3` and the flag set iff
     /// `apply > first`, check a passes; with `apply > first` and no flag it
     /// fails naming the rule.
     #[test]

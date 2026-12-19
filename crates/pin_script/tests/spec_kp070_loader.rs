@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D10, SPEC §3.4: `load_backend` picks the backend by the
+//! `load_backend` picks the backend by the
 //! (case-insensitive) extension; a backend that is not built in reports
 //! `UnsupportedBackend`.
 

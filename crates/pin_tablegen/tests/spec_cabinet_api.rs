@@ -1,7 +1,7 @@
 //! Black-box API tests for the cabinet generator (issue #110, KP-029).
 //!
-//! Covers the deliverable "`cabinet.glb` with stable node names, UVs and material references"
-//! (REQ-CAB-001, REQ-CAB-007) and the generator error path.
+//! Covers the deliverable "`cabinet.glb` with stable node names, UVs and material references" and
+//! the generator error path.
 #![allow(dead_code)]
 
 use pin_assets::{GltfScene, Vfs, load_gltf};
@@ -141,7 +141,7 @@ fn preset(id: &str) -> CabinetGeometry {
     CabinetGeometry::preset(id).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
-/// REQ-CAB-001: the file name constant and the stable 37-node list (the 28 of #110 plus the 9
+/// The file name constant and the stable 37-node list (the 28 of #110 plus the 9
 /// backbox and blade nodes of #111 contract section C), in order, for every preset.
 #[test]
 fn req_cab_001_node_list_is_stable_and_ordered() {
@@ -163,7 +163,7 @@ fn req_cab_001_node_list_is_stable_and_ordered() {
     }
 }
 
-/// REQ-CAB-001: every node has one triangle primitive with finite positions, normals, UVs in
+/// Every node has one triangle primitive with finite positions, normals, UVs in
 /// [0, 1], and in-range indices that form whole triangles.
 #[test]
 fn req_cab_001_meshes_have_uvs_normals_and_valid_indices() {
@@ -205,7 +205,7 @@ fn req_cab_001_meshes_have_uvs_normals_and_valid_indices() {
     }
 }
 
-/// REQ-CAB-001 / REQ-CAB-007: the 24 materials (17 of #110 plus 7 of #111 contract section F),
+/// The 24 materials (17 of #110 plus 7 of #111 contract section F),
 /// their order, and the node-to-material mapping (including section F's backbox and blade nodes).
 #[test]
 fn req_cab_001_material_list_and_assignment() {
@@ -248,7 +248,7 @@ fn srgb_to_linear(c: f64) -> f64 {
     }
 }
 
-/// REQ-CAB-007: each leg material's base colour is the linear form of that leg's own colour,
+/// Each leg material's base colour is the linear form of that leg's own colour,
 /// alpha 1.
 #[test]
 fn req_cab_007_leg_material_colour_matches_leg_colour() {
@@ -324,7 +324,7 @@ fn glb_header_is_gltf_v2_with_declared_length() {
     }
 }
 
-/// REQ-CAB-003 / REQ-CAB-007: invalid dimensions return `GenError` naming the dotted key; no
+/// Invalid dimensions return `GenError` naming the dotted key; no
 /// panic.
 #[test]
 fn invalid_geometry_returns_gen_error_naming_the_key() {

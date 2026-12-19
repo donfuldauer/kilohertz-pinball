@@ -1,4 +1,4 @@
-//! The exported start function (#172 KP-078; spike S4-4, SPEC §3.4): no
+//! The exported start function (#172 KP-078; spike S4-4): no
 //! start section, nothing runs at instantiation, the export runs with
 //! `start_fuel` (budget - 1, wasmtime's start-up charge), and fuel and depth
 //! traps in it leave `why` readable.

@@ -21,7 +21,7 @@ pub const FOOT_MM: f64 = 0.1;
 pub const TOL_MM: f64 = 0.5;
 /// The shipped tables (read-only).
 pub const SHIPPED: [&str; 4] = ["apex_circuit", "feature_lab", "greybox", "sky_deck"];
-/// Drop-target defaults of `PhysicsDefaults::builtin()` (SPEC Appendix A.1), mm.
+/// Drop-target defaults of `PhysicsDefaults::builtin()`, mm.
 pub const DEFAULT_SIZE_MM: [f64; 3] = [25.0, 32.0, 5.0];
 
 pub type V3 = [f64; 3];
@@ -238,7 +238,7 @@ pub fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spec_kp131")
 }
 
-/// The Appendix A example bundle of pin_assets (read-only): its rules,
+/// The example bundle of pin_assets (read-only): its rules,
 /// backglass, audio and display files back every fixture bundle.
 pub fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")

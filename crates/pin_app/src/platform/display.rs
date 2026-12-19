@@ -1,5 +1,5 @@
 //! [`DisplayTopologyManager`]: SDL display enumeration and window creation for
-//! a [`TopologyPlan`] (PLAN §4 Subphase 1.3).
+//! a [`TopologyPlan`].
 
 use super::PlatformError;
 use pin_render::topology::{
@@ -16,7 +16,7 @@ pub struct PlatformWindow {
     /// What the window shows.
     pub plan: WindowPlan,
     /// The SDL window. Surfaces are created from it on the main thread and
-    /// handed to the render thread (PLAN §2.2).
+    /// handed to the render thread.
     pub window: Window,
 }
 

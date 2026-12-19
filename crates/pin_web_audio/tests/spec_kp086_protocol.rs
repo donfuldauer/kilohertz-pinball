@@ -1,5 +1,5 @@
 //! Independent Tester, KP-086 (#180): the binary trigger protocol of
-//! `pin_web_audio` (REQ-WEB-022; R11 hostile input).
+//! `pin_web_audio` (R11 hostile input).
 //!
 //! Property tests call the `pwa_*` ABI as plain Rust and compare it with an
 //! independent model (`spec_kp086/oracle.rs`: the brief's scheduling rule in
@@ -105,7 +105,7 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
-    /// REQ-WEB-022, R11 (a): arbitrary bytes copied into `pwa_cmd_buffer`
+    /// R11 (a): arbitrary bytes copied into `pwa_cmd_buffer`
     /// and submitted with any length (multiples of 16 or not, above 4096)
     /// never panic, and accept at most one record per 16 bytes.
     #[test]
@@ -136,7 +136,7 @@ proptest! {
         }
     }
 
-    /// REQ-WEB-022 (b): random sessions of hand-built records (random op,
+    /// Random sessions of hand-built records (random op,
     /// id, gain bits, `at`), `pwa_trigger` and `pwa_render` calls equal the
     /// independent model bit for bit, and the `pwa_stat` counters match
     /// (dropped, rejected, unknown, stolen, frames, quantum, active voices).
@@ -187,7 +187,7 @@ proptest! {
     }
 }
 
-/// REQ-WEB-022 (c): the hand-built record encoding; the accepted count and
+/// The hand-built record encoding; the accepted count and
 /// the rejected counter follow the brief (op 1 only, id <= 65535, a
 /// trailing partial record counts as one rejected record, n_bytes clamped
 /// to 4096 = 256 records).
@@ -235,7 +235,7 @@ fn req_web_022_hand_built_record_encoding_and_accept_count() {
     assert_eq!(e2.stat(1), 1.0);
 }
 
-/// REQ-WEB-022 (scheduling rule): `at` in the past and "next quantum" apply
+/// Scheduling rule: `at` in the past and "next quantum" apply
 /// at the current quantum; a future `at` applies exactly at that quantum;
 /// `at = 0xFFFF_FFFF` is "next quantum", not "never".
 #[test]
@@ -266,7 +266,7 @@ fn req_web_022_at_scheduling_past_next_future() {
     assert!(e.render(128).unwrap().iter().all(|v| *v == 0.0));
 }
 
-/// REQ-WEB-022 (d): two triggers for the same sound in one quantum start two
+/// Two triggers for the same sound in one quantum start two
 /// voices in arrival order (observable through voice stealing: with the
 /// callout bus limited to 4 voices, the earliest arrivals are stolen).
 #[test]
@@ -316,7 +316,7 @@ fn req_web_022_same_quantum_triggers_start_in_arrival_order() {
     );
 }
 
-/// REQ-WEB-022: a ring that overflows in one quantum (trigger_capacity 2)
+/// A ring that overflows in one quantum (trigger_capacity 2)
 /// counts the extra triggers in stat 0 and plays the first two in arrival
 /// order.
 #[test]

@@ -24,7 +24,11 @@ labels: ["work-unit", "blocked"]
 
 ## Requirements
 
-- REQ-<AREA>-<NNN> (`docs/SPEC.md` §<n>)   <!-- or a SPEC section or subphase, e.g. "SPEC §4 Subphase 2.5, Verification 1" -->
+<!-- Stated here in full: each a testable statement of what this unit must make true, with the
+     values, limits and tolerances it needs. Never a citation of another document; this issue is
+     the unit's whole specification. -->
+
+- …
 
 ## Deliverables
 
@@ -41,7 +45,8 @@ labels: ["work-unit", "blocked"]
 
 ## Notes
 
-<constraints, related decisions (DECISIONS.md section titles), out of scope>
+<constraints, decisions taken while planning (Decision / Rationale / Alternatives) or links to
+decisions recorded on earlier issues and PRs, out of scope>
 
 ---
 To work this issue, start a Claude Code or Gemini / Antigravity session on this repository and say **"Start work on issue #<n>"** (`work-issue` skill).

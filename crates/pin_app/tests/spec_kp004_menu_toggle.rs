@@ -1,4 +1,4 @@
-//! KP-004 (#84) black-box tests, REQ-VIEW-006 (SPEC section 7.1): Esc and the
+//! KP-004 (#84) black-box tests: Esc and the
 //! controller Guide button toggle the menu; acceptance 1 (headless: `Esc`
 //! toggles the menu state).
 
@@ -24,19 +24,19 @@ fn toggles_with(routed: bool) {
     assert!(r.drain().is_empty(), "Esc itself produces no cabinet event");
 }
 
-/// REQ-VIEW-006 acceptance 1: Esc toggles the menu (router set).
+/// Esc toggles the menu (router set).
 #[test]
 fn req_view_006_esc_toggles_menu_with_router() {
     toggles_with(true);
 }
 
-/// REQ-VIEW-006 acceptance 1: Esc toggles the menu (unrouted keymap path).
+/// Esc toggles the menu (unrouted keymap path).
 #[test]
 fn req_view_006_esc_toggles_menu_without_router() {
     toggles_with(false);
 }
 
-/// REQ-VIEW-006: the Esc event is swallowed (Translated::Ignored).
+/// The Esc event is swallowed (Translated::Ignored).
 #[test]
 fn req_view_006_esc_is_ignored_by_caller() {
     let mut r = Rig::new("ignored", true);
@@ -44,7 +44,7 @@ fn req_view_006_esc_is_ignored_by_caller() {
     assert_eq!(t, Translated::Ignored);
 }
 
-/// REQ-VIEW-006: a repeat, a key-up and any other key do not toggle.
+/// A repeat, a key-up and any other key do not toggle.
 #[test]
 fn req_view_006_repeat_keyup_and_other_keys_do_not_toggle() {
     let mut r = Rig::new("nontoggle", true);
@@ -81,19 +81,19 @@ fn guide_toggles_with(routed: bool) {
     assert!(!r.is_open(), "Guide closes");
 }
 
-/// REQ-VIEW-006 acceptance 1: the controller Guide button toggles (router).
+/// The controller Guide button toggles (router).
 #[test]
 fn req_view_006_guide_button_toggles_with_router() {
     guide_toggles_with(true);
 }
 
-/// REQ-VIEW-006 acceptance 1: the controller Guide button toggles (unrouted).
+/// The controller Guide button toggles (unrouted).
 #[test]
 fn req_view_006_guide_button_toggles_without_router() {
     guide_toggles_with(false);
 }
 
-/// REQ-VIEW-006: Start and Back (cabinet buttons) do not toggle the menu.
+/// Start and Back (cabinet buttons) do not toggle the menu.
 #[test]
 fn req_view_006_start_and_back_do_not_toggle() {
     let mut r = Rig::new("startback", false);
@@ -111,7 +111,7 @@ fn req_view_006_start_and_back_do_not_toggle() {
     );
 }
 
-/// REQ-VIEW-006: without a menu the forwarder behaves as before (Esc is no
+/// Without a menu the forwarder behaves as before (Esc is no
 /// cabinet event and nothing toggles).
 #[test]
 fn req_view_006_no_menu_esc_is_inert() {
@@ -125,7 +125,7 @@ fn req_view_006_no_menu_esc_is_inert() {
     assert!(irx.pop().is_none());
 }
 
-/// REQ-VIEW-006: take_menu returns the controller and clears the slot.
+/// take_menu returns the controller and clears the slot.
 #[test]
 fn req_view_006_take_menu_returns_controller() {
     let mut r = Rig::new("take", true);

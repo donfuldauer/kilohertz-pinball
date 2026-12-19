@@ -1,4 +1,4 @@
-//! REQ-CAM-005. Still readbacks have no previous camera.
+//! Still readbacks have no previous camera.
 #![cfg(feature = "gpu-tests")]
 mod support;
 

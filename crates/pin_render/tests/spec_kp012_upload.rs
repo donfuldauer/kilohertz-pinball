@@ -1,6 +1,6 @@
 //! KP-012 / #92 Independent Tester GPU spec tests: `upload_mesh_data_uv` renders exactly like
-//! `upload_mesh_data` (nothing samples UV or tangent yet). REQ-VIS-003, REQ-VIS-004
-//! (docs/SPEC.md section 7.4). Analytic pixel checks first (D30 / R12), then bit equality.
+//! `upload_mesh_data` (nothing samples UV or tangent yet).. Analytic pixel checks first (/ R12),
+//! then bit equality.
 #![cfg(feature = "gpu-tests")]
 
 use std::f32::consts::PI;
@@ -123,7 +123,7 @@ fn variants(mesh: MeshId, material: MaterialKind) -> Vec<(&'static str, DrawItem
     ]
 }
 
-/// REQ-VIS-003 / REQ-VIS-004 (D30 analytic first): the old-path sphere is not blank; its
+/// Analytic first: the old-path sphere is not blank; its
 /// centre pixel matches Lambert radiance at the +z pole, then UV upload is bit-identical
 /// for every draw variant (single, two-sided, mirrored, transparent).
 #[test]
@@ -171,7 +171,7 @@ fn req_vis_003_uv_upload_renders_bit_identical_sphere() {
     }
 }
 
-/// REQ-VIS-003: the same on a quad, viewed from the front and from behind (back-face paths).
+/// The same on a quad, viewed from the front and from behind (back-face paths).
 #[test]
 fn req_vis_003_uv_upload_renders_bit_identical_quad() {
     let Some(ctx) = gpu() else { return };
@@ -200,7 +200,7 @@ fn req_vis_003_uv_upload_renders_bit_identical_quad() {
     }
 }
 
-/// REQ-VIS-003: invalid `upload_mesh_data_uv` arguments return Err and leave the renderer usable.
+/// Invalid `upload_mesh_data_uv` arguments return Err and leave the renderer usable.
 #[test]
 fn req_vis_003_uv_upload_errors_leave_renderer_usable() {
     let Some(ctx) = gpu() else { return };
@@ -242,7 +242,7 @@ fn req_vis_003_uv_upload_errors_leave_renderer_usable() {
     assert!(img.at(SIZE / 2, SIZE / 2)[0] > CLEAR[0] + 0.1);
 }
 
-/// REQ-VIS-003: the old `upload_mesh_data` still rejects bad input.
+/// The old `upload_mesh_data` still rejects bad input.
 #[test]
 fn req_vis_003_old_upload_error_cases_unchanged() {
     let Some(ctx) = gpu() else { return };

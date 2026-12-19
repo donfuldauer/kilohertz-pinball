@@ -105,7 +105,7 @@ pub fn zip_check(bytes: &[u8]) -> String {
     crate::loader::zip_check(bytes)
 }
 
-/// The page's `File.size` check before any byte is copied (REQ-WEB-007):
+/// The page's `File.size` check before any byte is copied:
 /// an empty string when `size` (bytes) is within the 32 MiB limit, else
 /// `ERR <text>` (the native `LoadError` text). A negative or NaN size is
 /// refused.
@@ -141,8 +141,8 @@ pub fn heap_stats() -> String {
 }
 
 // ---------------------------------------------------------------------------
-// #179 KP-085: the startup self-test (REQ-WEB-009) and the page-visible
-// half of the f64 tick-count rule (REQ-WEB-017). Text results, never throw;
+// #179 KP-085: the startup self-test and the page-visible
+// half of the f64 tick-count rule. Text results, never throw;
 // the texts are built by the host-tested `selftest::*_text` and
 // `frame::tick_count_text`.
 

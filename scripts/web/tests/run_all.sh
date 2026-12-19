@@ -1,6 +1,6 @@
 #!/bin/sh
-# The one runner of the scripts/web tests (#178 KP-084; D43, REQ-WEB-010, REQ-WEB-011,
-# REQ-WEB-012, REQ-WEB-026). Runs every test and prints one PASS/FAIL table (columns: test,
+# The one runner of the scripts/web tests (#178 KP-084). Runs every test and prints one PASS/FAIL
+# table (columns: test,
 # check, result, evidence); exits 1 when any row FAILs.
 #
 # usage: sh scripts/web/tests/run_all.sh [quick]
@@ -13,14 +13,14 @@
 #      KHZ_WEB_TEST_WORK  work directory (default <repo>/target/web-tests)
 #
 # Tests (each names its acceptance criterion and REQ IDs in its header):
-#   test_wasm_env.sh      AC4   wasm_env.sh removal list and exact flags     REQ-WEB-011, -026
-#   test_tools_lock.sh    AC8   tools.lock pins vs publishers                REQ-WEB-026
-#   test_fetch.sh         AC3   fetch_tools.sh verify/extract/cache/quarantine REQ-WEB-026
-#   test_check_module.sh  AC6   check_module.sh on generated modules         REQ-WEB-011, -012
+#   test_wasm_env.sh      AC4   wasm_env.sh removal list and exact flags, -026
+#   test_tools_lock.sh    AC8   tools.lock pins vs publishers
+#   test_fetch.sh         AC3   fetch_tools.sh verify/extract/cache/quarantine
+#   test_check_module.sh  AC6   check_module.sh on generated modules, -012
 #   test_portability.sh   AC2   dash / bash --posix / busybox sh, ShellCheck; AC1 exit 3
-#   serve.test.cjs        AC7   serve.cjs over real sockets (node --test)    REQ-WEB-010
+#   serve.test.cjs        AC7   serve.cjs over real sockets (node --test)
 #   test_build.sh         AC1   clean-checkout build, SHA256SUMS, checks; AC9 Node checks
-#   repro_paths.sh        AC5   remap reproducibility, same-host --no-remap   REQ-WEB-026
+#   repro_paths.sh        AC5   remap reproducibility, same-host --no-remap
 #   test_s9_repro.sh      AC5   opt-in S9-byte comparison (KHZ_WEB_S9_TREE); else one INFO line
 set -u
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)

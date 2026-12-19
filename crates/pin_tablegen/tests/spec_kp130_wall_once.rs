@@ -1,4 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-006 (SPEC §7.4, issue #281, KP-130),
+//! (issue #281, KP-130),
 //! Independent Tester, black box. O1 and O4: a layout wall that is the
 //! collider of a gate or diverter mech is drawn only by the mech's moving
 //! node: no `visual:walls[N]` / `visual:walls[N]#..`, exactly one
@@ -30,7 +30,7 @@ fn sweep() -> Vec<(usize, usize)> {
     v
 }
 
-/// REQ-VIS-002: a gate- or diverter-bound wall has exactly one drawn
+/// A gate- or diverter-bound wall has exactly one drawn
 /// moving node, no static drawing, an unchanged collider, and every other
 /// wall keeps its drawing.
 #[test]
@@ -94,7 +94,7 @@ fn req_vis_002_gate_bound_wall_has_only_the_moving_node() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001: a gate's flap equals the wall surface: its bounds equal the
+/// A gate's flap equals the wall surface: its bounds equal the
 /// wall collider's bounds within 0.1 mm.
 #[test]
 fn req_vis_001_gate_flap_equals_the_wall_collider() {
@@ -115,7 +115,7 @@ fn req_vis_001_gate_flap_equals_the_wall_collider() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// REQ-VIS-006: a diverter whose only bound collider is the bare wall draws
+/// A diverter whose only bound collider is the bare wall draws
 /// a flush blade: every vertex within FLUSH_MM above the mech's z, so no
 /// blade stands in the ball's path.
 #[test]
@@ -142,7 +142,7 @@ fn req_vis_006_diverter_on_a_bare_wall_draws_a_flush_blade() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// REQ-VIS-002: the Feature-Lab-shaped case: >= 17 walls, a gate
+/// The Feature-Lab-shaped case: >= 17 walls, a gate
 /// `walls[16]` at the midpoint of wall 16: exactly one node starting
 /// `mech:walls[16].` (the moving flap), zero `visual:walls[16]*`.
 #[test]
@@ -172,7 +172,7 @@ fn req_vis_002_feature_lab_shaped_gate_wall_has_one_flap() {
     }
 }
 
-/// REQ-VIS-002 (issue #281 acceptance 1): the shipped Feature Lab table
+/// Issue #281 acceptance 1: the shipped Feature Lab table
 /// (read-only): its gate-bound wall `walls[16]` has exactly one drawn node,
 /// the gate's moving flap.
 #[test]
@@ -193,7 +193,7 @@ fn req_vis_002_shipped_feature_lab_gate_wall_has_one_flap() {
     );
 }
 
-/// REQ-VIS-001: a generated table is deterministic (R3) with gate- and
+/// A generated table is deterministic (R3) with gate- and
 /// diverter-bound walls: two runs give identical glb bytes and table text.
 #[test]
 fn req_vis_001_generation_with_bound_walls_is_deterministic() {

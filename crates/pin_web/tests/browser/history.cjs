@@ -1,4 +1,4 @@
-// REQ-WEB-015, REQ-CAM-005. Opt in with PIN_WEB_CAMERA_HISTORY=1 in the
+// Opt in with PIN_WEB_CAMERA_HISTORY=1 in the
 // Chromium player suite. Draw each fixed tick twice: only the first image
 // can include motion from the previous camera. No wall-time input.
 const assert = require('node:assert/strict');

@@ -17,26 +17,25 @@
 //!
 //! * [`SurfacePlan::Direct`]: drawn and presented by the render thread on
 //!   every render-loop iteration. This is the playfield (always; its `Fifo`
-//!   or, with VRR, `FifoRelaxed` acquire paces the loop by design, D19) and
+//!   or, with VRR, `FifoRelaxed` acquire paces the loop by design) and
 //!   a backglass / score window whose chosen mode is non-blocking
 //!   (`Mailbox`, `Immediate`; see [`is_blocking_mode`]).
 //! * [`SurfacePlan::Presenter`]: a backglass / score window whose chosen
 //!   mode is blocking (it offers only `Fifo` / `FifoRelaxed`), or any
 //!   backglass / score window with `SurfaceOptions::force_presenter_thread`.
-//!   D19: "a separate presenter if only FIFO is available". The render
+//!   "a separate presenter if only FIFO is available". The render
 //!   thread still draws the window's frame (playfield-free: a clear, then
 //!   every display routed to it) into an offscreen texture and hands it to
 //!   a presenter thread that owns the `wgpu::Surface` through a
 //!   latest-frame mailbox (`handoff`, `presenter` modules): the render
 //!   thread never acquires or presents that surface, so a vsync-bound
 //!   secondary acquire can neither stall the playfield nor block the
-//!   render-thread join (DECISIONS "6.0 — secondary Fifo-only surfaces,
-//!   round 4").
+//!   render-thread join.
 //! * [`SurfacePlan::Unsupported`]: no 8-bit colour format. A secondary
 //!   surface planned so is skipped (one stderr note); only an unsupported
 //!   **playfield** rejects the set ([`table_set_accepted`]), and the render
-//!   thread then falls back to the `SurfaceSet` debug view (DECISIONS
-//!   "6.0 — wiring completed"), which is profiled like the table (GPU frame
+//!   thread then falls back to the `SurfaceSet` debug view, which is profiled like the table (GPU
+//!   frame
 //!   time, `--profiler-hud`) through [`DebugViewHooks`](super::DebugViewHooks)
 //!   (w8g-d).
 //!
@@ -56,12 +55,12 @@
 //! display commands reach the renderer of every retained surface, direct
 //! or presenter-thread.
 //!
-//! The in-game menu (issue #84, REQ-VIEW-006) is painted last into the
+//! The in-game menu (issue #84) is painted last into the
 //! playfield slot's frame, over the table, the displays and the HUD, before
 //! the frame is submitted and presented ([`AppSurfaces::set_menu_overlay`]);
 //! while the menu is closed no pass is recorded and frames are unchanged.
 //!
-//! After a GPU device loss (#133, SPEC §4 Subphase 1.4 / 6.0) the render
+//! After a GPU device loss (#133) the render
 //! thread dissolves its `AppSurfaces` with [`AppSurfaces::into_sources`]:
 //! every direct (and skipped) surface comes back as a [`SurfaceSource`]
 //! with its window guard, and the display state the sim sent
@@ -177,7 +176,7 @@ pub(crate) fn offscreen_format(format: wgpu::TextureFormat) -> wgpu::TextureForm
 /// [`LayerTarget::extra_usages`]). The surface's `view_formats` are
 /// [`LayerTarget::view_formats`].
 /// The surface configuration of one slot; the frame latency follows the
-/// role ([`frame_latency_for`], REQ-LAT-006), everything else is as given.
+/// role ([`frame_latency_for`]), everything else is as given.
 fn slot_surface_config(
     role: SurfaceRole,
     usage: wgpu::TextureUsages,
@@ -201,7 +200,7 @@ fn slot_surface_config(
 }
 
 /// `render` as the app starts it on `info`: lean on a CPU adapter (one call
-/// of `warn`), unchanged otherwise (REQ-LAT-006).
+/// of `warn`), unchanged otherwise.
 fn render_options_for_adapter(
     info: &wgpu::AdapterInfo,
     render: TableRenderOptions,
@@ -467,10 +466,10 @@ struct Slot {
     kind: SlotKind,
 }
 
-/// The routes a slot draws (#115 KP-034, REQ-VIEW-002): the routes of its
+/// The routes a slot draws (#115 KP-034): the routes of its
 /// planned viewports at `pixel_size` ([`routes_for_window`]), without the
 /// PiPs of displays its renderer shows on the 3D backbox unless `show_pip`
-/// ([`filter_pip_routes`]). Dedicated routes (cabinet mode, REQ-VIEW-003)
+/// ([`filter_pip_routes`]). Dedicated routes (cabinet mode)
 /// are always kept.
 fn slot_routes(
     window: usize,
@@ -519,7 +518,7 @@ pub struct AppSurfaces {
     /// The display state the sim sent, replayed after a rebuild (boxed:
     /// the presenter enum stays small).
     displays: Box<DisplayMemory>,
-    /// The playfield camera rig (issue #101, SPEC §7.2 REQ-CAM-002): `None`
+    /// The playfield camera rig (issue #101): `None`
     /// keeps the renderer's own camera (frames unchanged).
     camera: Option<Box<PlayfieldCamera>>,
     /// Draw the PiPs of displays shown on the 3D backbox too (`config.toml`
@@ -808,7 +807,7 @@ impl AppSurfaces {
         visuals: &TableVisuals,
         render: TableRenderOptions,
     ) -> Result<AppSurfaces, Box<AppSurfacesError>> {
-        // REQ-LAT-006: one warning per call; a software adapter starts lean.
+        // One warning per call; a software adapter starts lean.
         // Keep automatic selection independent of an explicit preference
         // so switching back to Automatic restores the adapter budget.
         let automatic = render_options_for_adapter(
@@ -1426,7 +1425,7 @@ impl AppSurfaces {
     }
 
     /// Draws the picture-in-picture rectangles of displays that are shown
-    /// on the 3D backbox (`show_pip`, #115 KP-034, REQ-VIEW-002) or not
+    /// on the 3D backbox (`show_pip`, #115 KP-034) or not
     /// (the default): re-filters the routes of every window at once
     /// ([`filter_pip_routes`]). A display not on the backbox (no cabinet,
     /// multi-monitor mode, a quad that could not be bound) keeps its PiP
@@ -1483,7 +1482,7 @@ impl AppSurfaces {
     }
 
     /// Drives the first playfield slot's camera with `rig` from now on
-    /// (issue #101, SPEC §7.2 REQ-CAM-002, REQ-CAM-006): before each
+    /// (issue #101): before each
     /// playfield frame is encoded the rig's aspect follows the playfield
     /// renderer's size, [`CameraRig::update`] gets the drawn snapshot's tick
     /// and live balls, and [`TableRenderer::set_camera`] its camera. The
@@ -1557,8 +1556,8 @@ impl AppSurfaces {
         self.render_with_playfield_hook(snap, &mut |_| {})
     }
 
-    /// [`render`](Self::render) with a hook for the latency trace
-    /// (REQ-LAT-003): `on_playfield` is called exactly once per playfield
+    /// [`render`](Self::render) with a hook for the latency trace: `on_playfield` is called
+    /// exactly once per playfield
     /// slot with that slot's status, before any other slot's work. For a
     /// direct playfield surface that presents, it is called with
     /// [`SurfaceStatus::Presented`] immediately after `queue.present`
@@ -1581,7 +1580,7 @@ impl AppSurfaces {
     }
 
     /// [`render_with_playfield_hook`](Self::render_with_playfield_hook)
-    /// with a late snapshot latch (#149, REQ-LAT-001): the first playfield
+    /// with a late snapshot latch (#149): the first playfield
     /// slot calls `SnapshotLatch::latch` immediately before it encodes
     /// (for a direct surface after `get_current_texture` returned, which
     /// can block; for a presenter-thread surface after a free frame slot
@@ -1761,7 +1760,7 @@ impl Drop for AppSurfaces {
     /// window through its guard) before any slot drops
     /// (`retire_presenters`). So a direct surface's drop (wgpu-hal runs
     /// `vkDeviceWaitIdle` there) never overlaps a presenter thread's submit
-    /// or present (D19, #430), as in [`into_sources`](Self::into_sources).
+    /// or present (#430), as in [`into_sources`](Self::into_sources).
     /// No lock is held while joining. After `into_sources` the slots are
     /// already empty and this does nothing.
     fn drop(&mut self) {
@@ -1780,7 +1779,7 @@ impl Drop for AppSurfaces {
 /// ([`PresenterThread::stop_with`]: a thread that does not stop in time is
 /// detached and keeps its window through its guard). When this returns,
 /// every presenter thread has ended or been detached, so the caller can
-/// drop surfaces without overlapping a presenter's queue use (D19, #430).
+/// drop surfaces without overlapping a presenter's queue use (#430).
 /// Takes no lock.
 fn retire_presenters<'a, T: 'a, C: JoinClock>(
     presenters: impl Iterator<Item = &'a mut PresenterThread<T>>,
@@ -1826,7 +1825,7 @@ fn encode_frame(
     if playfield {
         // Both paths (direct and threaded) converge here after latching.
         // Probe faces and backbox displays submit their own work. As with
-        // the main submit, serialise them with presenter configures (D19).
+        // the main submit, serialise them with presenter configures.
         let _g = lock_gpu(gpu_lock);
         if let Some(ctx) = target.ctx {
             renderer.prepare_frame_reflections(ctx, snap, &mut |cb| {
@@ -1943,7 +1942,7 @@ fn submit_frame(
 }
 
 /// Runs `submit` and then `present` as one critical section under
-/// `gpu_lock` (D19, #430; #312 DECISIONS "gpu_lock discipline"): a
+/// `gpu_lock` (#430; #312): a
 /// swap-chain present uses the queue, so it must not overlap a presenter
 /// thread's submit or present, nor a `Surface::configure` or surface drop
 /// elsewhere (wgpu-hal runs `vkDeviceWaitIdle` there, which needs every
@@ -1977,8 +1976,8 @@ fn submit_frame_then_present(
     );
 }
 
-/// Once-only bookkeeping of the playfield hook for one playfield slot
-/// (REQ-LAT-003): [`presented`](Self::presented) fires the hook with
+/// Once-only bookkeeping of the playfield hook for one playfield slot:
+/// [`presented`](Self::presented) fires the hook with
 /// [`SurfaceStatus::Presented`] at the direct surface's present;
 /// [`finish`](Self::finish) fires it with the slot's returned status only
 /// if it has not fired yet. So the hook runs exactly once per slot.
@@ -2010,8 +2009,8 @@ impl<'h> PlayfieldHook<'h> {
     }
 }
 
-/// Where the render thread reads the latest simulation snapshot
-/// (REQ-LAT-001). The app's source is the sim's triple-buffer reader
+/// Where the render thread reads the latest simulation snapshot. The app's source is the sim's
+/// triple-buffer reader
 /// (wait-free, lock-free, allocation-free: the render thread never blocks
 /// the sim thread, R4); a fixed snapshot is a source that never changes.
 pub trait SnapshotSource {
@@ -2031,7 +2030,7 @@ impl SnapshotSource for &FrameStateSnapshot {
     }
 }
 
-/// The render thread's snapshot latch (#149, REQ-LAT-001, REQ-LAT-006).
+/// The render thread's snapshot latch (#149).
 ///
 /// The render loop latches once at the top of each iteration (for the
 /// display commands, the menu and the debug view) and the table presenter
@@ -2043,7 +2042,7 @@ impl SnapshotSource for &FrameStateSnapshot {
 /// shown by the next frame once the bat has moved, instead of the frame
 /// after it. The latch only moves the read later inside the frame; the
 /// playfield still queues at most one frame ahead
-/// (`desired_maximum_frame_latency` 1, REQ-LAT-006).
+/// (`desired_maximum_frame_latency` 1).
 ///
 /// [`drawn`](Self::drawn) is the snapshot of the last latch, which is the
 /// snapshot a presented playfield frame drew; [`last_tick`](Self::last_tick)
@@ -2072,9 +2071,9 @@ pub struct SnapshotLatch<S: ?Sized> {
 }
 
 /// The app's minimum lag of the late latch after the previous playfield
-/// present (#149, REQ-LAT-001): the longest time from a press to the first
+/// present (#149): the longest time from a press to the first
 /// snapshot that shows its bat raised 1 degree that the windowed harness's
-/// check a accepts (REQ-LAT-004's one tick plus 2 ms of forwarding and
+/// check a accepts ('s one tick plus 2 ms of forwarding and
 /// wake-up, then at most 8 ticks from the applying tick to the 1 degree
 /// raise): 11 ms. A press that lands just before a present returns is then
 /// drawn by the next frame. Only the time from the previous present to the
@@ -2202,7 +2201,7 @@ fn slot_latch(role: SurfaceRole, playfield_latched: &mut bool) -> SlotLatch {
 }
 
 /// Presents, then calls `on_present`, then (on a suboptimal surface)
-/// reconfigures: the present-time hook (REQ-LAT-003) is never delayed by a
+/// reconfigures: the present-time hook is never delayed by a
 /// reconfigure, which can block.
 fn present_then_reconfigure(
     present: impl FnOnce(),
@@ -2220,8 +2219,8 @@ fn present_then_reconfigure(
 /// Acquires, draws and presents a direct surface; `on_present` is called
 /// immediately after the present returned, before a suboptimal surface is
 /// reconfigured ([`present_then_reconfigure`]). The frame's submit and the
-/// present hold the gpu_lock together ([`submit_frame_then_present`],
-/// D19, #430); the acquire, the hook and a reconfigure run outside it.
+/// present hold the gpu_lock together ([`submit_frame_then_present`], #430); the acquire, the hook
+/// and a reconfigure run outside it.
 #[allow(clippy::too_many_arguments)]
 fn render_direct(
     device: &wgpu::Device,
@@ -2286,8 +2285,8 @@ fn render_direct(
         d.layers.target(),
         menu,
     );
-    // The submit and the present run under the gpu_lock together (D19,
-    // #430); the hook and a reconfigure (which takes the lock itself) run
+    // The submit and the present run under the gpu_lock together (#430); the hook and a
+    // reconfigure (which takes the lock itself) run
     // after it is released.
     let cb = encoder.finish();
     present_then_reconfigure(
@@ -2416,7 +2415,7 @@ mod tests {
         })
     }
 
-    /// REQ-LAT-003: the present-time hook runs after the present and
+    /// The present-time hook runs after the present and
     /// before a suboptimal surface's reconfigure.
     #[test]
     fn display_rebuild_preserves_author_tick_after_skipped_frames() {
@@ -2452,7 +2451,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003: the playfield hook fires exactly once per slot: at the
+    /// The playfield hook fires exactly once per slot: at the
     /// present for a presented direct slot (not again after the slot
     /// returned), otherwise once with the returned status.
     #[test]
@@ -2836,7 +2835,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-006: the playfield slot config has frame latency 1, the
+    /// The playfield slot config has frame latency 1, the
     /// secondary slots 2, and nothing else depends on the role.
     #[test]
     fn req_lat_006_slot_surface_config_frame_latency() {
@@ -2864,7 +2863,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-006: a CPU adapter yields lean options and one warning.
+    /// A CPU adapter yields lean options and one warning.
     #[test]
     fn req_lat_006_cpu_adapter_starts_lean_with_one_warning() {
         let mut input = TableRenderOptions {
@@ -2885,7 +2884,7 @@ mod tests {
         assert_eq!(out.post.exposure, input.post.exposure);
     }
 
-    /// REQ-LAT-006: a non-CPU adapter leaves the options as they were.
+    /// A non-CPU adapter leaves the options as they were.
     #[test]
     fn req_lat_006_other_adapters_keep_options() {
         let mut input = TableRenderOptions::default();
@@ -2956,7 +2955,7 @@ mod tests {
         );
     }
 
-    /// SPEC §4 Subphase 6.0 / #133: replaying the memory reproduces the
+    /// #133: replaying the memory reproduces the
     /// last scene (with its start time) and each player's latest score;
     /// players beyond `MAX_PLAYERS` are ignored, as a renderer ignores
     /// them.
@@ -3094,7 +3093,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-001 (#149): the sim publishes tick 16 between the early
+    /// #149: the sim publishes tick 16 between the early
     /// latch (tick 10, top of the iteration) and the playfield's late latch
     /// (after its acquire): the frame draws tick 16, and `drawn` and
     /// `last_tick` name it (the snapshot the trace row records).
@@ -3112,7 +3111,7 @@ mod tests {
         assert_eq!(dynl.take_non_monotonic(), 0);
     }
 
-    /// REQ-LAT-001: a slot that draws the latched snapshot does not read
+    /// A slot that draws the latched snapshot does not read
     /// the source again, so the slots after the playfield draw the
     /// playfield's snapshot.
     #[test]
@@ -3126,7 +3125,7 @@ mod tests {
         assert_eq!(latch.source.reads, 2);
     }
 
-    /// REQ-LAT-001: a late latch whose tick is below the previous latch's
+    /// A late latch whose tick is below the previous latch's
     /// is still counted as non-monotonic (once; the count resets when
     /// taken), and `last_tick` follows the snapshot actually drawn.
     #[test]
@@ -3142,7 +3141,7 @@ mod tests {
         assert_eq!(dynl.take_non_monotonic(), 0);
     }
 
-    /// REQ-LAT-001: only the first playfield slot of a frame latches late;
+    /// Only the first playfield slot of a frame latches late;
     /// a backglass drawn before it and every slot after it draw the
     /// latched snapshot.
     #[test]
@@ -3174,7 +3173,7 @@ mod tests {
         assert!(!none);
     }
 
-    /// REQ-LAT-001, REQ-LAT-006: the app's source is the sim's triple
+    /// The app's source is the sim's triple
     /// buffer (wait-free; the render thread never blocks the sim): a value
     /// published after the early latch is what the late latch draws, with
     /// no frame of queueing added (the latch only moves the read inside
@@ -3197,7 +3196,7 @@ mod tests {
         assert_eq!(frame_latency_for(SurfaceRole::Playfield), 1);
     }
 
-    /// REQ-LAT-001: a fixed snapshot is a source (the
+    /// A fixed snapshot is a source (the
     /// [`AppSurfaces::render_with_playfield_hook`] path): latching it
     /// draws that snapshot.
     #[test]
@@ -3212,7 +3211,7 @@ mod tests {
         assert_eq!(dynl.last_tick(), 42);
     }
 
-    /// REQ-LAT-001 (#149): the late latch waits out the minimum lag after
+    /// #149: the late latch waits out the minimum lag after
     /// the previous playfield present and no more: the full lag right
     /// after the present, the rest part-way, nothing once it has passed,
     /// before the first present, or without a minimum lag (constructed
@@ -3233,7 +3232,7 @@ mod tests {
         assert_eq!(none.late_wait(t0), Duration::ZERO);
     }
 
-    /// REQ-LAT-001: the app's minimum lag covers check a's longest
+    /// The app's minimum lag covers check a's longest
     /// press-to-raise time (one tick + 2 ms forwarding, then 8 ticks to
     /// the 1 degree raise) and stays well inside two 60 Hz refresh
     /// intervals.
@@ -3356,7 +3355,7 @@ mod tests {
             }
         }
 
-        /// SPEC §4 Subphase 1.4 d.1 / D19 (#232 deliverable 1): a presenter
+        /// D.1 / (#232 deliverable 1): a presenter
         /// thread stopped normally (hand-off closed) hands its surface
         /// back; it is dropped exactly once, before the window guard
         /// (paired with the slot's guard clone, as in a `SurfaceSource`),
@@ -3522,7 +3521,7 @@ mod tests {
             assert_eq!(rig.drops.load(Ordering::SeqCst), 2);
         }
 
-        /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the
+        /// #430: the
         /// `AppSurfaces` drop retires every presenter before any surface
         /// drops. `retire_presenters` closes every hand-off before it joins
         /// the first thread (presenter A only ends once B's hand-off is
@@ -3583,7 +3582,7 @@ mod tests {
             assert_eq!(rig.late.load(Ordering::SeqCst), 0);
         }
 
-        /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the join stays
+        /// #430: the join stays
         /// bounded: a presenter stuck in a swap-chain acquire is detached
         /// when its clock expires, keeps its window guard and drops its
         /// surface itself, before that guard, once it ends; the other
@@ -3656,7 +3655,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// Subphase 6.0 deliverable 1
     /// (#313): the per-window present arrays index Playfield 0, Backglass
     /// 1, Score 2, and only a direct surface's `Presented` counts for the
     /// render thread; a presenter-thread hand-off (`None`) and every other
@@ -3701,7 +3700,7 @@ mod tests {
         );
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the direct
+    /// #430: the direct
     /// surface's submit and present run as one critical section under the
     /// gpu_lock, submit first; the lock is free afterwards. Composed with
     /// `present_then_reconfigure` as `render_direct` does, the present-time

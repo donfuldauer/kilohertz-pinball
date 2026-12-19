@@ -1,5 +1,5 @@
 //! PBR renderer on a real adapter (gpu-tests; Verification 2, 3 and 5 of
-//! 5.1, image test policy D30: analytic pixel assertions first, then a
+//! 5.1, image test policy: analytic pixel assertions first, then a
 //! regression snapshot).
 //!
 //! Without an adapter every test prints a SKIP note and passes, unless
@@ -248,7 +248,7 @@ fn fixture(name: &str) -> PathBuf {
         .join(format!("{name}.png"))
 }
 
-/// D30 (b): regression snapshot, only called after the analytic checks.
+/// Regression snapshot, only called after the analytic checks.
 fn check_snapshot(name: &str, img: &HdrImage) {
     let got = img.to_srgb8();
     let path = fixture(name);
@@ -1151,7 +1151,7 @@ fn mirrored_models_keep_their_front_faces() {
     }
 }
 
-/// REQ-VIS-001: a single-winding quad seen from behind renders the analytic
+/// A single-winding quad seen from behind renders the analytic
 /// PBR radiance of its flipped normal (`-n`) when `double_sided: true`, and
 /// the clear colour when `double_sided: false` (across 1x and 4x MSAA, and
 /// under mirrored transforms).
@@ -1231,7 +1231,7 @@ fn req_vis_001_double_sided_opaque_quad_renders_flipped_normal_from_behind() {
             let irr = light.intensity * window(d, light.range) / (core::f32::consts::PI * d * d);
             let c_dbl = img_dbl.at(N / 2, N / 2);
             eprintln!(
-                "[REQ-VIS-001] samples {samples}, mirror {mirrored_x}: back face {:?}, analytic {:?}, single-sided {:?}",
+                "samples {samples}, mirror {mirrored_x}: back face {:?}, analytic {:?}, single-sided {:?}",
                 &c_dbl[..3],
                 &mat.base_color.map(|c| c * irr)[..3],
                 &c_single[..3]

@@ -1,5 +1,4 @@
-//! Unit tests of parts kit III (SPEC §7.4: REQ-VIS-001, REQ-VIS-004,
-//! REQ-VIS-006).
+//! Unit tests of parts kit III.
 
 use super::check::check;
 use super::*;
@@ -192,7 +191,7 @@ fn mesh_bounds(m: &MeshData) -> (DVec3, DVec3) {
 
 // ------------------------------------------------------------------ wireforms
 
-/// REQ-VIS-001: straight, curved and rolled wireforms; the tube axes sit
+/// Straight, curved and rolled wireforms; the tube axes sit
 /// on the physics rails (ring centres and chord midpoints within 0.5 mm),
 /// every vertex within the tube radius + 0.5 mm; the node follows the
 /// naming contract.
@@ -240,7 +239,7 @@ fn req_vis_001_wireform_tubes_follow_the_physics_rails() {
     }
 }
 
-/// REQ-VIS-001: a bound `wireform` part gives the tube radius, sides and
+/// A bound `wireform` part gives the tube radius, sides and
 /// material (A.5: `wireform_chrome`); out-of-range values are errors
 /// naming the spline.
 #[test]
@@ -285,7 +284,7 @@ overrides = { tube_radius = 2.5, tube_sides = 12 }
     assert!(e.to_string().contains("tube_radius"), "{e}");
 }
 
-/// REQ-VIS-001 / R11: degenerate or hostile splines are errors naming the
+/// R11: degenerate or hostile splines are errors naming the
 /// spline and the field, never panics.
 #[test]
 fn req_vis_001_degenerate_wireforms_are_errors_naming_the_spline() {
@@ -338,7 +337,7 @@ fn req_vis_001_degenerate_wireforms_are_errors_naming_the_spline() {
     );
 }
 
-/// REQ-VIS-001: a long, curly 64-sided wireform stays within the vertex
+/// A long, curly 64-sided wireform stays within the vertex
 /// budget (the ring count is capped) and its rings stay on the rails.
 #[test]
 fn req_vis_001_ring_count_is_capped_by_the_vertex_budget() {
@@ -390,7 +389,7 @@ fn req_vis_001_ring_count_is_capped_by_the_vertex_budget() {
     assert!(rail_params(&wf, 1.0e-4, 2).is_none());
 }
 
-/// REQ-VIS-006: a support is drawn only on a layer-0 post under the wire
+/// A support is drawn only on a layer-0 post under the wire
 /// (from the post's top to below a resting ball), numbered from the
 /// spline start; nowhere else.
 #[test]
@@ -480,7 +479,7 @@ fn section(wf: &Wireform, p: DVec3) -> (f64, f64, f64) {
     )
 }
 
-/// REQ-VIS-001: a plastic ramp bound to the layout ramp using the spline
+/// A plastic ramp bound to the layout ramp using the spline
 /// gets `#floor` (between the rails, `width` wide, in the plane of the
 /// rail axes within 0.5 mm), `#wall_left` / `#wall_right` (`height` tall,
 /// `thickness` thick at the floor's edges) and `#flap` (before the
@@ -574,7 +573,7 @@ fn req_vis_001_plastic_ramp_floor_walls_and_flap() {
     }
 }
 
-/// REQ-VIS-001: a plastic ramp's sizes out of range are errors naming the
+/// A plastic ramp's sizes out of range are errors naming the
 /// spline; the trim material dresses the walls and the flap.
 #[test]
 fn req_vis_001_plastic_ramp_style_errors_and_trim() {
@@ -621,7 +620,7 @@ fn plastic(extra: &str) -> ResolvedPart {
         .unwrap()
 }
 
-/// REQ-VIS-001 / REQ-VIS-004: a plastic's bottom face is exactly at its
+/// A plastic's bottom face is exactly at its
 /// declared `z` (within 1 µm in f32) and its top `thickness` above; the
 /// node is `visual:part:<id>`, layer 0, the style's material.
 #[test]
@@ -645,7 +644,7 @@ fn req_vis_004_plastics_sit_at_their_declared_heights() {
     }
 }
 
-/// REQ-VIS-004 (SPEC A.5 placement): `position + Rz·Ry·Rx·p`; a 90° `rz`
+/// Placement: `position + Rz·Ry·Rx·p`; a 90° `rz`
 /// swaps the plan extents, a 90° `rx` stands the plate up (local `z`
 /// along `-y`, local `y` along `z`).
 #[test]
@@ -674,7 +673,7 @@ fn req_vis_004_plastic_rotations_follow_appendix_a5() {
     assert!((hi.y - lo.y - 0.05).abs() < 1.0e-6);
 }
 
-/// REQ-VIS-004: every A.5 shape draws within its declared extents; a
+/// Every A.5 shape draws within its declared extents; a
 /// polygon follows its outline (either winding); a star has its points.
 #[test]
 fn req_vis_004_plastic_shapes() {
@@ -855,7 +854,7 @@ fn lamp_scene() -> KitScene {
     s
 }
 
-/// REQ-VIS-004 / REQ-VIS-006: a GI bulb on a post is drawn whole (10 ×
+/// A GI bulb on a post is drawn whole (10 ×
 /// 20 mm by default, `lamp_lens`), on open playfield only as a flush lens;
 /// a flasher dome off the playfield whole (38 × 30 mm); a lamp without a
 /// position is skipped.
@@ -912,7 +911,7 @@ fn req_vis_004_gi_bulbs_and_flasher_domes() {
     assert!(lamp_visual(&ins, None, &gi, &s).unwrap().is_none());
 }
 
-/// REQ-VIS-004: lamps through the table: bound parts style the bulb, dome
+/// Lamps through the table: bound parts style the bulb, dome
 /// and insert lens (sizes, `lift`, custom materials); an insert without a
 /// bound part, a lamp without a position and the backbox's lamps get no
 /// node; nodes follow `[[lamps]]` order.
@@ -1037,7 +1036,7 @@ overrides = { shape = "rectangle", size = 20.0, lift = 0.3 }
 
 // ------------------------------------------------------------------ apron
 
-/// REQ-VIS-001 / REQ-VIS-006: the apron and the trough cover are drawn
+/// The apron and the trough cover are drawn
 /// only in front of a front edge closed by walls, clear of the floor; the
 /// cover spans the trough switches; an open front, a collider in front of
 /// the edge or a front wall lower than a ball draws neither.
@@ -1251,7 +1250,7 @@ fn findings(r: &VisualReport) -> Vec<(VisualRule, String)> {
     r.errors.iter().map(|e| (e.rule, e.part.clone())).collect()
 }
 
-/// REQ-VIS-001 validator: the generated kit-III nodes are clean; a
+/// Validator: the generated kit-III nodes are clean; a
 /// wireform without its node is an UndrawnCollider naming the spline
 /// (`table.toml`, `splines[i]`); tubes moved 1 mm off the rails, a support
 /// moved, a plastic raised, a lamp moved, the apron or the trough cover
@@ -1395,7 +1394,7 @@ fn req_vis_001_validator_kit3_rules() {
     );
 }
 
-/// REQ-VIS-001 / REQ-VIS-006 on the shipped tables: no UndrawnCollider and
+/// On the shipped tables: no UndrawnCollider and
 /// no ColliderVisualMismatch; the DrawnPassThrough findings are exactly
 /// those of the scene without the kit-III nodes (the new nodes add none);
 /// every kit-III node comes after the pre-existing ones; `table.toml` is
@@ -1491,7 +1490,7 @@ fn req_vis_001_shipped_tables_validate_with_kit3() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// REQ-VIS-001 (property): random wireforms of 2 to 30 points, rolled
+    /// Random wireforms of 2 to 30 points, rolled
     /// or not, with any tube style: deterministic, finite, indices in
     /// range, under the vertex budget, named by the contract, rings and
     /// chords on the rails within 0.5 mm, vertices within the radius +
@@ -1537,7 +1536,7 @@ proptest! {
         check_tubes(&def, &out[0], sides as usize, f64::from(radius) * 1.0e-3, uncapped);
     }
 
-    /// REQ-VIS-004 (property): random plastic placements: bottom at the
+    /// Random plastic placements: bottom at the
     /// declared z when unrotated about x and y, finite, deterministic,
     /// under the budget.
     #[test]
@@ -1653,7 +1652,7 @@ fn mesh_data(n: &MechNode) -> MeshData {
     }
 }
 
-/// REQ-VIS-001 validator, plastic ramps: the floor, walls and flap drawn
+/// Validator, plastic ramps: the floor, walls and flap drawn
 /// with the layout's ramp binding validate clean; a floor 1 mm off the
 /// plane of the rails, a wall moved into the floor, a wall pushed below
 /// the floor and a flap moved off the start are ColliderVisualMismatch
@@ -1786,7 +1785,7 @@ fn issue_382_wire() -> (SplineDef, ResolvedPart) {
     (def, part)
 }
 
-/// REQ-VIS-001 (issue #382 regression): the minimal failing input of the
+/// Issue #382 regression: the minimal failing input of the
 /// random-wireform property (a fast roll swing on a straight run between
 /// two turns) keeps every ring centre and every chord midpoint of both
 /// tubes within 0.5 mm of the rails, with the ring count uncapped.

@@ -1,4 +1,4 @@
-//! Bounded, lock-free single-producer / single-consumer ring (CR-001, PLAN §2.2).
+//! Bounded, lock-free single-producer / single-consumer ring (CR-001).
 //!
 //! The main thread forwards timestamped [`InputEvent`](crate::InputEvent)s to the
 //! sim thread, and window events to the render thread, through these rings.

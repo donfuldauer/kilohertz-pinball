@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::script` (PLAN.md §3.4).
+//! Black-box spec tests for `pin_core::script`.
 
 use pin_core::Pcg32;
 use pin_core::ids::{

@@ -1,5 +1,5 @@
-//! Helpers of the KP-007 (#87) independent spec tests (REQ-FEEL-001,
-//! REQ-FEEL-002), included with `#[path]` next to `spec_2_3_common.rs`
+//! Helpers of the KP-007 (#87) independent spec tests, included with `#[path]` next to
+//! `spec_2_3_common.rs`
 //! (`mod common;` must be declared by the including test file).
 //!
 //! Written black-box from the #87 brief: only public API
@@ -19,7 +19,7 @@ use pin_core::{FlipperConfig, PhysicsDefaults};
 use pin_physics::ball::MovingBodies;
 use pin_physics::flipper::{FlipperSet, FlipperTuning};
 
-/// Contact fractions of the Appendix C cradled-shot window check.
+/// Contact fractions of the cradled-shot window check.
 pub const CONTACT_FRACTIONS: [f32; 4] = [0.35, 0.50, 0.70, 0.85];
 /// Ticks after energising over which the exit speed (maximum ball speed)
 /// of a cradled shot is taken.

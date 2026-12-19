@@ -1,5 +1,5 @@
 //! Independent GPU spec tests for Subphase 5.1 (verification criteria 2, 3 and 5), under
-//! the image test policy D30: analytic pixel assertions first; a regression snapshot is
+//! the image test policy: analytic pixel assertions first; a regression snapshot is
 //! compared (and can only be stored) after the analytic assertions of the same image pass.
 //!
 //! Signatures looked up from the rustdoc of the compiled crate (the brief leaves the GPU
@@ -74,8 +74,7 @@ fn new_context() -> Option<GpuContext> {
 }
 
 /// One context per test process, shared by every test (Wave 5 gate fix: a
-/// device created and dropped per test thread crashed lavapipe in CI; see
-/// DECISIONS "Wave 5 gate fix").
+/// device created and dropped per test thread crashed lavapipe in CI).
 fn gpu() -> Option<&'static GpuContext> {
     static CTX: std::sync::OnceLock<Option<GpuContext>> = std::sync::OnceLock::new();
     CTX.get_or_init(new_context).as_ref()

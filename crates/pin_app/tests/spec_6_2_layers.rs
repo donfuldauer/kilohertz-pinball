@@ -179,7 +179,7 @@ fn run_watch(sim: &mut Simulation, max: u64, mut cond: impl FnMut(&Simulation) -
 ///
 /// Band (m/s): above 1 (a resting ball struck by a powered bat must leave
 /// clearly faster than a roll-off, which on a 6.5 deg deck reaches about
-/// 0.3 m/s over the bat length), and at most the Appendix C full-shot
+/// 0.3 m/s over the bat length), and at most the full-shot
 /// window maximum of the 76 mm lower flippers (`flipper_exit_speed_m_s.max`
 /// = 7 m/s) scaled by the length ratio 52/76: the ball leaves at most at the
 /// bat's surface speed `omega * d`; for the same stroke the contact point of

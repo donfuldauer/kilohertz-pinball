@@ -1,10 +1,10 @@
 //! KP-131 (issue #282), Independent Tester: property tests and bounded random
 //! bytes for stand-up targets.
 //!
-//! * REQ-VIS-001 / REQ-VIS-006: for random angle, size and position the
+//! * for random angle, size and position the
 //!   generated face bounds equal the collider box (0.1 mm) and every vertex
 //!   is within 0.5 mm of the box or flush.
-//! * REQ-VIS-006: a random ball state stepped with `MechSet` and a floor
+//! * a random ball state stepped with `MechSet` and a floor
 //!   never ends a tick with its centre closer than radius - 0.1 mm to the
 //!   box (nothing passes through) and the switch is closed on every tick
 //!   whose gap after the step is at most 0.1 mm.
@@ -61,7 +61,7 @@ fn def_of(
 
 // ------------------------------------------------------------------ generator
 
-/// REQ-VIS-001, REQ-VIS-006: for random angle in [-720, 720], sizes in
+/// For random angle in [-720, 720], sizes in
 /// [1, 60] mm and positions in the playfield, the face bounds equal the
 /// collider box within 0.1 mm and every vertex of the mech is inside the box
 /// expanded by 0.5 mm or flush.
@@ -115,7 +115,7 @@ fn steel_id() -> ProfileId {
     )
 }
 
-/// REQ-VIS-006: a ball fired at a random box from a random place never ends a
+/// A ball fired at a random box from a random place never ends a
 /// tick with its centre nearer than radius - 0.1 mm to the box, and the
 /// switch is closed after every tick with a gap of at most 0.1 mm.
 #[test]
@@ -241,7 +241,7 @@ impl Lcg {
     }
 }
 
-/// REQ-VIS-001, R11: 200 random byte strings (up to 2 KiB) and 50 mutated
+/// R11: 200 random byte strings (up to 2 KiB) and 50 mutated
 /// copies of a valid stand-up table never panic `TableManifest::from_toml_str`.
 #[test]
 fn req_vis_001_random_and_mutated_bytes_never_panic() {

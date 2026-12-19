@@ -1,7 +1,7 @@
 //! KP-010 (#90) acceptance B: random bytes and random TOML fragments never panic the
 //! parsers or the resolvers (R11); what parses re-serialises equal; resolution is
 //! deterministic and independent of the order of `[[materials]]` and `[[part_styles]]`
-//! (REQ-BUILD-003, REQ-BUILD-004, R3).
+//! (R3).
 
 mod kp010_common;
 
@@ -136,7 +136,7 @@ proptest! {
         prop_assert_eq!(t.part_library().unwrap(), u.part_library().unwrap());
     }
 
-    /// REQ-BUILD-002: rotation matrices are orthonormal with determinant 1 for every angle in
+    /// Rotation matrices are orthonormal with determinant 1 for every angle in
     /// range, and positions translate exactly.
     #[test]
     fn req_build_002_rotation_is_proper(
@@ -159,7 +159,7 @@ proptest! {
         prop_assert_eq!(p.to_playfield([0.0; 3]), [f64::from(px), f64::from(py), f64::from(pz)]);
     }
 
-    /// REQ-BUILD-004: `parse_color` accepts exactly `#` plus six hex digits.
+    /// `parse_color` accepts exactly `#` plus six hex digits.
     #[test]
     fn req_build_004_parse_color_round_trips(rgb in any::<[u8; 3]>(), s in ".{0,9}") {
         let text = format!("#{:02x}{:02X}{:02x}", rgb[0], rgb[1], rgb[2]);

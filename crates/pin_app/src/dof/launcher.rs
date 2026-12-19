@@ -462,7 +462,7 @@ mod tests {
 
     const TABLE_TOML: &str = include_str!("../../../../tools/dof_bridge/tests/fixtures/table.toml");
 
-    /// KP-006 (SPEC §4 3.5): `start_for_table_on` spawns nothing when the
+    /// KP-006: `start_for_table_on` spawns nothing when the
     /// platform is not supported or the table has no `[dof]`, and starts
     /// (then stops) the bridge when it is.
     #[test]

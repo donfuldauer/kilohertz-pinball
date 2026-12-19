@@ -3,8 +3,7 @@
 //!
 //! Classification is by the allocation guard's own exempt bucket (the Lua VM
 //! arena, marked by the simulation), never by backtrace or symbol text, so
-//! the result is the same on every platform and profile (R4, SPEC §4
-//! Subphase 2.5 verification criterion 2).
+//! the result is the same on every platform and profile (R4, verification criterion 2).
 
 #[path = "fixtures/spec_2_5/support.rs"]
 mod support;
@@ -75,7 +74,7 @@ fn run_split(sim: &mut Simulation, load: usize, ticks: u64, salt: u64, inject: b
     exempt_total
 }
 
-/// R4 / SPEC §4 Subphase 2.5: a rules file with no callbacks gives zero
+/// R4 /: a rules file with no callbacks gives zero
 /// non-exempt allocations from tick 1 across many fresh loads.
 #[test]
 fn fresh_load_no_callbacks_zero_non_exempt_from_tick_one() {
@@ -98,7 +97,7 @@ fn fresh_load_no_callbacks_zero_non_exempt_from_tick_one() {
     println!("[kp121] no_callbacks: loads={LOADS} ticks={TICKS} max_exempt_per_load={max}");
 }
 
-/// R4 / SPEC §4 Subphase 2.5: the scoring Lua script, balls in play, flippers
+/// R4 /: the scoring Lua script, balls in play, flippers
 /// firing: zero non-exempt allocations from tick 1.
 #[test]
 fn fresh_load_with_lua_script_zero_non_exempt_from_tick_one() {
@@ -165,7 +164,7 @@ const WASM_RULES: &str = r#"
 )
 "#;
 
-/// R4 / SPEC §4 Subphase 2.5: Wasm backends are not exempt, so both the
+/// R4 /: Wasm backends are not exempt, so both the
 /// exempt and non-exempt counts are zero on every tick from tick 1.
 #[test]
 fn fresh_load_with_wasm_rules_zero_allocations_from_tick_one() {
@@ -189,7 +188,7 @@ fn fresh_load_with_wasm_rules_zero_allocations_from_tick_one() {
     println!("[kp121] wasm: loads=1 ticks={TICKS} max_exempt_per_load=0");
 }
 
-/// R4 / SPEC §4 Subphase 2.5: load on one thread, tick on a freshly spawned
+/// R4 /: load on one thread, tick on a freshly spawned
 /// thread each time (cold thread-local state): still zero non-exempt
 /// allocations from tick 1.
 #[test]

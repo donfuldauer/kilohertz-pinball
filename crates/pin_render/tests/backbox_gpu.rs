@@ -1,6 +1,6 @@
 //! Subphase 5.5 GPU tests (`gpu-tests`, lavapipe in CI): the backbox scene
 //! rendered with its own camera and composited between translite layers.
-//! D30: analytic pixel assertions first (region means ordered by depth,
+//! analytic pixel assertions first (region means ordered by depth,
 //! reel glyph cells against the 5 × 7 font, a one-digit turn changing only
 //! that reel, the mini-playfield, bat and ball where the camera projects
 //! them), then one PNG regression snapshot in `tests/fixtures/backbox/`
@@ -624,7 +624,7 @@ fn backbox_golden_reels_and_mini_playfield_composited_with_the_translite() {
     assert_eq!(behind, 1);
     let img =
         render_backglass_with_backbox_to_image(ctx, &desc, behind, &mut bb, &[1.0], w, h).unwrap();
-    // Analytic checks first (D30).
+    // Analytic checks first.
     // The frame band is exactly the frame colour: drawn over the backbox.
     for (x, y) in [(3, 3), (w / 2, 5), (w - 4, h / 2), (w / 2, h - 4)] {
         let p = img.pixel(x, y);

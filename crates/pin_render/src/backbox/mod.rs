@@ -1,4 +1,4 @@
-//! Backbox render pass (PLAN §4 Subphase 5.5).
+//! Backbox render pass.
 //!
 //! Owner: Subphase 5.5.
 //!
@@ -20,7 +20,7 @@
 //!   Lambert with an ambient floor) and [`encode_backglass_with_backbox`] /
 //!   `render_backglass_with_backbox_to_image` (native only).
 //!
-//! # Depth compositing (DECISIONS.md "5.5 — Backbox depth compositing")
+//! # Depth compositing
 //! The translite layers are drawn back to front by `depth` (0 = back). The
 //! backbox sits at a plane depth (default [`DEFAULT_PLANE_DEPTH`] = 0.5):
 //! layers with `depth < plane` are drawn first (behind it), then the backbox

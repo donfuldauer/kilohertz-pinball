@@ -378,7 +378,7 @@ pub fn profile_name(sim: &Simulation, profile: pin_core::ProfileId) -> String {
 }
 
 /// Profile names of the free balls in the last snapshot. Captive balls
-/// appear as ordinary balls entries (SPEC Appendix A "Dynamic mesh slot
+/// appear as ordinary balls entries ("Dynamic mesh slot
 /// convention"), published after the free balls, so the free balls are
 /// exactly `balls()[..balls_in_play()]`.
 pub fn snapshot_profiles(sim: &Simulation) -> Vec<String> {

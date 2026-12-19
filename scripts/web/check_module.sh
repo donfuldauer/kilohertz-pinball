@@ -1,6 +1,6 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# Check one optimised browser engine module (#178 KP-084; REQ-WEB-011, REQ-WEB-012, design W20).
+# Check one optimised browser engine module (#178 KP-084; design W20).
 #
 # usage: sh scripts/web/check_module.sh MODULE.wasm [--webgpu | --webgl | --max-brotli BYTES]
 #                                       [--glue-module NAME] [--tools DIR]

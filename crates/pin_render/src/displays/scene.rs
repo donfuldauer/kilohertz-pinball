@@ -4,7 +4,7 @@
 //! A scene is a TOML file (`[[scenes]] file` in `table.toml`) of layers drawn
 //! back to front on the score display, DMD or LCD alike. Positions and sizes
 //! are fractions of the display, so one scene fits every display size. See
-//! DECISIONS "5.3 — Display scene format" for the full key list.
+//! for the full key list.
 //!
 //! ```toml
 //! schema_version = 1
@@ -49,8 +49,8 @@ pub const MAX_COORD: f32 = 4.0;
 pub const SCORE_SCENE: &str = "scene_score";
 
 /// Placeholder scenes `(id, TOML)`: attract, score view, game over, the A.1
-/// example's `scene_powerball_mania`, ball saved and jackpot (4.6 hand-off,
-/// D32: `display_scenes` commands always have content).
+/// example's `scene_powerball_mania`, ball saved and jackpot (4.6 hand-off: `display_scenes`
+/// commands always have content).
 pub const PLACEHOLDER_SCENES: &[(&str, &str)] = &[
     ("scene_attract", include_str!("scenes/scene_attract.toml")),
     (SCORE_SCENE, include_str!("scenes/scene_score.toml")),

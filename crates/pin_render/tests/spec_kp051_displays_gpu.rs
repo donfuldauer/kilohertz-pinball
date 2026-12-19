@@ -1,7 +1,7 @@
-//! Independent GPU spec tests for issue #132 (KP-051): SPEC Subphase 5.3 (DMD and LCD
-//! rendering), Subphase 4.6 / D32 (bundle fonts) and the persistent display buffers.
+//! Independent GPU spec tests for issue #132 (KP-051): (DMD and LCD
+//! rendering), Subphase 4.6 / (bundle fonts) and the persistent display buffers.
 //!
-//! Written from the brief alone. Analytic assertions only (D30 step a): no snapshots, no
+//! Written from the brief alone. Analytic assertions only (step a): no snapshots, no
 //! fixtures. Skips without an adapter unless `PIN_REQUIRE_GPU=1`.
 #![cfg(feature = "gpu-tests")]
 #![allow(clippy::needless_range_loop)]
@@ -160,7 +160,7 @@ fn compose_with(scene: &Scene, fonts: &DisplayFonts) -> DmdFrame {
 }
 
 // ---------------------------------------------------------------------------------------
-// D32: the bundle font reaches the pixels (analytic)
+// the bundle font reaches the pixels (analytic)
 // ---------------------------------------------------------------------------------------
 
 #[test]
@@ -231,7 +231,7 @@ fn spec_4_6_d32_gpu_dmd_bundle_font_dot_colours() {
 }
 
 // ---------------------------------------------------------------------------------------
-// D32: the LCD glyph atlas follows the bundle 5x7 font
+// the LCD glyph atlas follows the bundle 5x7 font
 // ---------------------------------------------------------------------------------------
 
 fn lcd_letter_list(letter: &str) -> LcdDrawList {

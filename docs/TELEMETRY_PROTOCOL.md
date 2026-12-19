@@ -1,6 +1,6 @@
 # Kilohertz Pinball UDP Telemetry Protocol, versions 1 and 2
 
-Status: **normative**. This is the written copy of PLAN.md Appendix B plus
+Status: **normative**. This is the written copy of the protocol (v1 and the opt-in v2) plus
 the rules Subphase 3.4 fixed for the implementation (`pin_core::telemetry`
 for the wire format, `pin_audio::telemetry` for the encoder and sender).
 A change to anything in sections 2–4 is a breaking contract change
@@ -153,7 +153,7 @@ roll is not an impulse and is not part of the telemetry stream.
   1000 simulation ticks (rule 4), and the mirror recovers once a complete,
   sufficiently recent full state (all of its datagrams) is delivered and
   applied; any of those datagrams can be lost or reordered, so on a lossy
-  link there is no guaranteed time bound. Opt-in v2 (§9) adds an ordered
+  link there is no guaranteed time bound. Opt-in v2 adds an ordered
   session identifier to distinguish these cases. A v1 packet from a delayed
   full state is byte-identical to the corresponding packet from a fresh
   sender at the same tick and levels (#12, telemetry_sessions.rs).

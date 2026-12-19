@@ -1,6 +1,5 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167): SPEC §3.4 ("collectgarbage is removed"), D10, REQ-WEB-005
-//! (SPEC §4 Phase 9), KHZ 36. Black-box through the sandboxed
+//! KP-073 (#167): ("collectgarbage is removed"), KHZ 36. Black-box through the sandboxed
 //! `LuaScriptBackend`: `collectgarbage` is nil on every target, also after a
 //! hot reload, and calling it is an ordinary, catchable runtime error; NaNs
 //! are formatted without a sign ("nan") by `tostring`, `..` and
@@ -46,7 +45,7 @@ fn assert_probe(probe: &str) {
     assert_eq!(q.scores.as_slice(), &[(0, 1)], "{probe}");
 }
 
-/// SPEC §3.4, REQ-WEB-005: `collectgarbage` does not exist in the sandbox,
+/// `collectgarbage` does not exist in the sandbox,
 /// neither as a global nor through `_G` / `_ENV`.
 #[test]
 fn spec_3_4_collectgarbage_is_nil() {
@@ -58,7 +57,7 @@ fn spec_3_4_collectgarbage_is_nil() {
     );
 }
 
-/// SPEC §3.4: calling it is a catchable runtime error ("attempt to call a nil
+/// Calling it is a catchable runtime error ("attempt to call a nil
 /// value"), not a fault of the host, for every option the old function had.
 #[test]
 fn spec_3_4_calling_collectgarbage_is_a_catchable_error() {
@@ -77,7 +76,7 @@ fn spec_3_4_calling_collectgarbage_is_a_catchable_error() {
     }
 }
 
-/// SPEC §3.4: an uncaught call faults the callback with an ordinary runtime
+/// An uncaught call faults the callback with an ordinary runtime
 /// error (the tilt path), naming the nil call.
 #[test]
 fn spec_3_4_uncaught_collectgarbage_call_is_a_runtime_fault() {
@@ -97,7 +96,7 @@ fn spec_3_4_uncaught_collectgarbage_call_is_a_runtime_fault() {
     }
 }
 
-/// SPEC §3.4, D11 (hot reload): a reloaded state is built by the same
+/// Hot reload: a reloaded state is built by the same
 /// sandbox, so `collectgarbage` is nil there too, and a reload whose top
 /// level calls it is rejected while the old script keeps running.
 #[test]
@@ -125,7 +124,7 @@ fn spec_3_4_collectgarbage_is_nil_after_a_reload() {
     assert_eq!(tick(&mut b).scores.as_slice(), &[(0, 1)], "old script kept");
 }
 
-/// SPEC §3.4 with the `wasmtime` feature (the native hot-reload path): the
+/// With the `wasmtime` feature (the native hot-reload path): the
 /// source the I/O worker syntax-checks and hands over is built by the same
 /// sandbox.
 #[cfg(feature = "wasmtime")]
@@ -144,7 +143,7 @@ fn spec_3_4_collectgarbage_is_nil_after_a_checked_hot_reload() {
     assert_eq!(tick(&mut b).scores.as_slice(), &[(0, 1)]);
 }
 
-/// REQ-WEB-005 (KHZ 36): NaN text has no sign, whatever the sign bit of the
+/// KHZ 36: NaN text has no sign, whatever the sign bit of the
 /// NaN (x86 makes `0/0` negative); `-(0/0)` flips it, so both signs are
 /// covered on every CPU.
 #[test]
@@ -187,7 +186,7 @@ fn req_web_005_nan_text_has_no_sign() {
     }
 }
 
-/// REQ-WEB-005 (KHZ 36): only the text loses the sign; the value itself is
+/// KHZ 36: only the text loses the sign; the value itself is
 /// untouched (still NaN, still unequal to itself, sign bit as computed).
 #[test]
 fn req_web_005_nan_value_is_unchanged() {

@@ -1,4 +1,4 @@
-//! The S1 `glam_ops` probe (REQ-WEB-009, D9): FNV-1a 64 digests of the
+//! The S1 `glam_ops` probe: FNV-1a 64 digests of the
 //! exact result bits of the vector, quaternion and matrix operations the
 //! simulation relies on, over a fixed stream of PCG-generated inputs.
 //!
@@ -12,8 +12,7 @@
 //! dot, column-by-column matrix products, the glm inverse). The results
 //! are therefore the same bits on every IEEE-754 target (x86_64, aarch64,
 //! wasm32 with or without `simd128`); floats are hashed through
-//! `Fnv64::write_f32` (NaN canonical). DECISIONS "#179 KP-085 — glam_ops
-//! port and constants".
+//! `Fnv64::write_f32` (NaN canonical)..
 #![forbid(unsafe_code)]
 
 use glam::{Quat, Vec3};

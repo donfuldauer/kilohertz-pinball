@@ -1,25 +1,24 @@
 # KP-072 web build checks for the vendored Lua (wasm32)
 
-These scripts check the wasm32 builds of the vendored Lua (KHZ 29, 31; SPEC D10 amended,
-REQ-WEB-005, REQ-WEB-011, D9). The Independent Tester of #166 wrote them from the brief alone,
+These scripts check the wasm32 builds of the vendored Lua (KHZ 29, 31). The Independent Tester of #166 wrote them from the brief alone,
 without reading the build script, so they test the build as a black box. Later units and the
 work-verifier can run them again. Each one exits non-zero on any violation and prints one
 `<NAME>: PASS` or `<NAME>: FAIL ...` line at the end.
 
 | File | What it checks |
 |---|---|
-| `audit_module.sh` (+ `audit_wasm.rs`, `build_module.sh`) | REQ-WEB-011 checks on a wasm32-unknown-unknown module that links the Lua VM |
-| `run_wasip1_suites.sh` (+ `run_wasi_test.mjs`) | REQ-WEB-005: the repository's Lua suites built for wasm32-wasip1 pass under `node:wasi`, and the budget edge matches native |
+| `audit_module.sh` (+ `audit_wasm.rs`, `build_module.sh`) | Module checks on a wasm32-unknown-unknown module that links the Lua VM |
+| `run_wasip1_suites.sh` (+ `run_wasi_test.mjs`) | The repository's Lua suites built for wasm32-wasip1 pass under `node:wasi`, and the budget edge matches native |
 | `order_independence.sh` (+ `rustc_remap.sh`) | D9: the same module bytes and the same sorted Lua archive members, whatever order the file system lists the files in |
 
 The native black-box tests `crates/pin_script/tests/spec_kp072_budget_edge.rs` and
-`spec_kp072_buffer_charge.rs` (REQ-WEB-005) go with the scripts. `run_wasip1_suites.sh` also runs
+`spec_kp072_buffer_charge.rs` go with the scripts. `run_wasip1_suites.sh` also runs
 them on wasm32-wasip1.
 
 ## Environment
 
-wasi-sdk 32 is installed outside the repository. Its pin and sha256 are in `docs/DECISIONS.md`,
-"KP-072 — wasi-sdk pin and build environment for the wasm32 Lua build". Node 22 must be on `PATH`, or set `NODE`.
+wasi-sdk 32 is installed outside the repository. Its pin and sha256 are in the KP-072 issue and PR
+(wasi-sdk pin and build environment for the wasm32 Lua build). Node 22 must be on `PATH`, or set `NODE`.
 
 ```sh
 export WASI_SDK=/path/to/wasi-sdk                        # required by all three scripts
@@ -35,7 +34,7 @@ The scripts write only under `$KHZ_SPEC_SCRATCH`. `order_independence.sh` also w
 edited. The scripts need no network access beyond what cargo needs to fetch the crates pinned in
 `Cargo.lock`.
 
-## audit_module.sh (REQ-WEB-011)
+## audit_module.sh
 
 ```sh
 third_party/lua-src/khz-wasm/spec/audit_module.sh              # build and audit the module
@@ -61,8 +60,7 @@ then:
   zero `try_table` and zero `throw_ref` (exnref).
 - requires zero relaxed-SIMD operators.
 - validates the module with the pinned feature list: rustc 1.97's wasm32 defaults, plus `simd128`,
-  plus Wasm EH. See `docs/DECISIONS.md`, "KP-072 — Independent Tester: the pinned Wasm feature list
-  of the module audit".
+  plus Wasm EH. The pinned Wasm feature list of the module audit is in the KP-072 issue.
 
 It also prints the module's sha256 and size. Then it instantiates the module under Node with an
 empty import object and requires `khz_audit_tick() == 1`.
@@ -94,7 +92,7 @@ The mutation checks the Tester ran in scratch all fail as they should:
 - the real module built with `KHZ_WASM_LEGACY_EH=false` (`try=0 try_table=1`);
 - `KHZ_WASM_LEGACY_EH=bogus`, where the build fails.
 
-## run_wasip1_suites.sh (REQ-WEB-005)
+## run_wasip1_suites.sh
 
 ```sh
 third_party/lua-src/khz-wasm/spec/run_wasip1_suites.sh
@@ -178,8 +176,8 @@ RUN_WASIP1_SUITES: FAIL: ... (the two string-cache tests)
 ```
 
 The two string-cache failures are a wasm32 platform dependency in the KP-068 string cache. The
-Implementer of #166 reported it as out of scope (`docs/DECISIONS.md`, "KP-072 — Two KP-068
-string-cache tests fail on wasm32"). The script keeps them failing on purpose (R10) until a later
+Implementer of #166 reported it as out of scope (KP-072: two KP-068
+string-cache tests fail on wasm32). The script keeps them failing on purpose (R10) until a later
 unit fixes them. They fail in the same way on the pre-unit tree (main at 89dc887), so this unit did
 not cause them.
 
@@ -190,7 +188,7 @@ spec tests catch the `LUAL_BUFFERSIZE` platform dependency. There, wasm32-wasip1
 appended to `spec_api` in a scratch copy fails the run as well: the per-test rerun shows
 `FAILED spec_api::khz_mutation_must_fail` and reports the S2 set's "failing suites=1".
 
-## order_independence.sh (D9, REQ-WEB-005, REQ-WEB-011)
+## order_independence.sh
 
 ```sh
 third_party/lua-src/khz-wasm/spec/order_independence.sh

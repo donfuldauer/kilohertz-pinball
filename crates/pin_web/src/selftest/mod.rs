@@ -1,4 +1,4 @@
-//! The startup self-test (REQ-WEB-009, S10 §8): what the page runs once,
+//! The startup self-test (S10 §8): what the page runs once,
 //! before it loads any bundle, to check that this browser's engine
 //! computes the same bits as the native build.
 //!
@@ -51,8 +51,7 @@ pub const FIXTURE_RECORDING: &[u8] = include_bytes!("fixture/replay_table_ci.khz
 /// 14 equal the S1 spike's `+simd128` constants; `vec4_min_max` differs
 /// because the spike used glam's wasm `Vec4::min`/`max` (`f32x4.pmin` /
 /// `pmax`: a ±0 tie gives the first operand) where the simulation's
-/// `pin_core::fmath` gives the second (spike `b968422b2e284151`; DECISIONS
-/// "#179 KP-085 — glam_ops port and constants").
+/// `pin_core::fmath` gives the second (spike `b968422b2e284151`).
 pub const EXPECTED_GLAM_OPS: [(&str, u64); 15] = [
     ("quat_mul", 0xfc16_b055_f918_3578),
     ("quat_normalize", 0xb883_ddc5_f62e_282e),
@@ -243,7 +242,7 @@ impl SelfTestReport {
     }
 
     /// Whether the engine is supported: false without a WebAssembly JIT
-    /// (the page shows [`NO_JIT_MESSAGE`], REQ-WEB-009).
+    /// (the page shows [`NO_JIT_MESSAGE`]).
     #[must_use]
     pub fn supported(&self) -> bool {
         self.jit == JitVerdict::Jit

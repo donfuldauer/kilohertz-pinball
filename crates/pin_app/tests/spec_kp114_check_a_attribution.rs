@@ -1,4 +1,4 @@
-//! KP-114 (#243), REQ-LAT-004 (SPEC section 7.5): the windowed verdict's check a
+//! KP-114 (#243): the windowed verdict's check a
 //! bounds the main-thread forwarding delay (`received - timestamp`) separately
 //! from the engine part (`applying tick end - max(timestamp, received)`).
 //! Black-box tests of `windowed/verdict.rs` (included read-only).
@@ -71,7 +71,7 @@ fn has(v: &Verdict, words: &str) -> bool {
 const FWD: &str = "forwarding delay";
 const ENG: &str = "after receipt";
 
-/// REQ-LAT-004: late arrival, prompt engine (total 3.1 ms) passes.
+/// Late arrival, prompt engine (total 3.1 ms) passes.
 #[test]
 fn req_lat_004_late_arrival_prompt_engine_passes() {
     let ts = TS0;
@@ -80,7 +80,7 @@ fn req_lat_004_late_arrival_prompt_engine_passes() {
     assert!(v.a.passed(), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: engine boundary is 3 ms after max(ts, rcv), with and without
+/// Engine boundary is 3 ms after max(ts, rcv), with and without
 /// a forwarding delay in front.
 #[test]
 fn req_lat_004_engine_boundary() {
@@ -96,7 +96,7 @@ fn req_lat_004_engine_boundary() {
     }
 }
 
-/// REQ-LAT-004: forwarding boundary: equal to the cap passes, one ns more
+/// Forwarding boundary: equal to the cap passes, one ns more
 /// fails; the field is honoured for several caps.
 #[test]
 fn req_lat_004_forwarding_boundary() {
@@ -117,7 +117,7 @@ fn req_lat_004_forwarding_boundary() {
     assert!(has(&eval(r(), &params(5 * MS)), FWD));
 }
 
-/// REQ-LAT-004: a starved main thread (25 ms forwarding) fails under default
+/// A starved main thread (25 ms forwarding) fails under default
 /// params although the engine part is 0.5 ms.
 #[test]
 fn req_lat_004_starved_main_thread_fails() {
@@ -132,7 +132,7 @@ fn req_lat_004_starved_main_thread_fails() {
     assert!(!has(&v, ENG), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: a sim-side overrun fails with `after receipt`, whether the
+/// A sim-side overrun fails with `after receipt`, whether the
 /// stamp is before the timestamp, equal to it, or the overrun is pre-#81 size.
 #[test]
 fn req_lat_004_sim_side_overrun_fails() {
@@ -148,7 +148,7 @@ fn req_lat_004_sim_side_overrun_fails() {
     }
 }
 
-/// REQ-LAT-004: an unstamped row (rcv == ts) follows the old 3 ms rule.
+/// An unstamped row (rcv == ts) follows the old 3 ms rule.
 #[test]
 fn req_lat_004_unstamped_row_old_rule() {
     let ts = TS0;
@@ -158,7 +158,7 @@ fn req_lat_004_unstamped_row_old_rule() {
     assert!(has(&v, ENG), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: stall allowance applies only to a press whose timestamp lies
+/// Stall allowance applies only to a press whose timestamp lies
 /// in the observed stall window.
 #[test]
 fn req_lat_004_stall_allowance() {
@@ -184,7 +184,7 @@ fn req_lat_004_stall_allowance() {
     assert!(!outside.a.passed());
 }
 
-/// REQ-LAT-004: `end < ts` still fails check a whatever rcv is.
+/// `end < ts` still fails check a whatever rcv is.
 #[test]
 fn req_lat_004_end_before_ts_fails() {
     let ts = TS0 + 10 * MS;
@@ -194,7 +194,7 @@ fn req_lat_004_end_before_ts_fails() {
     }
 }
 
-/// REQ-LAT-004: `rcv > end` does not panic, is deterministic, and does not
+/// `rcv > end` does not panic, is deterministic, and does not
 /// wrongly pass a press that fails on forwarding delay.
 #[test]
 fn req_lat_004_receipt_after_end_is_safe() {
@@ -215,7 +215,7 @@ fn req_lat_004_receipt_after_end_is_safe() {
     assert!(has(&v, FWD), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: the default forwarding cap is 5..=16 ms and a 3.6 ms
+/// The default forwarding cap is 5..=16 ms and a 3.6 ms
 /// forwarding delay with a 1 ms engine part passes under default params.
 #[test]
 fn req_lat_004_default_params() {
@@ -230,7 +230,7 @@ fn req_lat_004_default_params() {
     assert!(v.a.passed(), "{:?}", v.a.failures);
 }
 
-/// REQ-LAT-004: check a's info reports the forwarding and engine
+/// Check a's info reports the forwarding and engine
 /// distributions with their maxima.
 #[test]
 fn req_lat_004_info_reports_distributions() {
@@ -253,7 +253,7 @@ fn req_lat_004_info_reports_distributions() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-LAT-004: with no stall, check a passes iff fwd <= cap and the engine
+    /// With no stall, check a passes iff fwd <= cap and the engine
     /// part <= 3 ms; failure messages name exactly the violated parts.
     #[test]
     fn req_lat_004_attribution_property(

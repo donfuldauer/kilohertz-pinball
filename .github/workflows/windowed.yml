@@ -4,9 +4,9 @@ name: windowed
 # grey-box table for 60 s in the real windowed path (Xvfb, lavapipe through
 # Vulkan) while XTest key presses (xdotool) drive both flippers; the driver
 # (crates/pin_app/tests/windowed, scripts/windowed/run.sh) checks its
-# latency trace and shutdown line: key to coil (REQ-LAT-004), key to photon
-# in presented frames (REQ-LAT-001, CI form) and dropped ticks <= 0.1 %
-# (REQ-LAT-002, CI form). docs/DEVELOPMENT.md "Windowed latency harness".
+# latency trace and shutdown line: key to coil, key to photon
+# in presented frames (CI form) and dropped ticks <= 0.1 %
+# (CI form). docs/DEVELOPMENT.md "Windowed latency harness".
 # Not part of pr-checks: it becomes required only when the owner makes it a
 # required check (repository setting). Gate A3 will reuse this workflow.
 on:
@@ -121,7 +121,7 @@ jobs:
             target/windowed/frame_*.png
           if-no-files-found: warn
 
-  # #312 KP-141 (SPEC §4 Subphase 1.4 deliverable 1, D19): ordinary runs of
+  # #312 KP-141: ordinary runs of
   # the two presenter-thread windowed targets under the Khronos validation
   # layer (Xvfb + lavapipe) must report no error-level message. A separate
   # job: the latency job's steps above are unchanged. WGPU_VALIDATION=0 and
@@ -132,12 +132,12 @@ jobs:
   # of passing vacuously. scripts/validation/vk_validation_check.sh <log>:
   # 0 clean, 1 validation error (lines printed), 2 missing / empty log,
   # 3 layer not loaded; any non-zero exit fails the step, as does a failing
-  # target. DECISIONS "#312 KP-141 — CI validation-layer job". The scanner
+  # target. Issue #312, KP-141 (CI validation-layer job). The scanner
   # allow-lists exactly one upstream false positive,
   # VUID-StandaloneSpirv-None-10684 / MessageID 0xb210f7c2 (naga decorations,
   # gfx-rs/wgpu#7696), and prints how many lines it dropped; every other
-  # message still fails. DECISIONS "#312 KP-141 — Allow-list
-  # VUID-StandaloneSpirv-None-10684 in the validation-log scanner".
+  # message still fails. Issue #312, KP-141 (allow-list of
+  # VUID-StandaloneSpirv-None-10684 in the validation-log scanner).
   vulkan-validation:
     if: github.event_name != 'workflow_dispatch' || !inputs.presentation_coverage
     name: windowed targets under the Vulkan validation layer (linux, lavapipe)

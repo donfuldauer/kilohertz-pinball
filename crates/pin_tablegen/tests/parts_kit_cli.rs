@@ -1,4 +1,4 @@
-//! REQ-VIS-001 and REQ-VIS-006 (SPEC §7.4, issue #104 acceptance 2),
+//! (issue #104 acceptance 2),
 //! Independent Tester, black box: `pin_tablegen validate`
 //! (`clearance::validate_cli_output`) fails a bundle with an undrawn collider
 //! and one with a ramp through a drawn wall, naming the part; a clean bundle
@@ -48,7 +48,7 @@ fn failed_text(r: Result<(String, Vec<String>), CliError>) -> String {
     }
 }
 
-/// REQ-VIS-001 acceptance 2: a bundle whose playfield.glb lost the
+/// A bundle whose playfield.glb lost the
 /// `visual:posts[0]` node fails `pin_tablegen validate` with a
 /// `file: path: message` line naming `posts[0]`.
 #[test]
@@ -88,7 +88,7 @@ fn req_vis_001_validate_cli_rejects_an_undrawn_collider_naming_the_part() {
     assert!(all.contains("posts[0]"), "{all}");
 }
 
-/// REQ-VIS-001: the clean generated fixture still validates:
+/// The clean generated fixture still validates:
 /// `<bundle>: clearance ok (0 warnings)`.
 #[test]
 fn req_vis_001_validate_cli_accepts_the_clean_fixture() {
@@ -119,7 +119,7 @@ fn ramp_bundle(z: f32, tag: &str) -> Bundle {
     Bundle::with(&g, tag)
 }
 
-/// REQ-VIS-006 acceptance 2: a layer-1 ramp `ramp_a` passing 5 mm below the
+/// A layer-1 ramp `ramp_a` passing 5 mm below the
 /// top of walls[0] fails `pin_tablegen validate` naming the ramp and the wall,
 /// and `parts::validate_bundle` still reports a DrawnPassThrough for it.
 #[test]
@@ -141,7 +141,7 @@ fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_cli() {
     );
 }
 
-/// REQ-VIS-006 positive twin: the same ramp lifted to wall top + one ball
+/// Positive twin: the same ramp lifted to wall top + one ball
 /// diameter (27 mm) + tube radius (1.5 mm) + 1 mm margin passes
 /// `pin_tablegen validate`.
 #[test]
@@ -216,10 +216,10 @@ fn shipped_findings(
         .collect()
 }
 
-/// REQ-VIS-001 and REQ-VIS-006: the four shipped tables' sources generate
+/// The four shipped tables' sources generate
 /// bundles in which every wall and post is a layer-0 collider node next to its
 /// visual (a wall bound to a gate or diverter: next to its mech's moving
-/// node and with no static visual, #281 REQ-VIS-002), with no visual finding
+/// node and with no static visual, #281), with no visual finding
 /// of any rule (errors or warnings).
 #[test]
 fn req_vis_001_shipped_tables_draw_every_collider() {
@@ -263,7 +263,7 @@ fn req_vis_001_shipped_tables_draw_every_collider() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// REQ-VIS-001 and REQ-VIS-006: every shipped table has no visual finding at
+/// Every shipped table has no visual finding at
 /// all (no error, no warning, of any rule), and every collider node exists.
 #[test]
 fn req_vis_001_shipped_tables_have_no_undrawn_or_mismatched_visual() {
@@ -286,7 +286,7 @@ fn req_vis_001_shipped_tables_have_no_undrawn_or_mismatched_visual() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// REQ-VIS-006: every shipped table's built bundle passes
+/// Every shipped table's built bundle passes
 /// `pin_tablegen validate` with the pass-through rule enforced.
 #[test]
 fn req_vis_006_shipped_tables_validate_through_the_cli() {

@@ -15,7 +15,7 @@ The script reads the issue's current labels (GET) and writes the whole new list 
 `PUT repos/<repo>/issues/<n>/labels` call, so the issue is never left without its status label in
 between. It never sends `DELETE`: `.claude/settings.json` denies `gh api -X DELETE *` for
 unattended sessions, and this script is the sanctioned way for agents to remove a label
-(DECISIONS.md "Process — Label changes go through scripts/issue_labels.py"). It works on open and
+(docs/PROCESS.md P1 "Labels"). It works on open and
 closed issues. `--skip-if` leaves the issue unchanged when it carries any of the named labels (for
 example a person's `status:blocked-failure` hold). Exit status is 0 on success or skip, 1 on a
 GitHub error, 2 on bad arguments.

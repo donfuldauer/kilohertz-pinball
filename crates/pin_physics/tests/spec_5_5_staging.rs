@@ -233,7 +233,7 @@ fn dual_stage_actuates_lower_at_30_and_upper_at_85_percent() {
 #[test]
 fn unloaded_stroke_on_the_vertical_plane_matches_the_flat_one() {
     // Rest to EOS (EOS switch opens) on both mountings, default power:
-    // same tick, within the Appendix C stroke time (20–35 ms).
+    // same tick, within the stroke time (20–35 ms).
     let mut ticks = [0u64; 2];
     for (k, mount) in [Mount::Horizontal, Mount::Vertical].into_iter().enumerate() {
         let cfg = bb::left_flipper(0, mount, 1.0);

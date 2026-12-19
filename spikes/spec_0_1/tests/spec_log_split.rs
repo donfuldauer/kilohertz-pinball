@@ -1,19 +1,15 @@
-//! Contract (DECISIONS.md "Process — One decision log and a P8-only queue (D41
-//! superseded)"): `docs/DECISIONS.md` is the single live decision log and
-//! `docs/HUMAN_QUEUE.md` holds only P8 items (PROCESS.md P8). The per-unit
-//! folders of D41, `docs/decisions/` and `docs/queue/`, were merged into those
-//! two files and no longer exist.
+//! Contract: the per-unit folders of the old record layout no longer exist, and the
+//! decision-log and queue line validators (kept as pure functions over text) reject malformed
+//! input and never panic. The decision log and queue files themselves are deleted from the
+//! repository, so no test reads them.
 
 use proptest::prelude::*;
 use regex::Regex;
-use spec_0_1::{read_repo_file, repo_root};
+use spec_0_1::repo_root;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-const LOG: &str = "docs/DECISIONS.md";
-const QUEUE: &str = "docs/HUMAN_QUEUE.md";
-
-/// Last section of the log as it was frozen on 2026-11-18 (D41). The sections
+/// Last section of the log as it was frozen on 2026-11-18. The sections
 /// before it keep their original layout; every section after it follows the
 /// current format.
 const LAST_FROZEN: &str = "w7pre-ci-main-no-cancel — main push runs are not cancelled (2026-11-18)";
@@ -194,38 +190,9 @@ fn per_unit_folders_are_gone() {
     for dir in ["docs/decisions", "docs/queue"] {
         assert!(
             !repo_root().join(dir).exists(),
-            "{dir} must not exist: its content belongs in {LOG} / {QUEUE}"
+            "{dir} must not exist: the decision log is gone and its content is not migrated"
         );
     }
-}
-
-#[test]
-fn decision_log_is_single_live_and_well_formed() {
-    if let Err(e) = check_log(&read_repo_file(LOG)) {
-        panic!("{LOG}: {e}");
-    }
-}
-
-#[test]
-fn queue_holds_only_p8_items() {
-    if let Err(e) = check_queue(&read_repo_file(QUEUE)) {
-        panic!("{QUEUE}: {e}");
-    }
-}
-
-#[test]
-fn d41_entry_is_kept_and_superseded() {
-    let text = read_repo_file(LOG);
-    let (_, secs) = sections(&text);
-    let pos = |h: &str| secs.iter().position(|(s, _)| s == h);
-    let d41 = pos("w7pre-log-split — one file per decision and queue entry (user ruling D41)")
-        .expect("the D41 entry of the merged per-unit files is missing");
-    let sup = pos("Process — One decision log and a P8-only queue (D41 superseded)")
-        .expect("the entry superseding D41 is missing");
-    assert!(
-        d41 < sup,
-        "the superseding entry must come after the D41 entry"
-    );
 }
 
 const ENTRY: &str =

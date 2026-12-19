@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #104) and R11, Independent Tester, black
+//! (issue #104) and R11, Independent Tester, black
 //! box, property tests (fixed seeds, bounded case counts):
 //!
 //! * random posts, walls, guides and flippers: `generate` + `validate_visuals`
@@ -345,7 +345,7 @@ fn part_of(node: &str) -> &str {
 proptest! {
     #![proptest_config(config(48, 104))]
 
-    /// REQ-VIS-001: random posts, walls, guides and flippers generate clean
+    /// Random posts, walls, guides and flippers generate clean
     /// bundles whose visuals agree with their colliders, and dropping any one
     /// `visual:` node is an UndrawnCollider naming exactly that part.
     #[test]
@@ -391,7 +391,7 @@ proptest! {
 proptest! {
     #![proptest_config(config(256, 1041))]
 
-    /// REQ-VIS-001: random flipper shapes, normals, angles within the sweep
+    /// Random flipper shapes, normals, angles within the sweep
     /// and slides: every silhouette vertex is on the physics bat (0.5 mm),
     /// it reaches as far as the bat, and no mesh vertex is outside it.
     #[test]

@@ -1,7 +1,6 @@
 //! Shared helpers for the #109 (KP-028) Independent Tester spec tests in
 //! pin_tablegen: fixtures, bundle builds, a tiny GLB/JSON reader and the CPU
-//! orthographic top-down rasteriser of the generated playfield art
-//! (REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3, D32). Black box: written
+//! orthographic top-down rasteriser of the generated playfield art. Black box: written
 //! from the brief's public API only.
 #![allow(dead_code, clippy::needless_range_loop, clippy::too_many_arguments)]
 
@@ -97,7 +96,7 @@ pub fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// The pin_assets Appendix A example `table.toml` plus a `[theme]` and the
+/// The pin_assets example `table.toml` plus a `[theme]` and the
 /// four fixture insert lamps.
 pub fn fixture_table_toml(title: &str, palette: &[[u8; 3]], motif: &str) -> String {
     let mut s = std::fs::read_to_string(
@@ -506,7 +505,7 @@ pub fn render_topdown(scene: &GltfScene, width_mm: f64, length_mm: f64) -> Rende
 }
 
 // ---------------------------------------------------------------------------
-// Analytic checks on a render (D30a).
+// Analytic checks on a render.
 // ---------------------------------------------------------------------------
 
 /// One insert alignment measurement.

@@ -1,4 +1,4 @@
-"""Original, two-frame KPV1 clip in a player-supplied archive (REQ-MEDIA-001)."""
+"""Original, two-frame KPV1 clip in a player-supplied archive."""
 import struct
 import zipfile
 import zlib

@@ -1,5 +1,5 @@
 //! Independent spec tests for issue #132 (KP-051): font sheets read from bytes
-//! (SPEC Subphase 4.6 "Bitmap DMD fonts ... real assets replace placeholders", D32) and the six
+//! ("Bitmap DMD fonts ... real assets replace placeholders") and the six
 //! hand-tuned 8x16 glyphs.
 //!
 //! Written from the brief alone (black box). Sheet format: `cw = w + 1`, `ch = h + 1`; cell `i`
@@ -79,7 +79,7 @@ fn fill_cell(layout: &BitmapFont, w: u32, px: &mut [u8], i: u32, value: u8) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Sheet size and round trips (SPEC 4.6, D32)
+// Sheet size and round trips
 // ---------------------------------------------------------------------------------------
 
 #[test]
@@ -526,7 +526,7 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------------------
-// The six hand-tuned 8x16 glyphs (SPEC 4.6, D32)
+// The six hand-tuned 8x16 glyphs
 // ---------------------------------------------------------------------------------------
 
 const TUNED: [char; 6] = ['#', '*', '@', 'M', 'N', 'W'];

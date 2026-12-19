@@ -1,6 +1,6 @@
 //! #96 KP-016 independent spec tests (GPU): analytic image checks of ball
 //! contact shadows and the PCF shadow map of the room key light
-//! (REQ-VIS-004, docs/SPEC.md §7.4: "shadows from the room key light and the
+//! ("shadows from the room key light and the
 //! GI onto the playfield (the ball casts a visible contact shadow)").
 //!
 //! Issue acceptance (verbatim):
@@ -10,7 +10,7 @@
 //!   lies within 2 px of the analytic projection at 1080p."
 //! - "Shadows off is byte-identical to today."
 //!
-//! Image policy D30 step (a) only: analytic pixel assertions (region means,
+//! Image policy step (a) only: analytic pixel assertions (region means,
 //! luminance ratios, edge positions computed from the camera maths); no
 //! stored snapshots.
 //!
@@ -375,7 +375,7 @@ fn render_ball(sc: &mut BallScene, ctx: &GpuContext, view: &View, s: ShadowSetti
     render(ctx, &mut sc.renderer, view, &draws, &[], Environment::BLACK)
 }
 
-/// REQ-VIS-004, issue acceptance 1 (brief test 4): a white ball resting on
+/// Issue acceptance 1 (brief test 4): a white ball resting on
 /// a white floor, key light straight down (irradiance 3), shadows and
 /// contact shadows on: the floor directly under the ball is at least 30 %
 /// darker than a reference region 5 ball radii away. With shadows disabled
@@ -428,7 +428,7 @@ fn req_vis_004_ball_contact_shadow_is_at_least_30_percent_darker() {
     );
 }
 
-/// REQ-VIS-004, issue acceptance 1 "with a smooth falloff" (brief test 5):
+/// Issue acceptance 1 "with a smooth falloff" (brief test 5):
 /// along the floor ray from the shadow under the ball outward (the image
 /// column through x = 0, walking toward the camera), luminance is
 /// non-decreasing within 1 % noise, no adjacent pixel step exceeds 15 % of
@@ -497,7 +497,7 @@ fn req_vis_004_ball_contact_shadow_falls_off_smoothly() {
     }
 }
 
-/// REQ-VIS-004 (brief test 11): the contact term has finite reach: a ball
+/// Brief test 11: the contact term has finite reach: a ball
 /// 8 radii away from the measured floor region (key light vertical) leaves
 /// that region within 1 % of the no-ball render. Run under
 /// `Environment::BLACK` and under `Environment::STUDIO` (so the ambient
@@ -708,7 +708,7 @@ fn analytic_edge(view: &View) -> (f32, f32) {
     (c, c1 - c)
 }
 
-/// REQ-VIS-004, issue acceptance 2 (brief test 6): at 1920 x 1080 a 0.20 x
+/// Issue acceptance 2 (brief test 6): at 1920 x 1080 a 0.20 x
 /// 0.20 x 0.10 m box on a white floor, key light travelling along
 /// normalise([0.5, 0, -1]) (map 4096, footprint radius 0.5 m centred on the
 /// box), casts a shadow whose 50 % edge lies within 2.0 px of the analytic
@@ -758,7 +758,7 @@ fn req_vis_004_box_shadow_edge_within_2px_of_analytic_at_1080p() {
     }
 }
 
-/// REQ-VIS-004 (brief test 7): PCF softens the edge without moving it: the
+/// Brief test 7: PCF softens the edge without moving it: the
 /// 10 %-90 % edge width satisfies Hard < Pcf3x3 < Pcf5x5, and the 50 %
 /// crossing moves by at most 0.25 px between the three filters (map texel
 /// no larger than 1 px: 4096 texels over 1 m is 0.244 mm, under 1 px of
@@ -797,7 +797,7 @@ fn req_vis_004_pcf_widens_edge_without_moving_it() {
     }
 }
 
-/// REQ-VIS-004 (brief test 8): the map_size knob: with Pcf3x3 and a 0.5 m
+/// Brief test 8: the map_size knob: with Pcf3x3 and a 0.5 m
 /// footprint radius, the edge is wider at map_size 256 than at 2048.
 #[test]
 fn req_vis_004_smaller_map_gives_wider_edge() {
@@ -836,7 +836,7 @@ fn req_vis_004_smaller_map_gives_wider_edge() {
     );
 }
 
-/// REQ-VIS-004 (brief test 9): the off switch: `ShadowSettings::OFF` with
+/// Brief test 9: the off switch: `ShadowSettings::OFF` with
 /// the key light set casts no shadow: the floor columns through the box's
 /// shadow position are uniform within 0.5 % and equal (within 0.5 %) the
 /// lit floor of a floor-only render, which matches E cos(theta) / pi.
@@ -889,7 +889,7 @@ fn top_view(n: u32) -> View {
     )
 }
 
-/// REQ-VIS-004 (brief test 10): no shadow acne: a flat floor only, key
+/// Brief test 10: no shadow acne: a flat floor only, key
 /// light at 45 degrees elevation, map 2048, footprint radius 0.5 m, default
 /// biases (`ShadowSettings::OFF` with `enabled: true`): a 200 x 200 pixel
 /// patch has relative standard deviation below 1 %, no pixel below 90 % of
@@ -1001,7 +1001,7 @@ fn assert_bit_equal(a: &HdrImage, b: &HdrImage, what: &str) {
     }
 }
 
-/// REQ-VIS-004, issue acceptance 3 "Shadows off is byte-identical to today"
+/// Issue acceptance 3 "Shadows off is byte-identical to today"
 /// (brief test 12): a fixed scene (opaque and transparent draws, point
 /// lights, default environment) rendered by a renderer that was never
 /// configured is bit-identical (every f32 `to_bits`) to fresh renderers
@@ -1078,7 +1078,7 @@ fn req_vis_004_shadows_off_is_byte_identical() {
     }
 }
 
-/// REQ-VIS-004 (brief test 13): settings round-trip: a fresh renderer
+/// Brief test 13: settings round-trip: a fresh renderer
 /// reports `ShadowSettings::OFF`; `set_shadow_settings(s)` then
 /// `shadow_settings() == s.clamped()` for in-range and out-of-range values.
 #[test]
@@ -1122,7 +1122,7 @@ fn req_vis_004_settings_round_trip_through_renderer() {
     }
 }
 
-/// REQ-VIS-004 (brief test 14): passing more than `MAX_SHADOW_SPHERES`
+/// Brief test 14: passing more than `MAX_SHADOW_SPHERES`
 /// spheres does not panic and renders bit-identically to passing exactly
 /// the first `MAX_SHADOW_SPHERES`. The first 16 lie far outside the view;
 /// the 4 extra ones sit on the visible floor, and on their own they do

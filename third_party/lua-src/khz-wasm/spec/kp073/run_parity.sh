@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-073 (#167), REQ-WEB-005, D9, D10 KHZ 30/32/36: native vs wasm32 parity of
+# KP-073 (#167), KHZ 30/32/36: native vs wasm32 parity of
 # the vendored Lua's number text, numeral parsing and transcendental math.
 #
 # Builds this unit's spec tests (spec_kp073_dumps, spec_kp073_numbers,

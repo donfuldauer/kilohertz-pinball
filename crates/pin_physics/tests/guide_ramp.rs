@@ -1,4 +1,4 @@
-//! Subphase 2.1 verification (PLAN.md §4): a ball at 8.0 m/s through a 180°
+//! Subphase 2.1 verification: a ball at 8.0 m/s through a 180°
 //! guide of radius 150 mm, then up a ramp from Z = 0 to 65 mm.
 //!
 //! * kinetic + potential energy never increases;

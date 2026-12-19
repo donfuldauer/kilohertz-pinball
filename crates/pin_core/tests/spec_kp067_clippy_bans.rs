@@ -1,5 +1,5 @@
 //! KP-067 black-box checks of the eight sim crates' `clippy.toml` bans.
-//! REQ-WEB-002 prerequisite / D9 (SPEC §2.4): `f32/f64::min/max` go through `pin_core::fmath`,
+//! prerequisite /: `f32/f64::min/max` go through `pin_core::fmath`,
 //! no SIMD-backed glam types, libm bans remain.
 
 use std::collections::BTreeSet;
@@ -66,7 +66,7 @@ fn has(list: &[Entry], path: &str) -> bool {
     list.iter().any(|e| e.path == path)
 }
 
-/// REQ-WEB-002 / D9: std float min/max are banned with a reason in all 8 crates.
+/// Std float min/max are banned with a reason in all 8 crates.
 #[test]
 fn minmax_banned_in_all_crates() {
     let mut missing = Vec::new();
@@ -82,7 +82,7 @@ fn minmax_banned_in_all_crates() {
     assert!(missing.is_empty(), "min/max bans missing: {missing:?}");
 }
 
-/// D9 (SPEC §2.4): the pre-existing libm bans remain; clamp is not banned.
+/// The pre-existing libm bans remain; clamp is not banned.
 #[test]
 fn libm_bans_preserved_and_clamp_allowed() {
     for c in CRATES {
@@ -118,7 +118,7 @@ fn libm_bans_preserved_and_clamp_allowed() {
     }
 }
 
-/// REQ-WEB-002 / D9: glam-using crates ban SIMD-backed types and quaternion lerp/slerp.
+/// Glam-using crates ban SIMD-backed types and quaternion lerp/slerp.
 #[test]
 fn glam_crates_ban_simd_types_and_quat_lerp() {
     for c in GLAM_CRATES {
@@ -132,7 +132,7 @@ fn glam_crates_ban_simd_types_and_quat_lerp() {
     }
 }
 
-/// D9: crates without glam must not name glam paths (unresolvable path is a clippy warning).
+/// Crates without glam must not name glam paths (unresolvable path is a clippy warning).
 #[test]
 fn non_glam_crates_have_no_glam_paths() {
     for c in CRATES.iter().filter(|c| !GLAM_CRATES.contains(c)) {
@@ -143,7 +143,7 @@ fn non_glam_crates_have_no_glam_paths() {
     }
 }
 
-/// D9: every entry has a reason and no path is duplicated within a file.
+/// Every entry has a reason and no path is duplicated within a file.
 #[test]
 fn every_entry_has_reason_and_no_duplicates() {
     for c in CRATES {

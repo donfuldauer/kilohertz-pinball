@@ -1,4 +1,4 @@
-//! SPEC §7.4, REQ-VIS-006. Load generated GLBs with the runtime loader.
+//! Load generated GLBs with the runtime loader.
 use super::*;
 use crate::layout::{generate_from_dir, parse_layout, run_cli};
 use pin_assets::{Vfs, load_gltf};

@@ -37,11 +37,11 @@ fn run_case(case: u16) -> pin_core::HostCommandQueue {
     h.cmd
 }
 
-/// Runs `case` from `on_init` instead of a switch edge. D45 (SPEC §3.4)
+/// Runs `case` from `on_init` instead of a switch edge.
 /// caps every `on_switch_edge` and `on_tick` at the tick's 200 000 units,
 /// and the probe sets of cases 1 (201 888 units) and 3 (222 790 units) are
 /// each one function of the fixture, so no switch callback can run them to
-/// the end; `on_init` is not counted against the allowance (D45) and runs
+/// the end; `on_init` is not counted against the allowance and runs
 /// under the per-callback budget (1 000 000 here). The fixture bytes are
 /// unchanged: the test appends an `on_init` that dispatches the case (#169
 /// KP-075).
@@ -85,7 +85,7 @@ fn assert_faults(body: &str) {
 // 64 KiB string cap.
 
 /// 64 KiB string cap (Orchestrator decision "4.2 review: patched vendored
-/// Lua"); run from `on_init` under D45 (see [`run_case_in_init`]).
+/// Lua"); run from `on_init` (see [`run_case_in_init`]).
 #[test]
 fn strings_up_to_64_kib_work_and_longer_ones_cannot_be_created() {
     let cmd = run_case_in_init(1);
@@ -221,7 +221,7 @@ fn pairs_over_a_name_table_yields_every_name_and_id() {
 }
 
 /// `__pairs` on the read-only tables hands out nothing writable; run from
-/// `on_init` under D45 (see [`run_case_in_init`]).
+/// `on_init` (see [`run_case_in_init`]).
 #[test]
 fn pairs_hands_out_nothing_writable() {
     let cmd = run_case_in_init(3);
@@ -251,8 +251,8 @@ fn pairs_over_pinball_cannot_replace_api_functions() {
     );
 }
 
-/// Tampering in one callback does not reach later callbacks. Under D45
-/// (#169 KP-075) case 3 (222 790 units, more than one tick's allowance) runs
+/// Tampering in one callback does not reach later callbacks. With the per-tick
+/// budget (#169 KP-075) case 3 (222 790 units, more than one tick's allowance) runs
 /// as the `on_init` callback (see [`run_case_in_init`]) and cases 4 and 2
 /// each get their own `view.tick`; the order 3, 4, 2 and every assertion
 /// are unchanged.
@@ -330,7 +330,7 @@ fn math_random_with_valid_arity_still_works() {
 }
 
 // ---------------------------------------------------------------------------
-// DECISIONS "4.2 re-review round 2": binary packing is removed.
+// binary packing is removed.
 
 #[test]
 fn string_pack_unpack_and_packsize_are_absent() {

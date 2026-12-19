@@ -59,7 +59,7 @@ fn a_greybox_without_inserts_has_no_lamp_meshes() {
     assert!(v.meshes.iter().all(|m| m.lamp.is_none()));
 }
 
-/// REQ-VIS-001, REQ-BUILD-004. A model can be its own collider. Hiding
+/// A model can be its own collider. Hiding
 /// the redundant wall meshes must leave every imported group visible.
 #[test]
 fn imported_groups_keep_absolute_pbr_factors_and_remain_drawn() {

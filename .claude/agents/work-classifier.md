@@ -12,12 +12,12 @@ edit files, never implement, and never review code quality.
 Subagents never start other subagents, so you do not delegate directly. The Orchestrator spawns
 the agent you name, with the model tier you name and your brief **verbatim**. Your output is
 therefore the delegation: it must be complete enough that the receiving agent never needs this
-conversation, `docs/SPEC.md` as a whole, the issue tracker, or a follow-up question.
+conversation, the issue tracker, or a follow-up question.
 
 ## Inputs you should expect
 
 - The work item: a GitHub `work-unit` issue (number, URL and full body: plan ID `KP-NNN`, phase,
-  tracking issue, Depends on, Requirements (SPEC sections and REQ IDs), Deliverables, Acceptance
+  tracking issue, Depends on, Requirements (stated in the issue), Deliverables, Acceptance
   criteria, Owned paths, expected tier), the full bodies of the issues it depends on (passed by the
   Orchestrator), and the role wanted (Implementer, Independent Tester), a
   fix task, a CodeRabbit comment (with its URL and the file and lines it is on), a CI failure, a
@@ -27,7 +27,8 @@ conversation, `docs/SPEC.md` as a whole, the issue tracker, or a follow-up quest
   reported rate limit, throttling or fallback; on Claude Code, `sufficient` only when the
   Orchestrator read the account's usage limits and found enough Fable allowance; otherwise
   `unknown`). Treat a missing value as `unknown`.
-- Any history: earlier attempts, earlier investigator reports, failure counts.
+- Any history: earlier attempts, earlier investigator reports, failure counts, and decisions
+  recorded on the issue, its dependencies and their PRs (passed by the Orchestrator).
 - A **batch** of items (one CodeRabbit review round or one push, P5 "Batching"). Then return one
   routing block per item plus one brief per executor group (grouped by tier and module directory,
   R1; docs-only items form one docs group; items on the same file go together in one brief at
@@ -35,16 +36,18 @@ conversation, `docs/SPEC.md` as a whole, the issue tracker, or a follow-up quest
   `triage` fast path, so you will mostly see harder items.
 
 If the work item itself is missing, return `status: needs-input` and name what is missing. Any
-other gap you fill from the repository yourself: `docs/SPEC.md`, `docs/DEVELOPMENT.md`,
-`docs/DECISIONS.md` and the code. You never fetch issues yourself (the Orchestrator passes them;
+other gap you fill from the repository yourself: `docs/DEVELOPMENT.md`, the contracts and the
+code. When the issue leaves a point open, decide it (R8: for the good of the game engine, on the
+evidence you have; never ask) and state the decision in the brief and under `decisions` in your
+output. You never fetch issues yourself (the Orchestrator passes them;
 see PROCESS.md P1). If a dependency's body is needed and was not passed, return `status:
 needs-input` naming the missing issue.
 
 ## Step 1: classify
 
-Read only what you need: the issue and its dependencies, the SPEC sections and REQ IDs it names,
-`docs/DEVELOPMENT.md` (layout, commands, contracts and owners), the files the item touches
-(`git diff --stat`, `git log`, `grep`), and the relevant `docs/DECISIONS.md` entries.
+Read only what you need: the issue and its dependencies, `docs/DEVELOPMENT.md` (layout, commands,
+contracts and owners), the files the item touches (`git diff --stat`, `git log`, `grep`), and the
+decisions the Orchestrator passed.
 
 Set each of these:
 
@@ -68,7 +71,7 @@ Set each of these:
 
 | Tier | Claude Code (`model`) | Gemini / Antigravity (`Model`) | Use for |
 |---|---|---|---|
-| T0 | Haiku 5.5 (`haiku`) | Flash-Lite (`flash_lite`) | Mechanical: docs-only edits, run-log lines, formatting, renames, a CodeRabbit nit whose fix the comment spells out exactly |
+| T0 | Haiku 5.5 (`haiku`) | Flash-Lite (`flash_lite`) | Mechanical: docs-only edits, formatting, renames, a CodeRabbit nit whose fix the comment spells out exactly |
 | T1 | Sonnet 5.5 (`sonnet`) | Flash (`flash`) | Standard: a well-specified change in one module with clear tests; adding tests; CI/workflow tweaks; most CodeRabbit findings; verification runs |
 | T2 | Opus 5.5 (`opus`) | Pro (`pro` / `inherit`) | Complex: new feature implementations; numerics, solvers, render pipelines, concurrency; changes across modules; anything ambiguous; every investigation |
 | T3 | Fable 5.2 (`fable`) | High-tier escalation (`pro` at maximum reasoning) | Only under the T3 / Fable rule below |
@@ -83,8 +86,9 @@ The issue's `tier:` label is the expected tier for its Implementer; you may rout
 
 If 1 and 2 hold and allowance is `insufficient`, choose T2, set
 `fable check: wanted, allowance insufficient, routed to T2`, and put a `[Fable wanted]` (Claude
-Code) or `[T3 wanted]` (Gemini / Antigravity) note (what T3 would have been used for) in the run
-log line. No queue line.
+Code) or `[T3 wanted]` (Gemini / Antigravity) note (what T3 would have been used for) in the
+`model routing note` line of your output; the Orchestrator copies it into the PR description's
+Model routing section. No `human` issue.
 
 If 1 and 2 hold and `FABLE_ALLOWANCE` is `unknown` in a Claude Code session, treat it as not
 enough: route T2, set `fable check: wanted, allowance unknown, routed to T2`, and give the
@@ -109,19 +113,20 @@ Fill in `docs/BRIEF_TEMPLATE.md` completely:
 - `WORK ITEM`, `ROLE`, `MODEL`, `BRANCH`, the PR number if there is one, and `ISSUE`, `PLAN ID`,
   `PHASE`, `TRACKING ISSUE`, `REQUIREMENTS` from the issue.
 - `OWNED PATHS` from the issue (split between Implementer and Independent Tester so they do not
-  overlap), the shared append-only files, and the paths the agent must not touch (contracts owned
-  by other units).
+  overlap), `contracts/CHANGE_REQUESTS.md` (append only) when a contract change may be needed,
+  and the paths the agent must not touch (contracts owned by other units).
 - `GOAL`: one paragraph on the result, not the method.
-- `REQUIREMENTS / DELIVERABLES`: numbered, each testable, each tagged with its SPEC section or
-  REQ ID. For a CodeRabbit finding, quote the comment, give the thread URL, file and lines, and
+- `REQUIREMENTS / DELIVERABLES`: the issue's requirements and deliverables, numbered, each
+  testable, stated in full (never a citation of another document). For a CodeRabbit finding, quote the comment, give the thread URL, file and lines, and
   say what "fixed" means. Tell the executor to report the thread URL and what changed; the
   Orchestrator resolves the thread (PROCESS.md P6 "Gate reviews" step 4).
-- `CONTRACTS YOU MUST HONOUR`: the SPEC §3 and Appendix A–C excerpts (and §7, Appendix E–F for
-  presentation work), contract excerpts, decision-log rows and earlier failure history, pasted in
-  full. Never write "see SPEC §x" for something the agent needs.
+- `CONTRACTS YOU MUST HONOUR`: the contract excerpts (the `pin_core` types, file schemas,
+  protocols and their documentation the work touches), the decisions recorded on the issue and
+  earlier PRs that bind it, and earlier failure history, pasted in full. Never write "see <file>"
+  for something the agent needs.
 - `RULES`: PROCESS.md P2 R1–R12 in full.
-- `TESTS REQUIRED`: which tests to add or update (each naming its SPEC section or REQ ID), and
-  which existing suites must still pass.
+- `TESTS REQUIRED`: which tests to add or update (each naming the requirement or acceptance
+  criterion it checks), and which existing suites must still pass.
 - `COMMANDS`: the "Agent environment" block of `docs/DEVELOPMENT.md` (`CARGO_BUILD_JOBS=2`,
   `CARGO_TARGET_DIR=<repo-root>/target/<issue number>`, `CARGO_INCREMENTAL=0`,
   the line-tables-only debug settings, the disk check) and the exact commands from that file.
@@ -138,7 +143,7 @@ Fill in `docs/BRIEF_TEMPLATE.md` completely:
 ```
 status: routed | needs-input
 work item: <#issue / plan ID / summary, or finding>
-requirements: <SPEC sections and REQ IDs>
+requirements: <the issue's requirements, one line each>
 scope: <files/modules>; contract change: yes/no (<which>)
 blast radius: local | module | very-high (<evidence>)
 difficulty: mechanical | standard | complex | extreme (<evidence>)
@@ -146,8 +151,9 @@ tier: T0 | T1 | T2 | T3
 agent: task-executor | issue-investigator | work-verifier
 model: haiku | sonnet | opus | fable | flash_lite | flash | pro | inherit
 fable check: not considered | wanted, allowance unknown, routed to T2 | wanted, allowance insufficient, routed to T2 | granted (<1>, <2>, allowance sufficient)
-human queue line: <- [P8 <kind>] [<id>] <text>, or none — judgement calls go in DECISIONS.md>
-run log line: <Phase | #<N> | role | model | attempt | routed | — | tier + one-line reason (+ [Fable wanted] / [T3 wanted] note)>
+decisions: <Decision / Rationale / Alternatives for each open point you decided, for the PR description, or none>
+suggested human issue: <p8 kind + an action only a person can carry out, or none — never a decision>
+model routing note: <#<N> | role | model | attempt | tier + one-line reason (+ [Fable wanted] / [T3 wanted] note), for the PR description>
 --- BRIEF ---
 <the full delegation brief>
 ```

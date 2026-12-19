@@ -1,4 +1,4 @@
-//! Input and haptics contracts (PLAN.md §2.2, §3.4).
+//! Input and haptics contracts (§3.4).
 //!
 //! The main thread converts SDL events into [`InputEvent`]s, keeping SDL's
 //! nanosecond timestamp, and forwards them to the sim thread through an SPSC
@@ -7,7 +7,7 @@
 use crate::telemetry::{TelemetryEntry, TelemetryKind};
 use serde::{Deserialize, Serialize};
 
-/// The eight reserved cabinet switches (§3.4). Their switch numbers are declared
+/// The eight reserved cabinet switches. Their switch numbers are declared
 /// in `[cabinet_switches]` of `table.toml`; scripts see them as ordinary switches.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,7 +158,7 @@ pub struct HapticsTelemetryEvent {
 }
 
 impl HapticsTelemetryEvent {
-    /// The telemetry entry for this impulse (Appendix B kind 5). Strength is
+    /// The telemetry entry for this impulse (kind 5). Strength is
     /// clamped to `0..=1`; NaN becomes 0.
     pub fn to_telemetry_entry(&self) -> TelemetryEntry {
         let s = if self.strength.is_nan() {

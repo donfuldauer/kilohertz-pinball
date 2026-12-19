@@ -222,7 +222,7 @@ impl WebMixer {
         }
     }
 
-    /// REQ-WEB-022. Up to 256 four-byte cues (kind, pan, power, variant).
+    /// Up to 256 four-byte cues (kind, pan, power, variant).
     /// The player supplies at most one batch per animation frame. Unknown
     /// cue types are rejected individually, without aliasing any sample ID.
     pub fn submit_mechanics(&mut self, n_bytes: u32) -> u32 {

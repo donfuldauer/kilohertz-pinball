@@ -1,8 +1,7 @@
 # KP-073 number text, numeral parsing and libm parity checks (KHZ 30, 32, 36)
 
 These scripts and the native spec tests check that the vendored Lua gives the same number text,
-the same hexadecimal numeral values and the same transcendental-math bits on every target (SPEC D10
-amended, SPEC §3.4, D9 / SPEC §2.4, REQ-WEB-005), that NaN text is `nan`, and that
+the same hexadecimal numeral values and the same transcendental-math bits on every target (KHZ 30), that NaN text is `nan`, and that
 `collectgarbage` is gone. The Independent Tester of #167 wrote them from the brief alone, without
 reading the implementation; they test the product as a black box through its C ABI
 (`khz_strx2number`, `khz_number2strx`) and through Lua. Each script exits non-zero on any
@@ -11,17 +10,17 @@ violation and ends with one `<NAME>: PASS` or `<NAME>: FAIL ...` line.
 | File | What it checks |
 |---|---|
 | `run_selftest.sh` (+ `lkhznum_selftest.c`) | KHZ 30: `lkhznum.c` against glibc over 2 000 000 random cases, plain and with ASan/UBSan |
-| `run_parity.sh` | REQ-WEB-005: this unit's spec tests on wasm32-wasip1 under `node:wasi`; dump digests identical to native and to the golden |
+| `run_parity.sh` | This unit's spec tests on wasm32-wasip1 under `node:wasi`; dump digests identical to native and to the golden |
 | `validate_dumps.sh` (+ `validate_dumps.py`, `fmt_oracle.c`) | the native dumps against independent oracles, before their digests become the golden |
 | `gen_format_fixture.sh` (+ `fmt_oracle.c`) | regenerates the expected `%a` strings from glibc `snprintf` |
 
-The native spec tests that go with them, in `crates/pin_script/tests/` (all name `REQ-WEB-005`):
+The native spec tests that go with them, in `crates/pin_script/tests/`:
 
 | Test file | Content |
 |---|---|
 | `spec_kp073_numbers.rs` | hex numerals (`tonumber` and literals) vs an exact reference reader and Python-checked bits; the 4 glibc-wrong vectors through `khz_strx2number`, `strtod` and Lua; `%a` family vs glibc; NaN and infinity text; stock Lua 5.4 number text; patch 15 conversion charge; R11 random bytes; proptest round trips |
 | `spec_kp073_libm.rs` | `math.sin cos tan asin acos atan exp log` (1 argument, base 2, 10, other), `math.atan(y, x)`, `^` against the `libm` crate, ≥ 20 000 inputs each; compat `sinh cosh tanh pow log10` where present; exact functions against Rust std |
-| `spec_kp073_sandbox.rs` | SPEC §3.4: `collectgarbage` is nil in every spelling and unreachable, calling it faults with a runtime error, also after a hot reload; the rest of the sandbox surface |
+| `spec_kp073_sandbox.rs` | `collectgarbage` is nil in every spelling and unreachable, calling it faults with a runtime error, also after a hot reload; the rest of the sandbox surface |
 | `spec_kp073_dumps.rs` | the S2 format, parse and libm dumps; FNV-1a 64 digests against `spec_fixtures/kp073/dump_digests.txt` |
 
 Fixtures in `crates/pin_script/tests/spec_fixtures/kp073/`:
@@ -34,7 +33,7 @@ Fixtures in `crates/pin_script/tests/spec_fixtures/kp073/`:
 ## Environment
 
 ```sh
-export WASI_SDK=/path/to/wasi-sdk-32                     # run_parity.sh only (pin: docs/DECISIONS.md, KP-072)
+export WASI_SDK=/path/to/wasi-sdk-32                     # run_parity.sh only (pin: KP-072 issue)
 export KHZ_WASI_SYSROOT=$WASI_SDK/share/wasi-sysroot     # optional; this is the default
 export CARGO_TARGET_DIR=/path/to/target                  # native builds
 export KHZ_SPEC_SCRATCH=/path/outside/the/repo           # scratch; default $CARGO_TARGET_DIR/khz073_spec
@@ -100,7 +99,7 @@ through `ctypes`, so it finds the same 4 numerals without the product. The harne
 checked against a fake `lkhznum.c` that forwards to `strtod`/`snprintf`: it fails, with 8 vector
 failures and 2 edge failures, as it should.
 
-## run_parity.sh (REQ-WEB-005, D9)
+## run_parity.sh
 
 ```sh
 third_party/lua-src/khz-wasm/spec/kp073/run_parity.sh

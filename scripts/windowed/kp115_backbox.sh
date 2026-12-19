@@ -1,6 +1,6 @@
 #!/bin/sh
-# The backbox-display windowed evidence of #115 KP-034 (SPEC §7.1
-# REQ-VIEW-002, REQ-VIEW-003; PROCESS.md R12): builds the grey-box bundle and
+# The backbox-display windowed evidence of #115 KP-034 (PROCESS.md R12): builds the grey-box bundle
+# and
 # the release pin_app, runs the app under its own Xvfb (1280x720) on lavapipe
 # and captures the X root window (the app's presented frames, not a
 # readback):
@@ -270,7 +270,7 @@ capture "$out/b_show_pip.png"
 stop_app
 
 # (e) Multi-monitor mode with no monitor assigned: one playfield window,
-# the displays fall back to PiPs (REQ-VIEW-003: no backbox textures).
+# the displays fall back to PiPs (no backbox textures).
 cfg=$out/config_multi.toml
 printf 'display_mode = "multi"\ncamera_preset = "standard"\n' >"$cfg"
 start_app multi "$cfg"

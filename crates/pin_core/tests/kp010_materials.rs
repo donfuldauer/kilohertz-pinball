@@ -1,5 +1,4 @@
-//! KP-010 (#90) acceptance C and F: the material library and physical-pair validation
-//! (REQ-BUILD-004).
+//! KP-010 (#90) acceptance C and F: the material library and physical-pair validation.
 
 mod kp010_common;
 
@@ -26,7 +25,7 @@ fn mat(id: &str, physical: Option<&str>) -> String {
 
 // ---------------------------------------------------------------- F. built-in library
 
-/// REQ-BUILD-004: every built-in material is valid; the seven physical names play as
+/// Every built-in material is valid; the seven physical names play as
 /// themselves; the visual-only lenses have no physical material.
 #[test]
 fn req_build_004_builtin_library_is_valid() {
@@ -72,7 +71,7 @@ fn req_build_004_builtin_library_is_valid() {
     }
 }
 
-/// REQ-BUILD-004: every ball-touchable built-in style's material has a pair with a ball
+/// Every ball-touchable built-in style's material has a pair with a ball
 /// material in the shipped physics defaults.
 #[test]
 fn req_build_004_touchable_builtin_styles_have_material_pairs() {
@@ -99,7 +98,7 @@ fn req_build_004_touchable_builtin_styles_have_material_pairs() {
     assert!(checked >= PartKind::ALL.iter().filter(|k| k.is_touchable()).count());
 }
 
-/// REQ-BUILD-004: a table entry extends the library; an entry with a built-in id replaces it
+/// A table entry extends the library; an entry with a built-in id replaces it
 /// whole; the order is fixed (sorted) whatever the file order.
 #[test]
 fn req_build_004_table_materials_extend_and_replace() {
@@ -130,7 +129,7 @@ fn req_build_004_table_materials_extend_and_replace() {
     assert!(a.windows(2).all(|w| w[0] < w[1]));
 }
 
-/// REQ-BUILD-004: duplicate ids in one table, bad values and too many entries are errors
+/// Duplicate ids in one table, bad values and too many entries are errors
 /// naming the entry.
 #[test]
 fn req_build_004_material_errors_name_the_entry() {
@@ -167,7 +166,7 @@ fn req_build_004_material_errors_name_the_entry() {
 
 // ---------------------------------------------------------------- C. physical-pair validation
 
-/// REQ-BUILD-004 (a): a material whose `physical` is not a physical material, used by a part,
+/// A material whose `physical` is not a physical material, used by a part,
 /// is an error naming the part, the material and the value; the positive twin passes.
 #[test]
 fn req_build_004_unknown_physical_names_the_part() {
@@ -189,7 +188,7 @@ fn req_build_004_unknown_physical_names_the_part() {
     ok_table(&mat("gummy", Some("gumdrop")));
 }
 
-/// REQ-BUILD-004 (a): an id-less layout element is named by its array path.
+/// An id-less layout element is named by its array path.
 #[test]
 fn req_build_004_unknown_physical_names_layout_path() {
     // Replace the built-in `rubber` entry with a bad physical: layout rubber posts use it.
@@ -207,7 +206,7 @@ fn req_build_004_unknown_physical_names_layout_path() {
     assert!(l.check_parts(&t).is_err());
 }
 
-/// REQ-BUILD-004 (b): a ball-touchable part whose material has no `physical` is an error
+/// A ball-touchable part whose material has no `physical` is an error
 /// naming the part; visual-only kinds accept it.
 #[test]
 fn req_build_004_touchable_without_physical_names_the_part() {
@@ -226,7 +225,7 @@ fn req_build_004_touchable_without_physical_names_the_part() {
     }
 }
 
-/// REQ-BUILD-004 (c): every ball-touchable part's physical material needs a pair with a ball
+/// Every ball-touchable part's physical material needs a pair with a ball
 /// material in the supplied physics defaults.
 #[test]
 fn req_build_004_missing_material_pair_names_the_part() {
@@ -275,7 +274,7 @@ fn req_build_004_missing_material_pair_names_the_part() {
     );
 }
 
-/// REQ-BUILD-004 (d): an unknown material name is an error naming the part.
+/// An unknown material name is an error naming the part.
 #[test]
 fn req_build_004_unknown_material_names_the_part() {
     let m = invalid_table(&part("mystery", "decoration", "material = \"unobtainium\""));
@@ -288,7 +287,7 @@ fn req_build_004_unknown_material_names_the_part() {
     assert!(m.contains("mystery2") && m.contains("vapour"), "{m}");
 }
 
-/// REQ-BUILD-004: a layout element's material decides how it plays; a look that plays
+/// A layout element's material decides how it plays; a look that plays
 /// differently is an error naming the part, one that plays the same is accepted.
 #[test]
 fn req_build_004_layout_looks_and_plays_agree() {
@@ -325,7 +324,7 @@ fn req_build_004_layout_looks_and_plays_agree() {
     assert_eq!(p.material.as_ref().unwrap().def.id, "rubber");
 }
 
-/// REQ-BUILD-004: `MaterialDef` round-trips through TOML with defaults filled.
+/// `MaterialDef` round-trips through TOML with defaults filled.
 #[test]
 fn req_build_004_material_def_defaults() {
     let t = ok_table(&mat("plain", None));

@@ -1,5 +1,5 @@
-//! Issue #127 (KP-046), SPEC §4 Subphase 4.1 (glTF extras) and D25 (untrusted
-//! tables): the optional `material` node/mesh extra.
+//! Issue #127 (KP-046): the optional `material` node/mesh extra (glTF extras
+//! in untrusted tables).
 //!
 //! Black-box tests: a node or mesh `extras` object may carry
 //! `"material": "<snake_case name>"`; node keys override mesh keys; anything
@@ -100,7 +100,7 @@ fn gltf_err(r: Result<NodeExtras, AssetError>) -> String {
     }
 }
 
-/// Requirement 1 (SPEC §4 Subphase 4.1): every material name parses.
+/// Requirement 1: every material name parses.
 #[test]
 fn every_material_name_parses() {
     assert!(!Material::ALL.is_empty());
@@ -231,7 +231,7 @@ fn material_extra_with_explicit_limits() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
-    /// Requirement 5, R11/D25: extras spliced as raw bytes (valid and invalid
+    /// Requirement 5, R11/: extras spliced as raw bytes (valid and invalid
     /// JSON occur) never panic; the result is Ok or Err.
     #[test]
     fn raw_extras_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..=512)) {

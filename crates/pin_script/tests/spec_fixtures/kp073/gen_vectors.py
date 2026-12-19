@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KP-073 (#167), REQ-WEB-005, D10 KHZ 30: find the hexadecimal numerals of the
+"""KP-073 (#167), KHZ 30: find the hexadecimal numerals of the
 lkhznum.c self-test where glibc's strtod differs from Python's float.fromhex.
 
 Replays the self-test's random sequence exactly (xorshift64, seed

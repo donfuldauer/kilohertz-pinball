@@ -1,5 +1,4 @@
-//! #179 KP-085 Independent Tester: the web frame loop (D44; SPEC §0 row D44,
-//! SPEC §2.2 "Web build"; REQ-WEB-017, REQ-WEB-019, REQ-LAT-004 on the
+//! #179 KP-085 Independent Tester: the web frame loop ("Web build"; on the
 //! browser clock).
 //!
 //! Black-box tests of `pin_web::frame` written from the #179 brief alone:
@@ -11,7 +10,7 @@
 //! model of the loop written here, and zero heap allocations after
 //! `FrameLoop::new`.
 //!
-//! Every clock here is an injected fake (R6, D8): nothing sleeps and nothing
+//! Every clock here is an injected fake (R6): nothing sleeps and nothing
 //! reads `Instant` or `SystemTime`.
 
 use arrayvec::ArrayVec;
@@ -99,7 +98,7 @@ impl SimStep for Flip {
         for e in inputs {
             assert!(
                 e.timestamp_ns <= tick * MS,
-                "REQ-LAT-004: tick {tick} got an event stamped {} ns on the tick clock",
+                "tick {tick} got an event stamped {} ns on the tick clock",
                 e.timestamp_ns
             );
             self.ingest.push(*e).expect("ingest capacity");
@@ -215,7 +214,7 @@ fn expected_log(mode: Mode, p: u64, r: u64) -> Vec<(u64, FlipperId, bool)> {
     v
 }
 
-/// REQ-WEB-019, REQ-LAT-004 (browser clock), D44: with nothing dropped or
+/// Browser clock: with nothing dropped or
 /// paused, a press or release stamped `t` ms actuates in exactly tick
 /// `max(1, ceil(t - start))` in all three staging modes, for starts 0 and
 /// 1234.5 ms, on a tick boundary and 0.5 ms either side of it, whatever the
@@ -256,7 +255,7 @@ fn req_web_019_tick_placement_exact_all_staging_modes() {
     }
 }
 
-/// REQ-WEB-019, REQ-LAT-004, REQ-WEB-017: after ticks were dropped the
+/// After ticks were dropped the
 /// epoch absorbs the drop: an event stamped after the drop actuates in the
 /// tick whose end (on the shifted epoch) first reaches its stamp, and an
 /// event stamped inside the dropped time is applied in the next executed
@@ -319,7 +318,7 @@ fn req_web_019_tick_placement_after_drop_all_staging_modes() {
     }
 }
 
-/// REQ-WEB-019, REQ-LAT-004, REQ-WEB-017: after a pause and resume the
+/// After a pause and resume the
 /// fresh epoch places events exactly (`epoch = now - tick` ms), and an
 /// event stamped while the tab was hidden is applied in the first tick
 /// after resume, in all three staging modes.
@@ -363,7 +362,7 @@ fn req_web_019_tick_placement_after_pause_resume_all_staging_modes() {
 
 // ------------------------------------------------------------ the 50 cap
 
-/// REQ-WEB-017, D44, SPEC §2.2: due 49, 50, 51, 120 and 10 000 ticks run
+/// Due 49, 50, 51, 120 and 10 000 ticks run
 /// 49, 50, 50, 50, 50 and drop 0, 0, 1, 70, 9 950; the epoch shifts by
 /// exactly `dropped * TICK_NS`; the tick counter is the number of executed
 /// ticks; step numbers are consecutive from 1.
@@ -414,7 +413,7 @@ fn req_web_017_fifty_tick_cap_drops_and_counts() {
     }
 }
 
-/// REQ-WEB-017: over a run of frames with large gaps, `dropped_total`
+/// Over a run of frames with large gaps, `dropped_total`
 /// accumulates the reported drops, `tick()` is the sum of `ticks_run`, and
 /// the epoch has moved by exactly the dropped time.
 #[test]
@@ -441,7 +440,7 @@ fn req_web_017_dropped_total_accumulates_tick_is_sum_of_runs() {
     assert_eq!(sim.ticks(), (1..=sum_run).collect::<Vec<_>>());
 }
 
-/// REQ-WEB-017, D44: rAF timestamps at or before the last executed tick's
+/// rAF timestamps at or before the last executed tick's
 /// end, or running backwards, give 0 due ticks, no drop and no panic.
 #[test]
 fn req_web_017_backwards_and_early_raf_give_zero_due() {
@@ -463,7 +462,7 @@ fn req_web_017_backwards_and_early_raf_give_zero_due() {
 
 // -------------------------------------------------------- pause / resume
 
-/// REQ-WEB-017, D44, SPEC §2.2: hidden frames run nothing, report
+/// Hidden frames run nothing, report
 /// `paused`, drop nothing and never read the clock; 1 s and 1 h hidden are
 /// neither caught up nor counted; the first frame 1 ms after resume runs
 /// exactly one tick.
@@ -501,7 +500,7 @@ fn req_web_017_hidden_pauses_resume_takes_fresh_epoch() {
     }
 }
 
-/// REQ-WEB-017: `set_visible` is idempotent, `true` while visible changes
+/// `set_visible` is idempotent, `true` while visible changes
 /// nothing, an invalid `now_ms` is ignored, and inputs queued while hidden
 /// are delivered by the first tick after resume.
 #[test]
@@ -555,7 +554,7 @@ fn tick_count_oracle(n: f64) -> Result<u32, FrameError> {
     }
 }
 
-/// D44, REQ-WEB-017 (issue #179: "the API takes f64, validates it, and
+/// (issue #179: "the API takes f64, validates it, and
 /// refuses more than 10 000 ticks per call"): negative, fractional,
 /// non-finite and over-limit counts are refused; 0, -0.0 and 10 000 pass.
 #[test]
@@ -585,7 +584,7 @@ fn req_web_017_validate_tick_count_rules() {
     }
 }
 
-/// D44, REQ-WEB-017: a refused count runs no tick and changes nothing;
+/// A refused count runs no tick and changes nothing;
 /// `run_ticks(10_000.0)` runs exactly 10 000 ticks back to back with no
 /// clock, cap or guard; inputs are placed by the same per-tick rule.
 #[test]
@@ -643,7 +642,7 @@ fn req_web_017_run_ticks_validated_and_exact() {
 
 // ----------------------------------------------------------------- inputs
 
-/// REQ-WEB-019: invalid stamps are refused with `BadTimestamp` and change
+/// Invalid stamps are refused with `BadTimestamp` and change
 /// nothing; `FrameLoop::new` and `frame` refuse invalid timestamps too.
 #[test]
 fn req_web_019_invalid_stamps_refused() {
@@ -684,7 +683,7 @@ fn req_web_019_invalid_stamps_refused() {
     assert_eq!(ms_to_ns(0.25), Ok(250_000));
 }
 
-/// REQ-WEB-019: the queue holds `INPUT_QUEUE_CAPACITY` events; one more is
+/// The queue holds `INPUT_QUEUE_CAPACITY` events; one more is
 /// refused with `InputQueueFull` and counted; none are lost.
 #[test]
 fn req_web_019_input_queue_capacity_and_refused_counter() {
@@ -715,7 +714,7 @@ fn req_web_019_input_queue_capacity_and_refused_counter() {
     assert_eq!(fl.queued_inputs(), 1);
 }
 
-/// REQ-WEB-019, REQ-LAT-004: at most 256 events per tick; the rest are
+/// At most 256 events per tick; the rest are
 /// delivered in the next executed tick, in arrival order.
 #[test]
 fn req_web_019_at_most_256_inputs_per_tick() {
@@ -747,7 +746,7 @@ fn req_web_019_at_most_256_inputs_per_tick() {
     }
 }
 
-/// REQ-LAT-004: head-of-line: delivery stops at the first queued event
+/// Head-of-line: delivery stops at the first queued event
 /// whose stamp is after the tick's end; events behind it wait.
 #[test]
 fn req_lat_004_head_of_line_delivery() {
@@ -780,7 +779,7 @@ fn req_lat_004_head_of_line_delivery() {
     );
 }
 
-/// REQ-LAT-004: the delivered `timestamp_ns` is the tick-clock stamp
+/// The delivered `timestamp_ns` is the tick-clock stamp
 /// `raw - epoch` (saturating at 0), including after a drop; an event pushed
 /// after its tick ran is applied in the next executed tick.
 #[test]
@@ -961,8 +960,7 @@ impl Model {
         ))
     }
 
-    /// An invalid `now_ms` makes the whole call a no-op (DECISIONS "#179
-    /// KP-085 tests — set_visible with an invalid now_ms"); hiding and
+    /// An invalid `now_ms` makes the whole call a no-op; hiding and
     /// resuming both end the throttle run (brief step 7).
     fn set_visible(&mut self, v: bool, now: f64) {
         let Some(ns) = ns_oracle(now) else { return };
@@ -1077,7 +1075,7 @@ fn check_accessors(fl: &FrameLoop, m: &Model) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// D44, REQ-WEB-017, REQ-WEB-019, REQ-LAT-004: random schedules of
+    /// Random schedules of
     /// pushes, frames (forwards and backwards), hide/resume and `run_ticks`,
     /// with a fake clock charging 0-20 ms per tick, behave exactly as the
     /// independent model: same reports, same accessors, same deliveries;
@@ -1181,7 +1179,7 @@ proptest! {
         prop_assert_eq!(got.len() + fl.queued_inputs(), pushed.len() - fl.inputs_refused() as usize);
     }
 
-    /// D44, R11-style robustness: arbitrary `f64` into `ms_to_ns`,
+    /// R11-style robustness: arbitrary `f64` into `ms_to_ns`,
     /// `validate_tick_count`, `FrameLoop::new`, `push_input`, `frame`,
     /// `set_visible` and `run_ticks` never panics, never wraps, and agrees
     /// with the independent model.
@@ -1236,7 +1234,7 @@ proptest! {
     }
 }
 
-/// D44: timestamps near the top of the `u64` nanosecond range (a huge
+/// Timestamps near the top of the `u64` nanosecond range (a huge
 /// drop to the end of time, then `run_ticks` and pushes beyond it) never
 /// panic or wrap and agree with the independent model.
 #[test]
@@ -1274,7 +1272,7 @@ fn d44_saturating_near_end_of_time() {
 
 // ------------------------------------------------------------ allocation
 
-/// D44, R4, SPEC §2.2: after `FrameLoop::new`, `push_input`, `frame` (cap
+/// R4: after `FrameLoop::new`, `push_input`, `frame` (cap
 /// drops, guard, pause/resume included) and `run_ticks` with an
 /// allocation-free stub step make zero heap allocations.
 #[test]

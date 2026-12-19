@@ -1,4 +1,4 @@
-//! Shadows on a real adapter (#96 KP-016, REQ-VIS-004), D30 order:
+//! Shadows on a real adapter (#96 KP-016), order:
 //! analytic pixel assertions first (key-light radiometry, the ball contact
 //! shadow, the box shadow edge against its analytic projection for every
 //! filter, PCF softening, the map-size knob, the off switch, no acne, no
@@ -120,7 +120,7 @@ fn enabled(filter: ShadowFilter, map_size: u32) -> ShadowSettings {
     }
 }
 
-/// REQ-VIS-004 requirement 1: the key light alone (shadows off) is an
+/// The key light alone (shadows off) is an
 /// unshadowed directional light through the shared BRDF: a white Lambert
 /// floor facing it reflects `E / π`, at 60° incidence `E cos 60° / π`;
 /// `None` removes it again.
@@ -248,7 +248,7 @@ fn crossing(profile: &[f32], x0: u32, level: f32) -> f32 {
     panic!("no crossing of {level}");
 }
 
-/// REQ-VIS-004 requirements 2–4 and 6 (issue acceptance: "a box between
+/// Requirements 2–4 and 6 (issue acceptance: "a box between
 /// the key light and the floor casts a shadow whose edge lies within 2 px
 /// of the analytic projection at 1080p"): for Hard, Pcf3x3 and Pcf5x5 the
 /// 50 % crossing is within 2 px of the projected box edge; the 10–90 %
@@ -398,7 +398,7 @@ fn ball_camera() -> PbrCamera {
     )
 }
 
-/// REQ-VIS-004 requirement 5 (issue acceptance: "the region under a ball
+/// Requirement 5 (issue acceptance: "the region under a ball
 /// lit from straight above is ≥ 30 % darker than a reference region with a
 /// smooth falloff"): the floor under the ball is ≥ 30 % darker than the
 /// floor 5 radii away; along +x from under the ball the luminance rises
@@ -498,7 +498,7 @@ fn req_vis_004_ball_contact_shadow() {
     assert_eq!(a, b, "a ball 6 radii away darkens the floor");
 }
 
-/// REQ-VIS-004: the contact term without a key light (ambient only) and
+/// The contact term without a key light (ambient only) and
 /// without a map (key light set, map caster absent because the ball is
 /// not drawn): the floor near the sphere is darker than far away, and the
 /// unshadowed-key + contact path combines with `min` (the region under the
@@ -567,7 +567,7 @@ fn req_vis_004_contact_terms_without_map_caster() {
     assert!((reg(&off, under) - reg(&off, far)).abs() < 0.01 * f);
 }
 
-/// REQ-VIS-004: probe faces (`encode_to_target`) render the key light
+/// Probe faces (`encode_to_target`) render the key light
 /// unshadowed even with shadows enabled, and the main pass still renders
 /// the shadow afterwards; transparent draws cast no map shadow.
 #[test]

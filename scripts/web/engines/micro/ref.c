@@ -1,4 +1,4 @@
-/* #184 KP-090 (REQ-WEB-024): ported unchanged from spike S10 (docs/spikes/web/S10/micro/ref.c,
+/* #184 KP-090: ported unchanged from spike S10 (docs/spikes/web/S10/micro/ref.c,
  * history only) for scripts/web/run_engines.sh; build: cc -O0 -ffp-contract=off ref.c -lm.
  *
  * S10 micro-test reference: the Wasm semantics of every op in ops.txt, computed

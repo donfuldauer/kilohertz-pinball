@@ -1,9 +1,8 @@
-//! Shared rig of the KP-007 feel tests (`feel_*.rs`, REQ-FEEL-001): the
+//! Shared rig of the KP-007 feel tests (`feel_*.rs`): the
 //! cradled full shot and the unloaded stroke time, measured for any flipper
 //! parameters. Included with `#[path]`; an empty test crate on its own.
 //!
-//! Measurement definitions (DECISIONS "#87 KP-007 — Measurement
-//! definitions"):
+//! Measurement definitions:
 //!
 //! * Rig: the left lower flipper of `flipper_util.rs` (76 mm straight bat,
 //!   base radius 11 mm, tip radius 6.5 mm, rest −30°, sweep +50°, EOS at
@@ -30,7 +29,7 @@ use pin_core::fmath::max_f32;
 use pin_core::schema::PhysicsParams;
 use pin_physics::flipper::{FlipperSet, FlipperTuning};
 
-/// Contact fractions of the acceptance measure (REQ-FEEL-001).
+/// Contact fractions of the acceptance measure.
 pub const FRACTIONS: [f32; 4] = [0.35, 0.50, 0.70, 0.85];
 /// Ticks after energising over which the exit speed is taken.
 pub const SHOT_TICKS: u32 = 80;

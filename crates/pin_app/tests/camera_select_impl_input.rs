@@ -1,5 +1,5 @@
-//! #101 KP-021 Implementer tests: camera keys and buttons (SPEC §7.2
-//! REQ-CAM-002). Camera keys (`F1`–`F12`, `V`, `B`) and gamepad camera
+//! #101 KP-021 Implementer tests: camera keys and buttons. Camera keys (`F1`–`F12`, `V`, `B`) and
+//! gamepad camera
 //! buttons (D-pad right/left) map to camera actions, are consumed by the
 //! input router before any device profile on every built-in profile, never
 //! produce a cabinet input, never disturb held flippers, are bound by no
@@ -39,7 +39,7 @@ const CAMERA_BUTTONS: [(GamepadButton, CameraAction); 2] = [
     (GamepadButton::DpadLeft, CameraAction::Previous),
 ];
 
-/// REQ-CAM-002: every camera key and button maps to its action; key 0..1024
+/// Every camera key and button maps to its action; key 0..1024
 /// other than the fourteen and every other button map to none; the cabinet
 /// keymap ignores all camera keys.
 #[test]
@@ -87,7 +87,7 @@ fn req_cam_002_keymap_actions() {
     }
 }
 
-/// REQ-CAM-002: no built-in profile binds a camera key or D-pad
+/// No built-in profile binds a camera key or D-pad
 /// left/right, as a cabinet button or as a nudge.
 #[test]
 fn req_cam_002_no_shipped_profile_binds_a_camera_input() {
@@ -108,7 +108,7 @@ fn req_cam_002_no_shipped_profile_binds_a_camera_input() {
     }
 }
 
-/// REQ-CAM-002: for every built-in profile, on a keyboard router and on a
+/// For every built-in profile, on a keyboard router and on a
 /// gamepad router, a camera key or button press records exactly its
 /// action, emits nothing, holds nothing; its release and a repeat record
 /// nothing.
@@ -188,7 +188,7 @@ fn pad_event(down: bool, which: u32, button: Button, ts: u64) -> Event {
     }
 }
 
-/// REQ-CAM-002: key repeats of camera keys record nothing (through
+/// Key repeats of camera keys record nothing (through
 /// `route`); the FIFO keeps the oldest `CAMERA_ACTION_CAPACITY` actions and
 /// drops newer ones.
 #[test]
@@ -225,7 +225,7 @@ fn req_cam_002_router_repeats_and_capacity() {
     assert!(events.is_empty(), "{events:?}");
 }
 
-/// REQ-CAM-002: flippers held on the keyboard and on a gamepad while camera
+/// Flippers held on the keyboard and on a gamepad while camera
 /// keys and buttons are pressed stay held, with no extra events; their
 /// later release still reaches the sim.
 #[test]
@@ -298,7 +298,7 @@ fn drain(rx: &mut SpscConsumer<InputEvent>) -> Vec<InputEvent> {
     std::iter::from_fn(|| rx.pop()).collect()
 }
 
-/// REQ-CAM-002: a camera key through `EventForwarder::forward` changes the
+/// A camera key through `EventForwarder::forward` changes the
 /// menu's global preset (menu closed, then open), saves `config.toml`,
 /// shows in `take_config_change` and puts nothing in the input ring.
 #[test]
@@ -359,7 +359,7 @@ fn req_cam_002_forwarder_camera_keys_change_and_save_the_config() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// REQ-CAM-002: with an override for the current table, keys change the
+/// With an override for the current table, keys change the
 /// override (not the global preset); a flipper held through camera keys
 /// gets no extra event in the ring.
 #[test]
@@ -409,7 +409,7 @@ fn req_cam_002_forwarder_changes_the_table_override() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// REQ-CAM-002: without a menu a camera key is dropped (nothing in the
+/// Without a menu a camera key is dropped (nothing in the
 /// ring, nothing recorded for later).
 #[test]
 fn req_cam_002_forwarder_without_a_menu_drops_camera_actions() {
@@ -425,7 +425,7 @@ fn req_cam_002_forwarder_without_a_menu_drops_camera_actions() {
     assert!(drain(&mut irx).is_empty());
 }
 
-/// REQ-CAM-002 through `MenuController::apply` with the menu closed: the
+/// Through `MenuController: :apply` with the menu closed: the
 /// camera changes apply and save, any other `Set` stays ignored.
 #[test]
 fn req_cam_002_closed_menu_accepts_only_camera_changes() {

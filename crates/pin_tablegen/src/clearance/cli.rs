@@ -1,9 +1,8 @@
 //! `pin_tablegen validate <bundle>`: loads a bundle and runs the clearance
 //! validator and the parts kit's visual rules (`crate::parts`). Every visual
-//! rule fails the bundle, the REQ-VIS-006 pass-through rule included (a
+//! rule fails the bundle, the pass-through rule included (a
 //! ramp, wireform or deck that does not clear a drawn layer-0 wall it passes
-//! over by one ball diameter; DECISIONS.md "#279 — `pin_tablegen validate`
-//! enforces REQ-VIS-006").
+//! over by one ball diameter).
 
 use super::{ClearanceReport, validate_bundle};
 use crate::layout::CliError;
@@ -19,7 +18,7 @@ pub const VALIDATE_USAGE: &str = "usage: pin_tablegen validate <bundle_dir_or_.p
 /// every covered collider is drawn where it is, `crate::parts`) returns a
 /// summary line followed by one `warning: ...` line per clearance warning.
 /// Every visual rule of `crate::parts` is enforced: an undrawn collider, a
-/// collider/visual mismatch or a drawn pass-through (REQ-VIS-006: a ramp,
+/// collider/visual mismatch or a drawn pass-through (a ramp,
 /// wireform or deck below wall top + one ball diameter over a layer-0 wall)
 /// fails the bundle.
 ///

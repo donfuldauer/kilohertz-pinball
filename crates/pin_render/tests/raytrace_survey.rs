@@ -2,7 +2,7 @@
 //! `Features::EXPERIMENTAL_RAY_QUERY` on the pinned wgpu (gpu-tests; prints
 //! one line per adapter, skips with a note when there is none unless
 //! `PIN_REQUIRE_GPU=1`). The result is recorded in the `raytrace` module
-//! docs and DECISIONS "5.4 — ray-query support on wgpu 31.0.0".
+//! docs.
 #![cfg(feature = "gpu-tests")]
 
 use pin_render::gpu::{create_instance, require_gpu, wgpu};

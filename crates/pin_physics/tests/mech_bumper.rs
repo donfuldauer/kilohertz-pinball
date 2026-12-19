@@ -311,7 +311,7 @@ fn a_fast_glance_keeps_its_tangential_speed_and_can_outrun_the_ring() {
 #[test]
 fn calibrated_strokes_match_slow_reversals_and_preserve_authored_power() {
     // Compare travel over the observed interval, rather than instantaneous
-    // velocity at the point of contact. See #499 in DECISIONS for the
+    // velocity at the point of contact. See #499 in for the
     // frame measurements, camera scale and endpoint uncertainty.
     let travel = |approach: f32, stroke: Option<f32>, ticks: u16| {
         let mut spec = pop();

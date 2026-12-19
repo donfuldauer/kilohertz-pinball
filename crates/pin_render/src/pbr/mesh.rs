@@ -156,7 +156,7 @@ fn fallback_tangent(n: D3) -> D3 {
 }
 
 /// Per-vertex tangents `[tx, ty, tz, w]` of a UV-mapped triangle mesh
-/// (REQ-VIS-003, REQ-VIS-004: the vertex data that normal-mapped and
+/// (the vertex data that normal-mapped and
 /// textured materials need), computed on the CPU without a GPU.
 ///
 /// Inputs are checked like [`PbrRenderer::upload_mesh_data`]
@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(MeshGeometry::uv_sphere(1.0, 0, 0).indices.len(), 3 * 3 * 2);
     }
 
-    // ---- generate_tangents (#92 KP-012; REQ-VIS-003, REQ-VIS-004) ----
+    // ---- generate_tangents (#92 KP-012) ----
 
     fn dotf(a: [f32; 3], b: [f32; 3]) -> f32 {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -361,7 +361,7 @@ mod tests {
             .collect()
     }
 
-    /// REQ-VIS-003 / REQ-VIS-004: a quad facing +z with u along +x and v
+    /// A quad facing +z with u along +x and v
     /// along +y has t = +x and w = +1 at every vertex (orthonormal frame).
     #[test]
     fn req_vis_003_004_quad_tangent_is_plus_x_right_handed() {
@@ -376,7 +376,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-003 / REQ-VIS-004: mirrored UVs. Reversing u gives t = −x
+    /// Mirrored UVs. Reversing u gives t = −x
     /// and flips the handedness (w = −1, since cross(+z, −x) = −y while v
     /// still grows along +y); reversing v keeps t = +x with w = −1.
     #[test]
@@ -408,7 +408,7 @@ mod tests {
         uvs
     }
 
-    /// REQ-VIS-003 / REQ-VIS-004: on a UV sphere (u = s/segments, v =
+    /// On a UV sphere (u = s/segments, v =
     /// r/rings, v growing toward −z) every non-pole tangent is unit,
     /// orthogonal to the normal, along ∂P/∂u (increasing azimuth) with
     /// |t·∂P/∂u|/|∂P/∂u| > 0.999, and w = −1 (cross(n, t) points to +z,
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(t[eq][3], -1.0);
     }
 
-    /// REQ-VIS-003 / REQ-VIS-004: on a coarse sphere every interior
+    /// On a coarse sphere every interior
     /// (non-seam, non-pole) vertex still meets the 0.999 bound, and the
     /// default sphere's poles stay finite and orthogonal.
     #[test]
@@ -458,7 +458,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-003 / REQ-VIS-004: degenerate input never yields NaN. A
+    /// Degenerate input never yields NaN. A
     /// zero-UV-area triangle, a zero-area triangle, an unreferenced vertex,
     /// zero / NaN normals and a NaN position all give finite unit tangents
     /// perpendicular to the (valid) normal, using the fallback (`+x` for a
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(fallback_tangent([0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
     }
 
-    /// REQ-VIS-003 / REQ-VIS-004 (R11): malformed meshes are errors, never
+    /// R11: malformed meshes are errors, never
     /// panics: length mismatches, empty input, out-of-range indices and
     /// non-triangle index counts.
     #[test]
@@ -616,7 +616,7 @@ mod tests {
         }
 
         proptest! {
-            /// REQ-VIS-003 / REQ-VIS-004: for random small meshes with random
+            /// For random small meshes with random
             /// UVs every tangent is finite and unit, orthogonal to its (unit)
             /// normal, |w| = 1, and two calls give the same bits.
             #[test]

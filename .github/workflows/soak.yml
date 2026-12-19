@@ -1,6 +1,6 @@
 name: soak
 
-# Subphase 7.1: determinism soak (PLAN 7.1, D9). On each OS, the ignored
+# Subphase 7.1: determinism soak. On each OS, the ignored
 # `profiler_soak` tests run in release: a 10-minute (600,000-tick) recorded
 # multiball replay per shipped table (apex_circuit, sky_deck, feature_lab),
 # replayed repeatedly to the same state hash on that machine (a mismatch
@@ -8,7 +8,7 @@ name: soak
 #   SOAK_HASH table=<name> os=<os> arch=<arch> ticks=600000 hash=<16 hex>
 # and the lines go to the job summary and an artifact. The `cross-os` job
 # compares the hashes across OSes and REPORTS a divergence as a warning
-# annotation without failing (D9: cross-OS hashes are report-only).
+# annotation without failing (cross-OS hashes are report-only).
 # Kept out of ci.yml (decision 2026-11-19-7.1, "new workflow file"): the soak
 # takes tens of minutes per OS, too long for every push.
 on:

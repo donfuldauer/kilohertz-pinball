@@ -1,5 +1,4 @@
-//! The backbox half of the `pin_tablegen` command line (SPEC §4 Subphases
-//! 4.3, 5.5 and 6.4; DECISIONS "#136 KP-055").
+//! The backbox half of the `pin_tablegen` command line.
 //!
 //! * `pin_tablegen <layout.toml> --table <table.toml> --out <dir>
 //!   --backbox <backbox_layout.toml>` adds the backbox to the playfield
@@ -15,7 +14,7 @@
 //!   `pin_assetgen` placeholder kit. `tables/feature_lab/build.sh` runs it.
 //!
 //! The float math here ([`vuk_eject`]) uses `libm` only; the crate's
-//! `clippy.toml` bans std transcendentals and std `min`/`max` (D9).
+//! `clippy.toml` bans std transcendentals and std `min`/`max`.
 
 use super::{
     BACKBOX_COLLIDERS_FILE, BACKBOX_LAYOUT_FILE, BACKBOX_PREFIX, BACKBOX_SCENE_FILE, BackboxFrame,
@@ -118,8 +117,7 @@ pub fn vuk_eject(frame: &BackboxFrame) -> (f32, f32, f32) {
 /// along table `z`, 0.3 m/s along `x`) would not lift the ball over the
 /// entry channel's wall: it would fall back through the entry hole. The
 /// eject velocity is [`VUK_RISE_M_S`] up the backbox plane plus
-/// [`VUK_LATERAL_M_S`] across it ([`vuk_eject`]). DECISIONS "6.4 — backbox
-/// VUK aimed through the entry transition" (note 2026-11-19) and "#136
+/// [`VUK_LATERAL_M_S`] across it ([`vuk_eject`]). (note 2026-11-19) and "#136
 /// KP-055 — VUK aim is CLI logic".
 ///
 /// # Errors
@@ -142,8 +140,7 @@ pub fn aim_backbox_vuk(table: &mut TableManifest, frame: &BackboxFrame) -> Resul
 /// generated header, the backbox comment lines and `table`.
 ///
 /// The comment text is kept exactly as the retired Feature Lab build wrote
-/// it, so the bundle stays byte-identical (DECISIONS "#136 KP-055 —
-/// table.toml header comment kept byte-identical").
+/// it, so the bundle stays byte-identical.
 ///
 /// # Errors
 /// When `table` cannot be serialised (`table.toml: ...`).

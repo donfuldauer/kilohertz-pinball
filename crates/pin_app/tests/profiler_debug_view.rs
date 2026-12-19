@@ -32,8 +32,7 @@ use pin_render::gpu::{
 use pin_render::topology::SurfaceRole;
 use std::sync::OnceLock;
 
-/// One context per test binary (lavapipe and many devices, DECISIONS
-/// "Wave 5 gate fix"). Panics without an adapter.
+/// One context per test binary (lavapipe and many devices). Panics without an adapter.
 fn gpu() -> &'static GpuContext {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| pin_render::gpu::context_for_tests("profiler_debug_view"))

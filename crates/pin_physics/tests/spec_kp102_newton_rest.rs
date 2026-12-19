@@ -1,5 +1,5 @@
-//! KP-102 / SPEC §3 (physics) and Subphase 2.2 deliverable 4 ("Captive Newton
-//! balls constrained to a 1D spline"); REQ-VIS-002 shows the effect, because
+//! KP-102 / (physics) and Subphase 2.2 deliverable 4 ("Captive Newton
+//! balls constrained to a 1D spline"); shows the effect, because
 //! the cradle slot reports the drift.
 //!
 //! A captive Newton ball at rest on a pitched table must stay at rest, or
@@ -42,8 +42,8 @@ struct Trace {
 }
 
 /// Mechanical energy per unit mass. The captive is a rolling ball (gravity
-/// along the path accelerates it at 5/7 of the along-path component, SPEC
-/// Subphase 2.2), so its kinetic energy is (1/2)(1 + 2/5) v^2 = 0.7 v^2.
+/// along the path accelerates it at 5/7 of the along-path component), so its kinetic energy is
+/// (1/2)(1 + 2/5) v^2 = 0.7 v^2.
 fn energy(g: Vec3, speed: f32, pos: Vec3) -> f64 {
     0.7 * f64::from(speed) * f64::from(speed) - f64::from(g.dot(pos))
 }

@@ -886,7 +886,7 @@ fn duplicate_numbers_per_kind() {
 
 #[test]
 fn same_number_in_different_kinds_is_fine() {
-    // coil 1, magnet 1, dispenser 1 and cabinet switch 1 coexist in Appendix A.
+    // coil 1, magnet 1, dispenser 1 and cabinet switch 1 coexist.
     let t = load(
         &plus(
             "[[lamps]]\nid = \"lamp_24\"\nnumber = 24\nkind = \"gi\"\n\n[[coils]]\nid = \"coil_24\"\nnumber = 24\nkind = \"knocker\"",
@@ -1375,7 +1375,7 @@ fn xl_ball_with_a_tight_sloped_guide_is_a_warning() {
         format!("{}{}\n\n{}", &table[..start], spline(pts), &table[end..])
     };
 
-    // The Appendix A table has the XL ball (restricted to layer 0, the
+    // The table has the XL ball (restricted to layer 0, the
     // guide's layer); so does a table that lists it in balls.profiles.
     for (name, table) in [("restrict", TABLE_TOML), ("profiles", xl_listed.as_str())] {
         let t = load(&put(table, &tight), BACKGLASS_TOML);

@@ -4,7 +4,7 @@ usage: python3 -I make_zip_corpus.py <out_dir> <production bundle zip>
 Every file is written from scratch (stdlib zipfile + byte patches); nothing
 is downloaded.
 
-#177 KP-083 (REQ-WEB-007): copied from the browser spike's S4 harness
+#177 KP-083: copied from the browser spike's S4 harness
 (docs/spikes/web/S4/harness/make_zip_corpus.py at 58acdfb) and adapted to
 the committed fixtures: the production bundle is a table bundle zip the
 tests build from tables/<name>/ (pin_web::fixtures), and the incompressible

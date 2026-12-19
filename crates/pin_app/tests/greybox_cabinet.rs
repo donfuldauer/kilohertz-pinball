@@ -1,4 +1,4 @@
-//! #452 KP-193, REQ-CAB-006 / REQ-TBL-001: the grey-box test harness
+//! #452 KP-193: the grey-box test harness
 //! uses the player's cabinet, including changes from the default preset.
 
 mod support;

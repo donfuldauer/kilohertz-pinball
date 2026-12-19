@@ -1,6 +1,5 @@
 //! Subphase 2.5 integration obligations: the mechs 2.4 leaves inert are wired
-//! by the simulation (DECISIONS.md "2.5 — diverters, gates and Newton
-//! balls"): a gate's colliders open while its coil is held, a diverter's
+//! by the simulation: a gate's colliders open while its coil is held, a diverter's
 //! `<id>` colliders are solid only while it is on, and a `newton_ball`
 //! becomes a captive ball whose switch closes while it moves.
 //!

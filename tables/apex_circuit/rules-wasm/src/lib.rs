@@ -1011,7 +1011,7 @@ impl Rules for Apex {
         self.bind_ids();
         // Read only the fields used by each edge. Copying the entire ID
         // cache here keeps dozens of Wasm locals live across bind_ids
-        // and exceeds the production depth budget (SPEC §3.4).
+        // and exceeds the production depth budget.
         let is = |x: Option<u16>| x == Some(sw);
         // Drop-target state follows both edges (a target is down while closed).
         if is(self.ids.d1) {

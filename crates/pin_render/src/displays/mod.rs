@@ -1,4 +1,4 @@
-//! Backglass and dual-mode score display (PLAN §4 Subphase 5.3).
+//! Backglass and dual-mode score display.
 //!
 //! Owner: Subphase 5.3. Stub created by Subphase 1.1.
 //!
@@ -13,11 +13,11 @@
 //!   * **LCD** ([`LcdRenderer`]): a 16:9 compositor of rectangles, sprites and
 //!     scalable "vector" text from an [`LcdDrawList`].
 //! * **Fonts** ([`DisplayFonts`]): the kit's built-in 5×7 / 8×16 bitmap
-//!   fonts or a bundle's `font_dmd_*` sheets (D32); persist values
+//!   fonts or a bundle's `font_dmd_*` sheets; persist values
 //!   ([`PersistValues`]) fill the `{persist:<key>}` scene text placeholder
 //!   ([`expand_text_with`]).
 //! * **Scenes** ([`Scene`], [`SceneLibrary`], [`ScenePlayer`]): the display
-//!   scene format (TOML; DECISIONS "5.3 — Display scene format") shown by the
+//!   scene format (TOML) shown by the
 //!   rules' `display_scenes` commands, plus placeholder scenes
 //!   ([`PLACEHOLDER_SCENES`]). Without an active scene the display shows the
 //!   score view (formatted by [`format_score`] / [`score_lines`]).
@@ -25,7 +25,7 @@
 //!   into its viewport in the topology plan: a PiP rectangle on the playfield
 //!   window or a dedicated window.
 //! * **Render to texture** ([`BackglassTexture`], [`ScoreTexture`];
-//!   KP-017, REQ-VIEW-002): the translite and the score display drawn by the
+//!   KP-017): the translite and the score display drawn by the
 //!   renderers above into their own sampleable [`DISPLAY_TEXTURE_FORMAT`]
 //!   texture with a full mip chain (area-weighted average of the stored
 //!   bytes; the 2 × 2 box average for exact 2:1 reductions),

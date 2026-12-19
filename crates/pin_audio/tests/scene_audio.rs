@@ -1,4 +1,4 @@
-//! Offline PCM and deterministic scene timing (REQ-MEDIA-001).
+//! Offline PCM and deterministic scene timing.
 use pin_audio::mixer::{Bus, Mixer, MixerConfig, Sample, SoundTrigger, trigger_ring};
 use pin_audio::scene::{Cue, Hardware, Scheduler, Timeline, TrackCommand as Cmd};
 use pin_core::{SceneId, SoundId};

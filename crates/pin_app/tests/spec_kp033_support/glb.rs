@@ -1,9 +1,8 @@
-//! A minimal GLB editor for the texture test (REQ-VIS-003): split a binary
+//! A minimal GLB editor for the texture test: split a binary
 //! glTF into its JSON and BIN chunks, edit the JSON with a small value type,
 //! and join them again. pin_app has no JSON crate and `pin_tablegen`'s glb
 //! writer is crate-private, so the test patches the generated
-//! `playfield.glb` itself (docs/DECISIONS.md "#114 KP-033 (tester) — Texture
-//! scene built by patching the generated playfield.glb").
+//! `playfield.glb` itself.
 
 /// A JSON value (object keys keep their file order).
 #[derive(Clone, Debug, PartialEq)]

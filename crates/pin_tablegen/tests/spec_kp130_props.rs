@@ -1,4 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-002 (SPEC §7.4, issue #281, KP-130), Independent
+//! (issue #281, KP-130), Independent
 //! Tester. O5: properties and robustness. Random wall counts, mech
 //! placements and collider-name sets: generation is deterministic and
 //! clean; the diverter-at-rest invariants hold for random ribbons; the
@@ -37,7 +37,7 @@ fn kind_of(b: bool) -> MechKind {
 proptest! {
     #![proptest_config(cfg())]
 
-    /// REQ-VIS-001: any wall count, any bound wall(s), either kind:
+    /// Any wall count, any bound wall(s), either kind:
     /// identical glb bytes twice, one moving node per bound wall, no static
     /// drawing of it, and a clean validator report.
     #[test]
@@ -71,7 +71,7 @@ proptest! {
         prop_assert!(f.is_empty(), "{}", dump(&f));
     }
 
-    /// REQ-VIS-002 / REQ-VIS-006: the diverter-at-rest invariants for random
+    /// The diverter-at-rest invariants for random
     /// ribbons and random subsets of `{id, id.on, id.off}`.
     #[test]
     fn req_vis_002_diverter_rest_invariants(
@@ -136,7 +136,7 @@ impl Rng {
     }
 }
 
-/// R11 (REQ-VIS-001): 200 mutations of the glb of a table with a gate- and
+/// R11: 200 mutations of the glb of a table with a gate- and
 /// a diverter-bound wall: the loader, `validate_visuals` and
 /// `validate_bundle` return Ok or Err and never panic.
 #[test]

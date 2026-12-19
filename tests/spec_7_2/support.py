@@ -10,7 +10,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE_PY = REPO / "scripts" / "package.py"
-HUMAN_PY = REPO / "scripts" / "human_acceptance.py"
 RELEASE_YML = REPO / ".github" / "workflows" / "release.yml"
 
 WIN = "x86_64-pc-windows-msvc"

@@ -1,5 +1,5 @@
 //! Subphase 4.1 spec tests (Independent Tester): hostile but well-formed JSON
-//! glTF documents. Brief: D25 (tables are untrusted downloads), verification
+//! glTF documents. Brief: (tables are untrusted downloads), verification
 //! criterion 4 / gate step 5 (parsers never panic). Each case is a valid JSON
 //! document with one dangling or contradictory reference; `load_gltf` must
 //! return (normally `Err(AssetError::Gltf)`), never panic, hang or overflow the

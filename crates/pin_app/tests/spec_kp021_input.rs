@@ -1,4 +1,4 @@
-//! KP-021 (#101) independent spec tests, input side: REQ-CAM-002 (SPEC §7.2).
+//! KP-021 (#101) independent spec tests, input side:.
 //!
 //! Camera keys (F1-F12, V, B) and D-pad left/right never produce a cabinet
 //! input, no shipped profile binds them, the router records them as camera
@@ -51,7 +51,7 @@ fn expected_button_action(b: GamepadButton) -> Option<CameraAction> {
     }
 }
 
-/// REQ-CAM-002: exactly 14 scancodes and 2 buttons map to camera actions.
+/// Exactly 14 scancodes and 2 buttons map to camera actions.
 #[test]
 fn req_cam_002_keymap_is_exhaustive() {
     let mut mapped = Vec::new();
@@ -76,7 +76,7 @@ fn req_cam_002_keymap_is_exhaustive() {
     assert_eq!(buttons.len(), 2);
 }
 
-/// REQ-CAM-002: the SDL scancode enum agrees with the numbers and
+/// The SDL scancode enum agrees with the numbers and
 /// `key_input` gives no cabinet input for any camera key.
 #[test]
 fn req_cam_002_camera_keys_are_never_cabinet_inputs() {
@@ -98,7 +98,7 @@ fn req_cam_002_camera_keys_are_never_cabinet_inputs() {
     }
 }
 
-/// REQ-CAM-002: no shipped input profile binds a camera key or D-pad
+/// No shipped input profile binds a camera key or D-pad
 /// left/right, as a cabinet button or a nudge button.
 #[test]
 fn req_cam_002_no_shipped_profile_binds_camera_inputs() {
@@ -137,7 +137,7 @@ fn assert_nothing_held(r: &InputRouter) {
     }
 }
 
-/// REQ-CAM-002: with every shipped profile, on a keyboard router and a
+/// With every shipped profile, on a keyboard router and a
 /// gamepad router, camera keys and D-pad buttons are consumed by the router.
 #[test]
 fn req_cam_002_router_consumes_camera_inputs_under_every_profile() {
@@ -246,7 +246,7 @@ fn pad_ev(down: bool, which: u32, button: Button, ts: u64) -> Event {
     }
 }
 
-/// REQ-CAM-002: through `route(&Event)`, presses record, repeats and
+/// Through `route(&Event)`, presses record, repeats and
 /// releases do not, and nothing is emitted, under every profile.
 #[test]
 fn req_cam_002_router_route_events() {
@@ -288,7 +288,7 @@ fn req_cam_002_router_route_events() {
     }
 }
 
-/// REQ-CAM-002: a held flipper survives a camera key, which adds no events;
+/// A held flipper survives a camera key, which adds no events;
 /// other keys still behave as before.
 #[test]
 fn req_cam_002_flipper_held_across_camera_key() {
@@ -319,7 +319,7 @@ fn req_cam_002_flipper_held_across_camera_key() {
     assert_eq!(r.take_camera_action(), None);
 }
 
-/// REQ-CAM-002: nine rapid presses keep the first eight (newest dropped).
+/// Nine rapid presses keep the first eight (newest dropped).
 #[test]
 fn req_cam_002_router_queue_capacity_is_eight() {
     let mut r = InputRouter::new();
@@ -391,7 +391,7 @@ fn effective(f: &EventForwarder, table: Option<&str>) -> CameraPreset {
     }
 }
 
-/// REQ-CAM-002: F1-F12 select presets 1-12, globally when no override.
+/// F1-F12 select presets 1-12, globally when no override.
 #[test]
 fn req_cam_002_forwarder_function_keys_select_presets() {
     let d = fresh_dir("fkeys");
@@ -413,7 +413,7 @@ fn req_cam_002_forwarder_function_keys_select_presets() {
     assert!(drain(&mut rx).is_empty(), "nothing reaches the input ring");
 }
 
-/// REQ-CAM-002: V / B and D-pad right / left cycle from the effective preset.
+/// V / B and D-pad right / left cycle from the effective preset.
 #[test]
 fn req_cam_002_forwarder_cycle_keys_and_dpad() {
     let d = fresh_dir("cycle");
@@ -444,7 +444,7 @@ fn req_cam_002_forwarder_cycle_keys_and_dpad() {
     assert_eq!(effective(&f, None), CameraPreset::StandardLow);
 }
 
-/// REQ-CAM-002: with a per-table override the override changes, the global
+/// With a per-table override the override changes, the global
 /// value stays.
 #[test]
 fn req_cam_002_forwarder_changes_the_override_when_present() {
@@ -484,7 +484,7 @@ fn req_cam_002_forwarder_changes_the_override_when_present() {
     assert!(drain(&mut rx).is_empty());
 }
 
-/// REQ-CAM-002: from Cabinet (not in the desktop cycle) next is Standard.
+/// From Cabinet (not in the desktop cycle) next is Standard.
 #[test]
 fn req_cam_002_forwarder_cycles_from_cabinet_and_custom() {
     let d = fresh_dir("cabinet");
@@ -501,7 +501,7 @@ fn req_cam_002_forwarder_cycles_from_cabinet_and_custom() {
     assert_eq!(effective(&f2, None), CameraPreset::BackboxShowcase);
 }
 
-/// REQ-CAM-002: a flipper held when a camera key is pressed stays held and
+/// A flipper held when a camera key is pressed stays held and
 /// no extra input reaches the ring.
 #[test]
 fn req_cam_002_forwarder_keeps_flippers_held() {
@@ -524,7 +524,7 @@ fn req_cam_002_forwarder_keeps_flippers_held() {
     assert_eq!(effective(&f, None), CameraPreset::DESKTOP[8]);
 }
 
-/// REQ-CAM-002: without a menu the camera action is dropped and nothing
+/// Without a menu the camera action is dropped and nothing
 /// reaches the ring; Esc still toggles the menu and rescan is unaffected.
 #[test]
 fn req_cam_002_forwarder_without_menu_and_esc_unaffected() {

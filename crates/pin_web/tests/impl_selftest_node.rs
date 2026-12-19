@@ -1,7 +1,7 @@
 //! #179 KP-085 implementer test: the startup self-test passes in the
-//! wasm32 engine module under Node (REQ-WEB-009, R12 evidence for this
+//! wasm32 engine module under Node (R12 evidence for this
 //! unit), and the page-visible tick-count rule refuses `-1` and `10001`
-//! and accepts `10000` (REQ-WEB-017).
+//! and accepts `10000`.
 //!
 //! Runs `node crates/pin_web/node/selftest_node.mjs` with `PIN_WEB_PKG`
 //! (built by `crates/pin_web/node/build_for_node.sh <dir>`). Without
@@ -20,7 +20,7 @@ fn skip(reason: &str) {
     eprintln!("SKIPPED impl_selftest_node: {reason}");
 }
 
-/// REQ-WEB-009, REQ-WEB-017: `selftest PASS` and the tick-count lines.
+/// `selftest PASS` and the tick-count lines.
 #[test]
 fn selftest_passes_in_node_req_web_009() {
     let Ok(pkg) = std::env::var("PIN_WEB_PKG") else {

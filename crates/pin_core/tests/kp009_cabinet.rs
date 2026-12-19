@@ -1,8 +1,5 @@
-//! KP-009 (#89) acceptance tests: `cabinet.toml` schema, presets (SPEC Appendix E),
-//! playfield attitude and validation (SPEC Appendix A.4).
-//!
-//! REQ-BUILD-002, REQ-BUILD-003, REQ-BUILD-005, REQ-CAB-003, REQ-CAB-004, REQ-CAB-005,
-//! REQ-CAB-007, REQ-CAB-008.
+//! KP-009 (#89) acceptance tests: `cabinet.toml` schema, presets,
+//! playfield attitude and validation.
 
 use pin_core::schema::SchemaError;
 use pin_core::schema::cabinet::{
@@ -14,7 +11,7 @@ use proptest::prelude::*;
 
 const FIXTURE: &str = include_str!("fixtures/cabinet.toml");
 const PRESETS: [&str; 3] = ["classic_standard", "classic_widebody", "modern_standard"];
-/// Appendix E playfield sizes (width, length), mm, per preset.
+/// Playfield sizes (width, length), mm, per preset.
 const PLAYFIELDS: [(f32, f32); 3] = [(514.0, 1070.0), (584.0, 1070.0), (514.0, 1070.0)];
 
 fn preset(id: &str) -> CabinetGeometry {
@@ -65,7 +62,7 @@ fn invalid_msg(r: Result<(), SchemaError>) -> String {
 // A. Each preset with default levelers: 6.5° and level.
 // ---------------------------------------------------------------------------
 
-/// REQ-CAB-008, Appendix E: default levelers give 6.5° ± 0.01° and 0 roll.
+/// Default levelers give 6.5° ± 0.01° and 0 roll.
 #[test]
 fn req_cab_008_presets_give_6_5_deg_and_level_appendix_e() {
     for id in PRESETS {
@@ -83,7 +80,7 @@ fn req_cab_008_presets_give_6_5_deg_and_level_appendix_e() {
 // B. Levelers steepen and roll analytically.
 // ---------------------------------------------------------------------------
 
-/// REQ-CAB-008, REQ-CAB-007: +10 mm on both rear levelers adds atan(10/Sy); +10 mm on one
+/// +10 mm on both rear levelers adds atan(10/Sy); +10 mm on one
 /// side rolls by ∓atan(10/Sx) with the pitch unchanged; one leg gives the half-angle
 /// (mean model).
 #[test]
@@ -136,7 +133,7 @@ fn req_cab_007_req_cab_008_levelers_give_analytic_pitch_and_roll() {
         assert!((a.pitch_rad - base.pitch_rad - libm::atan2(5.0, sy)).abs() < 1e-4);
         assert!((a.roll_rad - libm::atan2(5.0, sx)).abs() < 1e-4);
 
-        // The mount angle adds directly (REQ-BUILD-002).
+        // The mount angle adds directly.
         let mut m = g.clone();
         m.mount.pitch_deg += 1.0;
         m.mount.roll_deg = -0.5;
@@ -146,7 +143,7 @@ fn req_cab_007_req_cab_008_levelers_give_analytic_pitch_and_roll() {
     }
 }
 
-/// Measured numbers for the report (REQ-CAB-008): printed with `--nocapture`.
+/// Measured numbers for the report: printed with `--nocapture`.
 #[test]
 fn req_cab_008_report_numbers() {
     for id in PRESETS {
@@ -172,7 +169,7 @@ fn req_cab_008_report_numbers() {
 // C. Validation: rejections name the field; the accept side.
 // ---------------------------------------------------------------------------
 
-/// REQ-CAB-005: a cabinet narrower than the playfield is rejected naming `body.width`.
+/// A cabinet narrower than the playfield is rejected naming `body.width`.
 #[test]
 fn req_cab_005_narrow_cabinet_names_body_width() {
     let g = preset("classic_standard");
@@ -183,7 +180,7 @@ fn req_cab_005_narrow_cabinet_names_body_width() {
     println!("{m}");
 }
 
-/// REQ-CAB-005: glass below the tallest ramp is rejected naming `glass.height`.
+/// Glass below the tallest ramp is rejected naming `glass.height`.
 #[test]
 fn req_cab_005_low_glass_names_glass_height() {
     let g = preset("classic_standard");
@@ -195,7 +192,7 @@ fn req_cab_005_low_glass_names_glass_height() {
     println!("{m}");
 }
 
-/// REQ-CAB-008: `meta.pitch_deg` 0.1° off is rejected naming it; 0.04° off, exactly the
+/// `meta.pitch_deg` 0.1° off is rejected naming it; 0.04° off, exactly the
 /// derived value and `None` are accepted.
 #[test]
 fn req_cab_008_pitch_deg_agreement_0_05() {
@@ -221,7 +218,7 @@ fn req_cab_008_pitch_deg_agreement_0_05() {
     }
 }
 
-/// REQ-CAB-005: a backbox overlapping the playfield is rejected naming its field.
+/// A backbox overlapping the playfield is rejected naming its field.
 #[test]
 fn req_cab_005_backbox_overlap_names_backbox_front_y() {
     // A body whose side walls fall toward the rear, so the glass can rise above the
@@ -258,7 +255,7 @@ fn rolled(roll: f32) -> CabinetGeometry {
     g
 }
 
-/// REQ-CAB-005, REQ-CAB-008, REQ-BUILD-002: roll turns the playfield about its front-left
+/// Roll turns the playfield about its front-left
 /// origin, so at 45° the right surface corner alone reaches 80 + 514 sin 45° ≈ 443.5 mm,
 /// above the 404.7 mm front wall top: rejected naming `mount.height` and the right side.
 #[test]
@@ -272,7 +269,7 @@ fn req_cab_005_req_cab_008_rolled_right_corner_rejected() {
     println!("{m}");
 }
 
-/// REQ-CAB-005, REQ-CAB-008: the same mount at roll 0 fits; a small roll that still clears
+/// The same mount at roll 0 fits; a small roll that still clears
 /// fits; a negative roll that keeps the right side inside the body is not wrongly rejected.
 /// Brief gate163-r10-B: the old list held -45.0, which put the right corners about
 /// -283.5 mm below the body bottom and wrongly expected Ok; -8.0 gives 80 - 71.5 = 8.5 mm.
@@ -287,7 +284,7 @@ fn req_cab_005_req_cab_008_roll_zero_small_and_negative_pass() {
     }
 }
 
-/// REQ-CAB-005, REQ-CAB-008: a large negative roll takes the right corners below the body
+/// A large negative roll takes the right corners below the body
 /// bottom (80 + 514 sin(-45 deg) = -283.5 mm): rejected. The boundary is 80 + 514 sin(roll)
 /// = 0, roll about -8.96 deg: -8.9 passes, -9.1 fails.
 #[test]
@@ -305,7 +302,7 @@ fn req_cab_005_req_cab_008_negative_roll_below_body_bottom_rejected() {
     );
 }
 
-/// REQ-CAB-005, REQ-CAB-008: negative pitch (rear down) can take the rear corners below the
+/// Negative pitch (rear down) can take the rear corners below the
 /// body bottom: 20 - 1070 sin 6.5 deg = -101 mm. Zero and small negative pitch stay valid.
 #[test]
 fn req_cab_005_req_cab_008_negative_pitch_below_body_bottom_rejected() {
@@ -326,7 +323,7 @@ fn req_cab_005_req_cab_008_negative_pitch_below_body_bottom_rejected() {
     }
 }
 
-/// REQ-CAB-005: a rolled playfield's raised right corner is the highest glass top for
+/// A rolled playfield's raised right corner is the highest glass top for
 /// the backbox check, so a backbox that clears the level playfield overlaps the rolled one.
 #[test]
 fn req_cab_005_rolled_backbox_overlap_rejected() {
@@ -361,7 +358,7 @@ fn inset_50_mount() -> CabinetGeometry {
     g
 }
 
-/// REQ-CAB-005 (SPEC A.4 containment: "the glass sheet's top at the playfield's front and
+/// (containment: "the glass sheet's top at the playfield's front and
 /// rear edges below the side wall top"): the glass top lies along the playfield normal,
 /// forward of its surface corner by g sin(pitch) cos(roll), so it is checked against the
 /// side wall at its own cabinet-frame y. Here g = 112 + 4.8 = 116.8 mm: the front glass top
@@ -377,7 +374,7 @@ fn req_cab_005_glass_top_checked_at_its_own_y() {
     println!("{m}");
 }
 
-/// REQ-CAB-005: the same mount at pitch 0 has no longitudinal glass offset (glass y equals
+/// The same mount at pitch 0 has no longitudinal glass offset (glass y equals
 /// the surface y), so it fits: glass top 290.7 + 116.8 = 407.5 mm under the 407.795 mm wall
 /// top at y = 50, a 0.295 mm margin.
 #[test]
@@ -387,7 +384,7 @@ fn req_cab_005_glass_top_own_y_level_mount_fits() {
     assert_eq!(g.validate(&envelope(0, None)), Ok(()));
 }
 
-/// REQ-CAB-005: rolling the round-12 mount 2° (right side up) keeps it rejected.
+/// Rolling the round-12 mount 2° (right side up) keeps it rejected.
 #[test]
 fn req_cab_005_glass_top_own_y_rolled_still_rejected() {
     let mut g = inset_50_mount();
@@ -398,7 +395,7 @@ fn req_cab_005_glass_top_own_y_rolled_still_rejected() {
     println!("{m}");
 }
 
-/// REQ-CAB-005 (SPEC A.4: "the backbox clear of the playfield: its front face at or behind
+/// ("the backbox clear of the playfield: its front face at or behind
 /// the playfield's rear edge, or its bottom above the glass sheet's top"): under negative
 /// pitch the glass normal leans rearward, so the glass top's rear edge lies behind the
 /// surface's rear edge. Surface rear y = 30 + 1070 cos 6.5° ≈ 1093.12 mm, glass rear y =
@@ -425,7 +422,7 @@ fn req_cab_005_negative_pitch_glass_extent_backbox_overlap_rejected() {
     assert_eq!(g.validate(&envelope(0, None)), Ok(()));
 }
 
-/// REQ-CAB-005: a glass top in front of the body (steep pitch, minimal inset: y = 19 -
+/// A glass top in front of the body (steep pitch, minimal inset: y = 19 -
 /// 116.8 sin 10° ≈ -1.28 mm) is checked against the wall at the nearest body end (y = 0),
 /// not rejected and not extrapolated; validation does not panic.
 #[test]
@@ -437,7 +434,7 @@ fn req_cab_005_glass_top_in_front_of_body_clamped() {
     assert_eq!(g.validate(&envelope(0, None)), Ok(()));
 }
 
-/// REQ-CAB-005: other containment rules name their fields.
+/// Other containment rules name their fields.
 #[test]
 fn req_cab_005_other_containment_fields() {
     let g = preset("classic_standard");
@@ -514,7 +511,7 @@ fn req_cab_005_other_containment_fields() {
     assert!(invalid_msg(bad.validate(&envelope(0, None))).contains("body.width"));
 }
 
-/// REQ-CAB-005, SPEC A.4 `[glass_panel]`: a sheet whose projection along the cabinet
+/// `[glass_panel]`: a sheet whose projection along the cabinet
 /// (at the mount pitch) exceeds `body.length` cannot fit and is rejected naming
 /// `glass_panel.length`; the limit itself, a pitched sheet that fits and every preset's
 /// 1,092 mm sheet are accepted.
@@ -556,7 +553,7 @@ fn req_cab_005_glass_sheet_longer_than_body_names_glass_panel_length() {
     }
 }
 
-/// REQ-CAB-007, REQ-CAB-005: an out-of-range leveler extension names
+/// An out-of-range leveler extension names
 /// `legs.<leg>.leveler.extension`, in the file and on the resolved geometry.
 #[test]
 fn req_cab_007_leveler_extension_out_of_range_named() {
@@ -580,7 +577,7 @@ fn req_cab_007_leveler_extension_out_of_range_named() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-CAB-008: attitude finite, in band, deterministic and Lipschitz over every
+    /// Attitude finite, in band, deterministic and Lipschitz over every
     /// leg's leveler range, on each preset.
     #[test]
     fn req_cab_008_attitude_finite_continuous_deterministic(
@@ -625,7 +622,7 @@ proptest! {
         prop_assert!((c.roll_rad - a.roll_rad).abs() <= bound);
     }
 
-    /// REQ-CAB-003 (R11): random bytes never panic the parser or the resolver.
+    /// R11: random bytes never panic the parser or the resolver.
     #[test]
     fn req_cab_003_random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
         let s = String::from_utf8_lossy(&bytes);
@@ -634,7 +631,7 @@ proptest! {
         }
     }
 
-    /// REQ-CAB-003 (R11): mutated and truncated fixtures never panic.
+    /// R11: mutated and truncated fixtures never panic.
     #[test]
     fn req_cab_003_mutated_fixture_never_panics(
         pos in any::<prop::sample::Index>(),
@@ -675,7 +672,7 @@ fn parse_err(src: &str) -> SchemaError {
     CabinetManifest::from_toml_str(src).unwrap_err()
 }
 
-/// REQ-BUILD-005: unknown keys are errors at the top level, in a nested table and in a
+/// Unknown keys are errors at the top level, in a nested table and in a
 /// per-leg table.
 #[test]
 fn req_build_005_unknown_keys_rejected() {
@@ -690,7 +687,7 @@ fn req_build_005_unknown_keys_rejected() {
     }
 }
 
-/// REQ-BUILD-005: wrong schema_version; non-finite floats named; unknown preset named.
+/// Wrong schema_version; non-finite floats named; unknown preset named.
 #[test]
 fn req_build_005_version_finite_and_preset_errors() {
     assert_eq!(
@@ -722,7 +719,7 @@ fn req_build_005_version_finite_and_preset_errors() {
     ));
 }
 
-/// REQ-CAB-004: `preset` alone resolves to exactly the preset; the default preset is
+/// `preset` alone resolves to exactly the preset; the default preset is
 /// `classic_standard`.
 #[test]
 fn req_cab_004_preset_only_resolves_to_preset() {
@@ -738,7 +735,7 @@ fn req_cab_004_preset_only_resolves_to_preset() {
     );
 }
 
-/// REQ-CAB-004, REQ-BUILD-003: a single-field override changes that field only.
+/// A single-field override changes that field only.
 #[test]
 fn req_cab_004_single_field_override() {
     let m = CabinetManifest::from_toml_str(
@@ -752,7 +749,7 @@ fn req_cab_004_single_field_override() {
     assert_eq!(got, want);
 }
 
-/// REQ-CAB-007, REQ-BUILD-003: `[legs.default]` sets all four legs, a per-leg table beats it.
+/// `[legs.default]` sets all four legs, a per-leg table beats it.
 #[test]
 fn req_cab_007_leg_default_and_per_leg() {
     let m = CabinetManifest::from_toml_str(
@@ -772,7 +769,7 @@ fn req_cab_007_leg_default_and_per_leg() {
     }
 }
 
-/// REQ-CAB-004: without `preset` every field is needed; the first missing one is named.
+/// Without `preset` every field is needed; the first missing one is named.
 /// The fully stated form of a preset resolves to that preset.
 #[test]
 fn req_cab_004_no_preset_needs_every_field() {
@@ -794,7 +791,7 @@ fn req_cab_004_no_preset_needs_every_field() {
     assert_eq!(m.resolve().unwrap(), preset("modern_standard"));
 }
 
-/// REQ-BUILD-005: write then read gives an equal manifest; the writer refuses what the
+/// Write then read gives an equal manifest; the writer refuses what the
 /// reader would refuse.
 #[test]
 fn req_build_005_round_trip() {
@@ -816,7 +813,7 @@ fn req_build_005_round_trip() {
 }
 
 // ---------------------------------------------------------------------------
-// F. Preset data against Appendix E.
+// F. Preset data against.
 // ---------------------------------------------------------------------------
 
 struct Row {
@@ -838,7 +835,7 @@ struct Row {
     glass: (f32, f32, f32),
 }
 
-/// Appendix E, verbatim (inches converted: 3 in = 76 mm).
+/// Verbatim (inches converted: 3 in = 76 mm).
 fn appendix_e() -> [Row; 3] {
     [
         Row {
@@ -898,7 +895,7 @@ fn appendix_e() -> [Row; 3] {
     ]
 }
 
-/// Appendix E, REQ-CAB-004, REQ-CAB-007: every preset value against the table.
+/// Every preset value against the table.
 #[test]
 fn appendix_e_preset_values_req_cab_004() {
     assert_eq!(preset_ids(), PRESETS);
@@ -969,19 +966,13 @@ fn appendix_e_preset_values_req_cab_004() {
 }
 
 // ---------------------------------------------------------------------------
-// G. Fixture (Appendix A.4).
+// G. Fixture.
 // ---------------------------------------------------------------------------
 
-/// Appendix A.4, REQ-BUILD-005: the fixture is the SPEC example verbatim, parses,
-/// resolves and validates; its non-default rear legs give the analytic pitch.
+/// The fixture parses, resolves and validates; its
+/// non-default rear legs give the analytic pitch.
 #[test]
-fn appendix_a4_fixture_is_the_spec_example_and_validates() {
-    let spec = include_str!("../../../docs/SPEC.md");
-    assert!(spec.contains("### A.4 `cabinet.toml`"));
-    assert!(
-        spec.contains(FIXTURE),
-        "fixture differs from SPEC.md Appendix A.4"
-    );
+fn appendix_a4_fixture_parses_and_validates() {
     let m = CabinetManifest::from_toml_str(FIXTURE).unwrap();
     assert_eq!(m.preset.as_deref(), Some("classic_standard"));
     let g = m.resolve().unwrap();

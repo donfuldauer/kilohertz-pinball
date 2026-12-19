@@ -1,5 +1,5 @@
-//! Subphase 2.6 verification criteria (PLAN.md 2.6) on the 2.3 rig with the
-//! Appendix C defaults: release angles along the arc against a straight bat,
+//! Subphase 2.6 verification criteria on the 2.3 rig with the
+//! defaults: release angles along the arc against a straight bat,
 //! convergence to the straight bat for a large arc radius, the cradle in the
 //! concave pocket, and the 2.3 timing sweep on the curved bat. Every number
 //! is printed so the report can quote it
@@ -475,8 +475,7 @@ fn timing_sweep(
 }
 
 /// Criterion 4: the 2.3 timing sweep on the curved bat, under the current
-/// ruling (DECISIONS "Orchestrator — 2.3 criterion 1: the 25 % depth moves
-/// to Gate A1"): a dead spot of at most half the held rebound for contacts
+/// ruling: a dead spot of at most half the held rebound for contacts
 /// at 50 % and 70 %, a well-timed flip beats the held bat, and every step
 /// above 0.75 m/s between neighbouring 1 ms timings has a named cause.
 #[test]

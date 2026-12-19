@@ -25,7 +25,7 @@
 //! **Mode starts** are observed through a `[persist]` key named
 //! `mode:<id>` that the script increments when the mode starts
 //! ([`table::MODE_PERSIST_PREFIX`]); the simulation does not expose the
-//! `display_scenes` commands (DECISIONS.md "2.9 — mode-start signal").
+//! `display_scenes` commands.
 
 pub mod bot;
 pub mod monitor;

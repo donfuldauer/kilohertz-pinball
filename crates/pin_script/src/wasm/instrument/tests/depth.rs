@@ -1,5 +1,5 @@
-//! The weighted call-depth counter (#172 KP-078; SPEC §3.4 instrumented-
-//! module rule, REQ-WEB-006, spike S4-3): weights, the limit on the spike's
+//! The weighted call-depth counter (#172 KP-078; instrumented-
+//! module rule, spike S4-3): weights, the limit on the spike's
 //! recursion shape, the counter back to 0 on every exit path, the reset in
 //! `begin`, and that the counter costs no fuel.
 
@@ -77,7 +77,7 @@ fn max_ok_depth(inst: &Instrumented) -> i32 {
     lo
 }
 
-/// SPEC §3.4 / S4-3 acceptance numbers: the largest recursion depth that
+/// S4-3 acceptance numbers: the largest recursion depth that
 /// completes is 2 338 / 711 / 229 / 78 / 15 for 0 / 16 / 64 / 200 / 1 000
 /// live locals, on any engine (the counter decides, not the stack).
 #[test]
@@ -212,7 +212,7 @@ fn probe_linker(depth_name: String) -> Linker<Vec<i32>> {
     l
 }
 
-/// SPEC §3.4: the counter goes back to its value before the call on every
+/// The counter goes back to its value before the call on every
 /// exit path (fallthrough, `return`, `br` / `br_if` / `br_table` to the
 /// function label from inside loops and ifs, `br` to an inner block).
 #[test]
@@ -290,7 +290,7 @@ fn begin_resets_depth_and_why_req_web_006() {
     assert_eq!(global_i32(&mut store, &instance, &inst.names.depth), 0);
 }
 
-/// REQ-WEB-006: the depth code costs no fuel: deep (but legal) recursion
+/// The depth code costs no fuel: deep (but legal) recursion
 /// uses exactly native wasmtime's fuel and dies at the same fuel kill point.
 #[test]
 fn depth_code_is_uncharged_req_web_006() {

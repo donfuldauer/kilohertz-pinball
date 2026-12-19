@@ -1,4 +1,4 @@
-//! Magnetic remanence (PLAN.md §3.2): per-ball magnetisation `M` and the
+//! Magnetic remanence: per-ball magnetisation `M` and the
 //! residual pull `F_res = c·ρ·M·K_coil·d̂ / max(d³, d_min³)`.
 
 use std::sync::Arc;
@@ -89,7 +89,7 @@ enum Role {
     Inert,
 }
 
-/// Magnetic remanence hook (PLAN.md §3.2).
+/// Magnetic remanence hook.
 ///
 /// Each ball slot carries a magnetisation `M ∈ [0, 1]`. Every sub-step of
 /// `h` seconds:

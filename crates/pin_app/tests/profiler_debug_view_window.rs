@@ -42,7 +42,7 @@ use pin_render::topology::{Rect, SurfaceRole};
 
 /// Render iterations a new window may take to become presentable.
 const WARM_UP_ITERS: u64 = 5_000_000;
-/// Bound on polls of the readback ring / the render thread (counts, D8).
+/// Bound on polls of the readback ring / the render thread (counts).
 const POLLS: u64 = 50_000_000;
 
 const NATIVE: [&str; 4] = ["windows", "cocoa", "x11", "wayland"];

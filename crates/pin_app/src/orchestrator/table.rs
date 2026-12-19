@@ -56,8 +56,7 @@ use std::sync::mpsc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
-/// The cabinet of a bundle as the renderer draws it (#114 KP-033,
-/// REQ-CAB-001, REQ-CAB-003, REQ-CAB-004): the resolved geometry and the
+/// The cabinet of a bundle as the renderer draws it (#114 KP-033): the resolved geometry and the
 /// loaded model. Read at load time only (never on the sim thread or per
 /// frame).
 #[derive(Clone, Debug, Default)]
@@ -387,12 +386,12 @@ impl TableSim {
     }
 
     /// Sends every haptic impulse ([`Simulation::haptic_events`]) to the
-    /// main thread's rumble driver as well (SPEC §4 3.4).
+    /// main thread's rumble driver as well.
     pub fn set_rumble(&mut self, tx: HapticsProducer<HapticEvent>) {
         self.rumble = Some(tx);
     }
 
-    /// Feeds the cabinet state to `feed` every tick (SPEC §4 3.4, KP-006):
+    /// Feeds the cabinet state to `feed` every tick (KP-006):
     /// switches ([`Simulation::switch_bits`]), coils (energised flippers
     /// from [`set_flipper_coils`](Self::set_flipper_coils), host coil holds
     /// and pulses, mech coils), lamps and GI (the snapshot), magnets (the
@@ -601,8 +600,7 @@ pub fn table_source_positions(table: &LoadedTable) -> Vec<(u16, [f32; 2])> {
 
 /// Outline and mounting of a flipper (table frame, m / rad): the pivot,
 /// bat length and rest angle the debug view draws, plus the mounting plane
-/// and zipper axis the renderer poses the bat with (#108 KP-027,
-/// REQ-VIS-002).
+/// and zipper axis the renderer poses the bat with (#108 KP-027).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct FlipperOutline {
     /// Pivot `[x, y, z]`, m.
@@ -864,7 +862,7 @@ pub fn load_app_table(path: &Path, mixer: MixerConfig) -> Result<LoadedApp, Stri
 }
 
 /// [`load_app_table`] with the bundle's decoded-audio budget in bytes
-/// (`audio.decoded_budget_mib` × 1 MiB, SPEC §4 4.4; D25): the sounds are
+/// (`audio.decoded_budget_mib` × 1 MiB): the sounds are
 /// loaded by [`super::audio::table_audio`] against one budget of
 /// `decoded_budget_bytes` (music outside the timeline is streamed and charged
 /// its ring, timeline music and other sounds are decoded whole); a sound that does not fit stays silent and its
@@ -1521,7 +1519,7 @@ mod tests {
         assert!(entered.try_recv().is_err(), "no second entry was reported");
     }
 
-    /// Gate 163 round 9 #5 (review thread 4703749467, REQ-VIEW-006): any
+    /// Gate 163 round 9 #5 (review thread 4703749467): any
     /// number of rescans while one is in flight costs exactly one
     /// follow-up scan (of the latest folder asked for); a load submitted
     /// meanwhile is queued at once, ahead of the follow-up.
@@ -1699,7 +1697,7 @@ mod tests {
         assert_eq!(panic_text(p.as_ref()), "panicked: unknown panic");
     }
 
-    /// KP-006 (SPEC §4 3.4): a host pulse of `d` ms issued at tick `t`
+    /// KP-006: a host pulse of `d` ms issued at tick `t`
     /// reads energised for exactly ticks `t..t + d`; a hold stays on until
     /// released (which also ends a pulse); magnet powers follow the latest
     /// command; ids beyond the tracked range are ignored.

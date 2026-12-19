@@ -1,4 +1,4 @@
-//! REQ-CAM-005. Only the matched trailing captive path may be removed.
+//! Only the matched trailing captive path may be removed.
 mod support;
 
 use pin_app::orchestrator::{TableVisuals, validate_table};

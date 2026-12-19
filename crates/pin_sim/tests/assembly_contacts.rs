@@ -1,4 +1,4 @@
-//! SPEC §2.4–2.5. Drive a pair of imported solids with a real ball.
+//! Drive a pair of imported solids with a real ball.
 //! The 0.5 mm receiving plate is thinner than one tick of striker travel.
 #![cfg(feature = "native-backends")]
 mod sim_support;

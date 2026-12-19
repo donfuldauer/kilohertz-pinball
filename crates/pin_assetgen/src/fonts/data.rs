@@ -2,7 +2,7 @@
 //!
 //! One `[u8; 7]` per glyph, top row first; bit 4 is the leftmost column. The
 //! shapes are the generic 5×7 dot-matrix letter forms, entered here as row
-//! bitmaps (no third-party font file is used, D32).
+//! bitmaps (no third-party font file is used).
 
 /// Rows of the 95 printable ASCII glyphs.
 #[rustfmt::skip]

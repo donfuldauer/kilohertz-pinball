@@ -1,9 +1,9 @@
-//! Building one sandboxed Lua 5.4 state (§3.4, D25).
+//! Building one sandboxed Lua 5.4 state (§3.4).
 //!
 //! * Libraries: `base`, `string`, `table`, `math`, `utf8` only (no `io`, `os`,
 //!   `debug`, `package`, `coroutine`).
 //! * Removed from `base`: `dofile`, `loadfile`, `load`, `require`, `warn`
-//!   and `collectgarbage` (SPEC §3.4: scripts get neither a heap gauge nor
+//!   and `collectgarbage` (scripts get neither a heap gauge nor
 //!   control of the collector, which only the host drives); `print` is a
 //!   no-op.
 //!   `string.dump` is removed and source is loaded in text mode only, so no
@@ -24,7 +24,7 @@
 //!   swallowed by a protected call.
 //! * The heap cap counts logical (LP64) bytes inside the patched Lua (KHZ 33,
 //!   `lua_khzsetmemcap`), the same on every target, with mlua's real-byte
-//!   limit as a backstop at [`MEMORY_BACKSTOP_FACTOR`] times the cap (D25).
+//!   limit as a backstop at [`MEMORY_BACKSTOP_FACTOR`] times the cap.
 //!   A state that does not run on mlua's counting allocator (mlua's
 //!   `luaL_newstate` fallback) is never used: it is a load error.
 
@@ -206,7 +206,7 @@ impl Drop for ReleaseOnExit {
     }
 }
 
-/// Real-byte backstop of the heap cap (KHZ 33, D25): mlua's counting
+/// Real-byte backstop of the heap cap (KHZ 33): mlua's counting
 /// allocator refuses allocations past this many times the logical cap.
 ///
 /// The logical (LP64) cap inside the patched Lua trips first on every target
@@ -226,7 +226,7 @@ pub(crate) const UNCAPPED_STATE_MSG: &str =
 /// its counting allocator, and when that returns null (the first allocation,
 /// the main block, failed) it silently falls back to `luaL_newstate`: plain C
 /// `realloc`/`free`, outside the memory cap, outside the backstop and
-/// outside the D5 allocation guard (which only sees Rust's allocator). A
+/// outside the allocation guard (which only sees Rust's allocator). A
 /// table script must never run there. mlua's own test for "this state is on
 /// my allocator" is the one behind `set_memory_limit`: it compares
 /// `lua_getallocf` with its allocator and answers
@@ -257,7 +257,7 @@ fn new_state(libs: StdLib) -> Result<Lua, ScriptError> {
     Ok(lua)
 }
 
-/// Applies the heap cap `cap` (bytes) to `lua` (KHZ 33, D25): the logical
+/// Applies the heap cap `cap` (bytes) to `lua` (KHZ 33): the logical
 /// (LP64) cap inside the patched Lua, which an allocation that would exceed
 /// it fails with Lua's ordinary "not enough memory" error, and mlua's
 /// real-byte limit at [`MEMORY_BACKSTOP_FACTOR`] times the cap.
@@ -304,8 +304,7 @@ fn set_hook_count(lua: &Lua, count: u32) -> mlua::Result<()> {
 /// This is the per-callback re-arm of [`Vm::reset_budget`], called directly
 /// through the C API instead of [`set_hook_count`]'s `exec_raw` (a protected
 /// call: stack checks, a pushed C closure and a `lua_pcall` on every
-/// callback). Why it runs on every reset rather than only after a budget hit
-/// (DECISIONS.md "#128 — Lua hook re-arm: direct C call on every reset"):
+/// callback). Why it runs on every reset rather than only after a budget hit:
 ///
 /// * `lua_sethook` is the only API that restarts the countdown
 ///   (`resethookcount`). Skipping it on a healthy state would start the next
@@ -495,7 +494,7 @@ impl Vm {
     /// (KHZ 39, `L->hookcount` of the main state). Right after
     /// [`Vm::reset_budget`] it is `bridge.hook_interval`; the instructions run
     /// since the last hook call are the interval minus this. Reads one field;
-    /// allocation-free (D45).
+    /// allocation-free.
     pub(crate) fn hook_left(&self) -> i32 {
         // SAFETY: `raw` is the live main state of `self.lua`; the accessor
         // reads one field and takes no lock.
@@ -655,7 +654,7 @@ mod tests {
         unsafe { mlua::ffi::lua_gethookcount(vm.raw) }
     }
 
-    /// D25, S9-Q2 (#168 KP-074): a state that is not on mlua's counting
+    /// S9-Q2 (#168 KP-074): a state that is not on mlua's counting
     /// allocator (what mlua's `luaL_newstate` fallback creates when
     /// `lua_newstate` fails) is rejected as a load error before any table
     /// code could run on it.
@@ -694,7 +693,7 @@ mod tests {
         assert_eq!(call(&vm, &bridge, "pre", 10, 1_000_000), None);
     }
 
-    /// D25, SPEC §3.4 (#168 KP-074, KHZ 33): the cap is the logical one in
+    /// #168 KP-074, KHZ 33: the cap is the logical one in
     /// the patched Lua and mlua's real-byte limit is the backstop at twice
     /// the cap, for the engine and the default configuration and in the
     /// compile-only syntax check.
@@ -736,7 +735,7 @@ mod tests {
         assert_eq!(limits(&lua).0, usize::MAX);
     }
 
-    /// SPEC §3.4 (#168 KP-074, KHZ 33): `Vm::used_memory` is the heap the
+    /// #168 KP-074, KHZ 33: `Vm::used_memory` is the heap the
     /// collector accounts (`LUA_GCCOUNT`/`LUA_GCCOUNTB`, logical bytes), not
     /// mlua's real byte count.
     #[test]
@@ -757,7 +756,7 @@ mod tests {
         assert!(vm.used_memory() > 0);
     }
 
-    /// D9/D25 (KP-047, SPEC 4.2): the budget a callback gets does not depend
+    /// KP-047: the budget a callback gets does not depend
     /// on what earlier callbacks did. Whatever count-hook countdown the
     /// previous call left behind, `spin` gets exactly as far as on a fresh
     /// state, so `reset_budget` must restart the countdown on every call,
@@ -777,7 +776,7 @@ mod tests {
         }
     }
 
-    /// D45 (#169 KP-075, KHZ 39): `hook_left` is the count hook's remaining
+    /// #169 KP-075, KHZ 39: `hook_left` is the count hook's remaining
     /// countdown and `budget_left` the counter; together they give the
     /// instructions a call ran, including the final partial interval.
     #[test]
@@ -802,7 +801,7 @@ mod tests {
         }
     }
 
-    /// D25 (KP-047): a budget hit lowers the hook interval to every
+    /// KP-047: a budget hit lowers the hook interval to every
     /// instruction, through the Rust hook or inside the patched Lua
     /// (`lua_khzcharge` on a C-function call, with no hook call and no
     /// `budget_hit` flag); the next `reset_budget` restores it either way

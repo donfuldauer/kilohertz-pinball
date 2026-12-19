@@ -1,4 +1,4 @@
-//! GPU-free tests of the shadow maths (#96 KP-016, REQ-VIS-004).
+//! GPU-free tests of the shadow maths (#96 KP-016).
 
 use super::*;
 use proptest::prelude::*;
@@ -15,7 +15,7 @@ fn finite_dir() -> impl Strategy<Value = [f32; 3]> {
     ]
 }
 
-/// REQ-VIS-004: OFF is the documented default and `Default`.
+/// OFF is the documented default and `Default`.
 #[test]
 fn req_vis_004_off_values() {
     let off = ShadowSettings::OFF;
@@ -43,7 +43,7 @@ fn req_vis_004_off_values() {
     );
 }
 
-/// REQ-VIS-004: NaN fields take their OFF values; ranges are applied.
+/// NaN fields take their OFF values; ranges are applied.
 #[test]
 fn req_vis_004_clamped_nan_and_ranges() {
     let s = ShadowSettings {
@@ -85,7 +85,7 @@ fn req_vis_004_clamped_nan_and_ranges() {
     assert_eq!(s.contact_strength, 0.0);
 }
 
-/// REQ-VIS-004: filter taps and PCF box weights.
+/// Filter taps and PCF box weights.
 #[test]
 fn req_vis_004_pcf_weights_sum_to_one() {
     for (f, taps, radius) in [
@@ -103,7 +103,7 @@ fn req_vis_004_pcf_weights_sum_to_one() {
     }
 }
 
-/// REQ-VIS-004: the KeyLight direction / radiance helpers.
+/// The KeyLight direction / radiance helpers.
 #[test]
 fn req_vis_004_key_light_helpers() {
     let mut k = KeyLight {
@@ -151,7 +151,7 @@ fn req_vis_004_key_light_helpers() {
     );
 }
 
-/// REQ-VIS-004: the analytic sphere occlusion (CPU reference).
+/// The analytic sphere occlusion (CPU reference).
 #[test]
 fn req_vis_004_sphere_occlusion_reference() {
     let r = 0.0135;
@@ -223,7 +223,7 @@ fn req_vis_004_sphere_occlusion_reference() {
     assert_eq!(contact_window(0.0, r), 1.0);
 }
 
-/// REQ-VIS-004: the WGSL contact and PCF code uses the constants of the
+/// The WGSL contact and PCF code uses the constants of the
 /// CPU reference (the shader mirrors it term for term).
 #[test]
 fn req_vis_004_shader_mirrors_cpu_reference() {
@@ -250,7 +250,7 @@ fn req_vis_004_shader_mirrors_cpu_reference() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-VIS-004: `clamped` never yields NaN or out-of-range values and
+    /// `clamped` never yields NaN or out-of-range values and
     /// is idempotent; `effective_map_size` is a power of two in
     /// 256..=8192 and at most the request (once above 256).
     #[test]
@@ -296,7 +296,7 @@ proptest! {
         prop_assert_eq!(c.contact_shadows, contact);
     }
 
-    /// REQ-VIS-004: points of the footprint inside the fitted bounds map to
+    /// Points of the footprint inside the fitted bounds map to
     /// clip x, y in -1..1 and depth in 0..1, the frame is orthonormal and
     /// the texel size is the footprint over the map size.
     #[test]
@@ -352,7 +352,7 @@ proptest! {
         prop_assert!(f.depth_range() > 0.0);
     }
 
-    /// REQ-VIS-004: the biased receiver depth is never behind the receiver
+    /// The biased receiver depth is never behind the receiver
     /// (bias moves toward the light), the receiver-plane gradient is
     /// clamped and a flat receiver's taps predict its own depth.
     #[test]
@@ -408,7 +408,7 @@ proptest! {
         }
     }
 
-    /// REQ-VIS-004: both sphere terms are in 0..1 and decrease
+    /// Both sphere terms are in 0..1 and decrease
     /// monotonically with the receiver's distance from the contact point
     /// on a flat floor under a resting ball lit from above.
     #[test]

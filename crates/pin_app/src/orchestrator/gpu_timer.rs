@@ -50,7 +50,7 @@
 //!   request of that generation, so a late callback can never overwrite the
 //!   state of a reused entry. This depends on wgpu-core 30's ordering (the
 //!   mapping is applied to the buffer before its callback is queued) and
-//!   must be re-checked on every wgpu update (DECISIONS "#319 KP-145").
+//!   must be re-checked on every wgpu update.
 //! * A pair with a zero timestamp (some drivers), an end not after the
 //!   start, or a non-positive tick period counts nothing
 //!   ([`gpu_sample_ns`]); a frame none of whose pairs is valid is
@@ -686,7 +686,7 @@ mod tests {
         );
     }
 
-    /// SPEC §4 Subphase 7.1 deliverable 1 / #319: the pending-timeout
+    /// #319: the pending-timeout
     /// decision. A pending entry just below the limit is left alone (its
     /// map state is not even asked); at the limit a mapped buffer is read
     /// (recovered) and an unmapped one abandoned; mapped and failed entries
@@ -708,7 +708,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 7.1 deliverable 1 / #319: a map callback completes
+    /// #319: a map callback completes
     /// only the request of its own generation; a stale (late) callback of
     /// an entry that was timed out and reused changes nothing, and a
     /// completed or freed entry is never overwritten.
@@ -730,7 +730,7 @@ mod tests {
         assert_eq!(word.load(Ordering::Acquire), pack(8, FAILED));
     }
 
-    /// SPEC §4 Subphase 7.1 deliverable 1 / #319: an entry whose callback
+    /// #319: an entry whose callback
     /// was dropped (it stays `PENDING`) is resolved after exactly
     /// `PENDING_TIMEOUT_FRAMES` collects and becomes free again, so the
     /// ring's frames are timed afterwards: a GPU-free model of `collect`'s
@@ -852,7 +852,7 @@ mod tests {
                 .as_ref()
         }
 
-        /// SPEC §4 Subphase 5.4 item 4 / #232 deliverable 3: `into_profiler`
+        /// #232 deliverable 3: `into_profiler`
         /// returns the same profiler writer the timer was built with:
         /// samples recorded before and through the timer stay in the
         /// profiler, and samples recorded through the returned writer reach
@@ -947,7 +947,7 @@ mod tests {
             timer.collect();
         }
 
-        /// SPEC §4 Subphase 7.1 deliverable 1 / #319 deliverable 2: GPU
+        /// #319 deliverable 2: GPU
         /// frame timing resumes after a dropped map callback. Entry 0's map
         /// is requested for real and its callback made stale (as if wgpu
         /// dropped it: the buffer gets mapped but the entry stays
@@ -1108,7 +1108,7 @@ mod tests {
                 .unwrap_or_else(|e| std::panic::resume_unwind(e))
         }
 
-        /// SPEC §4 Subphase 5.4 item 4 / #232 deliverable 3:
+        /// #232 deliverable 3:
         /// `AppSurfaces::take_gpu_timer` is `None` before a timer is set,
         /// removes the timer `set_gpu_timer` installed (so
         /// `gpu_timer()` is `None` afterwards), and the taken timer still

@@ -1,4 +1,4 @@
-//! Spike 0.1/Q2: SDL virtual joysticks created headless (D31 hardware simulation).
+//! Spike 0.1/Q2: SDL virtual joysticks created headless (hardware simulation).
 //!
 //! The cabinet stand-in is a virtual gamepad with the buttons a pinball cabinet
 //! maps (flippers, magna-save, start, launch) and one analog axis (plunger).

@@ -1,12 +1,11 @@
-//! The cabinet of the table view (#114 KP-033; SPEC §7.1 REQ-VIEW-001,
-//! REQ-VIEW-005, §7.3 REQ-CAB-001, REQ-CAB-002): the `cabinet.glb` meshes
+//! The cabinet of the table view (#114 KP-033; §7.3): the `cabinet.glb` meshes
 //! as [`VisualMesh`]es in the cabinet frame with their render materials and
 //! art, the rigid cabinet-frame → room transform, and the GPU-free motion
 //! of the moving nodes (flipper, start and action buttons, plunger rod).
 //!
 //! # Frames
 //!
-//! The cabinet frame is SPEC Appendix A.4's (metres): `x` across from the
+//! The cabinet frame is in metres: `x` across from the
 //! body centreline, `y` from the body's front face toward the rear, `z` the
 //! height above the floor. [`room_from_cabinet`] is a pure translation
 //! (the generator already places every vertex at its height above the
@@ -15,8 +14,7 @@
 //! mount.inset, floor_height(mount.offset_x, mount.inset, mount.height))`) on the room
 //! point where the renderer puts the playfield's front-edge centre
 //! (`(0, 0, 0.80)`), exactly as [`MachineFrame`](super::super::MachineFrame)
-//! places the cabinet's front (docs/DECISIONS.md "#114 KP-033 — Cabinet
-//! frame → room transform").
+//! places the cabinet's front.
 //!
 //! # Moving nodes
 //!
@@ -120,9 +118,8 @@ pub(crate) fn part_of(name: &str) -> (CabinetPart, [f32; 3], f32) {
         })
 }
 
-/// The cabinet art mapping (docs/DECISIONS.md "#114 KP-033 — Cabinet
-/// material → art mapping"): `cabinet.glb` material name, the kit's stable
-/// asset ID (D32) and the kit's bundle path of that ID
+/// The cabinet art mapping: `cabinet.glb` material name, the kit's stable
+/// asset ID and the kit's bundle path of that ID
 /// (`pin_assetgen::art::CABINET_ART`).
 pub(crate) const CABINET_ART_MAP: [(&str, &str, &str); 7] = [
     (
@@ -448,7 +445,7 @@ pub(crate) fn cabinet_meshes(
     out
 }
 
-/// The cabinet button of a flipper's staging (REQ-VIEW-005): its
+/// The cabinet button of a flipper's staging: its
 /// `DedicatedButton` / `ParallelLinked` input, or the analog axis of a
 /// `DualStageThreshold`, mapped to the nearest of the two flipper buttons
 /// (upper-flipper inputs to their side's button); `None` for a flipper no

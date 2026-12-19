@@ -3,7 +3,7 @@
 //! in the GLB `BIN` chunk. The JSON is written by hand in a fixed key order,
 //! so the same nodes always give the same bytes.
 //!
-//! [`write_with_art`] adds the playfield art (#109 KP-028, REQ-VIS-003):
+//! [`write_with_art`] adds the playfield art (#109 KP-028):
 //! planar `TEXCOORD_0` on the floor and the decks, and a `playfield_art`
 //! material whose base colour texture is the art image, referenced by its
 //! bundle path.
@@ -164,8 +164,8 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
 /// are exactly [`write`]'s.
 ///
 /// The floor references the art material (index `materials.len()`), so the
-/// art shows on the floor through the base colour texture (#427 KP-181,
-/// REQ-VIS-003). Every other node, decks included, keeps the material index
+/// art shows on the floor through the base colour texture (#427 KP-181). Every other node, decks
+/// included, keeps the material index
 /// [`write`] gives it: a deck is clear or tinted plastic over the playfield
 /// and keeps its flat material (its UVs stay for a later consumer). The
 /// floor's physics material is its node `extras` (`wood`), so the re-point
@@ -575,7 +575,7 @@ mod tests {
         check_layout(&g);
     }
 
-    /// REQ-VIS-003: with the art, the floor and decks get planar UVs, the
+    /// With the art, the floor and decks get planar UVs, the
     /// `playfield_art` material is appended last, the texture, image and
     /// sampler are written, the floor references the art material (index =
     /// number of flat materials, #427 KP-181), and every other node (decks
@@ -647,7 +647,7 @@ mod tests {
         d
     }
 
-    /// REQ-VIS-003 through the runtime loader: the floor's UVs at its four
+    /// Through the runtime loader: the floor's UVs at its four
     /// corners are (0,1) (1,1) (1,0) (0,0) in position order, a deck vertex
     /// has planar UVs, other nodes have none, physics extras are unchanged,
     /// the `playfield_art` material's base colour image is the art, the

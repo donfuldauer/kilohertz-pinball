@@ -4,7 +4,7 @@
 //! Game `i` simulates with [`game_seed`]`(cfg.seed, i)` and its bot draws
 //! from [`bot_seed`] of that, both fixed hashes of the soak seed and the
 //! game index, so a game does not depend on which thread runs it or in
-//! which order. Each game runs on simulated time only (D8): the loop is
+//! which order. Each game runs on simulated time only: the loop is
 //! `bot.tick(&mut sim); sim.advance(1); monitor.observe(&sim)` until the
 //! game ends ([`GameEnd`]). Results are merged in game order, so the report
 //! is identical for every thread count. The only wall-clock reads are the

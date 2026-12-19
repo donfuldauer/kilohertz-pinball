@@ -1,9 +1,8 @@
-//! KP-007 (#87) independent spec tests, REQ-FEEL-001 (SPEC §7.4a,
-//! Appendix C): the shipped defaults sit inside the Appendix C feel
+//! KP-007 (#87) independent spec tests: the shipped defaults sit inside the feel
 //! windows. A cradled full shot at 35, 50, 70 and 85 % of the bat leaves
 //! within the 3–7 m/s window (not the 5.0 ± 0.5 m/s target, which is
 //! #277 / KP-128's); the unloaded stroke takes 20–35 ms; every tunable
-//! default lies inside its bounds; the `feel_windows` equal Appendix C.
+//! default lies inside its bounds; the `feel_windows` equal.
 //!
 //! Black-box: written from the #87 brief and the public rustdoc only. Run
 //! with `--nocapture` to see every measured value.
@@ -18,13 +17,13 @@ use pin_core::schema::physics::Tunable;
 use pin_physics::flipper::FlipperTuning;
 use support::{CONTACT_FRACTIONS, cradled_exit_speed, left_cfg, right_cfg, unloaded_stroke};
 
-/// Appendix C feel windows (SPEC, verbatim data).
+/// Feel windows (SPEC, verbatim data).
 const STROKE_MS: (f32, f32) = (20.0, 35.0);
 const FLIPPER_EXIT_M_S: (f32, f32) = (3.0, 7.0);
 const BUMPER_EXIT_M_S: (f32, f32) = (1.0, 2.25);
 const SLING_EXIT_M_S: (f32, f32) = (1.15, 2.75);
 
-/// REQ-FEEL-001: cradled full shots on the shipped defaults, left flipper
+/// Cradled full shots on the shipped defaults, left flipper
 /// and mirrored right flipper, at 35, 50, 70 and 85 % of the 76 mm bat:
 /// exit speed (maximum ball speed in the 80 ticks after energising) inside
 /// `feel_windows.flipper_exit_speed_m_s` (3–7 m/s).
@@ -40,7 +39,7 @@ fn req_feel_001_cradled_shot_inside_exit_speed_window() {
     ] {
         for f in CONTACT_FRACTIONS {
             let v = cradled_exit_speed(&cfg, f);
-            println!("REQ-FEEL-001 cradled shot {side} f = {f:.2}: exit {v:.3} m/s");
+            println!("cradled shot {side} f = {f:.2}: exit {v:.3} m/s");
             if !w.contains(v) {
                 out.push(format!("{side} f = {f}: {v:.3} m/s"));
             }
@@ -49,7 +48,7 @@ fn req_feel_001_cradled_shot_inside_exit_speed_window() {
     assert!(out.is_empty(), "outside {}–{} m/s: {out:?}", w.min, w.max);
 }
 
-/// REQ-FEEL-001: the unloaded stroke (rest → EOS open, button closed before
+/// The unloaded stroke (rest → EOS open, button closed before
 /// tick 1, no ball) of the shipped defaults lies in
 /// `feel_windows.flipper_stroke_time_ms` (20–35 ms), left and right in
 /// step (same tick count, mirrored angles).
@@ -63,7 +62,7 @@ fn req_feel_001_unloaded_stroke_inside_window_left_right_in_step() {
     let r = unloaded_stroke(&[right_cfg([80.0, 0.0, 0.0])], tuning);
     let tl = l.ticks.expect("left reaches EOS");
     let tr = r.ticks.expect("right reaches EOS");
-    println!("REQ-FEEL-001 unloaded stroke: left {tl} ms, right {tr} ms");
+    println!("unloaded stroke: left {tl} ms, right {tr} ms");
     assert!(w.contains(tl as f32), "left stroke {tl} ms outside {w:?}");
     assert!(w.contains(tr as f32), "right stroke {tr} ms outside {w:?}");
     assert_eq!(tl, tr, "left and right in step");
@@ -84,8 +83,8 @@ fn req_feel_001_unloaded_stroke_inside_window_left_right_in_step() {
     }
 }
 
-/// REQ-FEEL-001: every tunable default lies inside its bounds, and the
-/// `feel_windows` equal the Appendix C windows.
+/// Every tunable default lies inside its bounds, and the
+/// `feel_windows` equal the windows.
 #[test]
 fn req_feel_001_tunable_defaults_in_bounds_and_windows_match_appendix_c() {
     let d = PhysicsDefaults::builtin();

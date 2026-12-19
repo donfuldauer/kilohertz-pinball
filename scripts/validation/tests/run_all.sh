@@ -1,6 +1,6 @@
 #!/bin/sh
 # Self-test for scripts/validation/vk_validation_check.sh (issue #312 / KP-141;
-# SPEC §4 Subphase 1.4 deliverable 1; D19; issue acceptance "The validation run
+# issue acceptance "The validation run
 # of both targets reports no error-level message").
 #
 # Runs the checker on fixture logs trimmed from real vulkan-validationlayers
@@ -114,7 +114,7 @@ grep -v -E 'SYNC-HAZARD|Objects: 1|name: NULL' "$fx/sync_hazard.log" > "$tmp/syn
 run_case "sync fixture with the message removed -> 0" 0 "$tmp/sync_removed.log"
 
 # --- allow-listed upstream false positive VUID-StandaloneSpirv-None-10684 /
-# 0xb210f7c2 (layer 1.4.341 format; DECISIONS "#312 KP-141 — Allow-list ...") ---
+# 0xb210f7c2 (layer 1.4.341 format; issue #312, KP-141, the allow-list) ---
 run_case "10684 block x3 plus layer marker -> 0, count printed" 0 "$fx/spirv_10684.log" "allow-listed 3"
 
 marker='INFO | LAYER:      Insert instance layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)'

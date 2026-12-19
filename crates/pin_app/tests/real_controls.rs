@@ -1,4 +1,4 @@
-//! #277, REQ-FEEL-001. Independent negative controls on the shipped Sky Deck.
+//! #277. Independent negative controls on the shipped Sky Deck.
 //! The startup trials use only cabinet inputs. The two instrumented trials
 //! explicitly place the ball to isolate free flight and bat response.
 

@@ -1,4 +1,4 @@
-//! Properties (SPEC §7.4 REQ-VIS-001 / REQ-VIS-004, issue #107 brief
+//! Properties (issue #107 brief
 //! requirement 9; R3, R11), Independent Tester, black box, `proptest` with
 //! fixed seeds and bounded cases:
 //!
@@ -197,7 +197,7 @@ fn wire_part(radius: Option<f32>, sides: Option<u32>) -> PartDef {
     }
 }
 
-/// REQ-VIS-001 (brief requirement 9): random valid wireforms: generation
+/// Brief requirement 9: random valid wireforms: generation
 /// succeeds (or refuses an over-budget tube with an error naming the
 /// spline), the drawing is sane, within budget, named by the contract,
 /// deterministic, and its tubes pass checks i-iii.
@@ -208,7 +208,7 @@ fn req_vis_001_prop_random_wireforms_are_sane_and_on_the_rails() {
         .run(&wire_case(), |c| {
             let def = wire_def(&c);
             // A valid wire: no rail bends tighter than 20 mm (1.5 ball
-            // radii; DECISIONS "#107 tester — Tube oracle readings").
+            // radii).
             let s = rail_samples(&physics_wireform(&def).unwrap());
             prop_assume!(min_rail_radius(&s) >= 20.0);
             let parts = if c.radius.is_some() || c.sides.is_some() {
@@ -290,7 +290,7 @@ fn rotation(deg: [f32; 3]) -> [[f64; 3]; 3] {
     ]
 }
 
-/// REQ-VIS-001 / REQ-VIS-004 (brief requirement 9): random plastic
+/// Brief requirement 9: random plastic
 /// placements: the node is sane, within budget, named `visual:part:<id>`,
 /// deterministic, and every vertex lies in the rotated slab between the
 /// bottom face (local z = 0) and the top (local z = thickness), within

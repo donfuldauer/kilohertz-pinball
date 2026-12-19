@@ -1,10 +1,10 @@
-//! Independent Tester regression guard for #437 KP-186 (R4 / SPEC §4
-//! Subphase 2.5 verification criterion 2; R11, the vendored Lua patches are
+//! Independent Tester regression guard for #437 KP-186 (R4 / verification criterion 2; R11, the
+//! vendored Lua patches are
 //! part of the untrusted-table boundary).
 //!
 //! The patched Lua keeps a per-thread pointer to the state that owns the
-//! thread's pending-cost accumulator. A `LuaScriptBackend` is `Send` (SPEC
-//! §3.4: built on the loader thread, run on the sim thread), so a backend that
+//! thread's pending-cost accumulator. A `LuaScriptBackend` is `Send` (built on the loader thread,
+//! run on the sim thread), so a backend that
 //! last ran on thread A may be dropped on thread B. These tests check, through
 //! the public API and the `pin_script::lua::budget_owner_is_released` test
 //! hook, that no thread's budget owner outlives a public call (so nothing can
@@ -383,7 +383,7 @@ fn run_ticks(b: &mut LuaScriptBackend, h: &mut Host, n: usize) {
     assert!(!b.is_faulted(), "{:?}", b.last_error());
 }
 
-/// KP-186 / R11 (SPEC §3.4 `TableScriptBackend: Send`): a backend run on one
+/// KP-186 / R11 (`TableScriptBackend: Send`): a backend run on one
 /// thread and dropped on another leaves no dangling owner behind; the first
 /// thread then builds and runs a fresh backend after allocation churn
 /// without crashing or faulting. Both orders, at least 50 cycles each.

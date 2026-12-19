@@ -1,4 +1,4 @@
-//! Material textures (#93 KP-013, REQ-VIS-003, REQ-CAB-002): the image and
+//! Material textures (#93 KP-013): the image and
 //! id types of the textured 3D pass and the GPU-free mip-chain generator.
 //!
 //! Images are tightly packed RGBA8, row 0 = the top row; RGB is
@@ -11,7 +11,7 @@ use crate::gpu::GpuError;
 
 /// Largest side of a material texture accepted by [`generate_mips`] and
 /// [`PbrRenderer::create_material_textures`](super::PbrRenderer::create_material_textures)
-/// whatever the device allows (D25: bundle images are limited to 16384 px).
+/// whatever the device allows (bundle images are limited to 16384 px).
 pub(crate) const MAX_TEXTURE_SIDE: u32 = 16_384;
 
 /// Sampler address mode of a material texture (both axes).
@@ -62,7 +62,7 @@ pub struct MipLevel {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialTexturesId(pub(crate) u32);
 
-/// The full texture set of one textured material (REQ-VIS-004; #94
+/// The full texture set of one textured material (#94
 /// KP-014), for
 /// [`PbrRenderer::create_material_textures_pbr`](super::PbrRenderer::create_material_textures_pbr).
 ///
@@ -320,7 +320,7 @@ fn downsample(prev: &MipLevel, srgb: bool, decode: &[f64; 256]) -> MipLevel {
     }
 }
 
-/// The full mip chain of an RGBA8 image (REQ-VIS-003, REQ-CAB-002), on the
+/// The full mip chain of an RGBA8 image, on the
 /// CPU (no adapter needed).
 ///
 /// Level 0 is a copy of the input; level `k` is `max(1, ⌊w / 2^k⌋)` ×
@@ -371,7 +371,7 @@ pub fn generate_mips(
 
 #[cfg(test)]
 mod tests {
-    //! `generate_mips` (REQ-VIS-003, REQ-CAB-002; #93 acceptance 7e).
+    //! `generate_mips` (#93 acceptance 7e).
 
     #[test]
     fn review497_linear_channels_round_half_up() {
@@ -567,7 +567,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004: `MaterialTextureSet::default()` is the empty set with
+    /// `MaterialTextureSet::default()` is the empty set with
     /// unit scales.
     #[test]
     fn req_vis_004_material_texture_set_default() {
@@ -583,7 +583,7 @@ mod tests {
         assert!(validate_set_scalars(&d).is_ok());
     }
 
-    /// REQ-VIS-004 (deliverable 8): bad scalars are `InvalidArgument`.
+    /// Deliverable 8: bad scalars are `InvalidArgument`.
     #[test]
     fn req_vis_004_set_scalars_are_validated() {
         let bad = |set: MaterialTextureSet<'_>| {
@@ -618,7 +618,7 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004 (deliverable 4): byte 128 decodes to exactly 0, 255 to
+    /// Deliverable 4: byte 128 decodes to exactly 0, 255 to
     /// exactly 1, 0 to −1 (clamped); the identity texel is exactly
     /// (0, 0, 1); the scale applies to x and y only.
     #[test]
@@ -641,7 +641,7 @@ mod tests {
         assert!((n[0] / n[2] - 2.0).abs() < 1e-6);
     }
 
-    /// REQ-VIS-004: the WGSL `decode_normal` matches the CPU mirror's
+    /// The WGSL `decode_normal` matches the CPU mirror's
     /// formula (the constants appear verbatim in the shader).
     #[test]
     fn req_vis_004_shader_decode_uses_byte_128_zero() {
@@ -656,7 +656,7 @@ mod tests {
 
         /// Random sizes and bytes (bounded): never panics; valid inputs give
         /// a well-formed chain whose 1x1 level of a constant image is that
-        /// constant (REQ-CAB-002: untrusted art, R11).
+        /// constant (untrusted art, R11).
         #[test]
         fn req_cab_002_random_inputs_never_panic(
             w in 0u32..40,
@@ -696,7 +696,7 @@ mod tests {
             }
         }
 
-        /// REQ-VIS-004: the decoded normal is unit length, has z >= 0, is
+        /// The decoded normal is unit length, has z >= 0, is
         /// monotonic in each of r and g, and odd about byte 128.
         #[test]
         fn req_vis_004_normal_decode_properties(
@@ -735,8 +735,8 @@ mod tests {
 
 #[cfg(all(test, feature = "gpu-tests"))]
 mod gpu_tests {
-    //! The textured 3D pass on a real adapter (REQ-VIS-003, REQ-CAB-002;
-    //! #93 acceptance 7a–7d, 7f), D30 order: analytic pixel assertions,
+    //! The textured 3D pass on a real adapter (#93 acceptance 7a–7d, 7f), order: analytic pixel
+    //! assertions,
     //! then sample images for the visual checklist (written to the cargo
     //! target directory, never the repository). SKIP without an adapter
     //! unless PIN_REQUIRE_GPU=1.
@@ -908,7 +908,7 @@ mod gpu_tests {
         path
     }
 
-    /// 7a (REQ-VIS-003): a 2×2 sRGB colour checker (64² texels, flat
+    /// 7a: a 2×2 sRGB colour checker (64² texels, flat
     /// blocks) on a face-on quad under one light: each quadrant's interior
     /// mean = decoded albedo × I / (π d²) within 3 %; texel block (0, 0)
     /// appears top-left. Repeated with MSAA ×4.
@@ -962,7 +962,7 @@ mod gpu_tests {
         }
     }
 
-    /// 7b (REQ-VIS-003, REQ-CAB-002): an emissive texture, black
+    /// 7b: an emissive texture, black
     /// environment, no lights, draw emissive 0, scale s: every interior
     /// pixel = decoded value × s (1 % plus f16 rounding); with a draw
     /// emissive e as well, every interior pixel = e + decoded × s.
@@ -1021,7 +1021,7 @@ mod gpu_tests {
         }
     }
 
-    /// 7c (REQ-VIS-003): a minified 1-pixel black / white checker (512²
+    /// 7c: a minified 1-pixel black / white checker (512²
     /// texels on 16×16 pixels, 32 texels per pixel), as emissive
     /// and as lit base colour: region mean 0.5 ± 2 % of the decoded-white
     /// expectation and every 4×4 sub-block within 2 % of the mean.
@@ -1100,7 +1100,7 @@ mod gpu_tests {
         COLOURS[usize::from(u >= 0.5) + 2 * usize::from(v >= 0.5)]
     }
 
-    /// 7d (REQ-VIS-003, REQ-CAB-002): UVs over `[0, 2]²`: Repeat shows 2×2
+    /// 7d: UVs over `[0, 2]²`: Repeat shows 2×2
     /// tiles, Clamp one tile and the edge texels past 1.
     #[test]
     fn req_cab_002_repeat_tiles_and_clamp_extends_edges() {
@@ -1148,7 +1148,7 @@ mod gpu_tests {
         }
     }
 
-    /// Deliverable 3 (REQ-VIS-003): the material sampler magnifies
+    /// Deliverable 3: the material sampler magnifies
     /// linearly in linear light. A 2×2 sRGB texture (Clamp) stretched over
     /// the quad: the corner regions (UV < 0.25 or > 0.75 on both axes) are
     /// flat at the decoded texel, the quad centre is the mean of the four
@@ -1205,7 +1205,7 @@ mod gpu_tests {
         save(&img, "kp013_magnified_2x2.png", 1.0);
     }
 
-    /// 7f (REQ-VIS-003): with no textures bound, `render_textured_to_image`
+    /// 7f: with no textures bound, `render_textured_to_image`
     /// with all `None` is bit for bit `render_to_image` (24-byte and UV
     /// meshes, opaque, double-sided, mirrored, transparent), also after
     /// material textures exist and with MSAA.
@@ -1339,7 +1339,7 @@ mod gpu_tests {
     }
 
     /// Creation and encode errors are `InvalidArgument`, never a panic, and
-    /// nothing is recorded (REQ-CAB-002: untrusted bundle art, R11).
+    /// nothing is recorded (untrusted bundle art, R11).
     #[test]
     fn req_cab_002_invalid_inputs_are_errors() {
         let Some(ctx) = gpu("req_cab_002_invalid_inputs_are_errors") else {

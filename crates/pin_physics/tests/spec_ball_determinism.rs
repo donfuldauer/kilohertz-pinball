@@ -1,4 +1,4 @@
-//! Independent spec tests (Subphase 2.2, gate step 6 / D9): 10 runs of a 5 s
+//! Independent spec tests (Subphase 2.2, gate step 6): 10 runs of a 5 s
 //! scenario give identical final state bits (balls, Newton chain, sensor
 //! switches, event stream). Also an `#[ignore]`d timing probe for the
 //! performance target (4 balls, 300 colliders, ≤ 0.1 ms per step in release),

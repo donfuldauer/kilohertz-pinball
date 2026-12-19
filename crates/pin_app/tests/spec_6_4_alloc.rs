@@ -2,7 +2,7 @@
 //! Lab simulation, with a game started and balls in play (the served ball
 //! plus a Glo-Ball, an XL ball and a ball fed into the backbox VUK), makes no
 //! heap allocation in `step_1ms` over 20 000 ticks after a 2 000-tick
-//! warm-up (PLAN §2.3 rule 4, D5). Allocations of the Lua VM inside its
+//! warm-up. Allocations of the Lua VM inside its
 //! exempt arena scope are counted apart by `pin_sim::alloc_guard`.
 
 #[path = "fixtures/spec_6_4/common.rs"]

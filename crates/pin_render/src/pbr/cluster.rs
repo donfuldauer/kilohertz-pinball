@@ -9,7 +9,7 @@
 //! point's cluster. The fragment shader finds its cluster from the pixel
 //! position and view depth with the same formulas ([`ClusterGrid::cluster_of`]).
 //!
-//! The grid follows the camera's actual projection matrix (REQ-CAM-004),
+//! The grid follows the camera's actual projection matrix,
 //! symmetric or off-axis: with `a = proj[0][0]`, `b = proj[1][1]` and the
 //! off-axis shift `sx = proj[2][0]`, `sy = proj[2][1]` (column-major), a
 //! view-space point at depth `d = −z` lands at
@@ -575,7 +575,7 @@ mod tests {
         assert!(out.lights_of(usize::MAX).is_empty());
     }
 
-    // ---- REQ-CAM-004: the grid follows the actual (off-axis) projection ----
+    // ----: the grid follows the actual (off-axis) projection ----
 
     use crate::pbr::math::mul;
     use proptest::prelude::*;
@@ -637,7 +637,7 @@ mod tests {
     }
 
     /// The previous symmetric box formula, kept as the reference for
-    /// REQ-CAM-004 deliverable 7 (symmetric results unchanged).
+    /// deliverable 7 (symmetric results unchanged).
     fn old_symmetric_boxes(
         dims: [u32; 3],
         fov_y: f32,
@@ -672,7 +672,7 @@ mod tests {
         out
     }
 
-    /// REQ-CAM-004: symmetric projections give exactly the previous boxes
+    /// Symmetric projections give exactly the previous boxes
     /// (`new` and `for_camera`), and `from_projection` of the symmetric
     /// matrix agrees with them at the ulp level.
     #[test]
@@ -713,7 +713,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAM-004: off-axis (Cabinet) projections at 9:16 and 16:9: a view
+    /// Off-axis (Cabinet) projections at 9:16 and 16:9: a view
     /// point that projects inside NDC lies in the box of the cluster
     /// `cluster_of` returns, and that cluster is the shader's pixel tile.
     #[test]
@@ -764,7 +764,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAM-004: the old symmetric boxes put an off-axis pixel in the
+    /// The old symmetric boxes put an off-axis pixel in the
     /// wrong place, the projection-derived ones do not (the defect).
     #[test]
     fn offaxis_boxes_differ_from_symmetric_req_cam_004() {
@@ -785,7 +785,7 @@ mod tests {
         assert_eq!(c % 16, 0, "left edge pixel is in tile column 0");
     }
 
-    /// REQ-CAM-004: `matches` compares the projection entries, so a
+    /// `matches` compares the projection entries, so a
     /// changed shift or scale rebuilds the grid.
     #[test]
     fn matches_tracks_projection_req_cam_004() {
@@ -845,7 +845,7 @@ mod tests {
         lit
     }
 
-    /// SPEC 5.1/5.2, REQ-VIS-005: same projection, distinct grids, fresh
+    /// Same projection, distinct grids, fresh
     /// light lists on every pass. The main grid survives a probe shift.
     #[test]
     fn probe_grid_switches_without_changing_main_view() {
@@ -882,7 +882,7 @@ mod tests {
         }
     }
 
-    /// SPEC 5.1/5.2, REQ-VIS-005: the fallback alternates projections
+    /// The fallback alternates projections
     /// in the original single cache. Only compact probes retain two grids.
     #[test]
     fn probe_projection_cache_tracks_the_selected_path() {
@@ -932,7 +932,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAM-004: under an off-axis projection (9:16 and 16:9) a light
+    /// Under an off-axis projection (9:16 and 16:9) a light
     /// near each screen edge is listed in every cluster it can reach.
     #[test]
     fn offaxis_lights_near_each_edge_are_conservative_req_cam_004() {
@@ -974,7 +974,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAM-004: degenerate projection entries never panic or give NaN
+    /// Degenerate projection entries never panic or give NaN
     /// boxes; `for_camera` falls back to the symmetric grid of
     /// fov_y/aspect, `from_projection` to the default symmetric projection.
     #[test]
@@ -1042,7 +1042,7 @@ mod tests {
         assert!(out.max_count() <= 1);
     }
 
-    /// REQ-CAM-004: a shift that makes one frustum side vertical (|s| = 1)
+    /// A shift that makes one frustum side vertical (|s| = 1)
     /// or puts the optical axis off screen (|s| > 1) still gives boxes that
     /// hold every point of their cluster, checked on all corners.
     #[test]
@@ -1085,7 +1085,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
-        /// SPEC 5.1/5.2: a light just across a tile or cube face boundary
+        /// A light just across a tile or cube face boundary
         /// must reach a fragment inside the face, including at slice edges.
         #[test]
         fn probe_boundary_lights_are_conservative(
@@ -1106,7 +1106,7 @@ mod tests {
             prop_assert_eq!(assert_conservative(g, &crate::pbr::math::IDENTITY, &[light], &[p]), 1);
         }
 
-        /// REQ-CAM-004: for random shift, aspect, fov and point, the point
+        /// For random shift, aspect, fov and point, the point
         /// lies in the box of its cluster and a light reaching it is listed
         /// there (conservative assignment).
         #[test]
@@ -1147,7 +1147,7 @@ mod tests {
         }
     }
 
-    /// REQ-CAM-004: `ndc` above agrees with the renderer's view-projection
+    /// `ndc` above agrees with the renderer's view-projection
     /// for a shifted camera (the formula the grid inverts).
     #[test]
     fn ndc_formula_matches_view_proj_req_cam_004() {

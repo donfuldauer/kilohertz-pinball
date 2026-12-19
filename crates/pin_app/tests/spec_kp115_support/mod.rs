@@ -1,5 +1,5 @@
 //! Independent Tester helpers of the #115 KP-034 spec tests ("backglass and
-//! score display on the 3D backbox", SPEC §7.1 REQ-VIEW-002 / -003).
+//! score display on the 3D backbox", / -003).
 //! Black-box: only the public API pinned by the brief and the API that
 //! existed before #115.
 //!
@@ -13,7 +13,7 @@
 //!   point (perspective correct).
 //! * The neutral post chain (linear tone map, no bloom, blur or AA, a known
 //!   exposure) and sRGB 8-bit → linear decoding.
-//! * Image output under `<CARGO_TARGET_DIR>/images/kp115/` (D30: written
+//! * Image output under `<CARGO_TARGET_DIR>/images/kp115/` (written
 //!   only after the analytic assertions of a test ran).
 #![allow(dead_code)]
 
@@ -38,8 +38,7 @@ pub const W: u32 = 960;
 /// The frame size of the GPU tests.
 pub const H: u32 = 540;
 
-/// The exposure of the neutral post chain (docs/DECISIONS.md "#114 KP-033
-/// (tester) — Texture ratio less the albedo-independent radiance"; "#115
+/// The exposure of the neutral post chain ("#115
 /// KP-034 (tester) — HDR ratio of the backbox DMD").
 pub const NEUTRAL_EXPOSURE: f32 = 0.5;
 

@@ -1,7 +1,7 @@
 //! Reflection probes on a real adapter (5.2 verification 1 and 3; gpu-tests,
 //! skips without an adapter unless `PIN_REQUIRE_GPU=1`).
 //!
-//! Image policy D30: analytic assertions first (region mean colour and
+//! Image policy: analytic assertions first (region mean colour and
 //! channel ratios over the pixels where mirror geometry puts the insert),
 //! then a regression snapshot `tests/fixtures/reflections/*.png`
 //! (`PIN_UPDATE_SNAPSHOTS=1` rewrites; tolerance as 5.1: mean |Δ| ≤ 3/255,
@@ -83,7 +83,7 @@ fn save_hdr(name: &str, img: &HdrImage, scale: f32) {
     println!("[{name}] image: {}", path.display());
 }
 
-/// D30 (b): snapshot comparison after the analytic checks.
+/// Snapshot comparison after the analytic checks.
 fn check_snapshot(name: &str, img: &LdrImage) {
     let got = img.to_rgba8();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -576,7 +576,7 @@ fn neighbouring_balls_reflect_each_other_deterministically() {
     save_ldr("reflections_two_balls", &second.ldr);
 }
 
-/// #467, SPEC §§5.1–5.2, REQ-VIS-005. A local light must reach both
+/// #467. A local light must reach both
 /// faces at a cube edge and leave the main view unchanged after capture.
 #[test]
 fn moving_light_crosses_probe_faces_without_changing_the_main_view() {
@@ -637,7 +637,7 @@ fn moving_light_crosses_probe_faces_without_changing_the_main_view() {
     }
 }
 
-// #467 / KP-199, SPEC §§5.1–5.2, REQ-VIS-005. The oracle is the colour
+// #467 / KP-199. The oracle is the colour
 // along a world-space ray. No bounds, clip planes or face selection code.
 mod probe_visibility {
     use super::*;
@@ -1021,7 +1021,7 @@ mod probe_visibility {
     }
 }
 
-/// SPEC §5.1–5.2, REQ-VIS-001/005/006. A lamp straddles the +Z/+X
+/// A lamp straddles the +Z/+X
 /// seam. Its backing panel spans the whole +Z face with all corners
 /// outside that face. Draw the nearer lamp first to exercise depth.
 #[test]

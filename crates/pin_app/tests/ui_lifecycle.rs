@@ -374,7 +374,7 @@ fn audio_budget_row() {
     let mut m = menu();
     m.apply(MenuInput::ShowPanel(Panel::Display));
     // The audio budget row is followed only by the per-table camera row
-    // (#101, REQ-CAM-002).
+    // (#101).
     let row = SettingRow::DISPLAY.len() - 1;
     m.apply(MenuInput::FocusRow(row));
     assert_eq!(m.focused_setting(), Some(SettingRow::DecodedAudioBudget));

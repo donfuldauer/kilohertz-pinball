@@ -1,4 +1,4 @@
-//! 5.3 Implementer GPU tests (`gpu-tests`, lavapipe in CI). D30: analytic
+//! 5.3 Implementer GPU tests (`gpu-tests`, lavapipe in CI).: analytic
 //! pixel assertions first, then PNG regression snapshots in
 //! `tests/fixtures/displays/` (tolerance: mean |Δ| ≤ 3/255 and ≤ 2 % of
 //! channels off by more than 16/255; `PIN_UPDATE_SNAPSHOTS=1` rewrites them).
@@ -18,8 +18,7 @@ use pin_render::topology::{
 use std::sync::OnceLock;
 
 /// One device per test process, shared by every test (wave 5 gate fix: a
-/// device per test thread crashed lavapipe in CI, as in DECISIONS "1.4 — CI
-/// fix: lavapipe SIGSEGV and macOS occlusion"; post_gpu, reflections_gpu and
+/// device per test thread crashed lavapipe in CI; post_gpu, reflections_gpu and
 /// gpu_pbr_render share theirs the same way). `name` labels the first log line.
 fn ctx(name: &str) -> Option<&'static GpuContext> {
     static CTX: OnceLock<Option<GpuContext>> = OnceLock::new();
@@ -1046,7 +1045,7 @@ fn offscreen_many(
         .collect()
 }
 
-/// SPEC 5.3: four batches fill 256 slots. The fifth must leave the
+/// Four batches fill 256 slots. The fifth must leave the
 /// first draw intact, even though none has been submitted yet.
 #[test]
 fn recorded_lcd_quads_survive_ring_wrap() {
@@ -1106,7 +1105,7 @@ fn bundle_font(
     pin_assetgen::fonts::BitmapFont::from_sheet_png(font, &img.to_png().unwrap()).unwrap()
 }
 
-/// D32 / SPEC §4 5.3 acceptance 1 (GPU, analytic first): DMD text in a
+/// Acceptance 1 (GPU, analytic first): DMD text in a
 /// bundle 5x7 font whose `A` is a checkerboard; every dot centre equals
 /// `dmd_dot_color` of its drive and the lit dots follow the bundle glyph.
 #[test]
@@ -1147,7 +1146,7 @@ fn d32_dmd_bundle_font_renders_bundle_glyphs() {
     save("dmd_builtin_font_128x32", &img);
 }
 
-/// D32 (GPU, analytic): `LcdRenderer::set_fonts` rebuilds the vector-font
+/// GPU, analytic: `LcdRenderer::set_fonts` rebuilds the vector-font
 /// atlas from the 5x7 font: a bundle `A` that is a solid block fills the
 /// holes the built-in `A` leaves dark (region means).
 #[test]
@@ -1206,7 +1205,7 @@ fn d32_lcd_set_fonts_rebuilds_the_atlas() {
     save("lcd_bundle_font_block", &blocky);
 }
 
-/// SPEC §4 4.6 / 5.3 (#132): the hand-tuned 8x16 `MNW#*@` on the 128x32
+/// #132: the hand-tuned 8x16 `MNW#*@` on the 128x32
 /// orange DMD. Analytic first (dots follow the tuned glyphs, dot colours),
 /// then the regression snapshot.
 #[test]
@@ -1244,7 +1243,7 @@ fn spec_4_6_tuned_8x16_glyphs_on_the_dmd() {
     snapshot("dmd_8x16_tuned_128x32_orange", &img);
 }
 
-/// SPEC §4 5.3 review N3 (#132): one `DmdRenderer` and one quad compositor
+/// Review N3 (#132): one `DmdRenderer` and one quad compositor
 /// (`LcdRenderer`) encoded twice into one command encoder before a single
 /// submit, with different viewports (and, for the LCD, different draw lists
 /// and target sizes): each draw equals what a fresh renderer draws alone (no
@@ -1338,7 +1337,7 @@ fn spec_5_3_persistent_buffers_survive_multiple_encodes_per_submit() {
     save("persistent_dmd_two_viewports", &expected_dmd);
 }
 
-/// SPEC §4 5.3 review N3: more distinct viewports than uniform slots in
+/// Review N3: more distinct viewports than uniform slots in
 /// one submit still draw correctly (the pool is replaced, never rewritten
 /// in place).
 #[test]
@@ -1385,7 +1384,7 @@ fn spec_5_3_uniform_pool_overflow_stays_correct() {
     assert!(got == expected, "20 viewports in one submit");
 }
 
-/// SPEC §4 5.3 (#132, visual checklist 4): the Apex bonus and jackpot
+/// #132, visual checklist 4: the Apex bonus and jackpot
 /// scenes with their awards. Analytic: the amount row holds exactly the
 /// literal amount's dots (the CPU test is the full check); images saved.
 #[test]

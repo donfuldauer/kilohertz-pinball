@@ -1,5 +1,4 @@
-//! SPEC §4 Subphase 3.3 and 4.4 (config), D25, DECISIONS "Human ruling -
-//! decoded-audio budget (512 MiB, user setting)": the configured budget, not
+//! Config: the configured budget, not
 //! the 512 MiB constant, limits a table load. Bundles are copies of the
 //! grey-box bundle whose sound files are replaced by generated 16-bit mono
 //! 48 kHz WAVs (decoded size = frames x 4 bytes at the 48 kHz mixer rate:
@@ -126,7 +125,7 @@ fn check(dir: PathBuf, sounds: Vec<(String, String)>, lens: Vec<usize>, budget: 
     });
 }
 
-/// SPEC §4 3.3, D25: a 1 MiB budget loads the sounds that fit first-fit and
+/// A 1 MiB budget loads the sounds that fit first-fit and
 /// reports one error per failed sound.
 #[test]
 fn one_mib_budget_loads_what_fits_and_reports_the_rest() {
@@ -142,7 +141,7 @@ fn one_mib_budget_loads_what_fits_and_reports_the_rest() {
     }
 }
 
-/// SPEC §4 4.4, D25: with the 512 MiB default every sound loads.
+/// With the 512 MiB default every sound loads.
 #[test]
 fn default_budget_loads_every_sound() {
     let lens = vec![100_000usize, 100_000, 20_000, 200_000];
@@ -159,7 +158,7 @@ fn default_budget_loads_every_sound() {
     });
 }
 
-/// SPEC §4 3.3, D25: a budget exactly equal to the decoded bytes loads
+/// A budget exactly equal to the decoded bytes loads
 /// everything; one frame (4 bytes, mono) less fails only the last sound.
 #[test]
 fn budget_boundary_is_exact() {
@@ -181,7 +180,7 @@ fn budget_boundary_is_exact() {
     });
 }
 
-/// SPEC §4 3.3 and 4.4, D25: for random budgets and sound lengths, loaded
+/// For random budgets and sound lengths, loaded
 /// plus failed equals the manifest count and the loaded bytes never exceed
 /// the budget (`check` also compares with the first-fit model).
 #[test]
@@ -203,7 +202,7 @@ fn sweep_random_budgets_and_lengths() {
         .unwrap();
 }
 
-/// SPEC §4 4.4, D25: `load_app_table_with_budget` applies the budget.
+/// `load_app_table_with_budget` applies the budget.
 #[test]
 fn load_app_table_with_budget_smoke() {
     let lens = vec![100_000usize, 100_000, 20_000, 200_000];

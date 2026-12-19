@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D10, D25: the engine/default limits keep their values and
+//! The engine/default limits keep their values and
 //! the config types keep their paths under every feature combination.
 
 use pin_script::config::{LuaConfig, WasmConfig};

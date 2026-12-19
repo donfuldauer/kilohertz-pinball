@@ -1,5 +1,5 @@
-//! The 82-line adversarial Wasm corpus (REQ-WEB-006, SPEC §3.4, D10, D25,
-//! D45) on `WasmiBackend`, by the same code natively and in the module.
+//! The 82-line adversarial Wasm corpus on `WasmiBackend`, by the same code natively and in the
+//! module.
 //!
 //! The 79 modules are `tests/fixtures/corpus/wasm_cases.rs`, a byte-for-byte
 //! copy of `pin_script`'s `spec_web_sandbox_support/corpus.rs` (KP-079's

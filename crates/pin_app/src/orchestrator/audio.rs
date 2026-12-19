@@ -8,7 +8,7 @@
 //!   [`SsfMixer::render_with_stereo`] combines both into one interleaved 7.1
 //!   block (stereo on FL/FR, exciters on SL/SR/BL/BR).
 //! * [`AudioSink`]: where the blocks go. [`NullSink`] discards them,
-//!   [`OfflineSink`] records them into memory (tests, D31: audio renders
+//!   [`OfflineSink`] records them into memory (tests: audio renders
 //!   offline), [`DeviceSink`] pushes them to an SDL3 playback stream
 //!   opened on the main thread ([`DeviceStream::open`]; SDL converts 7.1 to
 //!   the device's channel layout). No device, or `--headless`, falls back
@@ -19,7 +19,7 @@
 //!   ([`Mixer::register_stream`], [`AudioEngine::with_streams`]), so a
 //!   music track costs one ring of the decoded-audio budget instead of its
 //!   decoded length.
-//! * UDP telemetry (SPEC §4 3.4, `docs/TELEMETRY_PROTOCOL.md`, KP-006):
+//! * UDP telemetry (`docs/TELEMETRY_PROTOCOL.md`, KP-006):
 //!   [`TelemetryFeed`] runs on the sim thread inside
 //!   [`TableSim`](super::TableSim): each tick it fills a [`TelemetryState`]
 //!   from the snapshot and the sim's state ([`TelemetrySources`]) through a
@@ -57,7 +57,7 @@ pub type RegisteredSound = (SoundId, Arc<Sample>, Bus);
 /// Decodes every `[[sounds]]` entry of `checked` from its bundle snapshot
 /// at `sample_rate`, in manifest order, against one
 /// [`DecodeBudget::new`]`(decoded_budget_bytes)` for the whole table (the
-/// player's `audio.decoded_budget_mib` setting, SPEC §4 4.4; D25).
+/// player's `audio.decoded_budget_mib` setting).
 ///
 /// Returns the sounds in id order and exactly one message per sound that
 /// could not be read or decoded; that sound stays silent and the load goes
@@ -546,8 +546,8 @@ impl AudioSink for DeviceSink {
     }
 }
 
-/// Which telemetry element each simulation element is (SPEC §4 3.4,
-/// `docs/TELEMETRY_PROTOCOL.md` §2.3): `(telemetry id, sim id)` pairs. The
+/// Which telemetry element each simulation element is (`docs/TELEMETRY_PROTOCOL.md` §2.3):
+/// `(telemetry id, sim id)` pairs. The
 /// telemetry id is the element's `number` in `table.toml` (what the DOF map
 /// and every listener use); the sim id indexes the per-tick sources
 /// ([`TelemetrySources`], `FrameStateSnapshot::lamps`). Elements not listed
@@ -694,7 +694,7 @@ struct FeedBuffers {
     state: TelemetryState,
 }
 
-/// The sim thread's telemetry encoder (SPEC §4 3.4, protocol §4): fills a
+/// The sim thread's telemetry encoder (protocol §4): fills a
 /// [`TelemetryState`] each tick through its [`TelemetryMap`], encodes it
 /// (full state on the first tick, every 1000 ticks, after a tick going
 /// backwards and after back-pressure; deltas otherwise) and pushes the
@@ -944,7 +944,7 @@ mod tests {
         out
     }
 
-    /// SPEC §4 4.4, D25: the I/O worker's loads use the budget last set
+    /// The I/O worker's loads use the budget last set
     /// with `IoWorker::set_decoded_budget_bytes` (default
     /// `DecodeBudget::DEFAULT_BYTES`), read when each load starts; and
     /// `load_app_table_with_budget` applies its budget directly.
@@ -994,7 +994,7 @@ mod tests {
         assert_eq!(load_app_table(&dir, mixer).unwrap().samples.len(), all);
     }
 
-    /// SPEC §4 3.3 / 4.4, D25: `table_samples` with the default budget
+    /// `table_samples` with the default budget
     /// (`DecodeBudget::DEFAULT_BYTES`, 512 MiB) loads every grey-box sound
     /// with no errors; with a budget below the bundle's decoded size, every
     /// sound that no longer fits fails with exactly one budget message
@@ -1072,7 +1072,7 @@ mod tests {
             .unwrap();
     }
 
-    /// SPEC §4 3.3 / 4.4, D25 (#130): `table_audio` streams the music-bus
+    /// #130: `table_audio` streams the music-bus
     /// sound and decodes the others resident (bit-identical to
     /// `table_samples`); the shared budget holds exactly the music ring
     /// plus the resident bytes (the load fits a budget of exactly that sum
@@ -1134,7 +1134,7 @@ mod tests {
         });
     }
 
-    /// SPEC §4 3.3, D25 (#236): the app loader (`load_app_table_with_budget`)
+    /// #236: the app loader (`load_app_table_with_budget`)
     /// opens the music-bus sound as a stream; `samples` holds only the
     /// other sounds.
     #[test]
@@ -1205,7 +1205,7 @@ mod tests {
         );
     }
 
-    /// SPEC §4 3.3, D25 (#236): a budget below the whole-decode cost of the
+    /// #236: a budget below the whole-decode cost of the
     /// music track but covering its ring plus the resident sounds still
     /// loads the music as a stream (charged by ring bytes).
     #[test]
@@ -1243,7 +1243,7 @@ mod tests {
         assert_eq!(app.samples.len(), app.manifest.sounds.len() - 1);
     }
 
-    /// SPEC §4 3.3 (#236): a table without music sounds loads with no
+    /// #236: a table without music sounds loads with no
     /// streams and every sound resident, as before.
     #[test]
     fn app_loader_without_music_has_no_streams() {
@@ -1258,7 +1258,7 @@ mod tests {
         assert_eq!(app.samples.len(), app.manifest.sounds.len());
     }
 
-    /// SPEC §4 3.3, D31 (#130): `AudioEngine::with_streams` plays a
+    /// #130: `AudioEngine::with_streams` plays a
     /// triggered streamed music sound through the offline sink, frame for
     /// frame the full decode on the front channels.
     #[test]
@@ -1472,7 +1472,7 @@ mod tests {
             })
         }
 
-        /// KP-006 (SPEC §4 3.4): the map pairs table numbers (telemetry ids)
+        /// KP-006: the map pairs table numbers (telemetry ids)
         /// with interned ids; GI lamps are GI strings, never lamps; numbers
         /// out of a kind's range and unresolved names are left out.
         #[test]

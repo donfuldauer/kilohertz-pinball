@@ -1,11 +1,11 @@
-//! #179 KP-085 Independent Tester: the startup self-test (REQ-WEB-009: "A
+//! #179 KP-085 Independent Tester: the startup self-test ("A
 //! startup self-test replays the CI fixture, checks the glam operation
 //! digests and Lua's deepest legal C recursion. On a stack failure player
 //! bundles are refused; an engine without a Wasm JIT is reported as
 //! unsupported.").
 //!
 //! Black-box tests of `pin_web::selftest` from the #179 brief alone. The
-//! JIT detection is driven by an injected fake clock (R6, D8): nothing
+//! JIT detection is driven by an injected fake clock (R6): nothing
 //! sleeps and nothing reads `Instant` or `SystemTime`.
 
 use pin_web::selftest::{
@@ -48,7 +48,7 @@ fn golden_last() -> (u64, u64, u64, u64) {
     (tick, hex(), hex(), hex())
 }
 
-/// REQ-WEB-009: the expected constants are the committed golden's tick
+/// The expected constants are the committed golden's tick
 /// 10 000 hashes.
 #[test]
 fn req_web_009_expected_constants_equal_golden() {
@@ -60,7 +60,7 @@ fn req_web_009_expected_constants_equal_golden() {
     assert_eq!((EXPECTED_STATE_HASH, EXPECTED_EXT_HASH), (state, ext));
 }
 
-/// REQ-WEB-009, R3: replaying the embedded CI fixture gives the expected
+/// R3: replaying the embedded CI fixture gives the expected
 /// (state_hash, ext_hash), ten times in a row.
 #[test]
 fn req_web_009_sim_fixture_matches_expected_ten_times() {
@@ -88,7 +88,7 @@ const SPIKE_REFERENCE: [(&str, u64); 15] = [
     ("vec4_length", 0x01c0_8873_31eb_fb9b),
     ("vec4_normalize", 0xee5f_ae86_98c5_afab),
     // Spike value b968422b2e284151 came from glam SIMD pmin/pmax tie semantics; re-measured on
-    // main as the portable fmath min/max, equal on native x86_64 and wasm32 under Node (DECISIONS).
+    // main as the portable fmath min/max, equal on native x86_64 and wasm32 under Node.
     ("vec4_min_max", 0x2865_c280_c17f_7e51),
     ("mat4_mul_mat4", 0x1313_5b2e_0bf0_70d7),
     ("mat4_transform_point3", 0x7768_50b3_8547_9b00),
@@ -97,7 +97,7 @@ const SPIKE_REFERENCE: [(&str, u64); 15] = [
     ("libm_trig", 0xeb9e_ae02_8998_65f5),
 ];
 
-/// REQ-WEB-009: the glam operation digests have the 15 names in the
+/// The glam operation digests have the 15 names in the
 /// specified order, are deterministic, and equal `EXPECTED_GLAM_OPS`.
 #[test]
 fn req_web_009_glam_ops_names_order_determinism() {
@@ -136,7 +136,7 @@ fn req_web_009_glam_ops_names_order_determinism() {
     }
 }
 
-/// REQ-WEB-009: the digests equal the spike's reference values (the brief
+/// The digests equal the spike's reference values (the brief
 /// lists them; if they differ the failure prints both sets so the
 /// Orchestrator can decide whether the spike measured an older tree).
 #[test]
@@ -159,7 +159,7 @@ fn req_web_009_glam_ops_match_spike_reference() {
 
 // ------------------------------------------------------------- Lua cstack
 
-/// REQ-WEB-009: the brief's corpus line is the committed one.
+/// The brief's corpus line is the committed one.
 #[test]
 fn req_web_009_cstack_corpus_line_committed() {
     let text = std::fs::read_to_string(crate_file("tests/fixtures/corpus/lua_outcomes.txt"))
@@ -168,7 +168,7 @@ fn req_web_009_cstack_corpus_line_committed() {
         == "cstack_pcall_nest | events=ok*2 | cmd=f0fe52c18d5c80cd | faults=0 faulted=false rng=946d8d8f651b91e9 | first_msg=\"\""));
 }
 
-/// REQ-WEB-009: Lua's deepest legal C recursion passes natively with the
+/// Lua's deepest legal C recursion passes natively with the
 /// default features.
 #[cfg(feature = "lua")]
 #[test]
@@ -179,7 +179,7 @@ fn req_web_009_lua_cstack_check_passes() {
     });
 }
 
-/// REQ-WEB-009: without the `lua` feature the check is skipped.
+/// Without the `lua` feature the check is skipped.
 #[cfg(not(feature = "lua"))]
 #[test]
 fn req_web_009_lua_cstack_check_skipped_without_lua() {
@@ -188,7 +188,7 @@ fn req_web_009_lua_cstack_check_skipped_without_lua() {
 
 // ------------------------------------------------------------ judge_speed
 
-/// REQ-WEB-009 (no-JIT detection): exactly 100 us per tick is a JIT, just
+/// No-JIT detection: exactly 100 us per tick is a JIT, just
 /// above is not; 0 ticks, NaN and negative elapsed are `Jit`; infinite
 /// elapsed is `NoJit`; huge tick counts do not panic.
 #[test]
@@ -236,7 +236,7 @@ fn judge_oracle(ticks: u64, ms: f64) -> JitVerdict {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// REQ-WEB-009: `judge_speed` never panics, agrees with the brief's rule
+    /// `judge_speed` never panics, agrees with the brief's rule
     /// away from the exact boundary, and is monotone: more elapsed time
     /// never turns `NoJit` into `Jit`.
     #[test]
@@ -274,7 +274,7 @@ fn checks() -> [Check; 3] {
     ]
 }
 
-/// REQ-WEB-009: `passed`, `player_bundles_allowed`, `supported` and
+/// `passed`, `player_bundles_allowed`, `supported` and
 /// `summary` for every combination of {sim, glam_ops, lua_cstack} x {Pass,
 /// Fail, Skipped} x {Jit, NoJit}: a cstack failure refuses player bundles
 /// yet leaves the engine supported; a NoJit report is unsupported and its
@@ -337,7 +337,7 @@ fn req_web_009_report_logic_all_combinations() {
             }
         }
     }
-    // The two headline cases of REQ-WEB-009, stated directly.
+    // The two headline cases, stated directly.
     let stack_fail = SelfTestReport {
         sim: Check::Pass,
         glam_ops: Check::Pass,
@@ -377,7 +377,7 @@ fn run_with_jump(jump: f64) -> (SelfTestReport, u32) {
     })
 }
 
-/// REQ-WEB-009: `run` with a fake clock jumping 50 ms over the fixture
+/// `run` with a fake clock jumping 50 ms over the fixture
 /// gives 5.0 us per tick, a JIT, all three checks passing and a PASS
 /// summary.
 #[test]
@@ -395,7 +395,7 @@ fn req_web_009_run_fast_clock_passes() {
     assert!(r.summary().starts_with("selftest PASS"), "{}", r.summary());
 }
 
-/// REQ-WEB-009: `run` with a fake clock jumping 5 000 ms over the fixture
+/// `run` with a fake clock jumping 5 000 ms over the fixture
 /// gives 500 us per tick: NoJit, unsupported, the checks still all ran
 /// and passed, and the summary carries the no-JIT message.
 #[test]

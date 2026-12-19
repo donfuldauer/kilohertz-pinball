@@ -1,7 +1,6 @@
 #!/bin/sh
 # shellcheck shell=sh
-# Shared helpers of the scripts/web tests (#178 KP-084; REQ-WEB-010, REQ-WEB-011, REQ-WEB-012,
-# REQ-WEB-026). Sourced by every tests/test_*.sh. Defines:
+# Shared helpers of the scripts/web tests (#178 KP-084). Sourced by every tests/test_*.sh. Defines:
 #   T_TESTS T_WEB T_REPO  the tests directory, scripts/web and the repository root (physical)
 #   T_WORK                a fresh work directory for the calling test (under target/web-tests)
 #   t_row TEST CHECK RESULT EVIDENCE   one row of run_all.sh's PASS/FAIL table

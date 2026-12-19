@@ -1,5 +1,5 @@
 //! #114 KP-033 spec tests (Independent Tester): moving cabinet parts follow
-//! the inputs (SPEC §7.1 REQ-VIEW-005; §7.3 REQ-CAB-001), on a real adapter
+//! the inputs (§7.3), on a real adapter
 //! (gpu-tests; never skips: PIN_REQUIRE_GPU=1, lavapipe in CI).
 //!
 //! Black-box: the grey box's load-time snapshot is edited (a flipper's
@@ -9,8 +9,7 @@
 //! bright part shifts distant pixels by up to 1/255, and "identical"
 //! (exact equality of the unpressed side and a control region) is asserted
 //! on the bloom-off frames, with at most 1/255 per channel on the default
-//! ones (docs/DECISIONS.md "#114 KP-033 (tester) — Identity checks with
-//! bloom off").
+//! ones.
 //! The regions come from outside the implementation: a bat's region is the
 //! projected box around its capsule (`TableVisuals::flippers`, table frame,
 //! at rest and at the edited angle); a button's or the plunger rod's region
@@ -329,7 +328,7 @@ fn check_press(side: usize) -> Vec<String> {
     fails
 }
 
-/// REQ-VIEW-005, REQ-CAB-001: a left flipper press (flipper 0 coil
+/// A left flipper press (flipper 0 coil
 /// energised, bat raised) moves, in the one image B, the left bat and the
 /// left flipper button (its region over 4 mm of travel along +x differs from
 /// the rest image A by more than the noise floor), while the right bat, the
@@ -342,7 +341,7 @@ fn req_view_005_left_flipper_press_moves_button_in_same_frame() {
     assert!(fails.is_empty(), "left press:\n{}", fails.join("\n"));
 }
 
-/// REQ-VIEW-005, REQ-CAB-001: the right flipper press (flipper 1, button
+/// The right flipper press (flipper 1, button
 /// travel along −x), as the left one.
 #[test]
 fn req_view_005_right_flipper_press_moves_button_in_same_frame() {
@@ -364,7 +363,7 @@ fn plunger_camera() -> PbrCamera {
     )
 }
 
-/// REQ-VIEW-005, REQ-CAB-001: the plunger rod pulls back: with the grey
+/// The plunger rod pulls back: with the grey
 /// box's `kind = "plunger"` mech slot set 0.05 m back along its launch axis
 /// (`dynamic_meshes[i]`, `i` = its `[[mechs]]` index), the region where
 /// `cabinet.plunger.rod` can appear (rest to 80 mm along −y) differs from

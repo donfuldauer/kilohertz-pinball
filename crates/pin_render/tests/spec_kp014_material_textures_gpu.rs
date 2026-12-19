@@ -1,8 +1,8 @@
 //! #94 KP-014 independent spec tests (GPU): normal (tangent space),
 //! metallic-roughness and occlusion textures in the textured PBR material
-//! binding (REQ-VIS-004, docs/SPEC.md §7: distinct materials such as chrome,
+//! binding (distinct materials such as chrome,
 //! brushed steel, rubber, plastic, wood). Black-box and analytic only (image
-//! policy D30: analytic assertions first, no stored snapshots; sample renders
+//! policy: analytic assertions first, no stored snapshots; sample renders
 //! go to the system temp directory for the verifier's visual checklist).
 //!
 //! Quad scene: `MeshGeometry::quad(1.0)` face-on at z = 0 (normal +z), camera
@@ -388,7 +388,7 @@ fn readback_f16(v: f32, image: &str, pixel: usize, c: usize) -> u16 {
     h
 }
 
-/// Number of pixels whose colour differs from `clear` (D30 blank guard).
+/// Number of pixels whose colour differs from `clear` (blank guard).
 fn lit_pixels(img: &HdrImage, clear: [f32; 3]) -> usize {
     img.pixels
         .iter()
@@ -397,7 +397,7 @@ fn lit_pixels(img: &HdrImage, clear: [f32; 3]) -> usize {
 }
 
 /// Full-image byte identity (every f16 value, all four channels), with the
-/// D30 guard that the reference shows the scene on at least `min_lit` pixels.
+/// guard that the reference shows the scene on at least `min_lit` pixels.
 fn assert_identical(reference: &HdrImage, got: &HdrImage, min_lit: usize, what: &str) {
     assert_eq!(reference.pixels.len(), got.pixels.len(), "{what}: size");
     let lit = lit_pixels(reference, [0.0; 3]);
@@ -415,7 +415,7 @@ fn assert_identical(reference: &HdrImage, got: &HdrImage, min_lit: usize, what: 
 }
 
 /// Every channel within one f16 ULP (alpha exact) and at most 1 % of all
-/// channels differing at all (brief item 4), with the D30 blank guard.
+/// channels differing at all (brief item 4), with the blank guard.
 fn assert_within_one_ulp(reference: &HdrImage, got: &HdrImage, min_lit: usize, what: &str) {
     assert_eq!(reference.pixels.len(), got.pixels.len(), "{what}: size");
     let total = reference.pixels.len() * 4;
@@ -620,7 +620,7 @@ fn angle_deg(n: V3, toward: V3) -> f64 {
     dot(n, toward).atan2(n[2]).to_degrees()
 }
 
-/// REQ-VIS-004 acceptance 1: a uniform normal map tilted 30 degrees toward +T
+/// A uniform normal map tilted 30 degrees toward +T
 /// (= +x) matches the analytic cosine lobe `I/(pi d^2) max(0, n.l)` of the
 /// decoded normal within 3 % over the light sweep, peaks at 30 degrees, and
 /// its 30-degree reading equals the 0-degree reading without a map (the lobe
@@ -670,7 +670,7 @@ fn req_vis_004_normal_map_tilt_x_matches_cosine_lobe() {
     assert!(p45 > 1.5 * o45, "+x tilt: +x light {p45} vs -x light {o45}");
 }
 
-/// REQ-VIS-004 acceptance 1 (handedness): the bitangent is B = w cross(N, T)
+/// Acceptance 1 (handedness): the bitangent is B = w cross(N, T)
 /// of the public tangent generator, which for v-down UVs is -y (increasing v).
 /// A texel with G > 128 tilts toward +B, G < 128 toward -B; each matches the
 /// analytic lobe swept along its own tilt direction and peaks at 30 degrees,
@@ -714,7 +714,7 @@ fn req_vis_004_normal_map_tilt_y_handedness() {
     );
 }
 
-/// REQ-VIS-004 acceptance 1 (`normal_scale`): scale 0.5 on the 30-degree map
+/// Acceptance 1 (`normal_scale`): scale 0.5 on the 30-degree map
 /// matches the analytic lobe of the decoded normal with x, y halved (3 %).
 #[test]
 fn req_vis_004_normal_scale_half_matches_analytic() {
@@ -760,7 +760,7 @@ fn full_quad_render(
     )
 }
 
-/// REQ-VIS-004 acceptance 1 (`normal_scale`): scale 0 on the 30-degree map
+/// Acceptance 1 (`normal_scale`): scale 0 on the 30-degree map
 /// renders byte-identically to no normal map, for a Lambert and for a full
 /// specular material under a light and the environment.
 #[test]
@@ -861,7 +861,7 @@ fn flatten(t: [[u8; 4]; 4]) -> Vec<u8> {
     t.iter().flatten().copied().collect()
 }
 
-/// REQ-VIS-004 acceptance 1: an identity normal map (every texel
+/// An identity normal map (every texel
 /// (128, 128, 255, 255)) is byte-identical to no normal map: 1x1, 16x16
 /// Repeat and 16x16 Clamp, on a flat quad and a curved UV sphere, with a base
 /// colour texture present, full f16 image compared.
@@ -957,7 +957,7 @@ fn render_sphere(
     .expect("render")
 }
 
-/// REQ-VIS-004 acceptance 2: a constant metallic-roughness texture (G =
+/// A constant metallic-roughness texture (G =
 /// roughness factor, B = metallic factor) renders like an untextured draw
 /// with `roughness = base x G/255`, `metallic = base x B/255` (every channel
 /// within one f16 ULP, at most 1 % of channels differing), for dielectric and
@@ -1017,7 +1017,7 @@ fn req_vis_004_constant_metallic_roughness_matches_uniform() {
     }
 }
 
-/// REQ-VIS-004 acceptance 2: a (255, 255, 255) metallic-roughness texel is
+/// A (255, 255, 255) metallic-roughness texel is
 /// byte-identical to no MR texture, and the texture really is in use (a
 /// non-neutral texel changes the image).
 #[test]
@@ -1082,7 +1082,7 @@ fn occ_material() -> MaterialParams {
     m
 }
 
-/// REQ-VIS-004 acceptance 2: occlusion texel R = 255 (strength 1) or
+/// Occlusion texel R = 255 (strength 1) or
 /// strength 0 (R = 64) is byte-identical to no occlusion texture, under light
 /// + environment.
 #[test]
@@ -1108,7 +1108,7 @@ fn req_vis_004_neutral_occlusion_is_byte_identical() {
     }
 }
 
-/// REQ-VIS-004 acceptance 2 (and item 7, linear sampling): in an
+/// Acceptance 2 (and item 7, linear sampling): in an
 /// environment-only scene a constant occlusion texel R = c at strength s
 /// scales every region mean by `1 + s (c/255 - 1)` within 1 %, for c in
 /// {64, 128} and s in {1, 0.5}. c = 128 at s = 1 gives about 0.502, not the
@@ -1175,7 +1175,7 @@ fn req_vis_004_constant_occlusion_scales_environment() {
     }
 }
 
-/// REQ-VIS-004 acceptance 2: occlusion does not touch direct light or
+/// Occlusion does not touch direct light or
 /// emission. Lights-only (black environment) and emissive-only scenes are
 /// byte-identical with and without a c = 64 occlusion texture; with light +
 /// environment the result is `light-only + occ x environment-only` (1 % per
@@ -1282,7 +1282,7 @@ fn req_vis_004_occlusion_spares_direct_light_and_emission() {
 // Item 6: combination
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-004: base colour, emissive, normal, MR and occlusion in one set.
+/// Base colour, emissive, normal, MR and occlusion in one set.
 /// (a) all-neutral data textures are byte-identical to the base + emissive
 /// set; (b) a Lambert quad with a constant base colour, a 30-degree +x
 /// normal, MR (255, 100, 255), occlusion 64 under one light and a black
@@ -1423,7 +1423,7 @@ fn dome_map(size: u32) -> Vec<u8> {
 // Item 7: wrap modes of the normal map
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-004 item 7: a single-colour (1x1) non-neutral normal map renders
+/// Item 7: a single-colour (1x1) non-neutral normal map renders
 /// the same under Repeat and Clamp for UVs within 0..1.
 #[test]
 fn req_vis_004_normal_map_single_texel_wrap_agnostic() {
@@ -1458,7 +1458,7 @@ fn req_vis_004_normal_map_single_texel_wrap_agnostic() {
     assert_identical(&imgs[0], &imgs[1], 3000, "1x1 normal map Repeat vs Clamp");
 }
 
-/// REQ-VIS-004 item 7 (wrap modes, as for base colour in #93): a 2x2 normal
+/// Item 7 (wrap modes, as for base colour in #93): a 2x2 normal
 /// map of four distinct tilts over UVs 0..2. Repeat shows the 2x2 pattern in
 /// each half, Clamp extends the last texel over the right and bottom halves;
 /// each 4x4 cell centre (a texel centre on a pixel centre) matches the
@@ -1584,7 +1584,7 @@ const SLOTS: [&str; 5] = [
     "occlusion",
 ];
 
-/// REQ-VIS-004 / R11: every invalid image (zero width or height, over the
+/// R11: every invalid image (zero width or height, over the
 /// size limit, wrong byte length) in every slot, and every invalid scalar
 /// (`emissive_scale` / `normal_scale` negative or non-finite,
 /// `occlusion_strength` NaN, infinite, < 0 or > 1) is
@@ -1777,7 +1777,7 @@ fn quad_sphere_like(
     full_quad_render(ctx, r, mesh, id)
 }
 
-/// REQ-VIS-004 item 8: a set with every image `None` (default scalars)
+/// Item 8: a set with every image `None` (default scalars)
 /// renders byte-identically to the #93 `create_material_textures(None, None,
 /// 1.0)` id.
 #[test]
@@ -1840,7 +1840,7 @@ impl Pcg {
     }
 }
 
-/// R11 / REQ-VIS-004 item 9: 200 rounds of random small images (1..16 per
+/// R11 / item 9: 200 rounds of random small images (1..16 per
 /// side, random bytes) in the normal, MR and occlusion slots, random valid
 /// scalars, occasionally a wrong byte length. Creation never panics (a wrong
 /// length is `InvalidArgument`), and every render of a quad and a sphere
@@ -1940,7 +1940,7 @@ fn wide_camera(aspect: f32) -> PbrCamera {
     )
 }
 
-/// REQ-VIS-004 item 11 (visual checklist): sample PNGs in the system temp
+/// Item 11 (visual checklist): sample PNGs in the system temp
 /// directory. Analytic sanity first: the +x-tilted quad is brightest with the
 /// light at +x, the -x one with the light at -x is not; the MR row's peak
 /// highlight rises as roughness falls; the occluded sphere is darker in its

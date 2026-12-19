@@ -1,4 +1,4 @@
-//! REQ-TBL-001, Appendix F.1. Follow the ball that made each shot, including
+//! Follow the ball that made each shot, including
 //! during Night Overdrive, where the other ball may drain at any time.
 #[path = "sky_deck_support/delivery.rs"]
 mod delivery;

@@ -1,6 +1,5 @@
-//! Frames and cameras of the table view (KP-019, SPEC §7.1 REQ-VIEW-001) and
-//! the camera presets of the machine view (KP-020, SPEC §7.2 REQ-CAM-001 ..
-//! REQ-CAM-007).
+//! Frames and cameras of the table view (KP-019) and
+//! the camera presets of the machine view (KP-020).
 //!
 //! # Frames
 //!
@@ -23,26 +22,26 @@
 //! the room-frame boxes of the cabinet (legs to the floor), its side panels
 //! and the backbox, and the score-display window, from the plan bounds, the
 //! pitch and the [`CabinetGeometry`]. [`CameraPreset`] lists the twelve
-//! desktop presets of REQ-CAM-001 ([`CameraPreset::DESKTOP`]) plus Custom
+//! desktop presets ([`CameraPreset::DESKTOP`]) plus Custom
 //! and Cabinet. Each desktop preset is one row of a data table (view
 //! direction, field of view, keep-in-frame set, alignment); a closed-form
 //! fit solver places the eye so every keep-set point projects inside NDC
-//! `±(1 − CameraRig::MARGIN)` at any aspect (REQ-CAM-007), then backs off
+//! `±(1 − CameraRig::MARGIN)` at any aspect, then backs off
 //! so the near plane never cuts the cabinet or the backbox.
 //!
 //! [`CameraRig`] is the stateful layer: it follows the lowest live ball with
 //! a critically damped spring advanced in closed form per 1 ms tick
-//! (frame-rate independent, REQ-CAM-005), caps how fast the following
+//! (frame-rate independent), caps how fast the following
 //! camera moves on screen, keeps the tracked ball in frame, blends preset
-//! switches over [`CameraRig::TRANSITION_MS`] with a smootherstep ease
-//! (REQ-CAM-006), and produces a **room**-frame [`PbrCamera`] for
+//! switches over [`CameraRig::TRANSITION_MS`] with a smootherstep ease, and produces a
+//! **room**-frame [`PbrCamera`] for
 //! [`TableRenderer::set_camera`](super::TableRenderer::set_camera). Custom
-//! ([`CustomCameraParams`], REQ-CAM-003) and Cabinet
+//! ([`CustomCameraParams`]) and Cabinet
 //! ([`CabinetCameraParams`], an off-axis projection onto the playfield
-//! plane for a flat monitor, REQ-CAM-004) are parameter-driven. Everything
+//! plane for a flat monitor) are parameter-driven. Everything
 //! here is pure, GPU-free and deterministic: time is snapshot tick time
 //! only (R6) and `CameraRig::update` does not allocate. Design values and
-//! their rationale: docs/DECISIONS.md "#100 KP-020 — Camera presets".
+//! their rationale:.
 
 use super::Mat4;
 use pin_core::schema::cabinet::CabinetGeometry;
@@ -233,7 +232,7 @@ pub fn overlay_camera(room: &PbrCamera, room_from_table: &Mat4) -> Camera {
 }
 
 // ===========================================================================
-// Camera presets (KP-020, SPEC §7.2 REQ-CAM-001 .. REQ-CAM-007).
+// Camera presets (KP-020).
 // ===========================================================================
 
 type V3 = [f64; 3];
@@ -339,7 +338,7 @@ fn sanitize_plan(plan: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
     (lo, hi)
 }
 
-/// The machine as the cameras see it (SPEC §7.2): the table → room
+/// The machine as the cameras see it: the table → room
 /// transform, the playfield plan and the room-frame boxes of the cabinet,
 /// its side panels and the backbox, all derived from the table's plan
 /// bounds, its pitch and the cabinet geometry
@@ -371,8 +370,7 @@ pub struct MachineFrame {
     /// of the horizontal line along room x at the bar's top height
     /// (`front_top`, the body's front top) and `lockdown_bar.depth` behind
     /// the body's front face, across the body width. The playfield is seen
-    /// over this line from the player's side (docs/DECISIONS.md "#114
-    /// KP-033 — Presets see the playfield over the lockdown bar").
+    /// over this line from the player's side.
     pub front_rim: [[f32; 3]; 2],
 }
 
@@ -396,8 +394,7 @@ impl MachineFrame {
     /// `room_from_plan`) in `cabinet`.
     ///
     /// The playfield is placed as the renderer places it (front-edge centre
-    /// at room `(0, 0, 0.80)`); the cabinet is placed around it (docs/
-    /// DECISIONS.md "#100 KP-020 — Machine frame"): across, the playfield's
+    /// at room `(0, 0, 0.80)`); the cabinet is placed around it: across, the playfield's
     /// centreline is the cabinet's `mount.offset_x`; the body front face is
     /// `mount.inset` in front of the playfield's front edge and the body
     /// heights at the front are the cabinet's shifted so the playfield's
@@ -631,11 +628,11 @@ impl MachineFrame {
 }
 
 /// Fraction of the plan length, from its front edge, that is the flipper
-/// zone (flippers, slings and inlanes; REQ-CAM-001 #7).
+/// zone (flippers, slings and inlanes; #7).
 const FLIPPER_ZONE_FRACTION: f64 = 0.30;
 
 /// Radius around the tracked ball that Follow Close keeps in frame (m,
-/// REQ-CAM-001 #8).
+/// #8).
 pub const FOLLOW_CLOSE_RADIUS_M: f32 = 0.300;
 
 /// Radius of the follow window of Follow Close (m): the frame holds a
@@ -645,7 +642,7 @@ const FOLLOW_WINDOW_CLOSE_M: f64 = 0.55;
 
 /// A draining ball can hand focus to a launch already halfway up the
 /// playfield. Leave room for that ball to keep climbing while the spring
-/// catches up, with the lower flippers still visible (REQ-CAM-005).
+/// catches up, with the lower flippers still visible.
 const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = 0.60;
 
 /// Minimum radius of the follow window of Follow Wide (m).
@@ -662,10 +659,10 @@ const BALL_NEAR_RADIUS_M: f64 = 0.03;
 /// Floor of the near plane (m, item 4 of the brief).
 const MIN_NEAR_M: f64 = 0.01;
 
-/// A camera preset (SPEC §7.2 REQ-CAM-001, REQ-CAM-003, REQ-CAM-004).
+/// A camera preset.
 ///
 /// The twelve desktop presets are [`CameraPreset::DESKTOP`] in the
-/// REQ-CAM-001 order; [`Custom`](CameraPreset::Custom) is the
+/// order; [`Custom`](CameraPreset::Custom) is the
 /// player-adjusted view and [`Cabinet`](CameraPreset::Cabinet) the flat
 /// playfield monitor of a physical cabinet (neither is in the desktop
 /// cycle).
@@ -699,16 +696,15 @@ pub enum CameraPreset {
     RightThreeQuarter,
     /// #12: whole backbox and the top third of the playfield.
     BackboxShowcase,
-    /// The player-adjusted view ([`CustomCameraParams`], REQ-CAM-003).
+    /// The player-adjusted view ([`CustomCameraParams`]).
     Custom,
-    /// The flat playfield monitor of a cabinet ([`CabinetCameraParams`],
-    /// REQ-CAM-004).
+    /// The flat playfield monitor of a cabinet ([`CabinetCameraParams`]).
     Cabinet,
 }
 
 impl CameraPreset {
-    /// The twelve desktop presets in the REQ-CAM-001 order (#1 .. #12; the
-    /// F1–F12 order of REQ-CAM-002). Neither Custom nor Cabinet is in it.
+    /// The twelve desktop presets in the F1–F12 order (#1 .. #12).
+    /// Neither Custom nor Cabinet is in it.
     pub const DESKTOP: [CameraPreset; 12] = [
         CameraPreset::Standard,
         CameraPreset::StandardLow,
@@ -724,7 +720,7 @@ impl CameraPreset {
         CameraPreset::BackboxShowcase,
     ];
 
-    /// The display name (REQ-CAM-001 table).
+    /// The display name (table).
     pub fn name(self) -> &'static str {
         match self {
             CameraPreset::Standard => "Standard",
@@ -745,7 +741,7 @@ impl CameraPreset {
     }
 
     /// Whether the preset follows the lowest live ball (Flipper Zone,
-    /// Follow Close, Follow Wide; REQ-CAM-005).
+    /// Follow Close, Follow Wide).
     pub fn is_following(self) -> bool {
         matches!(
             self,
@@ -773,7 +769,7 @@ enum ViewDir {
     PlayfieldNormal,
 }
 
-/// The "must keep in frame" set of a preset (REQ-CAM-001 table).
+/// The "must keep in frame" set of a preset (table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeepSet {
     /// Whole playfield and whole backbox.
@@ -815,7 +811,7 @@ enum Align {
     Follow,
 }
 
-/// One row of the preset table (REQ-CAM-001: presets are data).
+/// One row of the preset table (presets are data).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PresetDef {
     view: ViewDir,
@@ -1088,7 +1084,7 @@ impl FollowAt {
 /// The keep-set of `keep` (room frame).
 ///
 /// With `window = Some(aspect)`, a following preset's set also holds its
-/// follow window (a framing aid, not part of the REQ-CAM-001 rule) for a
+/// follow window (a framing aid, not part of the rule) for a
 /// frame of that aspect ([`follow_window_radii`]).
 fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Option<f64>) -> Pts {
     let mut pts = Pts::new();
@@ -1164,7 +1160,7 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Optio
         _ => 0.0,
     };
     if let (Some(aspect), true) = (window, radius > 0.0) {
-        // The follow window (REQ-CAM-005): an ellipse around the aim (the
+        // The follow window: an ellipse around the aim (the
         // follow point, led for Follow Close), wide enough that the speed
         // cap rarely binds in play. Centred on the aim, it keeps the fit
         // distance independent of the lead.
@@ -1232,7 +1228,7 @@ fn follow_window_radii(keep: KeepSet, radius: f64, aspect: f64) -> [f64; 2] {
 /// How far ahead (s) of the follow point Follow Close aims, along the
 /// follow point's own velocity: `1/ω`, which turns the aim's step response
 /// into `1 − e^{−ωt}` (no overshoot) and halves its lag behind a ball
-/// moving at constant speed (REQ-CAM-005: the ball stays in the central
+/// moving at constant speed (the ball stays in the central
 /// 50 % during launches).
 const FOLLOW_CLOSE_LEAD_S: f64 = 1.0 / FOLLOW_OMEGA;
 
@@ -1254,7 +1250,7 @@ fn follow_aim(keep: KeepSet, at: &FollowAt) -> V3 {
 /// direction (m).
 const MIN_FIT_DEPTH_M: f64 = 0.05;
 
-/// The fit solver (REQ-CAM-001, REQ-CAM-007): the eye position, for the
+/// The fit solver: the eye position, for the
 /// fixed orientation `b` and the `lens` (vertical half-angle tangent,
 /// aspect, margin), from which every point of `pts` projects inside NDC
 /// `±(1 − margin)` on both axes, as close to the points as possible.
@@ -1362,7 +1358,7 @@ fn push_back(ef: &mut f64, b: &Basis, solids: &[&[V3]]) {
 }
 
 /// Follow Close lowers its frame for the backbox at most so far that the
-/// follow point projects at this NDC height (REQ-CAM-005: the ball stays
+/// follow point projects at this NDC height (the ball stays
 /// in the central 50 %, |NDC| ≤ 0.5, with headroom for the smoothing lag).
 const FOLLOW_CLOSE_MAX_LOWER_NDC: f64 = 0.45;
 
@@ -1394,7 +1390,7 @@ fn mean_depth(pts: &[V3], eye: V3, f: V3) -> f64 {
     if d.is_finite() { d.max(0.1) } else { 1.0 }
 }
 
-/// A camera pose: what transitions blend (REQ-CAM-006). `shift` is the
+/// A camera pose: what transitions blend. `shift` is the
 /// off-axis offset of the projection centre in NDC (`proj[2][0]`,
 /// `proj[2][1]`; zero except for the Cabinet preset).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1617,7 +1613,7 @@ fn rim_rule_y(frame: &MachineFrame, keep: KeepSet, at: &FollowAt) -> f64 {
 }
 
 /// Lowest NDC height to which the raise step of the lockdown-bar rule moves
-/// a following preset's follow point (REQ-CAM-005: the ball stays in the
+/// a following preset's follow point (the ball stays in the
 /// central 50 %, with headroom for the smoothing lag).
 const RIM_FOLLOW_MAX_LOWER_NDC: f64 = 0.25;
 
@@ -1739,9 +1735,9 @@ fn rim_raise(
     }
 }
 
-/// For playfield shots Follow Close excludes the backbox (REQ-CAM-001 #8).
+/// For playfield shots Follow Close excludes the backbox (#8).
 /// An elevated game at the backbox keeps its own play area in view. The
-/// follow point stays near the frame centre (REQ-CAM-005), from the
+/// follow point stays near the frame centre, from the
 /// centred fit `eye`:
 ///
 /// 1. lower the frame (move the eye along −up, the content up), at most so
@@ -1849,7 +1845,7 @@ fn follow_close_exclusion(
     }
 }
 
-/// Parameters of the Custom preset (SPEC §7.2 REQ-CAM-003). Room frame:
+/// Parameters of the Custom preset. Room frame:
 /// the eye is at x = playfield centre x + `lateral_offset_m`, y = front
 /// edge y − `distance_m`, z = `height_m`, and looks toward +y pitched down
 /// by `pitch_deg` from horizontal (no yaw), with vertical field of view
@@ -1967,8 +1963,8 @@ fn custom_pose(frame: &MachineFrame, p: CustomCameraParams) -> Pose {
     Pose::of(eye, &b, dist, f64::from(p.fov_deg).to_radians(), [0.0; 2])
 }
 
-/// Rotation of the Cabinet preset's picture on its monitor
-/// (REQ-CAM-004): the picture of [`Deg0`](ScreenRotation::Deg0) turned
+/// Rotation of the Cabinet preset's picture on its monitor: the picture of
+/// [`Deg0`](ScreenRotation::Deg0) turned
 /// clockwise on the screen by the given angle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenRotation {
@@ -1995,7 +1991,7 @@ impl ScreenRotation {
     }
 }
 
-/// Parameters of the Cabinet preset (SPEC §7.2 REQ-CAM-004): the player's
+/// Parameters of the Cabinet preset: the player's
 /// eye point in the **table** frame (m; z > 0 above the playfield plane)
 /// and the picture's rotation on the monitor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2047,7 +2043,7 @@ impl Default for CabinetCameraParams {
     }
 }
 
-/// The Cabinet pose (REQ-CAM-004): the eye at `eye_table_m` looking along
+/// The Cabinet pose: the eye at `eye_table_m` looking along
 /// the playfield normal, image plane = the playfield plane, an off-axis
 /// frustum whose window on the plane is the plan rectangle (rotated by
 /// `rotation`) scaled uniformly to fit `aspect` with the margin and
@@ -2090,7 +2086,7 @@ fn cabinet_pose(frame: &MachineFrame, p: CabinetCameraParams, aspect: f32) -> Po
 /// spring settles to 2 % of a step in about `5.8 / ω` ≈ 0.24 s.
 const FOLLOW_OMEGA: f64 = 24.0;
 
-/// The design speed cap of a following camera (REQ-CAM-005): screen
+/// The design speed cap of a following camera: screen
 /// displacement of playfield points per second, in frame heights; 2.8 %
 /// of the frame height per 1/60 s (the requirement is 3 %; a 17 ms frame
 /// then moves at most 2.86 %).
@@ -2131,7 +2127,7 @@ const MAX_MOVE_DEBT: f64 = CAP_FRAME_HEIGHTS_PER_S / 60.0;
 /// form for the excess and settle the following camera on its fit.
 const MAX_STEPPED_TICKS: u64 = 4_000;
 
-/// The follow state (REQ-CAM-005): the smoothed follow point (table
+/// The follow state: the smoothed follow point (table
 /// frame; its x, y are the table-plane point, its z the height of the plane
 /// through the tracked ball), its velocity, its target and the tracked
 /// ball.
@@ -2269,7 +2265,7 @@ fn cap_fraction(shift: &impl Fn(V3) -> f64, base: V3, dir: V3, cap: f64) -> f64 
 /// Bisection steps of [`cap_fraction`] (resolution 2⁻¹⁴ of the step).
 const CAP_BISECTIONS: usize = 14;
 
-/// An eased blend from `from` (REQ-CAM-006).
+/// An eased blend from `from`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Blend {
     from: Pose,
@@ -2287,7 +2283,7 @@ fn ease(t: f64) -> f64 {
     t * t * t * (t * (6.0 * t - 15.0) + 10.0)
 }
 
-/// The camera layer of the machine view (SPEC §7.2): the current preset,
+/// The camera layer of the machine view: the current preset,
 /// the ball-following state and preset transitions, producing a
 /// **room**-frame [`PbrCamera`] for
 /// [`TableRenderer::set_camera`](super::TableRenderer::set_camera).
@@ -2319,12 +2315,11 @@ pub struct CameraRig {
 }
 
 impl CameraRig {
-    /// Duration of a preset transition (ms of tick time, ≤ 300;
-    /// REQ-CAM-006).
+    /// Duration of a preset transition (ms of tick time, ≤ 300).
     pub const TRANSITION_MS: u32 = 250;
 
     /// Design margin of the fit solver: keep-set points project inside NDC
-    /// `±(1 − MARGIN)` (REQ-CAM-007 asks for at least 0.02).
+    /// `±(1 − MARGIN)` (asks for at least 0.02).
     pub const MARGIN: f32 = 0.03;
 
     /// A rig for `frame` showing `preset` at `aspect` (sanitised like
@@ -2601,13 +2596,13 @@ impl CameraRig {
             if following {
                 // The capped step and the hard guarantee per tick (not per
                 // update), so the result does not depend on how an interval
-                // is split (REQ-CAM-005).
+                // is split.
                 self.follow_tick();
             }
         }
     }
 
-    /// One 1 ms tick of the following eye (REQ-CAM-005, #456). The capped
+    /// One 1 ms tick of the following eye (#456). The capped
     /// spring step and the in-frame guarantee's correction share one
     /// movement budget, measured as the screen displacement
     /// ([`screen_shift`]) from the eye at the start of the tick (`e0`) to
@@ -2805,7 +2800,7 @@ impl CameraRig {
         self.follow_eye = v_add(e0, v_scale(step, k));
     }
 
-    /// The hard guarantee (REQ-CAM-005) applied to the current eye with no
+    /// The hard guarantee applied to the current eye with no
     /// cap: [`guaranteed_eye`](Self::guaranteed_eye). Used outside the
     /// per-tick budget only: for a `dt = 0` update (new balls, no tick) and
     /// after the closed-form settle of a long gap. Within a tick the
@@ -2815,7 +2810,7 @@ impl CameraRig {
         self.follow_eye = self.guaranteed_eye(self.follow_eye);
     }
 
-    /// `eye` moved by the hard guarantee (REQ-CAM-005): when the tracked
+    /// `eye` moved by the hard guarantee: when the tracked
     /// ball is outside NDC ±[`BALL_GUARANTEE_NDC`] of the following camera
     /// at `eye`, the eye panned (along the camera's right and up axes,
     /// which keeps the ball's depth) by exactly the amount that brings it
@@ -2884,7 +2879,7 @@ mod tests {
             + m[2][0] * (m[0][1] * m[1][2] - m[1][1] * m[0][2])
     }
 
-    /// REQ-VIEW-001: the rotation is orthonormal with determinant +1, the
+    /// The rotation is orthonormal with determinant +1, the
     /// front-edge centre lands at `(0, 0, PLAYFIELD_FRONT_HEIGHT_M)`, the
     /// back edge is `L·sin p` higher and `L·cos p` further away, and table
     /// gravity becomes room −z.
@@ -2994,7 +2989,7 @@ mod tests {
         );
     }
 
-    /// REQ-VIEW-001: the default room camera, mapped back into the table
+    /// The default room camera, mapped back into the table
     /// frame, is the top-down `table_camera`.
     #[test]
     fn req_view_001_default_camera_is_the_table_camera() {
@@ -3052,7 +3047,7 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-VIEW-001 property: over pitch in -45..=45 degrees and random
+        /// Property: over pitch in -45..=45 degrees and random
         /// plan rectangles the transform stays rigid, the front edge is at
         /// the stated height and the back edge rises by L·sin(pitch).
         #[test]
@@ -3070,8 +3065,8 @@ mod tests {
 
 #[cfg(test)]
 mod rig_tests {
-    //! Unit and property tests of the KP-020 camera layer internals (SPEC
-    //! §7.2): the fit solver, the follow spring, the ease curve.
+    //! Unit and property tests of the KP-020 camera layer internals: the fit solver, the follow
+    //! spring, the ease curve.
     use super::*;
     use proptest::prelude::*;
 
@@ -3086,7 +3081,7 @@ mod rig_tests {
     const ALIGNS: [Align; 3] = [Align::Centre, Align::Top, Align::Follow];
 
     proptest! {
-        /// REQ-CAM-007 property of the fit solver: for random point clouds,
+        /// Property of the fit solver: for random point clouds,
         /// view directions, fields of view and aspects 0.3 .. 4, every
         /// point projects in front of the eye inside NDC ±(1 − margin),
         /// whatever the alignment.
@@ -3120,7 +3115,7 @@ mod rig_tests {
             }
         }
 
-        /// REQ-CAM-007 property on machines: random plan sizes, pitch
+        /// Property on machines: random plan sizes, pitch
         /// −45 .. 45 and aspects 0.3 .. 4: every static desktop preset
         /// keeps its keep-set inside NDC ±0.98 with w > 0.
         #[test]
@@ -3152,7 +3147,7 @@ mod rig_tests {
             }
         }
 
-        /// REQ-CAM-005 property of the follow spring: from any state, one
+        /// Property of the follow spring: from any state, one
         /// closed-form step of `n` ms equals `n` steps of 1 ms (and any
         /// split of the interval) to 1e-9 m.
         #[test]
@@ -3178,7 +3173,7 @@ mod rig_tests {
             }
         }
 
-        /// REQ-CAM-005 property: critically damped from rest, the follow
+        /// Property: critically damped from rest, the follow
         /// point never passes its target and approaches it monotonically.
         #[test]
         fn req_cam_005_spring_no_overshoot(
@@ -3199,7 +3194,7 @@ mod rig_tests {
             }
         }
 
-        /// REQ-CAM-006 property of the ease: monotone on 0..=1, 0 and 1 at
+        /// Property of the ease: monotone on 0..=1, 0 and 1 at
         /// the ends.
         #[test]
         fn req_cam_006_ease_monotone(a in 0.0f64..=1.0, b in 0.0f64..=1.0) {
@@ -3230,7 +3225,7 @@ mod rig_tests {
         }
     }
 
-    /// REQ-CAM-006: the ease has zero speed at both ends and is exact at
+    /// The ease has zero speed at both ends and is exact at
     /// 0 and 1; non-finite input is treated as the end.
     #[test]
     fn req_cam_006_ease_ends() {
@@ -3244,7 +3239,7 @@ mod rig_tests {
         assert!((1.0 - ease(1.0 - h)) / h < 1e-6);
     }
 
-    /// REQ-CAM-006: a pose blend is exactly the start at 0 and exactly the
+    /// A pose blend is exactly the start at 0 and exactly the
     /// end at 1.
     #[test]
     fn req_cam_006_pose_lerp_exact_ends() {
@@ -3295,7 +3290,7 @@ mod rig_tests {
     }
 
     proptest! {
-        /// REQ-CAM-005 / REQ-CAM-001 #8 (#100 fix 1): the follow window is
+        /// #8 (#100 fix 1): the follow window is
         /// a continuous, non-decreasing function of the aspect, between the
         /// 300 mm keep ring and its radius across the table, its radius
         /// along it, a circle from aspect 1 up, and never NaN.
@@ -3322,7 +3317,7 @@ mod rig_tests {
             prop_assert_eq!(follow_window_radii(KeepSet::FollowHalf, 0.6, lo), [0.6, 0.6]);
         }
 
-        /// REQ-CAM-005 (#100 fix 1): Follow Close's aim (the follow point led
+        /// #100 fix 1: Follow Close's aim (the follow point led
         /// by `v/ω`) approaches a held target without passing it: from
         /// rest its error is exactly `Δ e^{−ωt}`.
         #[test]
@@ -3353,7 +3348,7 @@ mod rig_tests {
             prop_assert_eq!(follow_aim(KeepSet::FollowRing, &at), [at.s[0], at.s[1], at.z]);
         }
 
-        /// REQ-CAM-001 #8 / REQ-CAM-005 / REQ-CAM-007 (#100 fix 1): the
+        /// #8 / (#100 fix 1): the
         /// settled Follow Close eye for a ball anywhere on a standard plan,
         /// at aspects 9:16 .. 2.4: the ball and its 300 mm ring inside NDC
         /// ±0.97 in front of the eye, the follow point centred across and
@@ -3404,7 +3399,7 @@ mod rig_tests {
             }
         }
 
-        /// REQ-CAM-005 (#100 fix 1): `cap_fraction` returns the largest
+        /// #100 fix 1: `cap_fraction` returns the largest
         /// fraction (to its resolution) whose shift stays under the cap.
         #[test]
         fn req_cam_005_cap_fraction_is_the_largest_under_the_cap(
@@ -3425,7 +3420,7 @@ mod rig_tests {
         }
     }
 
-    /// REQ-CAM-005 (#100 fix 1): Follow Close's capped eye moves at most
+    /// #100 fix 1: Follow Close's capped eye moves at most
     /// `CAP_PER_TICK` frame heights per tick while it chases a ball that
     /// jumps to the top of the table (where the dolly in for the backbox
     /// is deferred behind the pan), and it ends on its fit.
@@ -3475,7 +3470,7 @@ mod rig_tests {
         assert_eq!(rig.follow_point(), [rest[0] as f32, rest[1] as f32]);
     }
 
-    /// REQ-CAM-005 regression (frame-rate independence of the in-frame
+    /// Regression (frame-rate independence of the in-frame
     /// guarantee): after the tracked ball teleports 0.7 m, advancing 1 ms
     /// at a time and 2 ms at a time give bit-equal cameras on every
     /// following preset and at 16:9 and 9:16, because the guarantee is
@@ -3521,7 +3516,7 @@ mod rig_tests {
     }
 
     proptest! {
-        /// REQ-CAM-005 property: for random ball jumps and random splits of
+        /// Property: for random ball jumps and random splits of
         /// the same interval into updates, the following camera's eye is
         /// identical (the spring, cap and in-frame guarantee all run per
         /// 1 ms tick).
@@ -3569,7 +3564,7 @@ mod rig_tests {
     }
 
     /// Checks one [`CameraRig::follow_tick`] of `rig` (spring already
-    /// stepped) against the budget rule (REQ-CAM-005, #456):
+    /// stepped) against the budget rule (#456):
     /// - the tracked ball ends inside NDC ±[`BALL_GUARANTEE_NDC`];
     /// - with allowance `A = CAP_PER_TICK − debt`, either the tick moves at
     ///   most `A` and the debt becomes `max(0, −A)`, or the tick is the
@@ -3652,7 +3647,7 @@ mod rig_tests {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
-        /// REQ-CAM-005 / #456 property of the per-tick budget
+        /// #456 property of the per-tick budget
         /// (`follow_tick`, `budget_step`, `guaranteed_eye`, the movement
         /// debt): a ball settled at a random point, then a random
         /// re-target (a jump anywhere in the plan, like a drain to a far
@@ -3694,7 +3689,7 @@ mod rig_tests {
         }
     }
 
-    /// REQ-CAM-005 / #456: a drain re-target from a ball at the flippers to
+    /// #456: a drain re-target from a ball at the flippers to
     /// a ball near the top, which then drifts (up or down at 1 m/s, or diagonally)
     /// and is seen every 17 ms (so each frame's travel arrives at one
     /// tick), every 5 ms or every tick. On every following preset at 16:9
@@ -3797,7 +3792,7 @@ mod rig_tests {
         }
     }
 
-    /// REQ-CAM-005 (#456): the movement debt is bounded, repaid and cleared.
+    /// #456: the movement debt is bounded, repaid and cleared.
     /// An extreme re-target (a move larger than one frame's cap) is not
     /// owed; a debt of one frame's cap is repaid within
     /// `MAX_MOVE_DEBT / CAP_PER_TICK` ticks (one 60 Hz frame) with the ball
@@ -3839,7 +3834,7 @@ mod rig_tests {
     }
 
     proptest! {
-        /// REQ-CAM-005 (#456) sweep of `owed_debt`: in `0..=MAX_MOVE_DEBT`;
+        /// (#456) sweep of `owed_debt`: in `0..=MAX_MOVE_DEBT`;
         /// the excess over the allowance when the move fits one frame's cap,
         /// zero for a larger or non-finite move and for a move within the
         /// allowance; monotone in the move up to the frame cap.
@@ -3904,8 +3899,8 @@ mod rig_tests {
 
 #[cfg(test)]
 mod rim_tests {
-    //! Unit and property tests of the lockdown-bar rule (#114 fix 1,
-    //! REQ-CAM-001, REQ-VIEW-001): the machine frame's rim, the pitch
+    //! Unit and property tests of the lockdown-bar rule (#114 fix 1): the machine frame's rim, the
+    //! pitch
     //! floor and the raise step.
     use super::*;
     use proptest::prelude::*;
@@ -3927,7 +3922,7 @@ mod rim_tests {
         }
     }
 
-    /// REQ-CAM-001 / REQ-VIEW-001: `front_rim` is the lockdown bar's rear
+    /// `front_rim` is the lockdown bar's rear
     /// top edge of the cabinet geometry within 1 mm: `lockdown_bar.depth`
     /// behind the body's front face (which is `mount.inset` in front of the
     /// playfield's front edge at room y = 0), at the bar's top height
@@ -3969,7 +3964,7 @@ mod rim_tests {
     }
 
     proptest! {
-        /// REQ-CAM-001 (R11): hostile cabinet values never give a NaN rim
+        /// R11: hostile cabinet values never give a NaN rim
         /// or a non-finite preset camera.
         #[test]
         fn req_cam_001_front_rim_never_nan(
@@ -4012,7 +4007,7 @@ mod rim_tests {
         }
     }
 
-    /// REQ-CAM-001: the pitch floor. On the default machine the rim angle
+    /// The pitch floor. On the default machine the rim angle
     /// is about 69°; the floor raises every covered room view's pitch to
     /// `θ − rim_deg` (in the y–z plane for the yawed three-quarter views),
     /// never lowers a row's pitch, leaves Full Machine, Backbox Showcase
@@ -4067,7 +4062,7 @@ mod rim_tests {
         })
     }
 
-    /// REQ-CAM-001: the raise step leaves an eye that already clears the
+    /// The raise step leaves an eye that already clears the
     /// rim unchanged, raises a low eye to exactly the clearance when the
     /// keep-set leaves room (Standard's keep-set at 9:16, 50° pitch), is
     /// idempotent, and keeps every keep point inside the margin.
@@ -4121,7 +4116,7 @@ mod rim_tests {
     }
 
     proptest! {
-        /// REQ-CAM-001 property of the raise step on random machines,
+        /// Property of the raise step on random machines,
         /// views, lenses and keep-sets: finite, never lowers the sight line
         /// over the rim, idempotent within 1e-9 m, every keep point stays
         /// inside the margin, and a following centre stays at NDC y ≥

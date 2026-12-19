@@ -1,4 +1,4 @@
-// #174 KP-080 (Independent Tester), REQ-WEB-006, spike S4 §6.4: runs the
+// #174 KP-080 (Independent Tester), spike S4 §6.4: runs the
 // wasm32 build of examples/spec_wasmi_node.rs in Node's V8.
 //
 // Usage: node run.mjs <path to spec_wasmi_node.wasm> [prod ticks]

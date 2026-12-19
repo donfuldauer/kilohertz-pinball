@@ -1,5 +1,5 @@
 //! Flush and check placement over control flow, calls, host charges,
-//! traps and unreachable code (SPEC §3.4, REQ-WEB-006): every case must
+//! traps and unreachable code: every case must
 //! match native wasmtime's fuel and kill point exactly.
 
 use super::harness::{Kind, Pair, wat};
@@ -37,7 +37,7 @@ fn parity(name: &str, body: &str, args: &[Val]) {
     pair.assert_parity("run", args, BIG, name);
 }
 
-/// REQ-WEB-006: straight-line code, function entry and exit.
+/// Straight-line code, function entry and exit.
 #[test]
 fn straight_line_req_web_006() {
     parity(
@@ -50,7 +50,7 @@ fn straight_line_req_web_006() {
     parity("empty", r#"(func (export "run"))"#, &[]);
 }
 
-/// REQ-WEB-006: if/else with both arms, an if without else, nested.
+/// if/else with both arms, an if without else, nested.
 #[test]
 fn if_else_req_web_006() {
     for arg in [0, 1] {
@@ -70,7 +70,7 @@ fn if_else_req_web_006() {
     }
 }
 
-/// REQ-WEB-006: nested block/loop with br, br_if and br_table, counted
+/// Nested block/loop with br, br_if and br_table, counted
 /// loops calling the host.
 #[test]
 fn branches_and_loops_req_web_006() {
@@ -131,7 +131,7 @@ fn branches_and_loops_req_web_006() {
     );
 }
 
-/// REQ-WEB-006: direct, indirect, multi-value and host calls (the host
+/// Direct, indirect, multi-value and host calls (the host
 /// charge goes through the exported fuel global).
 #[test]
 fn calls_req_web_006() {
@@ -172,7 +172,7 @@ fn calls_req_web_006() {
     }
 }
 
-/// REQ-WEB-006: multi-value function results through the wrapper block,
+/// Multi-value function results through the wrapper block,
 /// with early return.
 #[test]
 fn multi_value_and_return_req_web_006() {
@@ -199,7 +199,7 @@ fn multi_value_and_return_req_web_006() {
     );
 }
 
-/// SPEC §3.4: code after `br`, `return` and `unreachable` is not charged
+/// Code after `br`, `return` and `unreachable` is not charged
 /// (and the block end after it is reachable only through branches).
 #[test]
 fn unreachable_code_not_charged_req_web_006() {

@@ -1,4 +1,4 @@
-//! The `pinball` module functions and the host-PCG `math.random` (§3.4).
+//! The `pinball` module functions and the host-PCG `math.random`.
 //!
 //! Every function validates its arguments strictly (ids must be integers in
 //! `0..=65535`, flags must be booleans, `0..1` quantities must lie in

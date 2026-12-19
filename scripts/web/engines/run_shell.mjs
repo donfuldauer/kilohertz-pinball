@@ -1,4 +1,4 @@
-// #184 KP-090 (REQ-WEB-024, REQ-WEB-002; D43 parity promise): one unit of the web-engines check,
+// #184 KP-090 (parity promise): one unit of the web-engines check,
 // run inside a JavaScriptCore or SpiderMonkey shell (and in Node as the V8 control) against the
 // web artifact's own files (pin_web.js `--target web` glue and pin_web_bg.wasm, unchanged).
 // Ported in spirit from spike S10's harness (run_s1.js, run_s8.js, run_micro.js; history only):
@@ -13,7 +13,7 @@
 //   case <pkg> <fixtures> <name> <bundle> <recording> <game|input> <golden>
 //        replay_digests of one parity case, compared with the compact golden (ticks, last line,
 //        FNV-1a 64 of the whole text; pin_web::fixtures::compact_golden)
-//   adv <pkg> <name> <bundle> <recording> <ref.txt> <tilt_tick>      (#365 KP-157; D45)
+//   adv <pkg> <name> <bundle> <recording> <ref.txt> <tilt_tick>      (#365 KP-157)
 //        replay_digests of one per-tick budget case (scripts/web/engines/adv/, input recording):
 //        every line equal to the native pin_web_headless text, and the scripts tilt at <tilt_tick>
 //   probe <pkg> <export> <ref.txt> <lines>

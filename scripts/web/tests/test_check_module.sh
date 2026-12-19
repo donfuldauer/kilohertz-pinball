@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC6 (REQ-WEB-011, REQ-WEB-012): check_module.sh fails (nonzero, with a message
+# #178 KP-084 AC6: check_module.sh fails (nonzero, with a message
 # naming the check) on modules generated here with the pinned wasm-tools from the committed .wat
 # sources in fixtures/: (a) env and wasi_snapshot_preview1 imports and an import from another
 # module; (b) mixed legacy try + try_table, and try_table alone; (c) relaxed SIMD
@@ -15,7 +15,7 @@ N=ac6-check-module
 CM=$T_WEB/check_module.sh
 
 if ! t_tools; then
-  t_prereq "$N" "AC6 check_module.sh fixtures (REQ-WEB-011, REQ-WEB-012)" "no target/web-tools/tools.env with wasm-tools: run scripts/web/fetch_tools.sh"
+  t_prereq "$N" "AC6 check_module.sh fixtures" "no target/web-tools/tools.env with wasm-tools: run scripts/web/fetch_tools.sh"
   t_finish
   exit $?
 fi

@@ -23,11 +23,9 @@
 //!   (escaped, or its centre rose above the glass underside), or its top
 //!   reached the glass height.
 //!
-//! The grey box now has 90 mm walls under a glass at 112 mm (DECISIONS
-//! "a1-glass-height — grey-box walls to the glass"), which seal against the
+//! The grey box now has 90 mm walls under a glass at 112 mm, which seal against the
 //! glass. Earlier grey boxes lost balls sideways over lower walls or through
-//! the floor at the ramp entry; neither is the glass's to stop (DECISIONS
-//! "a1-glass — playfield glass"); the test prints any loss.
+//! the floor at the ramp entry; neither is the glass's to stop; the test prints any loss.
 
 use pin_core::fmath::max_f32;
 use pin_core::snapshot::BallState;

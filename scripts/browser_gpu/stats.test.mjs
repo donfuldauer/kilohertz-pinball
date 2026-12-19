@@ -1,4 +1,4 @@
-// #463 REQ-VIS-005, REQ-WEB-013, REQ-WEB-015. Deterministic synthetic
+// #463. Deterministic synthetic
 // timing tests only. These data are never distributed as measurements.
 import test from 'node:test';
 import assert from 'node:assert/strict';

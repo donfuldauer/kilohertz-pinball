@@ -174,7 +174,7 @@ pub struct SimCounters {
 }
 
 /// A rules backend supplied by the host through
-/// [`Simulation::load_from_vfs_with_script`] (D43, REQ-WEB-001): for
+/// [`Simulation::load_from_vfs_with_script`]: for
 /// example the web build's Wasm engine, or a test stub. The defaulted
 /// methods describe a backend that never faults, never overflows and is not
 /// exempt from the allocation guard.
@@ -216,7 +216,7 @@ pub trait ExternalScript: pin_core::TableScriptBackend {
 }
 
 /// The rules backend, kept concrete so its fault state and overflow counter
-/// stay readable (DECISIONS.md "2.5 — script backend construction").
+/// stay readable.
 pub(crate) enum Script {
     /// The built-in Lua backend.
     #[cfg(feature = "native-backends")]
@@ -267,8 +267,7 @@ pub(crate) struct FlipperDrive {
     pub energised: bool,
 }
 
-/// A diverter mech bound to collider nodes (DECISIONS.md "2.5 — diverters,
-/// gates and Newton balls").
+/// A diverter mech bound to collider nodes.
 #[derive(Clone, Debug)]
 pub(crate) struct DiverterBinding {
     pub id: DiverterId,
@@ -324,7 +323,7 @@ pub(crate) enum SlotSource {
 }
 
 /// Per-mech constants of the dynamic mesh slot of one `[[mechs]]` entry
-/// (SPEC Appendix A "Dynamic mesh slot convention", REQ-VIS-002), built at
+/// ("Dynamic mesh slot convention"), built at
 /// load so that `publish_snapshot` reads them without allocating. Entry
 /// `i` is mech `i`; at most `MAX_DYNAMIC_MESHES` entries.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -363,7 +362,7 @@ pub(crate) struct PendingEdge {
     pub tick: u64,
 }
 
-/// A deterministic, GPU-free table simulation (PLAN.md §2.2, Subphase 2.5).
+/// A deterministic, GPU-free table simulation (Subphase 2.5).
 ///
 /// [`load`](Simulation::load) builds it from a bundle and runs the script's
 /// `on_init`; every [`step_1ms`](pin_core::sim::SimStep::step_1ms) (or
@@ -381,7 +380,7 @@ pub(crate) struct PendingEdge {
 /// 5. collect the new switch states and edges and the haptic events;
 /// 6. publish the [`FrameStateSnapshot`]: balls, flippers, lamps, GI and
 ///    one dynamic mesh slot per `[[mechs]]` entry in `table.toml` order (at
-///    most `MAX_DYNAMIC_MESHES`; SPEC Appendix A, REQ-VIS-002), read from
+///    most `MAX_DYNAMIC_MESHES`), read from
 ///    the mech set, the gate and diverter bindings and the Newton chains
 ///    without writing any simulation state.
 ///
@@ -396,13 +395,12 @@ pub(crate) struct PendingEdge {
 /// smaller, so tests and the `pin_sim` binary run the simulation on a
 /// spawned thread with a larger stack.
 ///
-/// **Allocation:** stepping never allocates in Rust engine code (D5). The
+/// **Allocation:** stepping never allocates in Rust engine code. The
 /// Lua VM allocates in its capped arena when the script creates objects, and
 /// now and then even when it does not: the collector shrinks the VM's
 /// call-info list and the next call regrows it. Those allocations happen
 /// inside [`ExemptScope`](crate::alloc_guard::ExemptScope)s around the Lua
-/// calls (PLAN.md §2.3 rule 4; DECISIONS.md "2.5 — allocation guard and the
-/// Lua arena"). Wasm calls are not exempt.
+/// calls. Wasm calls are not exempt.
 pub struct Simulation {
     pub(crate) cfg: SimConfig,
     pub(crate) ids: TableIds,
@@ -733,7 +731,7 @@ impl Simulation {
     /// After [`load`](Simulation::load): those of `on_init` (e.g. the attract
     /// scene). Output only: the simulation never reads them back, so they
     /// change neither [`state_hash`](Self::state_hash) nor replays. Copied
-    /// in tick step 3 into fixed-capacity storage (no allocation, D5);
+    /// in tick step 3 into fixed-capacity storage (no allocation);
     /// Subphase 6.0 routes them to the display renderer.
     #[must_use]
     pub fn display_scenes(&self) -> &[SceneId] {
@@ -764,7 +762,7 @@ impl Simulation {
     /// and output only: the queue is cleared at the start of the next
     /// tick's step 2, so reading it changes neither
     /// [`state_hash`](Self::state_hash) nor replays. Returns a reference: no
-    /// allocation, lock or copy (D5).
+    /// allocation, lock or copy.
     #[must_use]
     pub fn last_commands(&self) -> &HostCommandQueue {
         &self.cmd

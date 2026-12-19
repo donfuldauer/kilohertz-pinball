@@ -1,4 +1,4 @@
-//! REQ-TBL-001 F.1. A slow inlane return must roll down the face of
+//! F.1. A slow inlane return must roll down the face of
 //! the left sling guard, even when it approaches almost vertically.
 
 mod apex_support;

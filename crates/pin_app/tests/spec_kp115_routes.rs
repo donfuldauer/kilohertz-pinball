@@ -1,8 +1,8 @@
 //! #115 KP-034 spec tests (Independent Tester), GPU-free: the
-//! picture-in-picture option of the backbox displays (SPEC §7.1
-//! REQ-VIEW-002: "The picture-in-picture layout of Subphase 1.3 stays
+//! picture-in-picture option of the backbox displays ("The picture-in-picture layout of Subphase
+//! 1.3 stays
 //! available as an option and is off by default") and multi-monitor
-//! cabinet mode (REQ-VIEW-003: "keeps dedicated windows for the backglass
+//! cabinet mode ("keeps dedicated windows for the backglass
 //! and the score display").
 //!
 //! Black-box against the pinned `pin_app::orchestrator::filter_pip_routes`
@@ -67,7 +67,7 @@ fn runner(seed: u8, cases: u32) -> TestRunner {
     )
 }
 
-/// REQ-VIEW-002 (deliverable 7, property): for every `show_pip`, backbox
+/// Deliverable 7, property: for every `show_pip`, backbox
 /// pair, and route list of length 0..8 (any role, dedicated flag, window
 /// and viewport), `filter_pip_routes` returns exactly the input routes the
 /// pinned rule keeps, in their input order, with every field unchanged:
@@ -105,7 +105,7 @@ fn req_view_002_filter_pip_routes_property() {
         .unwrap();
 }
 
-/// REQ-VIEW-002 (deliverable 7): an empty list stays empty for every
+/// Deliverable 7: an empty list stays empty for every
 /// `show_pip` and backbox pair.
 #[test]
 fn req_view_002_filter_pip_routes_empty_input() {
@@ -116,7 +116,7 @@ fn req_view_002_filter_pip_routes_empty_input() {
     }
 }
 
-/// REQ-VIEW-002 (deliverable 7, example; PiP off by default): for a window
+/// Deliverable 7, example; PiP off by default: for a window
 /// whose own role is the score display with a backglass PiP and a score
 /// PiP, `routes_for_window` gives one dedicated route then two PiP routes;
 /// the default (`show_pip = false`, both displays on the backbox) removes
@@ -199,7 +199,7 @@ fn cabinet_routes(backglass: Option<usize>, score: Option<usize>) -> Vec<Display
     out
 }
 
-/// REQ-VIEW-003 (deliverable 8): multi-monitor cabinet mode keeps dedicated
+/// Deliverable 8: multi-monitor cabinet mode keeps dedicated
 /// windows for the backglass and the score display: for every cabinet plan
 /// (backglass and score on their own displays or not), the dedicated
 /// routes built by `routes_for_window` (the window's own role first) all
@@ -242,7 +242,7 @@ fn req_view_003_cabinet_mode_keeps_dedicated_routes() {
     }
 }
 
-/// REQ-VIEW-003 (deliverable 8): the multi-mode topology of `AppConfig`
+/// Deliverable 8: the multi-mode topology of `AppConfig`
 /// (`display_mode = Multi`, monitors set or not) and the single-window one
 /// do not depend on `show_pip`: `topology_mode()` is equal for `show_pip`
 /// true and false.
@@ -271,7 +271,7 @@ fn req_view_003_topology_mode_ignores_show_pip() {
     }
 }
 
-/// REQ-VIEW-002 (pinned item a): `TableRenderOptions::default()` draws the
+/// Pinned item a: `TableRenderOptions::default()` draws the
 /// displays on the backbox.
 #[test]
 fn req_view_002_render_options_default_draws_backbox_displays() {

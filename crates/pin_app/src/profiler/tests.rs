@@ -330,7 +330,7 @@ proptest! {
     }
 }
 
-/// REQ-LAT-005 (c): behind a sim loop with an epoch the loop records the
+/// Behind a sim loop with an epoch the loop records the
 /// latency from the raw stamp to the clock at the tick start, and the
 /// tick-time-only wrapper records tick time alone, so the latency equals
 /// SDL now − raw stamp and an event stamped within the delivering tick is
@@ -423,7 +423,7 @@ fn loop_profiler_records_input_latency() {
     assert_eq!((s.input.count, s.input.max, s.input_clamped), (3, 600, 2));
 }
 
-/// REQ-LAT-003 (e): the rate lines, exact text, with and without data; the
+/// The rate lines, exact text, with and without data; the
 /// four profiler lines stay first and unchanged.
 #[test]
 fn req_lat_003_hud_shows_presented_fps_and_dropped_ticks() {

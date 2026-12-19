@@ -19,7 +19,7 @@
 //!   outside. (Over black the two agree: the pre-fix shader decodes its
 //!   premultiplied output, and `encode(decode(s) + 0)` is `s`; so every
 //!   case but the first has a non-black destination.)
-//! * Analytic region means (D30): the display-encoded alpha-over result,
+//! * Analytic region means: the display-encoded alpha-over result,
 //!   within [`ANALYTIC_TOLERANCE`] (1 LSB, 8-bit rounding of the
 //!   premultiplied upload and the blend).
 //! * The pre-fix path (renderer built for the `*Srgb` format, drawn through
@@ -36,7 +36,7 @@ use std::sync::OnceLock;
 use wgpu::TextureFormat as F;
 
 /// One device per test process (lavapipe crashes with a device per test
-/// thread; DECISIONS "1.4 — CI fix: lavapipe SIGSEGV and macOS occlusion").
+/// thread).
 fn ctx(name: &str) -> Option<&'static GpuContext> {
     static CTX: OnceLock<Option<GpuContext>> = OnceLock::new();
     CTX.get_or_init(|| context_for_tests(name)).as_ref()

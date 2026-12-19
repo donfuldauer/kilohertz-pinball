@@ -172,7 +172,7 @@ class ReleaseWorkflow(unittest.TestCase):
             self.assertNotRegex(cond, r"==\s*['\"]pull_request['\"]")
             self.assertNotRegex(self.jobs[j], r"(?m)^\s*if:.*workflow_dispatch'\s*\|\|")
 
-    # --- KP-060 / SPEC section 4 subphase 7.2: in-workflow artifact check -----------------
+    # --- KP-060 /: in-workflow artifact check -----------------
 
     def package_steps(self):
         """The `package` job's steps as text blocks (split at `      - ` items)."""
@@ -183,7 +183,7 @@ class ReleaseWorkflow(unittest.TestCase):
         return [i for i, st in enumerate(self.package_steps()) if pred(st)]
 
     def test_package_job_checks_artifacts_before_upload(self):
-        """KP-060 / SPEC 4 7.2: package.py --check runs on every leg between packaging and upload."""
+        """KP-060 / Subphase 7.2: package.py --check runs on every leg between packaging and upload."""
         steps = self.package_steps()
         pack = self.step_index(lambda st: "scripts/package.py" in st and "--check" not in st)
         check = self.step_index(lambda st: "scripts/package.py" in st and "--check" in st)
@@ -202,7 +202,7 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn("matrix.platform", st)
 
     def test_package_job_macos_slices_and_signature_step(self):
-        """KP-060 / SPEC 4 7.2: macOS-only step verifies both slices and the .app signature before upload."""
+        """KP-060 / Subphase 7.2: macOS-only step verifies both slices and the .app signature before upload."""
         steps = self.package_steps()
         mac = self.step_index(lambda st: "lipo" in st and "codesign" in st)
         upload = self.step_index(lambda st: "actions/upload-artifact@v4" in st)

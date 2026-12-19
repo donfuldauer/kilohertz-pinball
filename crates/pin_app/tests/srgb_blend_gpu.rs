@@ -13,8 +13,8 @@
 //!   unchanged (no second sRGB encode).
 //!
 //! The case is a half-transparent white backglass layer (alpha 128) over an
-//! opaque mid-grey (128) layer, filling the target. Analytic assertions only
-//! (D30): the display-encoded alpha-over is `128 + 128 · (1 − 128/255) =
+//! opaque mid-grey (128) layer, filling the target. Analytic assertions only: the display-encoded
+//! alpha-over is `128 + 128 · (1 − 128/255) =
 //! 191.75` per channel; a linear-space blend stores about 154.
 //!
 //! GPU-only: compiled with `--features gpu-tests` (the CI GPU job, lavapipe),
@@ -47,8 +47,7 @@ const PAIRS: [(F, F); 2] = [
     (F::Bgra8UnormSrgb, F::Bgra8Unorm),
 ];
 
-/// One context per test binary (lavapipe and many devices, DECISIONS
-/// "Wave 5 gate fix"). Panics without an adapter.
+/// One context per test binary (lavapipe and many devices). Panics without an adapter.
 fn gpu() -> &'static GpuContext {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| pin_render::gpu::context_for_tests("srgb_blend_gpu"))

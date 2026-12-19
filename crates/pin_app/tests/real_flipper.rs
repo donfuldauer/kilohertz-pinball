@@ -1,4 +1,4 @@
-//! REQ-FEEL-001. Sky Deck production bats, cabinet inputs and 1 ms physics.
+//! Sky Deck production bats, cabinet inputs and 1 ms physics.
 //! Only the dead bounce starts from an unmodified plunge. The other tests
 //! set one controlled rolling arrival, then let the entire machine run.
 mod sky_deck_support;

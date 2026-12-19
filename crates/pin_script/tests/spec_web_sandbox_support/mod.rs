@@ -1,5 +1,4 @@
-//! Black-box harness for the #173 KP-079 spec tests (REQ-WEB-006, SPEC §3.4,
-//! D10, D25, D45). Everything goes through the public API only:
+//! Black-box harness for the #173 KP-079 spec tests. Everything goes through the public API only:
 //! `pin_script::wasm::{WasmConfig, WasmScriptBackend}`, `NameTables` and the
 //! `pin_core` scripting contract, so the same file compiles on the pre-change
 //! tree (where the golden files are blessed) and on the final tree.
@@ -16,8 +15,7 @@
 //!   `BudgetExceeded` no later than that call).
 //! * Golden files live in `tests/spec_fixtures/web_sandbox/`; with
 //!   `KP173_BLESS=1` the tests write them instead of comparing (run only on
-//!   the base commit, DECISIONS "#173 KP-079 (tester) — golden from the
-//!   base commit").
+//!   the base commit).
 #![allow(dead_code)]
 
 pub mod corpus;
@@ -39,11 +37,11 @@ use std::time::Duration;
 pub const SEED: u64 = 0x5eed;
 /// `WasmConfig::engine().fuel_per_callback`.
 pub const ENGINE_FUEL: u64 = 100_000;
-/// The Wasm memory cap of `WasmConfig::engine()` (D25): 2 MiB.
+/// The Wasm memory cap of `WasmConfig::engine()`: 2 MiB.
 pub const MEMORY_CAP: usize = 2 << 20;
 /// Upper bound of every fuel bisection (brief item 3).
 pub const MAX_BISECT: u64 = 1_000_000;
-/// The per-tick budget (D45, SPEC §3.4).
+/// The per-tick budget.
 pub const TICK_BUDGET: u64 = 200_000;
 /// The env var that turns comparisons into golden writes.
 pub const BLESS: &str = "KP173_BLESS";
@@ -367,7 +365,7 @@ pub fn truncated(s: &str, n: usize) -> String {
 /// One callback of a script, with the sim tick it runs in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Step {
-    /// `HostView::tick` during the call (calls of one tick share the D45
+    /// `HostView::tick` during the call (calls of one tick share the
     /// allowance; the queue is cleared when the tick changes).
     pub tick: u64,
     /// The callback.

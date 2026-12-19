@@ -389,7 +389,7 @@ fn pulse_pinned(
     sim.release_switch(name).unwrap();
 }
 
-/// Issue #138 acceptance 2 (SPEC §4 Subphase 2.9 detectors, EndlessBall
+/// Issue #138 acceptance 2 (detectors, EndlessBall
 /// subject): `bumper_ring` has no zone of its own (its mech `bumper` has
 /// a position). Ball A sits beside the bumper and hits `bumper_ring` ten
 /// times; ball B, the other endless ball, hits `top_rollover` three times.
@@ -451,8 +451,8 @@ fn a_positionless_mech_switch_endless_ball_names_the_right_subject() {
     assert_eq!(fa.subject, "bumper_ring", "{fa:?}");
 }
 
-/// Issue #138 deliverable 1, in-ball credit unchanged (SPEC §4 Subphase
-/// 2.9 shot coverage): the `drop_lane` shot (`top_rollover` then
+/// Issue #138 deliverable 1, in-ball credit unchanged (shot coverage): the `drop_lane` shot
+/// (`top_rollover` then
 /// `bumper_ring` within 2 s) completed on one ball counts once; the same
 /// two switches split across a drain and the next ball do not.
 #[test]

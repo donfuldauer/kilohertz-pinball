@@ -1,4 +1,4 @@
-//! Presenting to one to three window surfaces (PLAN §2.2, D19).
+//! Presenting to one to three window surfaces.
 //!
 //! Surfaces are created on the main thread from SDL windows
 //! ([`create_surface`]) and handed to the render thread inside
@@ -33,7 +33,7 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 /// # Safety
 /// The window (and its display connection) must outlive the returned surface.
 ///
-/// How the engine guarantees it (DECISIONS "6.0 — window lifetime", issue
+/// How the engine guarantees it (issue
 /// #9a): the caller wraps the window, or a token that owns it, in a
 /// [`WindowGuard`] and passes a clone as [`SurfaceSource::keep_alive`]. The
 /// [`SurfaceSet`] slot keeps that clone until its surface is dropped, and a
@@ -72,8 +72,7 @@ pub unsafe fn create_surface<W: HasDisplayHandle + HasWindowHandle>(
 /// Replaces `old` with a new surface for the same window on `instance`
 /// (#239, KP-112): a device-loss rebuild on DX12 or Vulkan presents through
 /// a fresh surface, because wgpu reconfigures a surface's existing swap
-/// chain, which stays bound to the dead device (DECISIONS "#239 KP-112 —
-/// surfaces are recreated for a DX12 or Vulkan rebuild").
+/// chain, which stays bound to the dead device.
 ///
 /// The window's raw handles are those [`create_surface`] (or an earlier
 /// `recreate_surface`) recorded for `old`. `old` is dropped first, which
@@ -963,7 +962,7 @@ fn lock(m: &Mutex<()>) -> MutexGuard<'_, ()> {
 }
 
 /// Runs `submit` and then `present` (a `queue.present` of a swap-chain
-/// image) as one critical section under `gpu_lock` (D19, #430): a present
+/// image) as one critical section under `gpu_lock` (#430): a present
 /// uses the queue, so it must not overlap another thread's submit or
 /// present, or a `Surface::configure` / surface drop (wgpu-hal runs
 /// `vkDeviceWaitIdle` there, which needs every queue of the device
@@ -1415,7 +1414,7 @@ impl SurfaceSet {
     }
 
     /// [`render_with`](Self::render_with) that also calls
-    /// `on_playfield_present` at the playfield's present (REQ-LAT-003: the
+    /// `on_playfield_present` at the playfield's present (the
     /// latency trace's present time of the frame). Statuses, hook order and
     /// submits are exactly those of `render_with`.
     ///
@@ -1564,7 +1563,7 @@ impl SurfaceSet {
                 .create_view(&wgpu::TextureViewDescriptor::default());
             draw(s, &mut encoder, &view, hooks);
             let cbs = hooks.wrap_submit(encoder.finish());
-            // Submit and present as one critical section (D19, #430); the
+            // Submit and present as one critical section (#430); the
             // hook and a reconfigure (which locks itself) run unlocked.
             locked_submit_then_present(
                 &gpu_lock,
@@ -1770,7 +1769,7 @@ fn spawn_presenter(
                 blit.encode(&device, &mut encoder, &src, &dst);
                 // The acquire above stays outside the lock (it may wait for
                 // vertical blank); the submit and present hold it together
-                // (D19, #430).
+                // (#430).
                 let cb = encoder.finish();
                 locked_submit_then_present(
                     &gpu_lock,
@@ -1848,7 +1847,7 @@ mod configure_log_tests {
 mod present_once_tests {
     use super::*;
 
-    /// REQ-LAT-003 (#198): the playfield-present callback of
+    /// #198: the playfield-present callback of
     /// `SurfaceSet::render_with_present_hook` fires once, for the first
     /// presented playfield only; other roles never fire it.
     #[test]
@@ -1868,7 +1867,7 @@ mod present_once_tests {
         assert_eq!(calls, 1, "a second playfield does not fire again");
     }
 
-    /// REQ-LAT-003 (#198): a frame with no presented playfield never fires.
+    /// #198: a frame with no presented playfield never fires.
     #[test]
     fn req_lat_003_no_playfield_present_no_call() {
         let mut calls = 0u32;
@@ -1891,7 +1890,7 @@ mod gpu_lock_tests {
         matches!(m.try_lock(), Err(TryLockError::WouldBlock))
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a direct or
+    /// #430: a direct or
     /// presenter-thread present runs with its submit as one critical
     /// section under the gpu_lock, submit first; the lock is free
     /// afterwards, so a reconfigure (`try_configure` locks itself) after
@@ -1919,7 +1918,7 @@ mod gpu_lock_tests {
         }
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a poisoned lock is
+    /// #430: a poisoned lock is
     /// still taken (it guards no data), so a panic on another thread never
     /// stops presenting.
     #[test]
@@ -2061,7 +2060,7 @@ mod layer_target_tests {
         );
     }
 
-    /// REQ-LAT-006: playfield latency 1, secondary surfaces 2, rest unchanged.
+    /// Playfield latency 1, secondary surfaces 2, rest unchanged.
     #[test]
     fn req_lat_006_surface_config_frame_latency_per_role() {
         let caps = wgpu::SurfaceCapabilities {
@@ -2216,7 +2215,7 @@ mod handback_tests {
         }
     }
 
-    /// SPEC §4 Subphase 1.4 d.1 (#232): the slot is empty until the thread
+    /// D.1 (#232): the slot is empty until the thread
     /// puts its surface, is taken once, and a surface never taken is
     /// dropped with the last clone, on whichever thread holds it.
     #[test]

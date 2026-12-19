@@ -1,8 +1,8 @@
 //! #210 KP-101 (independent tests): captive Newton balls are published as
-//! ordinary `balls` entries (REQ-VIS-002, SPEC Appendix A "Dynamic mesh slot
+//! ordinary `balls` entries ("Dynamic mesh slot
 //! convention"; Subphase 2.2, captive balls on a 1D spline).
 //!
-//! Expected positions are derived from the table text (mm and degrees, D17),
+//! Expected positions are derived from the table text (mm and degrees),
 //! never from the simulator: a `newton_ball` is one captive ball on a straight
 //! path starting at the mech `position` lifted by one ball radius, running
 //! `length` mm along the plan direction `angle_deg`.
@@ -90,7 +90,7 @@ fn ball_bits(sim: &Simulation) -> Bits {
         .collect()
 }
 
-/// REQ-VIS-002, Appendix A: with no free ball the snapshot holds exactly the
+/// With no free ball the snapshot holds exactly the
 /// captive ball: finite, layer 0 (the mech's layer), identity orientation,
 /// zero angular velocity, and `balls_in_play()` (free balls only) is 0.
 #[test]
@@ -115,7 +115,7 @@ fn spec_kp101_captive_only_snapshot() {
     });
 }
 
-/// REQ-VIS-002: a free ball is published first, the captive ball follows;
+/// A free ball is published first, the captive ball follows;
 /// `balls_in_play()` counts free balls only and `balls()[..balls_in_play()]`
 /// are exactly the free balls.
 #[test]
@@ -154,7 +154,7 @@ fn spec_kp101_free_balls_first_then_captive() {
     });
 }
 
-/// REQ-VIS-002 (within 1e-6): at load the captive ball sits at the path start
+/// Within 1e-6: at load the captive ball sits at the path start
 /// computed analytically from the table's mech `position`, `angle_deg` and
 /// `length`; later it stays on the path segment (lateral error and the
 /// velocity's off-axis part within tolerance) over a sweep of geometries.
@@ -204,7 +204,7 @@ fn spec_kp101_captive_position_matches_table_geometry() {
     }
 }
 
-/// SPEC Appendix A: ordering is deterministic. Two loads give bit-identical
+/// Ordering is deterministic. Two loads give bit-identical
 /// `balls()` arrays on each of 200 ticks (a free ball strikes the cradle), and
 /// several Newton mechs publish in `[[mechs]]` order.
 #[test]
@@ -337,7 +337,7 @@ fn spec_kp101_publishing_captive_balls_does_not_allocate() {
     });
 }
 
-/// SPEC Subphase 2.2 (property): for random strike speeds and strike ticks
+/// For random strike speeds and strike ticks
 /// every published ball (free and captive) is finite and `ball_count` never
 /// exceeds `MAX_BALLS`; the captive ball is always published.
 #[test]

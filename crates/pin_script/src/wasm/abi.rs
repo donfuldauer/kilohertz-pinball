@@ -1,9 +1,9 @@
-//! The rules-module ABI (D10, SPEC §3.4) and the load-time checks against
+//! The rules-module ABI and the load-time checks against
 //! it, engine-neutral: the `pinball` imports ([`IMPORTS`]), the exports the
 //! host calls ([`EXPORTS`]), the `memory` export and the declared resources
 //! ([`Resources`]), all read with `wasmparser` directly (no engine types), so
 //! every Wasm engine rejects exactly the same modules with exactly the same
-//! [`ScriptError`] (#170 KP-076, REQ-WEB-006).
+//! [`ScriptError`] (#170 KP-076).
 //!
 //! [`check_module`] runs after the pre-compile scan
 //! ([`super::prescan`]) in the order the native backend has always used:
@@ -25,7 +25,7 @@ use wasmparser::{
     Operator, Parser, Payload, TableInit, TypeRef, ValType,
 };
 
-/// The fixed load error for a module that uses `externref` (D10, REQ-WEB-006).
+/// The fixed load error for a module that uses `externref`.
 pub(crate) const EXTERNREF_UNSUPPORTED: &str = "module uses externref (not supported)";
 
 /// Import module name.
@@ -152,7 +152,7 @@ enum Item {
 /// element segment's type; `ref.null extern`; a typed `select`) is refused
 /// with the one fixed error `module uses externref (not supported)`
 /// ([`EXTERNREF_UNSUPPORTED`]), so the native backend accepts exactly the
-/// modules the load-time instrumentation accepts (D10, REQ-WEB-006). A module
+/// modules the load-time instrumentation accepts. A module
 /// without `externref` is unaffected. Malformed bodies are not an error here
 /// (validation reports them later).
 pub(crate) fn check_module(bin: &[u8]) -> Result<Resources, ScriptError> {
@@ -552,7 +552,7 @@ mod tests {
         }
     }
 
-    /// D10: a production-shaped module passes and reports its resources.
+    /// A production-shaped module passes and reports its resources.
     #[test]
     fn production_module_is_accepted_d10() {
         let s = production();
@@ -572,7 +572,7 @@ mod tests {
         check_module(&s.bytes()).unwrap();
     }
 
-    /// D10: every required export, `memory` included, must be present.
+    /// Every required export, `memory` included, must be present.
     #[test]
     fn missing_exports_are_rejected_d10() {
         for name in ["on_init", "on_tick", "on_switch_edge", "memory"] {
@@ -582,7 +582,7 @@ mod tests {
         }
     }
 
-    /// D10: an export of the wrong kind or signature is rejected, also for
+    /// An export of the wrong kind or signature is rejected, also for
     /// the optional hooks; `memory` must be a memory.
     #[test]
     fn wrong_export_kind_or_signature_is_rejected_d10() {
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(err(&s), "export memory is not a memory");
     }
 
-    /// D10: only `pinball` functions of the ABI with their exact signature
+    /// Only `pinball` functions of the ABI with their exact signature
     /// may be imported.
     #[test]
     fn unknown_or_mistyped_imports_are_rejected_d10() {
@@ -662,7 +662,7 @@ mod tests {
         }
     }
 
-    /// D10: imports are checked before exports, exports in `EXPORTS` order,
+    /// Imports are checked before exports, exports in `EXPORTS` order,
     /// `memory` last (the order the native backend reports).
     #[test]
     fn checks_run_in_the_native_order_d10() {
@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(err(&s), "missing export on_tick");
     }
 
-    /// D25, SPEC §3.4: declared memory above the cap is `MemoryLimit`;
+    /// Declared memory above the cap is `MemoryLimit`;
     /// too many tables or too large a table is a load error.
     #[test]
     fn over_limit_memory_and_tables_are_rejected_d10() {
@@ -727,7 +727,7 @@ mod tests {
 
     const EXT: &str = "module uses externref (not supported)";
 
-    /// D10, REQ-WEB-006: `externref` anywhere is the one fixed load error.
+    /// `externref` anywhere is the one fixed load error.
     #[test]
     fn externref_is_rejected_with_the_fixed_text_d10_web006() {
         assert_eq!(EXTERNREF_UNSUPPORTED, EXT);
@@ -782,7 +782,7 @@ mod tests {
         assert_eq!(err(&s), EXT);
     }
 
-    /// D10, REQ-WEB-006: funcref stays accepted, and the existing import and
+    /// Funcref stays accepted, and the existing import and
     /// export errors win over the externref error.
     #[test]
     fn funcref_accepted_and_older_errors_first_d10_web006() {
@@ -811,7 +811,7 @@ mod tests {
         );
     }
 
-    /// D10: bytes that do not parse are a load error.
+    /// Bytes that do not parse are a load error.
     #[test]
     fn malformed_bytes_are_load_errors_d10() {
         for b in [&b""[..], b"\0asm", b"\0asm\x01\0\0\0\x01\xff", b"garbage"] {
@@ -830,7 +830,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(512))]
 
-        /// R11, D10: the ABI checker never panics on arbitrary bytes, nor
+        /// R11: the ABI checker never panics on arbitrary bytes, nor
         /// on a production module with random bytes overwritten.
         #[test]
         fn abi_check_never_panics_r11(

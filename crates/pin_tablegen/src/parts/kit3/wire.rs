@@ -35,14 +35,14 @@ const ROLL_PROBES: usize = 32;
 const SAG_PROBES: usize = 16;
 /// Sub-steps of the support position refinement.
 const SUPPORT_REFINE: usize = 32;
-/// Default tube radius, mm (SPEC A.5).
+/// Default tube radius, mm.
 const TUBE_RADIUS_MM: f32 = 1.5;
-/// Default tube sides (SPEC A.5).
+/// Default tube sides.
 const TUBE_SIDES: u32 = 8;
-/// Default plastic ramp `width`, `height`, `thickness`, mm (SPEC A.5).
+/// Default plastic ramp `width`, `height`, `thickness`, mm.
 const RAMP_MM: [f32; 3] = [60.0, 25.0, 3.0];
 
-/// The tube style of a wireform: bound `wireform` part's, else SPEC A.5's
+/// The tube style of a wireform: bound `wireform` part's, else's
 /// defaults (1.5 mm, 8 sides, `chrome`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WireStyle {
@@ -611,7 +611,7 @@ pub fn wireform_visual(
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests of the measured ring refinement (REQ-VIS-001, issue
+    //! Unit tests of the measured ring refinement (issue
     //! #382).
 
     use super::*;

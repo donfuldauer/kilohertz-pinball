@@ -1,4 +1,4 @@
-//! Issue #85 (KP-005, REQ-VIEW-006, SPEC §4 Subphase 4.4): the table browser
+//! Issue #85 (KP-005): the table browser
 //! wired into the app. Headless and GPU-free, simulated time only (no
 //! sleeps; blocking on the I/O worker's reply channel is not sleeping).
 //!
@@ -96,7 +96,7 @@ fn tick(app: Box<LoadedApp>, n: u64) -> (u64, u64) {
     })
 }
 
-/// REQ-VIEW-006 acceptance: with `<exe dir>/tables` holding two bundles the
+/// With `<exe dir>/tables` holding two bundles the
 /// worker's scan lists both (sorted, both ready) and a load of the chosen
 /// one gives a simulation that ticks from 0 and is a different table than
 /// the first; the swapped-in table starts like a fresh `--table` run (R3).
@@ -133,7 +133,7 @@ fn req_view_006_scan_lists_both_and_load_runs_the_chosen_one() {
     assert_eq!(hash, fresh, "same state as a fresh --table start (R3)");
 }
 
-/// REQ-VIEW-006: a broken bundle and a missing path fail with an error
+/// A broken bundle and a missing path fail with an error
 /// text; the worker keeps serving the following scan and load.
 #[test]
 fn req_view_006_failed_loads_keep_the_worker_serving() {
@@ -156,7 +156,7 @@ fn req_view_006_failed_loads_keep_the_worker_serving() {
     assert_eq!(ok.sim.sim().tick(), 0);
 }
 
-/// REQ-VIEW-006: replies come back in request order; dropping the worker
+/// Replies come back in request order; dropping the worker
 /// with requests still queued joins it (no hang).
 #[test]
 fn req_view_006_replies_in_order_and_drop_joins() {
@@ -186,7 +186,7 @@ fn req_view_006_replies_in_order_and_drop_joins() {
     drop(w);
 }
 
-/// REQ-VIEW-006: `--table` (any form) disables the browser; otherwise the
+/// `--table` (any form) disables the browser; otherwise the
 /// folder is `<exe dir>/tables`, a configured `tables_dir` wins, and a bare
 /// executable name gives `./tables`.
 #[test]
@@ -217,7 +217,7 @@ fn controller(dir: &Path, tables: Vec<TableEntry>, browser: bool) -> MenuControl
     c
 }
 
-/// REQ-VIEW-006: the menu hands loads and rescans to the app (enabled
+/// The menu hands loads and rescans to the app (enabled
 /// browser): one-shot flags, `Loading` until `finish_load`, `Busy` refusal,
 /// `Loaded` records `last_table` and closes, `Failed` keeps the error. With
 /// the browser disabled the #84 answer (`LOAD_NOT_WIRED`) is unchanged.
@@ -279,7 +279,7 @@ fn req_view_006_menu_hand_off() {
     assert!(!c.take_rescan_request());
 }
 
-/// REQ-VIEW-006 full headless flow: worker scan -> menu list -> pick table 2
+/// Full headless flow: worker scan -> menu list -> pick table 2
 /// -> worker load -> `finish_load(Ok)`; `last_table` is the chosen bundle
 /// and `config.toml` round-trips it.
 #[test]

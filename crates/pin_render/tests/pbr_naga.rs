@@ -27,7 +27,7 @@ fn every_module_is_listed_once_and_non_empty() {
     }
 }
 
-/// SPEC §5.1: validate both forward modules, but expose just the selected
+/// Validate both forward modules, but expose just the selected
 /// variant under the common pipeline name on each browser backend.
 #[test]
 fn inventory_covers_each_browser_forward_shader_once() {

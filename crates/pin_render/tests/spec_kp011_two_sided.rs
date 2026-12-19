@@ -1,6 +1,6 @@
 //! KP-011 / #91 Independent Tester GPU spec tests: two-sided single-winding
-//! meshes (`DrawItem::double_sided` / `.with_double_sided`), under policy D30:
-//! analytic pixel radiance assertions first (REQ-VIS-001, docs/SPEC.md §7.4).
+//! meshes (`DrawItem::double_sided` / `.with_double_sided`), under policy:
+//! analytic pixel radiance assertions first.
 #![cfg(feature = "gpu-tests")]
 #![allow(clippy::needless_range_loop)]
 
@@ -147,7 +147,7 @@ fn render(
     img
 }
 
-/// REQ-VIS-001: `DrawItem::new` defaults `double_sided` to `false`, and
+/// `DrawItem::new` defaults `double_sided` to `false`, and
 /// `DrawItem::with_double_sided` sets it cleanly.
 #[test]
 fn req_vis_001_draw_item_double_sided_default_and_builder() {
@@ -178,7 +178,7 @@ fn req_vis_001_draw_item_double_sided_default_and_builder() {
     assert!(transparent_two_sided.double_sided);
 }
 
-/// REQ-VIS-001 (D30a analytic radiance):
+/// Analytic radiance:
 /// A single-winding quad facing +z viewed from -z:
 /// 1. With `double_sided: false`, back-face culling culls it -> centre equals `clear`.
 /// 2. With `double_sided: true`, back face is drawn and shaded with flipped normal `[0, 0, -1]`,
@@ -304,7 +304,7 @@ fn req_vis_001_single_winding_quad_seen_from_behind_matches_flipped_normal_radia
     );
 }
 
-/// REQ-VIS-001: Front face of a `double_sided: true` quad viewed from `+z` matches
+/// Front face of a `double_sided: true` quad viewed from `+z` matches
 /// `double_sided: false` pixel-for-pixel and matches analytic Lambert radiance.
 #[test]
 fn req_vis_001_front_face_double_sided_matches_single_sided_pixel_for_pixel() {
@@ -357,7 +357,7 @@ fn req_vis_001_front_face_double_sided_matches_single_sided_pixel_for_pixel() {
     assert!(checked > 400);
 }
 
-/// REQ-VIS-001: Two-sided rendering works cleanly with 4x MSAA and with mirrored
+/// Two-sided rendering works cleanly with 4x MSAA and with mirrored
 /// transforms (`det(model) < 0`), for both `double_sided: true` and `double_sided: false`.
 #[test]
 fn req_vis_001_msaa_4x_and_mirrored_transform_two_sided() {
@@ -453,7 +453,7 @@ fn req_vis_001_msaa_4x_and_mirrored_transform_two_sided() {
 
     // Also verify a transparent (blended) draw with `double_sided: true` renders cleanly
     // under 4x MSAA (note: ClearAcrylic always uses a two-pass back-then-front blended
-    // draw per DECISIONS.md "5.2 — acrylic", so even `double_sided: false` renders its
+    // draw, so even `double_sided: false` renders its
     // back pass when seen from behind). Verify both render identically and respond to -z light.
     let mut glass_single = DrawItem::new(quad, IDENTITY, MaterialKind::ClearAcrylic);
     glass_single.double_sided = false;

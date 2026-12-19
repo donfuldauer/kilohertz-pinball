@@ -1,6 +1,6 @@
 ---
 name: triage
-description: "The Orchestrator's inline fast path for classifying obviously small Kilohertz Pinball work items (T0/T1 fixes, CodeRabbit nits, docs and run-log edits, CI tweaks) under docs/PROCESS.md P4, and the procedure for batching one review round or push (P5). Do NOT use it for issue implementations, Independent Tester tasks, investigations, gate failures, or anything that fails the eligibility checks; those go to the work-classifier."
+description: "The Orchestrator's inline fast path for classifying obviously small Kilohertz Pinball work items (T0/T1 fixes, CodeRabbit nits, docs edits, CI tweaks) under docs/PROCESS.md P4, and the procedure for batching one review round or push (P5). Do NOT use it for issue implementations, Independent Tester tasks, investigations, gate failures, or anything that fails the eligibility checks; those go to the work-classifier."
 ---
 
 # triage (PROCESS.md P4 "Fast path", P5 "Batching")
@@ -11,7 +11,7 @@ task-executor and checked by the work-verifier. The fast path never routes T2 or
 
 ## 1. Eligibility (ALL must hold)
 
-- The item is a fix, a CodeRabbit finding, a docs or run-log edit or a CI tweak (never an issue
+- The item is a fix, a CodeRabbit finding, a docs edit or a CI tweak (never an issue
   implementation, an Independent Tester task, an investigation, or a gate failure).
 - The tier is clearly T0 (Haiku 5.5 / Flash-Lite) or T1 (Sonnet 5.5 / Flash).
 - It touches one module or docs only.
@@ -27,8 +27,8 @@ If the validity or cause is unclear, the item goes to the issue-investigator fir
 handled by the investigator's verdict: `valid-defect` is triaged again from its report (fast
 path if it now passes every check, else the work-classifier); `valid-but-deferred` or
 `pre-existing` is "Deferred" (PROCESS.md P6 "Gate reviews" step 4): open the investigator's new `work-unit`
-issue (attached to its tracking issue) or commit its `docs/DECISIONS.md` entry, reply with the
-link and resolve, with no Fixer, unless it is an unfixed security issue or a verified unfixed
+issue (attached to its tracking issue) or post its decision (R8) as a comment on the review PR,
+reply with the link and resolve, with no Fixer, unless it is an unfixed security issue or a verified unfixed
 correctness defect (P6 "Gate reviews" step 4 exceptions): then the thread stays unresolved and the item goes
 to the work-classifier for a fix; `not-a-defect` is "Not a defect": reply with its evidence
 and resolve per P6 "Gate reviews" step 4, with no Fixer. Any other failing check, or an unsure Orchestrator,
@@ -40,8 +40,8 @@ sends the item to the work-classifier.
 2. Triage each one as fast-path T0, fast-path T1, investigator, or classifier.
 3. Send findings whose validity or cause is unclear to the issue-investigator first (in
    parallel when independent). Map by verdict as in §1: `valid-defect` is triaged again from its
-   report; `valid-but-deferred` or `pre-existing` is "Deferred" (new issue or DECISIONS.md entry,
-   reply with the link, resolve; but an unfixed security issue or verified unfixed correctness
+   report; `valid-but-deferred` or `pre-existing` is "Deferred" (new issue or a decision comment
+   on the review PR, reply with the link, resolve; but an unfixed security issue or verified unfixed correctness
    defect stays unresolved and goes to the classifier for a fix); `not-a-defect` is "Not a
    defect" (reply with its evidence, resolve). Neither of the last two gets a Fixer.
 4. Before the classifier call, move any fast-path item that touches a file also touched by a
@@ -56,12 +56,13 @@ sends the item to the work-classifier.
    of different tiers touch the same file, put them in one brief at the higher tier.
 6. Spawn executors, in parallel when owned paths do not overlap.
 7. Run ONE work-verifier on the resulting head commit covering every item in the round whenever
-   the round changed the head (executor fixes, or a commit such as a `docs/DECISIONS.md` entry
-   for a deferred finding; a round that only appends to the shared files uses the verifier's
-   log-only case). Skip it only when the head is unchanged (for example every finding was
-   answered as not a defect): the previous verifier pass on that head still satisfies P6 routine step 3,
+   the round changed the head (executor fixes). Skip it only when the head is unchanged (for
+   example every finding was answered as not a defect, or deferred to a new issue or a decision
+   comment): the previous verifier pass on that head still satisfies P6 routine step 3,
    and the replies carry the investigator's evidence.
-8. Reply to and resolve threads per PROCESS.md P6 "Gate reviews" step 4.
+8. On a gate review, post the round's `fix paths: <paths>` comment on the review PR before the
+   verifier run (PROCESS.md P5 unit gate item 8). Reply to and resolve threads per PROCESS.md P6
+   "Gate reviews" step 4.
 
 ## 3. Fixer brief template
 
@@ -73,7 +74,7 @@ WORK ITEM <#issue / PR finding id>: <title>          AGENT: task-executor
 ROLE: Fixer
 MODEL: <Haiku 5.5 | Sonnet 5.5 | Flash-Lite | Flash>   TIER: T0 | T1
 BRANCH: <branch>   PR: <number>
-ISSUE: #<n>   PLAN ID: KP-<NNN>   REQUIREMENTS: <SPEC sections / REQ IDs touched, or none>
+ISSUE: #<n>   PLAN ID: KP-<NNN>   REQUIREMENTS: <the issue's requirements the findings touch, or none>
 
 OWNED PATHS (you may modify only these):
   <every file the findings touch, plus the regression test file for each code finding, nothing else>
@@ -114,12 +115,12 @@ REPORT FORMAT
   requirements: <each item -> met (test or evidence) | not met>
   gate results: <per command>
   threads: <thread URL -> what changed, commit>
-  decisions logged: <DECISIONS.md section titles, or none>
+  decisions: <Decision / Rationale / Alternatives for the PR description, or none>
   contract-change requests: <list, or none>
 ```
 
-## 4. Run-log convention
+## 4. Recording fast-path routing
 
-Rows routed by the fast path start the Notes column with `triage`, followed by the tier and a
-one-line reason (the Model column keeps the model; Status as usual), for example:
+The PR description's **Model routing** section lists each item routed by the fast path as
+`triage`, followed by the tier and a one-line reason, for example:
 `triage T0: docs typo fix spelled out by the comment`.

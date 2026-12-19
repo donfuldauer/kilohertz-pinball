@@ -1,17 +1,17 @@
 //! `pin_sim`: Headless simulation: tick order, command application, record/replay and autoplay.
 //!
-//! Module directories are pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); each
+//! Module directories are pre-stubbed by Subphase 1.1; each
 //! module names the subphase that owns it.
 //!
 //! [`Simulation`] (Subphase 2.5) loads a table bundle (folder or `.zip`)
-//! and runs the fixed 1 kHz tick order of PLAN.md §2.2 with the ball solver,
+//! and runs the fixed 1 kHz tick order with the ball solver,
 //! flippers, mechs, the Magnus/remanence hooks, input staging and the rules
 //! script, all deterministic and GPU-free. It implements
 //! [`pin_core::sim::SimStep`] and offers a test API for state injection and
 //! queries. [`replay`] records and replays input streams to an identical
 //! [`Simulation::state_hash`]; the `pin_sim` binary is its command line
 //! (`--record-inputs`, `--replay-inputs`). [`alloc_guard`] is the counting
-//! allocator the tests wrap `step_1ms()` in (D5).
+//! allocator the tests wrap `step_1ms()` in.
 //!
 //! * [`tick`]: `step_1ms()` and the tick order.
 //! * [`commands`]: `HostCommandQueue` application (tick step 3).

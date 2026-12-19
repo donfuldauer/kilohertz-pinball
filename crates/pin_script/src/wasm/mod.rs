@@ -1,5 +1,4 @@
-//! WebAssembly (wasmtime) backend for table rules (PLAN.md §4 Subphase 4.5,
-//! D10, D25). It mirrors the Lua backend ([`crate::lua`]): the same host
+//! WebAssembly (wasmtime) backend for table rules. It mirrors the Lua backend ([`crate::lua`]): the same host
 //! API, the same validation, the same fault ("tilt") and rollback semantics,
 //! and bit-identical command streams for integer-only rules.
 //!
@@ -50,7 +49,7 @@
 //!
 //! # Sandbox
 //!
-//! * Instrumented module (D10, SPEC §3.4, #173 KP-079). Every module is
+//! * Instrumented module (#173 KP-079). Every module is
 //!   rewritten at load time by [`instrument::instrument`] after the ABI
 //!   checks, and wasmtime compiles and runs the rewritten module: its own
 //!   fuel counter (wasmtime's cost model, a global) and its weighted
@@ -88,20 +87,20 @@
 //!   unit wasmtime's start-up code charges for calling it. The `on_switch_edge` calls and the
 //!   `on_tick` of one sim tick (the same [`pin_core::HostView::tick`]) also
 //!   share the per-tick allowance of [`crate::budget::TICK_BUDGET_UNITS`]
-//!   fuel (D45, SPEC §3.4): each runs with the smaller of its own budget and
+//!   fuel: each runs with the smaller of its own budget and
 //!   what is left this tick, and the fuel it used (host-side charges such as
 //!   `id_of` included; a callback that runs out uses all it was given) is
 //!   subtracted. The allowance refills when `HostView::tick` changes and
 //!   after a successful swap. Exhausting the budget traps, and a callback
 //!   that finds nothing left this tick is not called; both are
 //!   [`ScriptError::BudgetExceeded`]. Instantiation runs no guest code
-//!   and is platform-independent (D9): data and element segments are
+//!   and is platform-independent: data and element segments are
 //!   always copied by wasmtime's metered start-up code (copy-on-write memory
 //!   images, which only some hosts support, are off), charged only to the
 //!   engine's backstop fuel, which gets exactly that cost
 //!   ([`Usage::init_fuel`]) on top, so segments never decide whether a
 //!   module loads.
-//! * Compile cost (D25). Before anything is compiled, the module is
+//! * Compile cost. Before anything is compiled, the module is
 //!   validated by wasmparser under exactly the enabled proposals and checked
 //!   against limits chosen so that **any module that passes compiles in
 //!   under 1 s and 256 MB** (release; the worst accepted modules take
@@ -203,7 +202,7 @@
 //! with the `wasmtime` feature (default). [`WasmConfig`], the limits above
 //! and the pre-compile scan (`prescan.rs`: [`check_limits`], [`op_cost`],
 //! [`Usage`]) are engine-neutral and built with every feature set (#164
-//! KP-070, REQ-WEB-001); without `wasmtime` the scan accepts binary modules
+//! KP-070); without `wasmtime` the scan accepts binary modules
 //! only (WAT text needs the `wat` crate, part of that feature).
 //!
 //! The rest of the engine-independent backend is shared too (#170 KP-076):
@@ -222,12 +221,12 @@ mod abi;
 mod host;
 #[cfg_attr(not(any(feature = "wasmtime", feature = "wasmi")), allow(dead_code))]
 mod host_core;
-/// #171 KP-077: load-time fuel instrumentation of rules modules (D10).
+/// #171 KP-077: load-time fuel instrumentation of rules modules.
 pub mod instrument;
 mod prescan;
 // #174 KP-080: the web Wasm rules backend, `WasmiBackend`: the same
-// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.3
-// (D10, REQ-WEB-006). Built with the `wasmi` feature; its rustdoc is the
+// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.3. Built with the
+// `wasmi` feature; its rustdoc is the
 // module's own (inner docs resolve links inside the module).
 #[cfg(feature = "wasmi")]
 pub mod wasmi;
@@ -278,11 +277,11 @@ pub const MAX_TABLE_ELEMENTS: usize = 65_536;
 pub const MAX_WASM_STACK_BYTES: usize = 256 * 1024;
 
 /// wasmtime's own fuel before a guest call is `BACKSTOP_FUEL_MULTIPLE ×`
-/// the call's budget `+` [`BACKSTOP_FUEL_EXTRA`] (#173 KP-079, D10). The
+/// the call's budget `+` [`BACKSTOP_FUEL_EXTRA`] (#173 KP-079). The
 /// instrumented module's own fuel counter decides every kill point; the
 /// engine's fuel is a backstop sized so that it can never run out first
 /// (the worst measured ratio of engine fuel to the rewrite's fuel, with at
-/// least a 2× margin; DECISIONS "#173 KP-079 — engine fuel backstop").
+/// least a 2× margin).
 pub const BACKSTOP_FUEL_MULTIPLE: u64 = 16_384;
 
 /// Constant part of the engine fuel backstop (see
@@ -334,7 +333,7 @@ fn engine() -> Result<&'static Engine, ScriptError> {
                 // (Linux memfd); elsewhere wasmtime copies data segments in
                 // its start-up code, which charges fuel. Off everywhere, so
                 // instantiation does the same metered work on every
-                // platform (D9; see `Usage::init_fuel`).
+                // platform (see `Usage::init_fuel`).
                 .memory_init_cow(false)
                 .max_wasm_stack(MAX_WASM_STACK_BYTES)
                 // Proposals rules code does not need (see `prescan::FEATURES`).
@@ -822,7 +821,7 @@ pub struct WasmScriptBackend {
     live: Live,
     names: Arc<IdTables>,
     cfg: WasmConfig,
-    /// The per-tick fuel allowance shared by a tick's callbacks (D45).
+    /// The per-tick fuel allowance shared by a tick's callbacks.
     tick_budget: TickBudget,
     faulted: bool,
     fault_count: u32,
@@ -873,7 +872,7 @@ impl WasmScriptBackend {
     /// (imports, exports, declared sizes against `cfg`) without
     /// instantiating it. May run on any thread.
     ///
-    /// Every module is instrumented (#173 KP-079, D10): after the ABI
+    /// Every module is instrumented (#173 KP-079): after the ABI
     /// checks on the original binary, [`instrument::instrument`] rewrites it
     /// with its own fuel counter and weighted call-depth counter, and the
     /// rewritten module is what wasmtime compiles and runs. A module using
@@ -937,7 +936,7 @@ impl WasmScriptBackend {
         self.live = new;
         self.faulted = false;
         // The new instance starts with a full allowance, also when the swap
-        // happens inside a tick whose allowance the old one used up (D45).
+        // happens inside a tick whose allowance the old one used up.
         self.tick_budget = TickBudget::new();
         Ok(())
     }
@@ -984,7 +983,7 @@ impl WasmScriptBackend {
         if self.faulted {
             return;
         }
-        // D45: `on_switch_edge` and `on_tick` share the tick's allowance;
+        // `on_switch_edge` and `on_tick` share the tick's allowance;
         // `on_init` is not counted.
         let counted = !matches!(entry, Entry::Init);
         let mut fuel = self.cfg.fuel_per_callback;
@@ -1050,7 +1049,7 @@ impl TableScriptBackend for WasmScriptBackend {
     }
 
     /// `prepare` + `apply_prepared` inline (developer-only path; may
-    /// allocate and overrun the tick, PLAN.md §2.3 rule 4).
+    /// allocate and overrun the tick).
     fn apply_reload(&mut self, source: &[u8]) -> Result<(), ScriptError> {
         let m = Self::prepare(source, self.cfg)?;
         self.apply_prepared(m)
@@ -1155,7 +1154,7 @@ mod tests {
         Ok(left + 1)
     }
 
-    /// D9 (macOS CI regression): segment initialisation is metered code on
+    /// MacOS CI regression: segment initialisation is metered code on
     /// every host (no copy-on-write images) and is paid for on top of the
     /// budget, exactly, so the start function always gets
     /// `fuel_per_callback` and loading never depends on the platform. With
@@ -1196,7 +1195,7 @@ mod tests {
             "(elem (i32.const 0) func $f) (elem (i32.const 1) funcref (ref.func $f)) \
              (elem (i32.const 2) func $f $f)"
                 .to_owned(),
-            // KP-047 (SPEC 4.5): an expression-form segment is never
+            // KP-047: an expression-form segment is never
             // precomputed, even with no items: it costs its offset
             // expression and ends the precomputed run.
             "(elem (i32.const 0) funcref)".to_owned(),
@@ -1206,7 +1205,7 @@ mod tests {
             "(elem (i32.const 0) funcref) (elem (i32.const 1) funcref)".to_owned(),
             // ... while an empty function-index segment still is.
             "(elem (i32.const 0) func) (elem (i32.const 1) func $f)".to_owned(),
-            // KP-047 (SPEC 4.5): reference-typed global initialisers are
+            // KP-047: reference-typed global initialisers are
             // evaluated by the start-up code; numeric constants are free.
             "(global funcref (ref.func $f))".to_owned(),
             "(global funcref (ref.null func))".to_owned(),
@@ -1225,8 +1224,7 @@ mod tests {
             }
         }
         // #173 KP-079: `externref` modules are refused by the
-        // instrumentation (DECISIONS "#171 KP-077 — Exact SSA emulation for
-        // bulk-size constants; externref rejected"); they were measured here
+        // instrumentation; they were measured here
         // before every module was instrumented.
         let externref = [
             "(table $e 8 externref) (elem (i32.const 0) func $f) \
@@ -1247,7 +1245,7 @@ mod tests {
         assert_eq!(start_budget(&start, 2), Err(ScriptError::BudgetExceeded));
     }
 
-    // ---- D45 per-tick budget (#169 KP-075, REQ-WEB-006) ----
+    // ---- per-tick budget (#169 KP-075) ----
 
     use crate::budget::TICK_BUDGET_UNITS;
     use pin_core::CoilId;
@@ -1332,7 +1330,7 @@ mod tests {
         TICK_BUDGET_UNITS - b.tick_budget.left()
     }
 
-    /// D45, REQ-WEB-006: a callback is charged exactly the fuel it used,
+    /// A callback is charged exactly the fuel it used,
     /// whatever earlier callbacks of the tick did.
     #[test]
     fn d45_units_are_exact_fuel_req_web_006() {
@@ -1349,7 +1347,7 @@ mod tests {
         assert_eq!(before - b.tick_budget.left(), a + per * 100);
     }
 
-    /// D45 (a), REQ-WEB-006: 512 cheap edges plus `on_tick` in one tick are
+    /// 512 cheap edges plus `on_tick` in one tick are
     /// not refused, and the allowance resets on the next tick.
     #[test]
     fn d45_cheap_tick_is_not_refused_and_resets_req_web_006() {
@@ -1371,7 +1369,7 @@ mod tests {
         assert_eq!(b.fault_count(), 0);
     }
 
-    /// D45 (b), REQ-WEB-006: callbacks whose total passes 200 000 fault on
+    /// Callbacks whose total passes 200 000 fault on
     /// the first one that crosses it, which uses exactly what was left; its
     /// commands are rolled back, held coils released, and the tick's later
     /// callbacks are ignored without touching the allowance.
@@ -1415,7 +1413,7 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D45 (c), REQ-WEB-006: `on_init` is not counted. An `on_init` above
+    /// `on_init` is not counted. An `on_init` above
     /// 200 000 fuel that fits `fuel_per_callback` runs, and the same tick's
     /// callbacks still get the full allowance.
     #[test]
@@ -1442,7 +1440,7 @@ mod tests {
         assert_eq!(global(&mut b, 1), 1);
     }
 
-    /// D45 (d), REQ-WEB-006: a callback that finds the allowance at exactly
+    /// A callback that finds the allowance at exactly
     /// 0 faults without running.
     #[test]
     fn d45_zero_allowance_faults_without_running_req_web_006() {
@@ -1464,7 +1462,7 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D45 (e), REQ-WEB-006: a budget fault in tick N followed by a
+    /// A budget fault in tick N followed by a
     /// successful reload restores service; the reload refills the allowance
     /// and the next tick has a full one.
     #[test]
@@ -1488,7 +1486,7 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D45, REQ-WEB-006: the adversarial tick (callbacks of 99 % of the
+    /// The adversarial tick (callbacks of 99 % of the
     /// engine's per-callback fuel): two run, the third is killed when the
     /// allowance runs out, and exactly 200 000 fuel was used.
     #[test]
@@ -1517,7 +1515,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(24))]
 
-        /// D45, REQ-WEB-006: over random sequences of (callback cost, tick
+        /// Over random sequences of (callback cost, tick
         /// advance), a callback that fits what is left uses exactly its
         /// fuel, one that does not is killed after using exactly what was
         /// left, a tick's callbacks never use more than 200 000 fuel, and a
@@ -1708,7 +1706,7 @@ mod tests {
                     }
                     None => b.on_tick(&mut ctx),
                 }
-                // D10 item 2: the engine's fuel stays far from its
+                // Item 2: the engine's fuel stays far from its
                 // backstop (at most half of it used).
                 let engine = backstop(grant) - b.live.store.get_fuel().unwrap();
                 assert!(
@@ -1732,7 +1730,7 @@ mod tests {
         })
     }
 
-    /// #173 KP-079 acceptance 2, REQ-WEB-006: production fuel per callback
+    /// #173 KP-079 acceptance 2: production fuel per callback
     /// is unchanged by running the instrumented module. The constants were
     /// recorded with this same scripted run on the backend before it
     /// instrumented modules (base 0c254b6, store fuel): callbacks, total
@@ -1818,7 +1816,7 @@ mod tests {
         v
     }
 
-    /// D10, #173 KP-079 item 2: wasmtime's own fuel is only a backstop.
+    /// #173 KP-079 item 2: wasmtime's own fuel is only a backstop.
     /// For every shape above and budgets from 1 to the engine's, the
     /// rewrite's fuel kills the callback (`why == WHY_FUEL`, the whole
     /// grant used) while the engine used at most half its backstop (the
@@ -1855,7 +1853,7 @@ mod tests {
         assert!(worst * 2 <= BACKSTOP_FUEL_MULTIPLE, "worst ratio {worst}");
     }
 
-    /// D10: a backstop trap (wasmtime's own fuel running out first, with
+    /// A backstop trap (wasmtime's own fuel running out first, with
     /// `why` still 0) still classifies as `BudgetExceeded`.
     #[test]
     fn backstop_trap_is_a_budget_fault_d10() {
@@ -1874,7 +1872,7 @@ mod tests {
         assert_eq!(live.classify(&e), ScriptError::BudgetExceeded);
     }
 
-    // ---- the instrumented module (#173 KP-079, D10, REQ-WEB-006) ----
+    // ---- the instrumented module (#173 KP-079) ----
 
     /// Entry points every test module below needs.
     const ENTRY: &str = r#"(memory (export "memory") 1)
@@ -1886,7 +1884,7 @@ mod tests {
         !b.is_faulted()
     }
 
-    /// D10, REQ-WEB-006: every module is instrumented before it is
+    /// Every module is instrumented before it is
     /// compiled (the compiled module exports the instrumentation's
     /// globals and helpers); a module using `externref` is refused
     /// first by `abi::check_module` with `module uses externref (not
@@ -1961,7 +1959,7 @@ mod tests {
         )
     }
 
-    /// SPEC §3.4, REQ-WEB-006 (acceptance 4): through the backend, the
+    /// Acceptance 4: through the backend, the
     /// recursion completes for exactly n ≤ 2 338 / 711 / 229 / 78 / 15
     /// frames with 0 / 16 / 64 / 200 / 1 000 live locals; one more frame,
     /// and unbounded recursion, fault with the depth counter's error
@@ -2087,7 +2085,7 @@ mod tests {
         );
     }
 
-    /// SPEC §3.4, #173 KP-079 item 6: `id_of` charges exactly `len + 1`
+    /// #173 KP-079 item 6: `id_of` charges exactly `len + 1`
     /// through the instrumentation's fuel global inside a callback, and a
     /// charge above what is left empties it and is a budget fault.
     #[test]
@@ -2180,7 +2178,7 @@ mod tests {
         assert_eq!(live.why(), WHY_DEPTH, "why global untouched");
     }
 
-    /// D10, SPEC §3.4: hot reload of instrumented modules carries state
+    /// Hot reload of instrumented modules carries state
     /// through `save_state` / `alloc_state` / `restore_state`, each run
     /// through the fuel global; a `restore_state` that runs out of fuel
     /// fails the swap with `BudgetExceeded` and the old instance's module
@@ -2225,7 +2223,7 @@ mod tests {
     }
 
     proptest! {
-        /// D10 item 2: the backstop is at least `BACKSTOP_FUEL_MULTIPLE`
+        /// Item 2: the backstop is at least `BACKSTOP_FUEL_MULTIPLE`
         /// times the budget plus the extra, monotonic, and saturates.
         #[test]
         fn backstop_is_a_saturating_multiple_d10(a in any::<u64>(), b in any::<u64>()) {
@@ -2305,7 +2303,7 @@ mod neutral_tests {
         m.finish()
     }
 
-    /// REQ-WEB-001: `check_limits` builds and scans binary modules without
+    /// `check_limits` builds and scans binary modules without
     /// any backend feature.
     #[test]
     fn prescan_counts_binary_modules_req_web_001() {

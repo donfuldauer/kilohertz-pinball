@@ -1,4 +1,4 @@
-//! Appendix A/C fixtures parse, round-trip, reject unknown keys and wrong
+//! C fixtures parse, round-trip, reject unknown keys and wrong
 //! schema versions; every parser survives random input.
 
 use pin_core::schema::physics::DEFAULT_PHYSICS_TOML;
@@ -25,14 +25,6 @@ fn parse_all(s: &str) -> [bool; 4] {
         LayoutManifest::from_toml_str(s).is_ok(),
         PhysicsDefaults::from_toml_str(s).is_ok(),
     ]
-}
-
-#[test]
-fn fixtures_are_the_appendix_examples_verbatim() {
-    let plan = include_str!("../../../docs/SPEC.md");
-    for f in [TABLE, BACKGLASS, LAYOUT] {
-        assert!(plan.contains(f), "fixture differs from SPEC.md Appendix A");
-    }
 }
 
 #[test]

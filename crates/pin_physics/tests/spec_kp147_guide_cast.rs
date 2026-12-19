@@ -1,4 +1,4 @@
-//! Black-box spec tests for #330 / KP-147: SPEC §2.1 guide cast, sliding limit (N1).
+//! Black-box spec tests for #330 / KP-147: guide cast, sliding limit (N1).
 //!
 //! A sphere grazing a straight guide wall at a very shallow closing angle from inside the
 //! 10 um skin must never end deeper than the fixed -10 um sliding limit, never report a contact
@@ -112,25 +112,25 @@ fn check_graze(gap: f32, angle: f32, speed: f32, along: f32, travel: f32) {
     }
 }
 
-/// SPEC §2.1 guide cast, N1 sliding limit: first known failing graze input.
+/// Guide cast, N1 sliding limit: first known failing graze input.
 #[test]
 fn kp147_graze_ci_input() {
     check_graze(0.0, -0.00013115104, 0.05, 0.6875021, 0.16284361);
 }
 
-/// SPEC §2.1 guide cast, N1 sliding limit: a graze that returned free while sunk.
+/// Guide cast, N1 sliding limit: a graze that returned free while sunk.
 #[test]
 fn kp147_graze_none_case_input() {
     check_graze(0.0, -9.900774e-5, 11.541877, 0.33750266, 0.12767525);
 }
 
-/// SPEC §2.1 guide cast, N1 sliding limit: third known graze input.
+/// Guide cast, N1 sliding limit: third known graze input.
 #[test]
 fn kp147_graze_third_input() {
     check_graze(0.0, -8.8778674e-5, 30.65844, 0.66250265, 0.17684664);
 }
 
-/// SPEC §2.1 guide cast, determinism: identical casts give bit-identical results.
+/// Guide cast, determinism: identical casts give bit-identical results.
 #[test]
 fn kp147_graze_repeatable() {
     let cases = [
@@ -174,7 +174,7 @@ fn cfg() -> ProptestConfig {
 proptest! {
     #![proptest_config(cfg())]
 
-    /// SPEC §2.1 guide cast, N1 sliding limit and lower-bound steps: inside-skin grazes.
+    /// Guide cast, N1 sliding limit and lower-bound steps: inside-skin grazes.
     #[test]
     fn prop_kp147_inside_skin_graze(
         gap in prop_oneof![Just(0.0f32), 0.0f32..2.0e-5],
@@ -191,7 +191,7 @@ proptest! {
         }
     }
 
-    /// SPEC §2.1 guide cast: a clearly closing ball is stopped at the wall.
+    /// Guide cast: a clearly closing ball is stopped at the wall.
     #[test]
     fn prop_kp147_clearly_closing_hits_at_the_wall(
         gap in 0.0f32..0.05,
@@ -211,7 +211,7 @@ proptest! {
         prop_assert!(r.time <= gap / r.closing + 1.0e-6 / r.closing, "late contact: {:?}", r);
     }
 
-    /// SPEC §2.1 guide cast, N1: a separating sphere is always free.
+    /// Guide cast, N1: a separating sphere is always free.
     #[test]
     fn prop_kp147_separating_is_free(
         gap in 0.0f32..2.0e-5,

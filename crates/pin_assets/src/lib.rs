@@ -1,13 +1,13 @@
 //! `pin_assets`: Bundle VFS, zip hardening, glTF loader and manifest validation.
 //!
-//! Tables are untrusted downloads (D25): every byte of a bundle is treated as
+//! Tables are untrusted downloads: every byte of a bundle is treated as
 //! hostile. [`Vfs`] reads a bundle from a folder or a `.pinbundle` / `.zip`
 //! archive with the §3.5 hardening, [`load_table`] parses and validates
 //! `table.toml` / `backglass.toml` (interning names to `u16` ids and converting
 //! to SI), and [`load_gltf`] loads meshes, PBR materials and Blender `extras`
 //! through the VFS only.
 //!
-//! Module directories are pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); all
+//! Module directories are pre-stubbed by Subphase 1.1; all
 //! four belong to Subphase 4.1.
 
 pub mod gltf;

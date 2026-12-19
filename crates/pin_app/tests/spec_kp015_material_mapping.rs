@@ -1,8 +1,8 @@
 //! #95 KP-015 independent spec tests (GPU-free): the app maps library
-//! materials to render kinds by their fields, never by name (REQ-BUILD-004,
-//! docs/SPEC.md §7: "a library of named materials ... For a part the ball
+//! materials to render kinds by their fields, never by name ("a library of named materials ... For
+//! a part the ball
 //! can touch, the same entry names its physical material ..., so a part
-//! that looks like rubber also plays like rubber"; REQ-VIS-004: distinct
+//! that looks like rubber also plays like rubber": distinct
 //! materials for chrome and brushed steel, rubber, plastic, wood, glass).
 //!
 //! Black-box against the brief's contract: `pin_app::orchestrator::
@@ -74,7 +74,7 @@ const BUILTIN: [(&str, MaterialKind); 24] = [
     ("wood_painted", MaterialKind::PaintedWood),
 ];
 
-/// REQ-BUILD-004 / REQ-VIS-004: every built-in entry of the contract maps to
+/// Every built-in entry of the contract maps to
 /// its kind.
 #[test]
 fn req_build_004_builtin_library_maps_to_the_contract_kinds() {
@@ -92,7 +92,7 @@ fn req_build_004_builtin_library_maps_to_the_contract_kinds() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// REQ-BUILD-004: the mapping of a built-in entry does not depend on its id:
+/// The mapping of a built-in entry does not depend on its id:
 /// the same fields under any other id (another built-in's id, a `pbr_*`
 /// shader name, a prefix or suffix of a name) give the same kind.
 #[test]
@@ -130,7 +130,7 @@ fn req_build_004_builtin_mapping_ignores_the_id() {
     }
 }
 
-/// REQ-BUILD-004: a rubber-looking part plays like rubber: every built-in
+/// A rubber-looking part plays like rubber: every built-in
 /// entry the app draws as Rubber names the `rubber` physical material.
 #[test]
 fn req_build_004_rubber_kind_entries_are_physically_rubber() {
@@ -147,7 +147,7 @@ fn req_build_004_rubber_kind_entries_are_physically_rubber() {
 // Requirement 4: hand-built entries
 // ---------------------------------------------------------------------------
 
-/// REQ-BUILD-004: translucent, no physical material, no emission -> Glass.
+/// Translucent, no physical material, no emission -> Glass.
 #[test]
 fn req_build_004_translucent_visual_only_is_glass() {
     for alpha in [0.05f32, 0.3, 0.8, 1.0] {
@@ -163,7 +163,7 @@ fn req_build_004_translucent_visual_only_is_glass() {
     }
 }
 
-/// REQ-BUILD-004: physical steel painted as a non-metal -> PowderCoatMetal.
+/// Physical steel painted as a non-metal -> PowderCoatMetal.
 #[test]
 fn req_build_004_painted_steel_is_powder_coat() {
     for roughness in [0.2f32, 0.5, 0.9] {
@@ -180,7 +180,7 @@ fn req_build_004_painted_steel_is_powder_coat() {
     }
 }
 
-/// REQ-BUILD-004: translucent and emissive, no physical material -> Lens.
+/// Translucent and emissive, no physical material -> Lens.
 #[test]
 fn req_build_004_translucent_emissive_is_lens() {
     for strength in [None, Some(1.0f32), Some(4.0)] {
@@ -195,7 +195,7 @@ fn req_build_004_translucent_emissive_is_lens() {
     }
 }
 
-/// REQ-BUILD-004: an opaque entry with no physical material is printed
+/// An opaque entry with no physical material is printed
 /// playfield wood whatever its numbers (the safe default).
 #[test]
 fn req_build_004_opaque_visual_only_defaults_to_playfield_wood() {
@@ -217,7 +217,7 @@ fn req_build_004_opaque_visual_only_defaults_to_playfield_wood() {
     }
 }
 
-/// REQ-BUILD-004: physical rubber is drawn as rubber even when its paint
+/// Physical rubber is drawn as rubber even when its paint
 /// numbers say metal.
 #[test]
 fn req_build_004_physical_rubber_is_rubber_even_if_metallic() {
@@ -298,7 +298,7 @@ prop_compose! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 1024, ..ProptestConfig::default() })]
 
-    /// REQ-BUILD-004 / R11: any entry (non-finite numbers, arbitrary
+    /// R11: any entry (non-finite numbers, arbitrary
     /// strings) maps without panicking, deterministically, to one of the 13
     /// kinds.
     #[test]
@@ -309,7 +309,7 @@ proptest! {
         prop_assert!(MaterialKind::ALL.contains(&a));
     }
 
-    /// REQ-BUILD-004 (no name matching): changing only the id never changes
+    /// No name matching: changing only the id never changes
     /// the kind.
     #[test]
     fn req_build_004_material_kind_ignores_the_id(m in any_def(), other in any_string()) {
@@ -318,7 +318,7 @@ proptest! {
         prop_assert_eq!(material_kind(&m), material_kind(&renamed));
     }
 
-    /// REQ-BUILD-004: renaming a built-in entry to any string (including
+    /// Renaming a built-in entry to any string (including
     /// another built-in's id) keeps its kind.
     #[test]
     fn req_build_004_builtin_kind_survives_any_rename(
@@ -336,7 +336,7 @@ proptest! {
 // Requirement 5: the glTF-name path through TableVisuals
 // ---------------------------------------------------------------------------
 
-/// REQ-VIS-004: an exact `pbr_*` shader name names its kind, including the
+/// An exact `pbr_*` shader name names its kind, including the
 /// seven new ones (the glTF path gives an exact shader name precedence).
 #[test]
 fn req_vis_004_exact_pbr_names_name_the_new_kinds() {
@@ -419,7 +419,7 @@ fn signature(p: &MaterialParams) -> [f32; 7] {
     ]
 }
 
-/// REQ-BUILD-004: generated-table meshes whose glTF material name equals a
+/// Generated-table meshes whose glTF material name equals a
 /// built-in id are drawn as the library-mapped kind (blended exactly when
 /// the kind is transparent, with that kind's parameters); `acrylic` stays
 /// transparent and `wood` stays playfield wood. Lamp-tagged meshes are
@@ -464,7 +464,7 @@ fn req_build_004_gltf_names_of_builtins_use_the_library_kind() {
     }
 }
 
-/// REQ-BUILD-004: on the grey box, `acrylic` meshes are blended with the
+/// On the grey box, `acrylic` meshes are blended with the
 /// clear-acrylic transmission and `wood` meshes carry the playfield wood's
 /// clear coat (the library mapping keeps the generated tables' look).
 #[test]

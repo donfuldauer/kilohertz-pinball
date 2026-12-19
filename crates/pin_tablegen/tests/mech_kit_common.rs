@@ -1,5 +1,4 @@
-//! Shared helpers of the Parts kit II spec tests (issue #106, KP-025,
-//! SPEC §7.4 REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007), written by the
+//! Shared helpers of the Parts kit II spec tests (issue #106, KP-025), written by the
 //! Independent Tester from the brief and the published APIs alone: the mech
 //! naming contract, the analytic collider oracle and its `MechSet`
 //! cross-check, a minimal glb JSON reader (for the `visual_of` extra the
@@ -21,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The footprint tolerance of this unit (issue #106 acceptance 1), mm.
 pub const FOOT_MM: f64 = 0.1;
-/// SPEC §7.4 REQ-VIS-001 visual/collision tolerance (and the flush-decal
+/// Visual/collision tolerance (and the flush-decal
 /// height), mm.
 pub const TOL_MM: f64 = 0.5;
 /// The shipped tables (read-only, `tables/<name>/`).
@@ -810,7 +809,7 @@ pub fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mech_kit")
 }
 
-/// The Appendix A example bundle of pin_assets (read-only): its rules,
+/// The example bundle of pin_assets (read-only): its rules,
 /// backglass, audio and display files back every fixture bundle.
 pub fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")
@@ -984,7 +983,7 @@ impl std::fmt::Debug for LegacyExtras<'_> {
     }
 }
 
-/// D25 / SPEC §4.1: the `material` extra of a node, when present, is the
+/// The `material` extra of a node, when present, is the
 /// physics material named like the node's glTF material; when that name is
 /// not a physics material name the extra must be absent. Returns whether the
 /// extra was `Some`, or the problem found.

@@ -1,5 +1,5 @@
-//! KP-017 Independent Tester, GPU-free tests of the display-texture helpers
-//! (REQ-VIEW-002, SPEC §7.1): the mip-count rule and the texture format.
+//! KP-017 Independent Tester, GPU-free tests of the display-texture helpers: the mip-count rule
+//! and the texture format.
 
 use pin_render::displays::{DISPLAY_TEXTURE_FORMAT, mip_level_count};
 use proptest::prelude::*;
@@ -35,20 +35,20 @@ fn req_view_002_mip_level_count_fixed_values() {
         ((0, 0), 0),
         ((u32::MAX, 1), 32),
     ] {
-        assert_eq!(mip_level_count(w, h), want, "REQ-VIEW-002 ({w},{h})");
+        assert_eq!(mip_level_count(w, h), want, "({w},{h})");
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// REQ-VIEW-002: the count is symmetric in the two sides.
+    /// The count is symmetric in the two sides.
     #[test]
     fn req_view_002_mip_count_symmetric(w in 0u32..=u32::MAX, h in 0u32..=u32::MAX) {
         prop_assert_eq!(mip_level_count(w, h), mip_level_count(h, w));
     }
 
-    /// REQ-VIEW-002: monotonic in the larger side (non-zero sides).
+    /// Monotonic in the larger side (non-zero sides).
     #[test]
     fn req_view_002_mip_count_monotonic(
         w1 in 1u32..=u32::MAX, h1 in 1u32..=u32::MAX,
@@ -60,19 +60,19 @@ proptest! {
         }
     }
 
-    /// REQ-VIEW-002: equals one plus the halvings of the larger side to 1.
+    /// Equals one plus the halvings of the larger side to 1.
     #[test]
     fn req_view_002_mip_count_is_halvings(w in 1u32..=u32::MAX, h in 1u32..=u32::MAX) {
         prop_assert_eq!(mip_level_count(w, h), halvings_plus_one(w.max(h)));
     }
 
-    /// REQ-VIEW-002: a texture whose larger side is 1 has a single level.
+    /// A texture whose larger side is 1 has a single level.
     #[test]
     fn req_view_002_mip_count_one_for_unit_side(other in 1u32..=1) {
         prop_assert_eq!(mip_level_count(1, other), 1);
     }
 
-    /// REQ-VIEW-002: a zero side gives zero levels.
+    /// A zero side gives zero levels.
     #[test]
     fn req_view_002_mip_count_zero_side(n in 0u32..=u32::MAX) {
         prop_assert_eq!(mip_level_count(0, n), 0);

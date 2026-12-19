@@ -585,7 +585,7 @@ fn req_vis_001_material_double_sided_parsing_and_defaults() {
     assert!(glb_scene.materials[1].double_sided);
 }
 
-/// REQ-VIS-001 / R11: a non-bool `doubleSided` is a malformed material
+/// R11: a non-bool `doubleSided` is a malformed material
 /// field. It follows the loader's policy for malformed material fields (the
 /// whole document is rejected with `AssetError::Gltf`, as for an overflowing
 /// `roughnessFactor`) and never panics.
@@ -631,7 +631,7 @@ mod double_sided_fuzz {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
-        /// REQ-VIS-001 / R11: any `doubleSided` value loads without panicking;
+        /// R11: any `doubleSided` value loads without panicking;
         /// a bool is read as given and anything else is a `Gltf` error.
         #[test]
         fn req_vis_001_double_sided_random_values_never_panic(value in json_value()) {

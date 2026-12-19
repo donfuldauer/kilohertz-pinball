@@ -1,4 +1,4 @@
-//! REQ-VIS-004 (SPEC §7.4, issue #107 brief requirement 4), Independent
+//! (issue #107 brief requirement 4), Independent
 //! Tester, black box: each `[[lamps]]` entry with a `position` is drawn as
 //! `visual:lamp:<id>` (owner `lamp:<id>`, layer 0): a GI bulb of the bound
 //! `gi_bulb` part (default 10 × 20 mm), a flasher dome of the bound
@@ -53,8 +53,7 @@ fn bulb_problems(id: &str, v: &[V3], pos: V3, diameter: f64, height: f64) -> Vec
 
 /// The problems of an insert lens: plan centre within 0.5 mm of the lamp,
 /// plan size = `size` within 0.5 mm (`square`; else only the longer side,
-/// the layout `[[inserts]]` `rect` convention being `size` × `size` / 2:
-/// DECISIONS "#107 tester — Insert lens size"), top = z + `lift` within
+/// the layout `[[inserts]]` `rect` convention being `size` × `size` / 2), top = z + `lift` within
 /// 0.05 mm.
 fn lens_problems(id: &str, v: &[V3], pos: V3, size: f64, lift: f64, square: bool) -> Vec<String> {
     if v.is_empty() {
@@ -105,7 +104,7 @@ fn verts(scene: &GltfScene, id: &str) -> Vec<V3> {
     node_vertices(scene, &format!("visual:lamp:{id}"))
 }
 
-/// REQ-VIS-004 (brief requirement 4): bulbs and domes, bound and default,
+/// Brief requirement 4: bulbs and domes, bound and default,
 /// at and below the playfield, with `lamp_lens` and the contract extras.
 #[test]
 fn req_vis_004_gi_bulbs_and_flasher_domes_follow_part_and_position() {
@@ -141,7 +140,7 @@ fn req_vis_004_gi_bulbs_and_flasher_domes_follow_part_and_position() {
     assert!(bad.is_empty(), "bulbs and domes:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-004 (brief requirement 4): insert lenses of the bound `insert`
+/// Brief requirement 4: insert lenses of the bound `insert`
 /// parts (round 18 mm with lift 0.5; rectangle 20 mm with the default lift
 /// 0.1), `insert_lens`; an insert lamp without a part has no node.
 #[test]
@@ -176,7 +175,7 @@ fn req_vis_004_insert_lenses_follow_size_lift_and_position() {
     assert!(bad.is_empty(), "insert lenses:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-004 (brief requirement 4, "several values"): the bound bulb's
+/// Brief requirement 4, "several values": the bound bulb's
 /// and dome's `diameter` and `height` swept; the drawing follows each.
 #[test]
 fn req_vis_004_bulb_and_dome_sizes_sweep() {
@@ -218,7 +217,7 @@ fn req_vis_004_bulb_and_dome_sizes_sweep() {
     assert!(bad.is_empty(), "bulb sizes:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-004 (brief requirement 4): lamps without `position` (a GI
+/// Brief requirement 4: lamps without `position` (a GI
 /// lamp, the backglass flasher) get no node and no error; a
 /// `tablegen:backbox.` lamp with a position gets none either; no other
 /// `visual:lamp:` node exists than those of lamps with a position.

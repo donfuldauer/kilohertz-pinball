@@ -1,8 +1,8 @@
-//! `physics_defaults.toml` (PLAN.md Appendix C) and per-table `[physics]` overrides.
+//! `physics_defaults.toml` and per-table `[physics]` overrides.
 //!
 //! Units: tunables are SI except `magnet_remanence_tau_ms`,
 //! `flipper_coil_rise_ms` and `flipper_coil_fall_ms` (milliseconds), so the
-//! values match the Appendix C table literally.
+//! values match the table literally.
 
 use super::{Manifest, SchemaError, manifest_io};
 use crate::materials::{Material, MaterialPair, lookup_pair};
@@ -37,7 +37,7 @@ impl FeelWindow {
     }
 }
 
-/// The Appendix C tunables.
+/// The tunables.
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tunables {
@@ -92,7 +92,7 @@ fn default_flipper_coil_fall_ms() -> Tunable {
     }
 }
 
-/// The Appendix C feel windows.
+/// The feel windows.
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FeelWindows {
@@ -517,7 +517,7 @@ pub struct TiltBobDefaults {
     pub restitution: f32,
 }
 
-/// Steel–rubber restitution used when the pair table lacks that pair (Appendix C).
+/// Steel–rubber restitution used when the pair table lacks that pair.
 pub const FALLBACK_RUBBER_RESTITUTION: f32 = 0.65;
 
 /// A table's optional `[physics]` section: any tunable may be overridden.
@@ -712,7 +712,7 @@ mod tests {
         );
     }
 
-    /// CR-014 (REQ-FEEL-001): a `physics_defaults.toml` written before the
+    /// CR-014: a `physics_defaults.toml` written before the
     /// coil time constants became tunables still parses, with the documented
     /// defaults and bounds; the documented fallback lies inside its bounds.
     #[test]

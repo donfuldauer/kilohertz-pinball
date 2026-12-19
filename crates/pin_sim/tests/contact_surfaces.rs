@@ -1,4 +1,4 @@
-//! SPEC §2.4. The same steel ball hitting a passive ring with different skins.
+//! The same steel ball hitting a passive ring with different skins.
 #![cfg(feature = "native-backends")]
 mod sim_support;
 

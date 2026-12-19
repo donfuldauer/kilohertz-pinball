@@ -190,7 +190,7 @@ fn cam_at(eye: [f32; 3], target: [f32; 3]) -> PbrCamera {
 }
 
 proptest! {
-    /// REQ-CAM-005 / SPEC §5.2: identical cameras give exactly `screen_motion`.
+    /// Identical cameras give exactly `screen_motion`.
     #[test]
     fn req_cam_005_between_same_camera_is_screen_motion(
         x in -2.0f32..2.0, y in -2.0f32..2.0, z in -2.0f32..2.0,
@@ -215,7 +215,7 @@ proptest! {
         }
     }
 
-    /// REQ-CAM-005: a camera moving with the ball by velocity·shutter gives no blur.
+    /// A camera moving with the ball by velocity·shutter gives no blur.
     #[test]
     fn req_cam_005_following_camera_has_no_blur(
         x in -0.5f32..0.5, z in -0.5f32..0.5,
@@ -231,7 +231,7 @@ proptest! {
     }
 }
 
-/// REQ-CAM-005: still-camera blur is unchanged; a ball moving with the
+/// Still-camera blur is unchanged; a ball moving with the
 /// camera has none.
 #[test]
 fn req_cam_005_following_vs_still_camera() {
@@ -253,7 +253,7 @@ fn req_cam_005_following_vs_still_camera() {
     assert!(still.displacement_px[0] > 1.0);
 }
 
-/// REQ-CAM-005: a camera-only move shifts a resting ball by the difference of
+/// A camera-only move shifts a resting ball by the difference of
 /// its two projections.
 #[test]
 fn req_cam_005_camera_only_move() {
@@ -272,7 +272,7 @@ fn req_cam_005_camera_only_move() {
     assert_eq!(m.center_px, b);
 }
 
-/// REQ-CAM-005: `None` behind either camera's near plane or on bad input.
+/// `None` behind either camera's near plane or on bad input.
 #[test]
 fn req_cam_005_between_none_rules() {
     let prev = cam();
@@ -303,7 +303,7 @@ fn req_cam_005_between_none_rules() {
     assert!(screen_motion_between(&prev, &cur, &inf, 0.01, 64, 64).is_none());
 }
 
-/// SPEC §5.2. Motion tags in the HDR attachment are private to a frame.
+/// Motion tags in the HDR attachment are private to a frame.
 /// Reusing draw zero in a standalone scene must preserve ordinary RGBA.
 #[cfg(feature = "gpu-tests")]
 #[test]
@@ -363,7 +363,7 @@ fn motion_tags_do_not_escape_the_frame() {
     assert_eq!(untagged.hdr.pixels, standalone.pixels);
 }
 
-/// REQ-CAM-005 chain level: history is used by `encode`, cleared by
+/// Chain level: history is used by `encode`, cleared by
 /// `reset_camera_history` and `resize`, and not advanced by readbacks.
 #[cfg(feature = "gpu-tests")]
 #[test]

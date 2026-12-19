@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC8 (REQ-WEB-026): the pins in scripts/web/tools.lock against their publishers.
+# #178 KP-084 AC8: the pins in scripts/web/tools.lock against their publishers.
 #   - format: every non-comment row has 9 columns, https URLs, all three platform keys have a
 #     wasi-sdk and a binaryen row, and fetch_tools.sh --print accepts the file
 #   - wasm-bindgen-cli's version equals Cargo.lock's wasm-bindgen

@@ -1,4 +1,4 @@
-//! Pre-compile limits (D25): everything [`super::WasmScriptBackend::prepare`]
+//! Pre-compile limits: everything [`super::WasmScriptBackend::prepare`]
 //! checks before wasmtime compiles a module, so that any module that passes
 //! compiles in well under a second (Subphase 4.5 fix rounds 1–3).
 //!
@@ -315,7 +315,7 @@ pub struct Usage {
     /// instance before the module's own start function runs (copy-on-write
     /// memory images are off, so this code runs on every host).
     /// [`super::Live::new`] adds it to the start budget, so instantiation
-    /// costs the guest nothing on any platform (D9).
+    /// costs the guest nothing on any platform.
     ///
     /// It is exact (measured against the engine: the start budget is left
     /// untouched, never more and never less) and is the sum of:
@@ -870,7 +870,7 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1024))]
 
-        /// R11, D25: the pre-scan returns, never panics, on arbitrary bytes,
+        /// R11: the pre-scan returns, never panics, on arbitrary bytes,
         /// on arbitrary bytes after a valid header, and on a valid module
         /// with random bytes overwritten, inserted or cut off.
         #[test]

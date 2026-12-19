@@ -1,18 +1,18 @@
 //! Latency profiler (Subphase 7.1): the HUD data model and its
 //! renderer-agnostic text.
 //!
-//! Metrics (PLAN 7.1):
+//! Metrics:
 //!
 //! * **Tick time**: wall-clock ns of one `step_1ms`, judged at the 99.9th
 //!   percentile against [`TICK_P99_9_TARGET_NS`] (strictly below 0.35 ms).
 //! * **Input latency**: ns from an input event's SDL timestamp
 //!   ([`InputEvent::timestamp_ns`]) to the start of the tick in which the
-//!   input took effect (for a flipper, the tick its coil is energised;
-//!   REQ-LAT-005), judged at the 99th percentile against
+//!   input took effect (for a flipper, the tick its coil is energised), judged at the 99th
+//!   percentile against
 //!   [`INPUT_P99_TARGET_NS`] (at most 1.5 ms). See [`input_latency`] for
 //!   the clock domain and the clamping of future timestamps.
 //!
-//! # Clock domain (REQ-LAT-004, REQ-LAT-005)
+//! # Clock domain
 //!
 //! The sim loop gates queued events on their raw SDL timestamp against its
 //! epoch and hands the step each event re-stamped onto the **tick clock**
@@ -32,7 +32,7 @@
 //!   (p50 / p99 / max).
 //! * **Command-queue overflows**: the script command queue's overflow count
 //!   (kept by `pin_sim`, [`pin_sim::Simulation::script_queue_overflows`];
-//!   the queue struct itself is unchanged, PLAN §3.4) plus the orchestrator's
+//!   the queue struct itself is unchanged) plus the orchestrator's
 //!   input-overflow ticks
 //!   ([`SimLoop::input_overflow_ticks`](crate::orchestrator::SimLoop::input_overflow_ticks)).
 //!
@@ -121,7 +121,7 @@ pub struct InputLatency {
 /// the applying tick. The loop measures exactly that
 /// ([`SimLoop::run_ticks_profiled`](crate::orchestrator::SimLoop::run_ticks_profiled)).
 ///
-/// **Applying tick (REQ-LAT-005).** The tick that delivers an event is the
+/// **Applying tick.** The tick that delivers an event is the
 /// tick in which the simulation applies it (for a flipper button, the tick
 /// its coil is energised or released), so the latency runs to the start of
 /// the tick in which the input took effect, not to an earlier tick in which
@@ -255,7 +255,7 @@ impl Profiler {
 
 /// The sim thread's writer: tick time, input latency and the script command
 /// queue's overflow count. Every method is O(1), lock-free and
-/// allocation-free (callable from `step_1ms`, D5).
+/// allocation-free (callable from `step_1ms`).
 #[derive(Debug)]
 pub struct SimProfiler {
     shared: Arc<Shared>,
@@ -306,7 +306,7 @@ impl SimProfiler {
 /// ([`SimLoop::input_overflow_ticks`](crate::orchestrator::SimLoop::input_overflow_ticks))
 /// and, when the loop measures it
 /// ([`SimLoop::run_ticks_profiled`](crate::orchestrator::SimLoop::run_ticks_profiled)),
-/// the input latency from each event's raw SDL stamp (REQ-LAT-005). O(1)
+/// the input latency from each event's raw SDL stamp. O(1)
 /// per sample, lock-free, allocation-free.
 #[derive(Debug)]
 pub struct LoopProfiler {
@@ -395,7 +395,7 @@ pub struct ProfilerSnapshot {
     /// Tick time, ns.
     pub tick: HistogramSummary,
     /// Input latency (SDL event timestamp to the start of the tick in which
-    /// the input took effect, REQ-LAT-005), ns.
+    /// the input took effect), ns.
     pub input: HistogramSummary,
     /// Input events whose timestamp was after the tick start (recorded as
     /// 0 ns).
@@ -516,8 +516,7 @@ where
     /// Records tick time (and the queue overflow total) only, no input
     /// latency: for a step behind a sim loop that re-stamps its events onto
     /// the tick clock and records the latency itself from the raw SDL
-    /// stamps ([`SimLoop::run_ticks_profiled`](crate::orchestrator::SimLoop::run_ticks_profiled),
-    /// REQ-LAT-005).
+    /// stamps ([`SimLoop::run_ticks_profiled`](crate::orchestrator::SimLoop::run_ticks_profiled)).
     #[must_use]
     pub fn tick_time_only(mut self) -> Self {
         self.record_inputs = false;

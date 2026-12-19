@@ -474,7 +474,7 @@ pub(crate) fn check(table: &LoadedTable, scene: &GltfScene, glb: &str) -> Vec<Vi
                 file: TABLE_FILE.to_owned(),
                 path: format!("splines[{i}]"),
                 message: format!(
-                    "wireform spline `{}` has no visual node `{name}` in {glb} (REQ-VIS-001: \
+                    "wireform spline `{}` has no visual node `{name}` in {glb} (\
                      every collider is drawn)",
                     def.id
                 ),

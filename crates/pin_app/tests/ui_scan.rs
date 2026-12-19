@@ -222,7 +222,7 @@ fn scanned_tables_drive_the_browser() {
     assert_eq!(m.tables()[3].file_name, "e_packed.pinbundle");
 }
 
-/// REQ-VIEW-006 / 4.4: cloning a `MenuState` shares each preview's pixel
+/// 4.4: cloning a `MenuState` shares each preview's pixel
 /// buffer (reference count only), so publishing never deep-copies pixels.
 #[test]
 fn req_view_006_menu_state_clone_shares_preview_pixels() {
@@ -268,7 +268,7 @@ fn req_view_006_menu_state_clone_shares_preview_pixels() {
     assert_eq!(pix(&m), pix(&c), "clone shares every pixel allocation");
 }
 
-/// REQ-VIEW-006 / 4.4: a FIFO named like an archive neither hangs the scan nor
+/// 4.4: a FIFO named like an archive neither hangs the scan nor
 /// hides its neighbours.
 #[cfg(unix)]
 #[test]

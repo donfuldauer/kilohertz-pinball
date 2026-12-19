@@ -1,7 +1,7 @@
-//! DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)", checked against
-//! `.github/workflows/ci.yml`, `.config/nextest.toml`, docs/DEVELOPMENT.md and docs/DECISIONS.md.
+//! "CI — nextest and main-only slow-test tier (amends)", checked against
+//! `.github/workflows/ci.yml`, `.config/nextest.toml` and docs/DEVELOPMENT.md.
 //!
-//! D40 as amended: the Linux `core-tests` and `gpu-tests` jobs run their tests with
+//! As amended: the Linux `core-tests` and `gpu-tests` jobs run their tests with
 //! cargo-nextest at an exact version; on pull requests `core-tests` uses the `pr` profile, which
 //! leaves out a documented slow tier; pushes to main and workflow_dispatch run the full set
 //! (default profile). Doctests stay on `cargo test --doc`. Cross jobs, coverage, replay-hash,
@@ -9,8 +9,6 @@
 
 use spec_ci::*;
 
-/// The DECISIONS.md heading of this amendment.
-const DECISION: &str = "## CI — nextest and main-only slow-test tier (amends D40)";
 /// The GPU-free crate set of `core-tests` (R5).
 const GPU_FREE: &str = "--workspace --exclude pin_render --exclude pin_audio --exclude pin_app";
 /// The GPU crate set of `gpu-tests`.
@@ -112,7 +110,7 @@ fn slow_tier() -> Vec<SlowEntry> {
     v
 }
 
-/// D40 amendment: nextest is installed at the exact pin in both Linux test jobs, through the
+/// Amendment: nextest is installed at the exact pin in both Linux test jobs, through the
 /// same action, and the run fails unless `cargo nextest --version` is exactly that pin.
 #[test]
 fn nextest_is_installed_at_the_exact_pin_in_core_gpu_and_gpu_cross_tests() {
@@ -191,7 +189,7 @@ fn nextest_runs(j: &Job) -> Vec<(Option<String>, String)> {
         .collect()
 }
 
-/// D40 amendment, deliverables 1 and 3: core-tests runs nextest over exactly the GPU-free set,
+/// Amendment, deliverables 1 and 3: core-tests runs nextest over exactly the GPU-free set,
 /// with `--profile pr` on pull_request and `--profile default` on every other event, never both.
 #[test]
 fn core_tests_selects_the_pr_profile_on_pull_requests_and_the_full_set_otherwise() {
@@ -238,7 +236,7 @@ fn core_tests_selects_the_pr_profile_on_pull_requests_and_the_full_set_otherwise
     }
     // The profile is chosen only by those flags: nothing sets NEXTEST_PROFILE. No PROPTEST_CASES
     // anywhere in ci.yml: it would override every property test's cases (proptest 1.12 applies it
-    // on top of explicit configs), and main must keep full cases (DECISIONS entry above).
+    // on top of explicit configs), and main must keep full cases (entry above).
     let text = workflow_text("ci.yml");
     assert!(
         !text.contains("NEXTEST_PROFILE"),
@@ -250,7 +248,7 @@ fn core_tests_selects_the_pr_profile_on_pull_requests_and_the_full_set_otherwise
     );
 }
 
-/// D40 amendment, deliverable 6: on a pull_request every step of core-tests and gpu-tests that
+/// Amendment, deliverable 6: on a pull_request every step of core-tests and gpu-tests that
 /// runs tests is `cargo nextest run` or `cargo test --doc`, except the standalone packages outside
 /// the workspace (tests/spec_ci, third_party/lua-src) that keep `cargo test --manifest-path`.
 /// On push and workflow_dispatch the nextest runs use the default (full) profile.
@@ -321,7 +319,7 @@ fn every_linux_test_step_is_nextest_or_doc_and_main_runs_the_full_profile() {
     }
 }
 
-/// D40 amendment, deliverable 1: the doctests of the GPU-free set keep running on every event,
+/// Amendment, deliverable 1: the doctests of the GPU-free set keep running on every event,
 /// GPU-free (R5): no GPU crate, no GPU feature, `SDL_VIDEO_DRIVER=dummy` for the job.
 #[test]
 fn core_tests_keeps_a_gpu_free_doctest_step_on_every_event() {
@@ -409,7 +407,7 @@ fn linux_gpu_trace_uses_the_single_partitioned_run() {
     assert!(job("changes").script().contains("scripts/real_shots/*"));
 }
 
-/// D40 amendment, deliverable 1: gpu-tests (lavapipe) runs nextest under Xvfb over the same
+/// Amendment, deliverable 1: gpu-tests (lavapipe) runs nextest under Xvfb over the same
 /// packages and feature, with `PIN_REQUIRE_GPU=1` and `WGPU_BACKEND` from the matrix (vulkan).
 #[test]
 fn gpu_tests_runs_nextest_under_xvfb_with_the_gpu_set() {
@@ -438,7 +436,7 @@ fn gpu_tests_runs_nextest_under_xvfb_with_the_gpu_set() {
     }
 }
 
-/// DECISIONS.md "CI — GPU cross-OS leg moves to nextest": `gpu-tests-cross` (Windows WARP, macOS
+/// `gpu-tests-cross` (Windows WARP, macOS
 /// Metal) builds with `nextest run --no-run` and runs the GPU crates under nextest's default
 /// profile, bounded by the same budget steps, with no `cargo test` and no doctest step.
 #[test]
@@ -519,9 +517,9 @@ fn gpu_cross_runs_gpu_crates_under_nextest() {
     }
 }
 
-/// D40 amendment, deliverable 3: the slow tier lives in one reviewed list. `pr` is exactly
+/// Amendment, deliverable 3: the slow tier lives in one reviewed list. `pr` is exactly
 /// `not (<slow tier>)`, the `slow` profile selects exactly the slow tier, the default profile has
-/// no filter (the full set), and the list is the one documented here and in DECISIONS.md.
+/// no filter (the full set), and the list is the one documented here.
 #[test]
 fn pr_profile_excludes_exactly_the_documented_slow_tier() {
     let cfg = nextest_toml();
@@ -560,7 +558,7 @@ fn pr_profile_excludes_exactly_the_documented_slow_tier() {
     }
 }
 
-/// D40 amendment: the cheap replay-hash, determinism, golden-digest and allocation guards stay on
+/// Amendment: the cheap replay-hash, determinism, golden-digest and allocation guards stay on
 /// pull requests (R3, R4): the slow tier names none of them.
 #[test]
 fn replay_hash_and_determinism_guards_stay_on_pull_requests() {
@@ -576,7 +574,7 @@ fn replay_hash_and_determinism_guards_stay_on_pull_requests() {
     }
 }
 
-/// D40 amendment: every slow-tier entry still names a real test, so a rename fails here loudly
+/// Amendment: every slow-tier entry still names a real test, so a rename fails here loudly
 /// instead of moving a test silently back to (or out of) the PR set. Each integration binary is
 /// `crates/<pkg>/tests/<bin>.rs`, each named test is a `fn` in it, and each entry has a comment
 /// in nextest.toml (crate, measured time, why it is not an essential PR guard).
@@ -616,7 +614,7 @@ fn every_slow_tier_entry_names_an_existing_test_and_is_commented() {
     }
 }
 
-/// D40 amendment, deliverable 2: the tests that must not overlap are serialised in nextest test
+/// Amendment, deliverable 2: the tests that must not overlap are serialised in nextest test
 /// groups with `max-threads = 1`: the GPU/window tests and pin_web's shared bundle cache.
 #[test]
 fn serial_test_groups_exist_and_are_used() {
@@ -738,12 +736,13 @@ fn serial_test_groups_exist_and_are_used() {
     );
 }
 
-/// DECISIONS.md "CI — nextest list wrapper removed": `pin_testmain` prints libtest's exact terse
+/// `pin_testmain` prints libtest's exact terse
 /// list, so nextest.toml has no experimental `wrapper-scripts`, no `scripts` table and no
 /// list-wrapper / run-wrapper key under any profile.
 #[test]
 fn nextest_toml_has_no_list_wrapper() {
-    const MSG: &str = "the list wrapper was removed once pin_testmain printed libtest's exact terse list; see DECISIONS.md \"CI — nextest list wrapper removed\"";
+    const MSG: &str =
+        "the list wrapper was removed once pin_testmain printed libtest's exact terse list";
     fn walk(path: &str, v: &toml::Value, bad: &mut Vec<String>) {
         if let Some(t) = v.as_table() {
             for (k, child) in t {
@@ -771,9 +770,8 @@ fn nextest_toml_has_no_list_wrapper() {
     assert!(bad.is_empty(), "wrapper keys {bad:?}: {MSG}");
 }
 
-/// D40 amendment, deliverable 4: the docs. The ci.yml header names nextest, the pr profile and
-/// the DECISIONS entry; DECISIONS.md has the entry with the red-main rule, the slow tier and
-/// the pin; DEVELOPMENT.md documents the local commands and the install.
+/// Amendment, deliverable 4: the docs. The ci.yml header names nextest, the pr profile and
+/// the amendment's title; DEVELOPMENT.md documents the local commands and the install.
 #[test]
 fn docs_record_the_amendment() {
     let pin = pinned_nextest();
@@ -792,31 +790,6 @@ fn docs_record_the_amendment() {
         "red main stops merges",
     ] {
         assert!(header.contains(want), "ci.yml header lacks `{want}`");
-    }
-    let decisions = read("docs/DECISIONS.md");
-    let at = decisions
-        .find(&format!("\n{DECISION}\n"))
-        .expect("DECISIONS.md has the amendment entry");
-    let entry = &decisions[at + 1..];
-    let entry = &entry[..entry[3..].find("\n## ").map_or(entry.len(), |n| n + 3)];
-    for want in [
-        "**Decision",
-        "**Rationale",
-        "**Alternatives",
-        "red `main`",
-        "PROCESS.md P6",
-        pin.as_str(),
-        "PROPTEST_CASES",
-        "doctest",
-        "default-filter",
-        "test-group",
-    ] {
-        assert!(entry.contains(want), "DECISIONS entry lacks `{want}`");
-    }
-    for e in slow_tier() {
-        let what = e.test.clone().unwrap_or_else(|| e.binary_id.clone());
-        let leaf = what.rsplit("::").next().unwrap();
-        assert!(entry.contains(leaf), "DECISIONS entry does not list {what}");
     }
     let dev = read("docs/DEVELOPMENT.md");
     for want in [

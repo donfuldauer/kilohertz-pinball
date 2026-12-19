@@ -1,4 +1,4 @@
-//! Emit a raw 640 x 360 RGBA8 D30 reference from a validated table bundle.
+//! Emit a raw 640 x 360 RGBA8 reference from a validated table bundle.
 //! No display server or SDL window is required.
 use pin_app::orchestrator::{TableRenderer, validate_table};
 use pin_render::gpu::{GpuContext, GpuOptions};

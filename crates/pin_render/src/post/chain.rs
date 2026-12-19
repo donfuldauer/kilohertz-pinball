@@ -914,7 +914,7 @@ impl PostChain {
 mod tests {
     use super::*;
 
-    // SPEC 5.2, REQ-VIS-005. The specialized variant is private to Metal.
+    // The specialized variant is private to Metal.
     #[test]
     fn metal_bloom_shader_selection_and_validation() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -932,7 +932,7 @@ mod tests {
             .unwrap();
     }
 
-    // SPEC 5.2, REQ-VIS-005. Changing quality must not latch a composite.
+    // Changing quality must not latch a composite.
     #[test]
     fn metal_composite_tracks_bloom_and_output() {
         use wgpu::Backend::{Metal, Vulkan};
@@ -958,7 +958,7 @@ mod tests {
         );
     }
 
-    // SPEC 5.2. Check both kernel footprints against the mirror boundary,
+    // Check both kernel footprints against the mirror boundary,
     // including deep levels where the final texel is almost wholly outside.
     #[test]
     fn bloom_interior_taps_and_weights() {

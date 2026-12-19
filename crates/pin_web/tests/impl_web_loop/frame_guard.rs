@@ -1,5 +1,4 @@
-//! #179 KP-085 implementer tests of the 8 ms frame guard (REQ-WEB-018,
-//! D44, D45), its acceptance mapping:
+//! #179 KP-085 implementer tests of the 8 ms frame guard, its acceptance mapping:
 //!
 //! 1. "A module using 99 999 fuel per callback never runs more than one
 //!    callback past 8 ms": a stub step whose every tick runs one or two
@@ -30,7 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Fuel of one callback of the modelled rules module.
 const FUEL_PER_CALLBACK: u64 = 99_999;
-/// The per-tick budget shared by a tick's callbacks (D45).
+/// The per-tick budget shared by a tick's callbacks.
 const TICK_BUDGET: u64 = 200_000;
 
 /// A deterministic fake `performance.now()` shared by the step and the
@@ -77,7 +76,7 @@ impl SimStep for FuelStub {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-WEB-018: per frame, every step but the last starts before
+    /// Per frame, every step but the last starts before
     /// `t0 + 8 ms`: at most one step (so at most one tick's callbacks, at
     /// most two 99 999-fuel callbacks) runs past 8 ms of script time, and
     /// nothing runs after it; a frame with due ticks runs at least one.
@@ -232,7 +231,7 @@ fn on_big_stack<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R 
         .unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
-/// REQ-WEB-018: guard-stopped frames (3 ms per tick: 3 ticks per 16 ms
+/// Guard-stopped frames (3 ms per tick: 3 ticks per 16 ms
 /// frame, owed ticks piling up until the cap drops them) leave every
 /// executed tick's hashes equal to the headless replay's.
 #[test]
@@ -246,7 +245,7 @@ fn guard_stops_keep_replay_hashes_req_web_018() {
     });
 }
 
-/// REQ-WEB-017, REQ-WEB-018: 250 ms between frames (200 ticks dropped per
+/// 250 ms between frames (200 ticks dropped per
 /// frame by the cap) leaves every executed tick's hashes equal to the
 /// headless replay's.
 #[test]

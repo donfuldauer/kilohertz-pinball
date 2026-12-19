@@ -1,4 +1,4 @@
-//! Optional rotating mechanisms (SPEC A.3b, CR-021 and CR-022).
+//! Optional rotating mechanisms (CR-021 and CR-022).
 
 use super::{Manifest, SchemaError, manifest_io};
 use serde::{Deserialize, Serialize};

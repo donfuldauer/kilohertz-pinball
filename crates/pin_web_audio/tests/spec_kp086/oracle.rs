@@ -1,4 +1,4 @@
-//! Independent oracle for the KP-086 spec tests (REQ-WEB-022, D43).
+//! Independent oracle for the KP-086 spec tests.
 //!
 //! Everything here drives native `pin_audio` directly; nothing calls the
 //! `pin_web_audio` crate under test. Shared by the `spec_kp086_*` targets

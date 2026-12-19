@@ -1,10 +1,10 @@
 //! KP-116 / #246 Independent Tester spec tests for display validation
-//! (SPEC §4 4.x). Black-box: public API only, analytic assertions only.
+//! (4.x). Black-box: public API only, analytic assertions only.
 
 use pin_render::displays::{DmdFrame, LcdSpec};
 use proptest::prelude::*;
 
-// REQ: SPEC §4 4.x — `LcdSpec::new` rejects zero (and any below-minimum) sizes.
+// 4.x — `LcdSpec: :new` rejects zero (and any below-minimum) sizes.
 #[test]
 fn lcd_spec_new_rejects_zero_sizes_and_accepts_valid() {
     for (w, h) in [(32, 0), (0, 32), (0, 0), (0, 1080), (1920, 0)] {
@@ -16,7 +16,7 @@ fn lcd_spec_new_rejects_zero_sizes_and_accepts_valid() {
     assert_eq!((min.width, min.height), (16, 16));
 }
 
-// REQ: SPEC §4 4.x — `DmdFrame::get` never panics and returns an unlit dot
+// 4.x — `DmdFrame: :get` never panics and returns an unlit dot
 // outside the frame or past a short `dots` vector.
 #[test]
 fn dmd_frame_get_short_or_empty_dots_is_unlit() {
@@ -57,7 +57,7 @@ fn expected(f: &DmdFrame, x: u32, y: u32) -> [u8; 3] {
 }
 
 proptest! {
-    // REQ: SPEC §4 4.x — `get` never panics; equals the stored dot in range,
+    // 4.x — `get` never panics; equals the stored dot in range,
     // unlit otherwise (width/height <= 512, dots <= 2048, any x/y).
     #[test]
     fn dmd_frame_get_total_over_small_frames(
@@ -71,7 +71,7 @@ proptest! {
         prop_assert_eq!(f.get(x, y), expected(&f, x, y));
     }
 
-    // REQ: SPEC §4 4.x — overflow-prone sizes (up to u32::MAX per side).
+    // 4.x — overflow-prone sizes (up to u32: :MAX per side).
     #[test]
     fn dmd_frame_get_total_over_overflow_prone_sizes(
         width in prop_oneof![any::<u32>(), (u32::MAX - 4)..=u32::MAX],
@@ -138,8 +138,8 @@ mod gpu {
         }
     }
 
-    // REQ: SPEC §4 4.x — an Lcd config with a zero side is refused by
-    // `ScoreTexture::new` with InvalidArgument; a valid canvas constructs;
+    // 4.x — an Lcd config with a zero side is refused by
+    // `ScoreTexture: :new` with InvalidArgument; a valid canvas constructs;
     // an oversize texture is rejected by the separate limit check (still an
     // Err, but this test asserts only that it is not Ok).
     #[test]
@@ -165,7 +165,7 @@ mod gpu {
         assert!(ScoreTexture::new(ctx, ok, max + 1, 8).is_err());
     }
 
-    // REQ: SPEC §4 4.x — the DMD config keeps working next to the new check.
+    // 4.x — the DMD config keeps working next to the new check.
     #[test]
     fn score_texture_valid_dmd_still_constructs() {
         let _g = serial();
@@ -174,8 +174,8 @@ mod gpu {
         assert!(ScoreTexture::new(ctx, cfg, 256, 64).is_ok());
     }
 
-    // REQ: SPEC §4 4.x — an invalid image or mask in any position (here only
-    // the last layer) makes `BackglassTexture::new` return InvalidArgument;
+    // 4.x — an invalid image or mask in any position (here only
+    // the last layer) makes `BackglassTexture: :new` return InvalidArgument;
     // a fully valid set constructs. (No public accessor for queued uploads.)
     #[test]
     fn backglass_invalid_layer_anywhere_is_refused() {

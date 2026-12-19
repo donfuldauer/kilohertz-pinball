@@ -1,6 +1,6 @@
-//! The grey box from the player's side with the #95 KP-015 material kinds
-//! (REQ-VIS-004, REQ-BUILD-004), on a real adapter (gpu-tests; never skips:
-//! PIN_REQUIRE_GPU=1 and lavapipe in CI). D30 order: analytic checks first
+//! The grey box from the player's side with the #95 KP-015 material kinds, on a real adapter
+//! (gpu-tests; never skips:
+//! PIN_REQUIRE_GPU=1 and lavapipe in CI). order: analytic checks first
 //! (every pixel finite; the parts whose kind changed render differently
 //! from the pre-#95 mapping, where every part that is not acrylic, steel or
 //! an insert was lacquered wood; the wood, acrylic and steel parts are
@@ -148,7 +148,7 @@ fn save(img: &RgbaImage, name: &str) -> PathBuf {
     path
 }
 
-/// REQ-VIS-004 / REQ-BUILD-004 (#95 KP-015): the grey box from the
+/// #95 KP-015: the grey box from the
 /// player's side renders with the library-mapped kinds: the image differs
 /// from the pre-#95 render (rubber, plastic and brushed parts are no longer
 /// lacquered wood) while the meshes that kept their kind render as before.

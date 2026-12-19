@@ -1,8 +1,7 @@
 //! Subphase 2.9 spec tests (Independent Tester), T5: the health detectors on
 //! planted ball states, through `run_soak` (the brief fixes no API that runs
 //! the detectors on a caller-owned `Simulation`, so the states are planted by
-//! fixture rules that dispense a ball at a known place and speed; see
-//! DECISIONS.md "2.9 Tester — detectors driven through run_soak").
+//! fixture rules that dispense a ball at a known place and speed).
 //!
 //! Stuck timing: the `rest` ball (trap geometry, `rest_feed`) settles in the
 //! pocket within 800 ms of tick 1 (spec_2_9_fixtures.rs checks this), so a

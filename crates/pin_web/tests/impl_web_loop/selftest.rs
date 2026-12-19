@@ -1,5 +1,5 @@
-//! #179 KP-085 implementer tests of the startup self-test (REQ-WEB-009,
-//! S10 §8): the embedded CI fixture cannot drift from what
+//! #179 KP-085 implementer tests of the startup self-test (S10 §8): the embedded CI fixture cannot
+//! drift from what
 //! `pin_web::fixtures` generates, it replays to the committed golden
 //! hashes (stable over 10 runs), and `run` with a fake clock (R6) gives a
 //! deterministic report.
@@ -25,7 +25,7 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/selftest/fixture")
 }
 
-/// REQ-WEB-009: the embedded bundle and recording are byte for byte what
+/// The embedded bundle and recording are byte for byte what
 /// `pin_web::fixtures` builds (`replay_table_zip`, `ci_recording`).
 /// `PIN_WEB_BLESS=1` rewrites them.
 #[test]
@@ -46,7 +46,7 @@ fn embedded_fixture_matches_generator_req_web_009() {
     );
 }
 
-/// REQ-WEB-009, D9: the embedded fixture replays to the committed golden
+/// The embedded fixture replays to the committed golden
 /// (`replay_table_lua.golden`, `last=10000`), ten times in a row.
 #[test]
 fn fixture_replays_to_golden_ten_times_req_web_009() {
@@ -72,7 +72,7 @@ fn fixture_replays_to_golden_ten_times_req_web_009() {
     });
 }
 
-/// REQ-WEB-009, R6: `run` with a fake clock (40 ms across the fixture)
+/// R6: `run` with a fake clock (40 ms across the fixture)
 /// passes with a deterministic `us_per_tick`; a slow fake clock is NoJit
 /// and unsupported, with the other checks still run.
 #[test]

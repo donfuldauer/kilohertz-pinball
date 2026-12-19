@@ -1,14 +1,12 @@
 //! KP-020 / #100 Implementer GPU test: the camera presets rendered through
-//! the real `TableRenderer::set_camera` (SPEC §7.2 REQ-CAM-001,
-//! REQ-CAM-003, REQ-CAM-004, REQ-CAM-007; §7.1 REQ-VIEW-004; R12 / D30).
+//! the real `TableRenderer::set_camera` (R12).
 //!
 //! The twelve desktop presets plus Custom and Cabinet (16:9 and a rotated
 //! 9:16) on the grey box, and the first preset (Standard) on every shipped
-//! table. Analytic pixel assertions come first (D30): the projected
+//! table. Analytic pixel assertions come first: the projected
 //! playfield centre and every keep-set corner lie inside the image, the
 //! playfield centre's pixels differ from the same pixels of a room-only
-//! render (no table meshes) from the same camera (docs/DECISIONS.md "#100
-//! KP-020 — GPU check: playfield vs room by colour, not luminance"), and the
+//! render (no table meshes) from the same camera, and the
 //! ball's pixels differ from a render without the ball. Only then is each image saved as a PNG
 //! under `<target dir>/camera_images/` (never committed) for the
 //! verifier's visual checklist.
@@ -248,8 +246,7 @@ fn check_view(
     let probe = if preset == CameraPreset::FollowClose {
         // Up the table from the ball: with the cabinet drawn, a point just
         // below a ball near the flippers is under the lockdown bar (#114
-        // fix 1, docs/DECISIONS.md "#114 KP-033 — Presets see the
-        // playfield over the lockdown bar").
+        // fix 1).
         [ball[0] + 0.06, ball[1] + 0.06, 0.0]
     } else if preset.is_following() {
         [ball[0] + 0.06, ball[1] - 0.06, 0.0]
@@ -294,7 +291,7 @@ fn frame_of(v: &TableVisuals) -> MachineFrame {
     )
 }
 
-/// R12 / REQ-CAM-001 / REQ-CAM-007: the twelve desktop presets, Custom and
+/// R12 /: the twelve desktop presets, Custom and
 /// Cabinet (16:9 and rotated 9:16) rendered on the grey box.
 #[test]
 fn req_cam_001_presets_render_on_greybox() {
@@ -387,7 +384,7 @@ fn req_cam_001_presets_render_on_greybox() {
     }
 }
 
-/// R12 / REQ-CAM-001 #8 / REQ-CAM-005 (#100 fix 1): Follow Close on the
+/// R12 / #8 / (#100 fix 1): Follow Close on the
 /// grey box at 16:9 and 9:16 with the ball settled near the flippers and
 /// near the top of the table. Analytic checks first (the playfield near
 /// the ball and the ball itself are drawn; the ball projects inside the
@@ -448,7 +445,7 @@ fn req_cam_001_follow_close_renders_top_and_flippers() {
     }
 }
 
-/// R12 / REQ-VIEW-004 / REQ-CAM-007: the default preset (Standard) on each
+/// R12 /: the default preset (Standard) on each
 /// of the four shipped tables.
 #[test]
 fn req_cam_007_standard_renders_on_every_table() {
