@@ -27,6 +27,12 @@ pin_tablegen = { path = "../pin_tablegen" }
 pin_engine = { path = "../pin_engine", default-features = false }
 pin_sim = { path = "../pin_sim", default-features = false }
 
+# Windows only: `--latency-trace` recognises a device destination (`NUL`,
+# `CONOUT$`), whose metadata std cannot read, with GetFileType. windows-sys
+# 0.61.2 is already in Cargo.lock (also a dev-dependency below).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
 # Browser builds share the validated table, camera and scene renderer.
 # Native threads, script defaults, SDL and the filesystem UI stay native.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

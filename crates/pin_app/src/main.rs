@@ -895,6 +895,31 @@ fn open_direct(path: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+/// The opened Windows device behind the metadata error `e` of `path`: std
+/// cannot read a device's metadata (`NUL`, `CONOUT$`: `ERROR_INVALID_FUNCTION`),
+/// so only for that error is `path` opened for writing (never created or
+/// truncated), and the handle is kept only if it is a character device.
+#[cfg(windows)]
+fn windows_device(path: &Path, e: &std::io::Error) -> Option<std::fs::File> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, GetFileType};
+    /// `ERROR_INVALID_FUNCTION`.
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    if e.raw_os_error() != Some(ERROR_INVALID_FUNCTION) {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+    // SAFETY: the handle is `file`'s, open for the duration of the call.
+    let kind = unsafe { GetFileType(file.as_raw_handle()) };
+    (kind == FILE_TYPE_CHAR).then_some(file)
+}
+
+/// Every metadata error is an error off Windows.
+#[cfg(not(windows))]
+fn windows_device(_: &Path, _: &std::io::Error) -> Option<std::fs::File> {
+    None
+}
+
 /// Opens an existing non-regular `--latency-trace` destination (a device)
 /// for direct writing: off Unix there are no FIFOs to guard against.
 #[cfg(not(unix))]
@@ -942,11 +967,20 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
         return Err("--latency-trace needs a path".to_owned());
     }
     let io = |e: std::io::Error| format!("--latency-trace: {}: {e}", path.display());
+    // A Windows device (`NUL`, `CONOUT$`) has no metadata std can read: it
+    // is opened now and written directly, like a device elsewhere.
+    let mut device = None;
     let dest_meta = match std::fs::metadata(&path) {
         Ok(m) => Some(m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        // E.g. `trace.csv/` under a regular file (ENOTDIR): not "missing".
-        Err(e) => return Err(io(e)),
+        Err(e) => match windows_device(&path, &e) {
+            Some(file) => {
+                device = Some(file);
+                None
+            }
+            // E.g. `trace.csv/` under a regular file (ENOTDIR): not "missing".
+            None => return Err(io(e)),
+        },
     };
     let config = config_path(args)?;
     if let Some(e) = config_alias(&path, dest_meta.as_ref(), &config) {
@@ -975,6 +1009,15 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
             "--latency-trace: {} {verb} the --table bundle",
             path.display()
         ));
+    }
+    if let Some(file) = device {
+        return Ok(Some(TraceSink {
+            dest: path,
+            tmp: None,
+            file: Some(file),
+            config: Some(config),
+            loaded: table,
+        }));
     }
     if let Some(m) = &dest_meta
         && !m.is_file()
@@ -2568,6 +2611,18 @@ mod tests {
     #[cfg(unix)]
     fn req_lat_003_device_destination_is_written_directly() {
         let sink = open_latency_trace(&args(&["--latency-trace", "/dev/null"]))
+            .unwrap()
+            .unwrap();
+        assert!(sink.tmp.is_none());
+        sink.commit(b"csv").unwrap();
+    }
+
+    /// The same on Windows: the `NUL` device is written directly, without a
+    /// temp file.
+    #[test]
+    #[cfg(windows)]
+    fn device_destination_is_written_directly_on_windows() {
+        let sink = open_latency_trace(&args(&["--latency-trace", "NUL"]))
             .unwrap()
             .unwrap();
         assert!(sink.tmp.is_none());
