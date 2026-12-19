@@ -112,6 +112,43 @@ pub fn apply_hints(config: &PlatformConfig) {
     // Cabinets run with the playfield window unfocused (backglass clicked,
     // DOF tools in front); input must keep flowing.
     sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+    #[cfg(windows)]
+    sdl3::hint::set(WINDOWS_RAW_KEYBOARD_HINT, "1");
+}
+
+/// The SDL hint that reads the keyboard through Raw Input on Windows.
+///
+/// Without it SDL stamps every key event with `GetMessageTime()`, the
+/// system tick (15.6 ms granularity) clamped to "now", so a key's
+/// timestamp is up to 15.6 ms earlier than the press reached the app. The
+/// latency trace then shows that as forwarding delay and the engine may
+/// schedule the press in a tick before it was received. With Raw Input SDL
+/// reads keys on its own high-priority thread and stamps them with
+/// `SDL_GetTicksNS()` when they arrive. Game controllers are stamped with
+/// `SDL_GetTicksNS()` when polled already; mouse, pen and touch events
+/// still carry the message time, but none of them feeds cabinet input.
+#[cfg(windows)]
+pub const WINDOWS_RAW_KEYBOARD_HINT: &str = "SDL_WINDOWS_RAW_KEYBOARD";
+
+#[cfg(all(test, windows))]
+mod windows_hint_tests {
+    use super::*;
+
+    /// Windows key timestamps: `apply_hints` turns on Raw Input keyboard
+    /// reading (true event timestamps instead of the 15.6 ms message tick),
+    /// headless or not; the value reads back from SDL.
+    #[test]
+    fn apply_hints_enables_raw_keyboard_on_windows() {
+        for headless in [true, false] {
+            sdl3::hint::set(WINDOWS_RAW_KEYBOARD_HINT, "0");
+            apply_hints(&PlatformConfig { headless });
+            assert_eq!(
+                sdl3::hint::get(WINDOWS_RAW_KEYBOARD_HINT).as_deref(),
+                Some("1"),
+                "headless {headless}"
+            );
+        }
+    }
 }
 
 /// What one [`Platform::pump`] call saw.
