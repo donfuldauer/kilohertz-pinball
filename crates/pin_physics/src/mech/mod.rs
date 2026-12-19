@@ -41,7 +41,8 @@
 //! | spinner | playfield point under the pivot; `u` = direction balls pass | steel flap, 1-DOF rotor (finite inertia) about a horizontal axis | the ball spins it through the seam |
 //! | VUK | scoop centre (floor of the scoop) | none | capture by position; eject by teleport + velocity |
 //! | plunger | centre of the tip footprint at rest; `u` = launch direction | rubber box, 1-DOF finite-mass slider, spring `−k·x` | spring and hand; auto-plunger coil = pull to `auto_pull` and release |
-//! | diverter, gate, newton ball | — | none (not 2.4) | — |
+//! | passive gate (no coil, `radius` given) | playfield point under the hinge pin; `u` = direction balls pass | steel wire flap, 1-DOF rotor with a closed and an open stop | the ball swings it open through the seam; against `u` it is a rigid bar |
+//! | diverter, coil gate, newton ball | — | none (not 2.4; the sim switches a coil gate's wall) | — |
 //!
 //! * **Bumper.** The ring switch is closed on every tick in which a ball
 //!   touches the ring (an impulse on the cylinder, or a gap ≤ 0.1 mm after
@@ -97,6 +98,14 @@
 //! * **Spinner.** See [`spinner`]: exponential spin-down
 //!   (`dω/dt = −d·ω`, total rotation `ω₀/d`), one pulse per 180°
 //!   ([`MechSet::spinner_pulses`]); the switch is closed on a pulse tick.
+//! * **Passive gate.** See [`gate`]: a `gate` entry without a coil that
+//!   gives its flap length (`radius`, mm) is a hinged one-way wire flap;
+//!   `length` is its width, `height` the pin height (default: the flap
+//!   length plus 6 mm), `thickness` the wire, `inertia_kg_m2`, `damping_per_s` and
+//!   `friction_rad_s2` its hinge (defaults from the wire frame). The switch
+//!   is closed while the flap is open by at least
+//!   [`gate::GATE_SWITCH_ANGLE`]. A `gate` with a coil (or without a flap
+//!   length) is not simulated here.
 //! * **VUK.** A ball on the capture `layer` whose centre is within `radius`
 //!   (horizontally) of the scoop, not below its floor and at most 3 mm above
 //!   the rest height (`position.z + r`) is captured when no other ball
@@ -141,6 +150,7 @@
 //! Nothing called per tick allocates, locks or does I/O; iteration order is
 //! fixed (mechs by index, balls by handle, switches by number).
 
+pub mod gate;
 mod geom;
 mod lift;
 mod motor;
@@ -164,6 +174,7 @@ use crate::ball::{
 };
 use crate::world::layers::layer_bit;
 use crate::world::{LayerTransition, TransitionSet};
+use gate::Gate;
 use geom::{Cylinder, OBox};
 use slider::Slider;
 use spec::{KindP, material, resolve};
@@ -298,6 +309,8 @@ enum Part {
     /// Stand-up target: a static box.
     Standup(OBox),
     Spinner(Spinner),
+    /// Passive one-way gate flap.
+    Gate(Gate),
     Vuk(Vuk),
 }
 
@@ -462,6 +475,14 @@ impl MechSet {
                     s.damping = p.damping;
                     s.friction = p.friction;
                     Part::Spinner(s)
+                }
+                KindP::Gate(p) => {
+                    let mut g = Gate::new(pos + Vec3::Z * p.pivot_height, u, p.flap, p.width);
+                    g.thickness = p.thickness;
+                    g.inertia = p.inertia;
+                    g.damping = p.damping;
+                    g.friction = p.friction;
+                    Part::Gate(g)
                 }
                 KindP::Vuk(v) => {
                     let exit = pos + v.exit_offset;
@@ -795,6 +816,52 @@ impl MechSet {
         }
     }
 
+    /// Passive gate `index`'s flap angle (rad from hanging, `0` closed ..
+    /// [`gate::GATE_OPEN_STOP`]) and angular speed (rad/s, positive
+    /// opening). `None` for other kinds (and coil gates) or a bad index.
+    #[must_use]
+    pub fn gate_state(&self, index: usize) -> Option<(f32, f32)> {
+        match self.mechs.get(index).map(|m| &m.part) {
+            Some(Part::Gate(g)) => Some((g.angle, g.omega)),
+            _ => None,
+        }
+    }
+
+    /// Passive gate `index`'s hinge pin (m, solver frame) and unit hinge
+    /// axis (`−(z × u)`): a positive [`gate_state`](Self::gate_state) angle
+    /// is a right-handed rotation of the flap about it. `None` for other
+    /// kinds or a bad index. Read-only and allocation-free.
+    #[must_use]
+    pub fn gate_pivot_axis(&self, index: usize) -> Option<(Vec3, Vec3)> {
+        match self.mechs.get(index).map(|m| &m.part) {
+            Some(Part::Gate(g)) => Some((g.pivot, g.axis)),
+            _ => None,
+        }
+    }
+
+    /// Passive gate `index`'s mechanical energy (J): flap kinetic energy
+    /// plus its gravitational potential energy (zero at the pin's height).
+    /// `None` for other kinds or a bad index.
+    #[must_use]
+    pub fn gate_energy(&self, index: usize) -> Option<f32> {
+        match self.mechs.get(index).map(|m| &m.part) {
+            Some(Part::Gate(g)) => Some(g.energy()),
+            _ => None,
+        }
+    }
+
+    /// Sets passive gate `index`'s angle (rad, clamped to its stops) and
+    /// angular speed (rad/s), e.g. for tests. Non-finite values are ignored.
+    pub fn set_gate_state(&mut self, index: usize, angle: f32, omega: f32) {
+        if let Some(Part::Gate(g)) = self.mechs.get_mut(index).map(|m| &mut m.part)
+            && angle.is_finite()
+            && omega.is_finite()
+        {
+            g.angle = angle.clamp(0.0, gate::GATE_OPEN_STOP);
+            g.omega = omega;
+        }
+    }
+
     /// The ball VUK `index` holds.
     #[must_use]
     pub fn vuk_ball(&self, index: usize) -> Option<BallHandle> {
@@ -868,8 +935,10 @@ impl MechSet {
         self.tilt.set_gravity(gravity);
         if gravity.is_finite() {
             for m in &mut self.mechs {
-                if let Part::Spinner(s) = &mut m.part {
-                    s.gravity = gravity;
+                match &mut m.part {
+                    Part::Spinner(s) => s.gravity = gravity,
+                    Part::Gate(g) => g.gravity = gravity,
+                    _ => {}
                 }
             }
         }
@@ -1041,6 +1110,7 @@ impl MechSet {
                 }
                 Part::Drop(d) => d.state != DropState::Up,
                 Part::Spinner(s) => s.pulsed,
+                Part::Gate(g) => g.switch_closed(),
                 Part::Vuk(mut v) => {
                     if v.held.is_some_and(|h| solver.ball(h).is_none()) {
                         v.held = None;
@@ -1306,6 +1376,7 @@ impl MovingBodies for MechSet {
                     s.begin_tick(dt);
                 }
                 Part::Spinner(s) => s.begin_tick(dt),
+                Part::Gate(g) => g.begin_tick(dt),
                 Part::Drop(d) => {
                     if on && d.state == DropState::Down {
                         d.state = DropState::Rising;
@@ -1329,6 +1400,7 @@ impl MovingBodies for MechSet {
             match &mut m.part {
                 Part::Slider { s, .. } => s.end_tick(dt),
                 Part::Spinner(s) => s.end_tick(dt),
+                Part::Gate(g) => g.end_tick(dt),
                 Part::Drop(d) => {
                     if d.state == DropState::Rising {
                         d.z = min_f32(d.z + d.vz * dt, 0.0);
@@ -1379,6 +1451,7 @@ impl MovingBodies for MechSet {
             }
             Part::Standup(b) => b.aabb(),
             Part::Spinner(s) => s.swept_bounds(),
+            Part::Gate(g) => g.swept_bounds(),
             Part::None | Part::Vuk(_) => (Vec3::ZERO, Vec3::ZERO),
         }
     }
@@ -1391,6 +1464,7 @@ impl MovingBodies for MechSet {
         match &self.mechs[body].part {
             Part::Slider { s, .. } => s.max_surface_speed(),
             Part::Spinner(s) => s.max_surface_speed(),
+            Part::Gate(g) => g.max_surface_speed(),
             Part::Drop(d) => d.vz,
             _ => 0.0,
         }
@@ -1410,6 +1484,7 @@ impl MovingBodies for MechSet {
             },
             Part::Standup(b) => Some(b.closest(point)),
             Part::Spinner(s) => Some(s.closest(time, point)),
+            Part::Gate(g) => Some(g.closest(time, point)),
             Part::None | Part::Vuk(_) => None,
         }
     }
@@ -1422,6 +1497,7 @@ impl MovingBodies for MechSet {
         match &self.mechs[body].part {
             Part::Slider { s, .. } => s.velocity(time),
             Part::Spinner(s) => s.velocity(point),
+            Part::Gate(g) => g.velocity(time, point),
             Part::Drop(d) if d.z + d.vz * time < 0.0 => Vec3::Z * d.vz,
             _ => Vec3::ZERO,
         }
@@ -1434,6 +1510,7 @@ impl MovingBodies for MechSet {
         match &self.mechs[body].part {
             Part::Slider { s, .. } => s.inverse_mass(time, direction),
             Part::Spinner(s) => s.inverse_mass(point, direction),
+            Part::Gate(g) => g.inverse_mass(time, point, direction),
             _ => 0.0,
         }
     }
@@ -1447,6 +1524,7 @@ impl MovingBodies for MechSet {
         match &mut m.part {
             Part::Slider { s, .. } => s.apply_impulse(time, impulse),
             Part::Spinner(s) => s.apply_impulse(time, point, impulse),
+            Part::Gate(g) => g.apply_impulse(time, point, impulse),
             Part::Drop(d) if d.is_face_push(impulse) => d.face_hit = true,
             _ => {}
         }

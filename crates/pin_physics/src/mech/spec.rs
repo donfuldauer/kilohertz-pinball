@@ -203,6 +203,18 @@ pub(crate) struct SpinnerP {
     pub friction: f32,
 }
 
+/// Resolved passive one-way gate parameters (SI).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct GateP {
+    pub width: f32,
+    pub flap: f32,
+    pub pivot_height: f32,
+    pub thickness: f32,
+    pub inertia: f32,
+    pub damping: f32,
+    pub friction: f32,
+}
+
 /// Resolved VUK parameters (SI).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct VukP {
@@ -225,14 +237,18 @@ pub(crate) enum KindP {
     Standup(StandupP),
     Spinner(SpinnerP),
     Vuk(VukP),
-    /// Diverters, gates and Newton balls: not simulated by 2.4.
+    /// A passive one-way gate: a `gate` with no coil that gives its flap
+    /// length (`radius`). See [`super::gate`].
+    Gate(GateP),
+    /// Diverters, Newton balls and coil-driven gates (whose wall the sim
+    /// switches): not simulated here.
     Inert,
 }
 
 /// Body material of each kind (for the material-pair table).
 pub(crate) fn material(kind: MechKind) -> Material {
     match kind {
-        MechKind::Bumper | MechKind::Spinner => Material::Steel,
+        MechKind::Bumper | MechKind::Spinner | MechKind::Gate => Material::Steel,
         MechKind::DropTarget | MechKind::StandupTarget => Material::Plastic,
         _ => Material::Rubber,
     }
@@ -419,6 +435,38 @@ pub(crate) fn resolve(
                 thickness: c.positive("thickness", or(o.thickness, MM, t.thickness))?,
             })
         }
+        MechKind::Gate if spec.coil.is_none() && o.radius.is_some() => {
+            // A passive flap: the flap length is the table's; the rest
+            // defaults from the wire frame (see `gate`).
+            let flap = c.positive("radius", or(o.radius, MM, 0.0))?;
+            let width = c.positive("length", or(o.length, MM, super::gate::GATE_WIDTH))?;
+            let thickness = c.positive("thickness", or(o.thickness, MM, super::gate::GATE_WIRE))?;
+            KindP::Gate(GateP {
+                width,
+                flap,
+                pivot_height: c.positive(
+                    "height",
+                    or(o.height, MM, flap + super::gate::GATE_CLEARANCE),
+                )?,
+                thickness,
+                inertia: c.positive(
+                    "inertia_kg_m2",
+                    or(
+                        o.inertia_kg_m2,
+                        1.0,
+                        super::gate::frame_inertia(flap, width, thickness),
+                    ),
+                )?,
+                damping: c.non_negative(
+                    "damping_per_s",
+                    or(o.damping_per_s, 1.0, super::gate::GATE_DAMPING),
+                )?,
+                friction: c.non_negative(
+                    "friction_rad_s2",
+                    or(o.friction_rad_s2, 1.0, super::gate::GATE_FRICTION),
+                )?,
+            })
+        }
         MechKind::Diverter | MechKind::NewtonBall | MechKind::Gate => KindP::Inert,
     };
     plausible(mech, &kind)?;
@@ -430,6 +478,12 @@ pub(crate) const MAX_SIZE: f32 = 0.5;
 /// Largest speed (m/s) a parameter may give or ask of a mech part (ring,
 /// eject, rise, threshold, and the free speed of a slider over its stroke).
 pub(crate) const MAX_SPEED: f32 = 20.0;
+
+/// Lightest gate flap (kg·m²): a 10 mm, 0.5 mm wire loop. A lighter flap
+/// would be flung to its stops at absurd speeds by any touch.
+pub(crate) const MIN_GATE_INERTIA: f32 = 1.0e-9;
+/// Heaviest gate flap (kg·m²): a 0.5 m steel plate.
+pub(crate) const MAX_GATE_INERTIA: f32 = 1.0;
 
 /// Plausibility limits: parameters that are valid numbers but would drive
 /// a part (and the ball) at absurd speeds are rejected rather than
@@ -471,6 +525,16 @@ fn plausible(mech: usize, kind: &KindP) -> Result<(), MechError> {
             size("radius", p.flap)?;
             size("height", p.pivot_height)?;
             size("thickness", p.thickness)
+        }
+        KindP::Gate(p) => {
+            size("length", p.width)?;
+            size("radius", p.flap)?;
+            size("height", p.pivot_height)?;
+            size("thickness", p.thickness)?;
+            if p.inertia < MIN_GATE_INERTIA || p.inertia > MAX_GATE_INERTIA {
+                return bad("inertia_kg_m2");
+            }
+            Ok(())
         }
         KindP::Vuk(v) => {
             size("radius", v.radius)?;
