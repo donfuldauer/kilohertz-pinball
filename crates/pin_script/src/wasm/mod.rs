@@ -1333,7 +1333,7 @@ mod tests {
     /// A callback is charged exactly the fuel it used,
     /// whatever earlier callbacks of the tick did.
     #[test]
-    fn d45_units_are_exact_fuel_req_web_006() {
+    fn d45_units_are_exact_fuel() {
         let mut b = cost_backend(WasmConfig::engine());
         let a = units_of(&mut b, 1, 0);
         let per = units_of(&mut b, 2, 1) - a;
@@ -1350,7 +1350,7 @@ mod tests {
     /// 512 cheap edges plus `on_tick` in one tick are
     /// not refused, and the allowance resets on the next tick.
     #[test]
-    fn d45_cheap_tick_is_not_refused_and_resets_req_web_006() {
+    fn d45_cheap_tick_is_not_refused_and_resets() {
         let mut b = cost_backend(WasmConfig::engine());
         for tick in [10u64, 11, 12] {
             for i in 0..512u16 {
@@ -1374,7 +1374,7 @@ mod tests {
     /// commands are rolled back, held coils released, and the tick's later
     /// callbacks are ignored without touching the allowance.
     #[test]
-    fn d45_crossing_callback_faults_with_rollback_req_web_006() {
+    fn d45_crossing_callback_faults_with_rollback() {
         let mut b = cost_backend(WasmConfig::engine());
         let a = units_of(&mut b, 1, 0);
         let per = units_of(&mut b, 2, 1) - a;
@@ -1417,7 +1417,7 @@ mod tests {
     /// 200 000 fuel that fits `fuel_per_callback` runs, and the same tick's
     /// callbacks still get the full allowance.
     #[test]
-    fn d45_on_init_is_not_counted_req_web_006() {
+    fn d45_on_init_is_not_counted() {
         let mut b = WasmScriptBackend::new(
             cost_wat(60_000).as_bytes(),
             &NameTables::default(),
@@ -1443,7 +1443,7 @@ mod tests {
     /// A callback that finds the allowance at exactly
     /// 0 faults without running.
     #[test]
-    fn d45_zero_allowance_faults_without_running_req_web_006() {
+    fn d45_zero_allowance_faults_without_running() {
         let mut b = cost_backend(WasmConfig::engine());
         let u = units_of(&mut b, 1, 5000);
         edge(&mut b, 2, 0, true);
@@ -1466,7 +1466,7 @@ mod tests {
     /// successful reload restores service; the reload refills the allowance
     /// and the next tick has a full one.
     #[test]
-    fn d45_reload_after_budget_fault_restores_service_req_web_006() {
+    fn d45_reload_after_budget_fault_restores_service() {
         let mut b = cost_backend(WasmConfig::engine());
         let a = units_of(&mut b, 1, 0);
         let per = units_of(&mut b, 2, 1) - a;
@@ -1490,7 +1490,7 @@ mod tests {
     /// engine's per-callback fuel): two run, the third is killed when the
     /// allowance runs out, and exactly 200 000 fuel was used.
     #[test]
-    fn d45_adversarial_tick_uses_exactly_the_allowance_req_web_006() {
+    fn d45_adversarial_tick_uses_exactly_the_allowance() {
         let mut b = cost_backend(WasmConfig::engine());
         let a = units_of(&mut b, 1, 0);
         let per = units_of(&mut b, 2, 1) - a;
@@ -1521,7 +1521,7 @@ mod tests {
         /// left, a tick's callbacks never use more than 200 000 fuel, and a
         /// new tick restores the full allowance.
         #[test]
-        fn d45_tick_allowance_model_req_web_006(
+        fn d45_tick_allowance_model(
             ops in proptest::collection::vec((0u16..=12_000, proptest::bool::weighted(0.2)), 1..40)
         ) {
             let mut b = cost_backend(WasmConfig::engine());
@@ -1736,7 +1736,7 @@ mod tests {
     /// instrumented modules (base 0c254b6, store fuel): callbacks, total
     /// fuel and a digest of every callback's fuel in call order.
     #[test]
-    fn production_fuel_per_callback_is_unchanged_req_web_006() {
+    fn production_fuel_per_callback_is_unchanged() {
         for (table, n, sum, digest) in [
             // #119 KP-038: Apex Circuit v2 game, audio and light show.
             ("apex_circuit", 533, 2_790_065, 0xb8de_9028_f9df_f772),
@@ -2010,7 +2010,7 @@ mod tests {
     /// backend: the rewrite's fuel (`BudgetExceeded`), its depth counter
     /// (the depth message) and plain traps (the trap text, `why` 0).
     #[test]
-    fn faults_are_classified_by_why_req_web_006() {
+    fn faults_are_classified_by_why() {
         let run = |tick_body: &str| {
             let wat = format!(
                 r#"(module (memory (export "memory") 1)
@@ -2306,7 +2306,7 @@ mod neutral_tests {
     /// `check_limits` builds and scans binary modules without
     /// any backend feature.
     #[test]
-    fn prescan_counts_binary_modules_req_web_001() {
+    fn prescan_counts_binary_modules() {
         let u = check_limits(&module(&[("on_tick", 1), ("extra", 0)])).unwrap();
         assert_eq!((u.types, u.imports, u.functions, u.exports), (1, 1, 1, 2));
         assert_eq!(u.operators, 2);
@@ -2345,7 +2345,7 @@ mod neutral_tests {
     /// Without `wasmtime` (no WAT parser) text input is a load error.
     #[cfg(not(feature = "wasmtime"))]
     #[test]
-    fn wat_text_needs_wasmtime_req_web_001() {
+    fn wat_text_needs_wasmtime() {
         match check_limits(b"(module)") {
             Err(ScriptError::Load(m)) => assert!(m.contains("WAT text needs"), "{m}"),
             other => panic!("{other:?}"),

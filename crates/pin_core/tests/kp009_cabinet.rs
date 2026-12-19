@@ -64,7 +64,7 @@ fn invalid_msg(r: Result<(), SchemaError>) -> String {
 
 /// Default levelers give 6.5° ± 0.01° and 0 roll.
 #[test]
-fn req_cab_008_presets_give_6_5_deg_and_level_appendix_e() {
+fn presets_give_6_5_deg_and_level_appendix_e() {
     for id in PRESETS {
         let a = playfield_attitude(&preset(id));
         assert!(
@@ -84,7 +84,7 @@ fn req_cab_008_presets_give_6_5_deg_and_level_appendix_e() {
 /// side rolls by ∓atan(10/Sx) with the pitch unchanged; one leg gives the half-angle
 /// (mean model).
 #[test]
-fn req_cab_007_req_cab_008_levelers_give_analytic_pitch_and_roll() {
+fn levelers_give_analytic_pitch_and_roll() {
     for id in PRESETS {
         let g = preset(id);
         let base = playfield_attitude(&g);
@@ -145,7 +145,7 @@ fn req_cab_007_req_cab_008_levelers_give_analytic_pitch_and_roll() {
 
 /// Measured numbers for the report: printed with `--nocapture`.
 #[test]
-fn req_cab_008_report_numbers() {
+fn report_numbers() {
     for id in PRESETS {
         let g = preset(id);
         let base = playfield_attitude(&g);
@@ -171,7 +171,7 @@ fn req_cab_008_report_numbers() {
 
 /// A cabinet narrower than the playfield is rejected naming `body.width`.
 #[test]
-fn req_cab_005_narrow_cabinet_names_body_width() {
+fn narrow_cabinet_names_body_width() {
     let g = preset("classic_standard");
     let mut t = envelope(0, None);
     t.playfield_width_mm = 584.0; // a widebody playfield
@@ -182,7 +182,7 @@ fn req_cab_005_narrow_cabinet_names_body_width() {
 
 /// Glass below the tallest ramp is rejected naming `glass.height`.
 #[test]
-fn req_cab_005_low_glass_names_glass_height() {
+fn low_glass_names_glass_height() {
     let g = preset("classic_standard");
     let mut t = envelope(0, None);
     t.glass_height_mm = 60.0;
@@ -195,7 +195,7 @@ fn req_cab_005_low_glass_names_glass_height() {
 /// `meta.pitch_deg` 0.1° off is rejected naming it; 0.04° off, exactly the
 /// derived value and `None` are accepted.
 #[test]
-fn req_cab_008_pitch_deg_agreement_0_05() {
+fn pitch_deg_agreement_0_05() {
     for (i, id) in PRESETS.iter().enumerate() {
         let mut g = preset(id);
         g.legs.rear_left.leveler.extension = 7.0 + g.legs.rear_left.leveler.extension_min;
@@ -220,7 +220,7 @@ fn req_cab_008_pitch_deg_agreement_0_05() {
 
 /// A backbox overlapping the playfield is rejected naming its field.
 #[test]
-fn req_cab_005_backbox_overlap_names_backbox_front_y() {
+fn backbox_overlap_names_backbox_front_y() {
     // A body whose side walls fall toward the rear, so the glass can rise above the
     // backbox bottom while staying under the walls.
     let mut g = preset("classic_standard");
@@ -259,7 +259,7 @@ fn rolled(roll: f32) -> CabinetGeometry {
 /// origin, so at 45° the right surface corner alone reaches 80 + 514 sin 45° ≈ 443.5 mm,
 /// above the 404.7 mm front wall top: rejected naming `mount.height` and the right side.
 #[test]
-fn req_cab_005_req_cab_008_rolled_right_corner_rejected() {
+fn rolled_right_corner_rejected() {
     let m = invalid_msg(rolled(45.0).validate(&envelope(0, None)));
     assert!(m.contains("mount.height"), "{m}");
     assert!(
@@ -274,7 +274,7 @@ fn req_cab_005_req_cab_008_rolled_right_corner_rejected() {
 /// Brief gate163-r10-B: the old list held -45.0, which put the right corners about
 /// -283.5 mm below the body bottom and wrongly expected Ok; -8.0 gives 80 - 71.5 = 8.5 mm.
 #[test]
-fn req_cab_005_req_cab_008_roll_zero_small_and_negative_pass() {
+fn roll_zero_small_and_negative_pass() {
     for roll in [0.0, 2.0, -2.0, -8.0] {
         assert_eq!(
             rolled(roll).validate(&envelope(0, None)),
@@ -288,7 +288,7 @@ fn req_cab_005_req_cab_008_roll_zero_small_and_negative_pass() {
 /// bottom (80 + 514 sin(-45 deg) = -283.5 mm): rejected. The boundary is 80 + 514 sin(roll)
 /// = 0, roll about -8.96 deg: -8.9 passes, -9.1 fails.
 #[test]
-fn req_cab_005_req_cab_008_negative_roll_below_body_bottom_rejected() {
+fn negative_roll_below_body_bottom_rejected() {
     let m = invalid_msg(rolled(-45.0).validate(&envelope(0, None)));
     assert!(m.contains("mount.height"), "{m}");
     assert!(m.contains("right corner"), "{m}");
@@ -305,7 +305,7 @@ fn req_cab_005_req_cab_008_negative_roll_below_body_bottom_rejected() {
 /// Negative pitch (rear down) can take the rear corners below the
 /// body bottom: 20 - 1070 sin 6.5 deg = -101 mm. Zero and small negative pitch stay valid.
 #[test]
-fn req_cab_005_req_cab_008_negative_pitch_below_body_bottom_rejected() {
+fn negative_pitch_below_body_bottom_rejected() {
     let mut g = preset("classic_standard");
     g.mount.roll_deg = 0.0;
     g.mount.height = 20.0;
@@ -326,7 +326,7 @@ fn req_cab_005_req_cab_008_negative_pitch_below_body_bottom_rejected() {
 /// A rolled playfield's raised right corner is the highest glass top for
 /// the backbox check, so a backbox that clears the level playfield overlaps the rolled one.
 #[test]
-fn req_cab_005_rolled_backbox_overlap_rejected() {
+fn rolled_backbox_overlap_rejected() {
     let mut g = preset("classic_standard");
     g.body.front_height = 900.0;
     // Side wall top at the rear edge ≈ 550 mm, above every glass corner below.
@@ -366,7 +366,7 @@ fn inset_50_mount() -> CabinetGeometry {
 /// wall top is 400 + 205 × 36.8 / 1315 ≈ 405.7 mm (at the surface corner's y = 50 it is
 /// 407.8 mm, which the old check sampled and wrongly passed).
 #[test]
-fn req_cab_005_glass_top_checked_at_its_own_y() {
+fn glass_top_checked_at_its_own_y() {
     let m = invalid_msg(inset_50_mount().validate(&envelope(0, None)));
     assert!(m.contains("mount.height"), "{m}");
     assert!(m.contains("front edge"), "{m}");
@@ -378,7 +378,7 @@ fn req_cab_005_glass_top_checked_at_its_own_y() {
 /// the surface y), so it fits: glass top 290.7 + 116.8 = 407.5 mm under the 407.795 mm wall
 /// top at y = 50, a 0.295 mm margin.
 #[test]
-fn req_cab_005_glass_top_own_y_level_mount_fits() {
+fn glass_top_own_y_level_mount_fits() {
     let mut g = inset_50_mount();
     g.mount.pitch_deg = 0.0;
     assert_eq!(g.validate(&envelope(0, None)), Ok(()));
@@ -386,7 +386,7 @@ fn req_cab_005_glass_top_own_y_level_mount_fits() {
 
 /// Rolling the round-12 mount 2° (right side up) keeps it rejected.
 #[test]
-fn req_cab_005_glass_top_own_y_rolled_still_rejected() {
+fn glass_top_own_y_rolled_still_rejected() {
     let mut g = inset_50_mount();
     g.mount.roll_deg = 2.0;
     let m = invalid_msg(g.validate(&envelope(0, None)));
@@ -402,7 +402,7 @@ fn req_cab_005_glass_top_own_y_rolled_still_rejected() {
 /// 1093.12 + 116.8 sin 6.5° ≈ 1106.34 mm; a backbox front at 1100 mm with its bottom
 /// (610 mm) under the highest glass top (≈ 716 mm at the front) overlaps the glass.
 #[test]
-fn req_cab_005_negative_pitch_glass_extent_backbox_overlap_rejected() {
+fn negative_pitch_glass_extent_backbox_overlap_rejected() {
     let mut g = preset("classic_standard");
     g.body.front_height = 900.0;
     g.body.rear_height = 610.0;
@@ -426,7 +426,7 @@ fn req_cab_005_negative_pitch_glass_extent_backbox_overlap_rejected() {
 /// 116.8 sin 10° ≈ -1.28 mm) is checked against the wall at the nearest body end (y = 0),
 /// not rejected and not extrapolated; validation does not panic.
 #[test]
-fn req_cab_005_glass_top_in_front_of_body_clamped() {
+fn glass_top_in_front_of_body_clamped() {
     let mut g = preset("classic_standard");
     g.mount.inset = 19.0;
     g.mount.pitch_deg = 10.0;
@@ -436,7 +436,7 @@ fn req_cab_005_glass_top_in_front_of_body_clamped() {
 
 /// Other containment rules name their fields.
 #[test]
-fn req_cab_005_other_containment_fields() {
+fn other_containment_fields() {
     let g = preset("classic_standard");
     let mut t = envelope(0, None);
     t.playfield_length_mm = 1300.0;
@@ -516,7 +516,7 @@ fn req_cab_005_other_containment_fields() {
 /// `glass_panel.length`; the limit itself, a pitched sheet that fits and every preset's
 /// 1,092 mm sheet are accepted.
 #[test]
-fn req_cab_005_glass_sheet_longer_than_body_names_glass_panel_length() {
+fn glass_sheet_longer_than_body_names_glass_panel_length() {
     // The review case: level mount, 2,000 mm sheet in a 1,315 mm cabinet.
     let mut g = preset("classic_standard");
     g.mount.pitch_deg = 0.0;
@@ -556,7 +556,7 @@ fn req_cab_005_glass_sheet_longer_than_body_names_glass_panel_length() {
 /// An out-of-range leveler extension names
 /// `legs.<leg>.leveler.extension`, in the file and on the resolved geometry.
 #[test]
-fn req_cab_007_leveler_extension_out_of_range_named() {
+fn leveler_extension_out_of_range_named() {
     let src = "schema_version = 1\npreset = \"modern_standard\"\n[legs.front_right.leveler]\nextension = 10.0\n";
     match CabinetManifest::from_toml_str(src) {
         Err(SchemaError::Invalid(m)) => {
@@ -580,7 +580,7 @@ proptest! {
     /// Attitude finite, in band, deterministic and Lipschitz over every
     /// leg's leveler range, on each preset.
     #[test]
-    fn req_cab_008_attitude_finite_continuous_deterministic(
+    fn attitude_finite_continuous_deterministic(
         which in 0usize..3,
         t in proptest::array::uniform4(0.0f32..=1.0),
         leg in 0usize..4,
@@ -624,7 +624,7 @@ proptest! {
 
     /// R11: random bytes never panic the parser or the resolver.
     #[test]
-    fn req_cab_003_random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
+    fn random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
         let s = String::from_utf8_lossy(&bytes);
         if let Ok(m) = CabinetManifest::from_toml_str(&s) {
             let _ = m.resolve();
@@ -633,7 +633,7 @@ proptest! {
 
     /// R11: mutated and truncated fixtures never panic.
     #[test]
-    fn req_cab_003_mutated_fixture_never_panics(
+    fn mutated_fixture_never_panics(
         pos in any::<prop::sample::Index>(),
         len in 0usize..40,
         insert in "\\PC{0,20}",
@@ -675,7 +675,7 @@ fn parse_err(src: &str) -> SchemaError {
 /// Unknown keys are errors at the top level, in a nested table and in a
 /// per-leg table.
 #[test]
-fn req_build_005_unknown_keys_rejected() {
+fn unknown_keys_rejected() {
     for src in [
         "schema_version = 1\npreset = \"classic_standard\"\ncolour = 1\n",
         "schema_version = 1\npreset = \"classic_standard\"\n[backbox.score_display]\nfoo = 1\n",
@@ -689,7 +689,7 @@ fn req_build_005_unknown_keys_rejected() {
 
 /// Wrong schema_version; non-finite floats named; unknown preset named.
 #[test]
-fn req_build_005_version_finite_and_preset_errors() {
+fn version_finite_and_preset_errors() {
     assert_eq!(
         parse_err("schema_version = 2\npreset = \"classic_standard\"\n"),
         SchemaError::UnsupportedVersion(2)
@@ -722,7 +722,7 @@ fn req_build_005_version_finite_and_preset_errors() {
 /// `preset` alone resolves to exactly the preset; the default preset is
 /// `classic_standard`.
 #[test]
-fn req_cab_004_preset_only_resolves_to_preset() {
+fn preset_only_resolves_to_preset() {
     for id in PRESETS {
         let m = CabinetManifest::from_toml_str(&format!("schema_version = 1\npreset = \"{id}\"\n"))
             .unwrap();
@@ -737,7 +737,7 @@ fn req_cab_004_preset_only_resolves_to_preset() {
 
 /// A single-field override changes that field only.
 #[test]
-fn req_cab_004_single_field_override() {
+fn single_field_override() {
     let m = CabinetManifest::from_toml_str(
         "schema_version = 1\npreset = \"classic_standard\"\n[legs.rear_left.leveler]\nextension = 10.0\n",
     )
@@ -751,7 +751,7 @@ fn req_cab_004_single_field_override() {
 
 /// `[legs.default]` sets all four legs, a per-leg table beats it.
 #[test]
-fn req_cab_007_leg_default_and_per_leg() {
+fn leg_default_and_per_leg() {
     let m = CabinetManifest::from_toml_str(
         "schema_version = 1\npreset = \"classic_widebody\"\n\
          [legs.default]\nlength = 730.0\n[legs.default.section]\nshape = \"round\"\n\
@@ -772,7 +772,7 @@ fn req_cab_007_leg_default_and_per_leg() {
 /// Without `preset` every field is needed; the first missing one is named.
 /// The fully stated form of a preset resolves to that preset.
 #[test]
-fn req_cab_004_no_preset_needs_every_field() {
+fn no_preset_needs_every_field() {
     match parse_err("schema_version = 1\n[body]\nwidth = 560.0\n") {
         SchemaError::Invalid(m) => assert!(m.contains("`body.length`"), "{m}"),
         e => panic!("{e:?}"),
@@ -794,7 +794,7 @@ fn req_cab_004_no_preset_needs_every_field() {
 /// Write then read gives an equal manifest; the writer refuses what the
 /// reader would refuse.
 #[test]
-fn req_build_005_round_trip() {
+fn round_trip() {
     let m = CabinetManifest::from_toml_str(FIXTURE).unwrap();
     let text = m.to_toml_string().unwrap();
     assert_eq!(CabinetManifest::from_toml_str(&text).unwrap(), m);
@@ -897,7 +897,7 @@ fn appendix_e() -> [Row; 3] {
 
 /// Every preset value against the table.
 #[test]
-fn appendix_e_preset_values_req_cab_004() {
+fn appendix_e_preset_values() {
     assert_eq!(preset_ids(), PRESETS);
     for (i, (id, e)) in PRESETS.iter().zip(appendix_e()).enumerate() {
         let g = preset(id);
@@ -990,7 +990,7 @@ fn appendix_a4_fixture_parses_and_validates() {
 }
 
 #[test]
-fn req_build_002_mean_bottom_plane_and_zero_roll_identity() {
+fn mean_bottom_plane_and_zero_roll_identity() {
     for (i, id) in PRESETS.into_iter().enumerate() {
         let mut g = preset(id);
         let front_y = f64::from(g.legs.front_left.corner_inset[1]);

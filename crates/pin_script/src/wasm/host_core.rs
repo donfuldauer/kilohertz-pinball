@@ -1151,7 +1151,7 @@ mod tests {
     /// `id_of` finds names, returns −1 for unknown
     /// ones and charges exactly `len + 1` fuel per call.
     #[test]
-    fn id_of_looks_up_and_charges_len_plus_one_req_web_006() {
+    fn id_of_looks_up_and_charges_len_plus_one() {
         let mut m = mock(1000);
         assert_eq!(id_of(&mut m, 1, 10, 4), Ok(12));
         assert_eq!(m.fuel, 1000 - 5);
@@ -1214,7 +1214,7 @@ mod tests {
     /// assertion per variant), the messages the native backend has always
     /// reported.
     #[test]
-    fn trap_texts_are_fixed_req_web_006() {
+    fn trap_texts_are_fixed() {
         use HostTrap as T;
         let cases: [(HostTrap, &str); 13] = [
             (
@@ -1365,7 +1365,7 @@ mod tests {
         /// whose error is built from it (the mock here, wasmtime in
         /// `host.rs`) reports exactly it.
         #[test]
-        fn trap_text_is_a_pure_function_of_the_trap_req_web_006(t in any_trap()) {
+        fn trap_text_is_a_pure_function_of_the_trap(t in any_trap()) {
             let a = t.text();
             prop_assert_eq!(&a, &t.text());
             prop_assert_eq!(a.as_ref(), t.to_string());

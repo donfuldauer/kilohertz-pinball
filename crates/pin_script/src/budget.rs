@@ -81,7 +81,7 @@ mod tests {
     /// The allowance is 200 000 units and a fresh budget
     /// holds all of it.
     #[test]
-    fn new_is_full_req_web_001() {
+    fn new_is_full() {
         assert_eq!(TICK_BUDGET_UNITS, 200_000);
         const B: TickBudget = TickBudget::new();
         assert_eq!(B.left(), TICK_BUDGET_UNITS);
@@ -180,7 +180,7 @@ mod tests {
         /// `consume` is bounded by the preceding `grant`, one tick's total
         /// never exceeds the allowance.
         #[test]
-        fn invariants_req_web_001(ops in proptest::collection::vec(op(), 0..64)) {
+        fn tick_budget_invariants_hold(ops in proptest::collection::vec(op(), 0..64)) {
             let mut b = TickBudget::new();
             let mut last_grant = 0u64;
             // Consumed since the last refill, counting only bounded consumes;

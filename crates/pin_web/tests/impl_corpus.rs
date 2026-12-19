@@ -68,7 +68,7 @@ fn corpus_copies_equal_pin_script_sources() {
 
 /// The 79 S2 corpus lines equal `pin_script`'s reference.
 #[test]
-fn lua_corpus_equals_reference_79_lines_req_web_005() {
+fn lua_corpus_equals_reference_79_lines() {
     on_big_stack(|| {
         let got = corpus::lua_corpus();
         let want = String::from_utf8(ours("lua_outcomes.txt")).unwrap();
@@ -90,7 +90,7 @@ const CAPPED: [&str; 5] = ["a_unpack_engine", "d_format", "h_sort", "i_misc", "j
 /// probes caps, the run ends as `pin_script`'s suite requires (`ok`,
 /// `ok`, then the budget fault, one fault, three empty queues' digest).
 #[test]
-fn audit_probes_equal_reference_transcripts_req_web_005() {
+fn audit_probes_equal_reference_transcripts() {
     on_big_stack(|| {
         let got = corpus::audit_probes();
         let lines: Vec<&str> = got.lines().collect();
@@ -122,7 +122,7 @@ fn audit_probes_equal_reference_transcripts_req_web_005() {
 
 /// The budget edge equals the native reference (KP-072).
 #[test]
-fn budget_edge_equals_reference_req_web_005() {
+fn budget_edge_equals_reference() {
     on_big_stack(|| {
         assert_eq!(
             corpus::budget_edge(),
@@ -188,7 +188,7 @@ fn native_loader(
 /// the same instrumented module, line for line (load class, outcome per
 /// call, exact fuel per call, queue digest, host RNG, memory, scores).
 #[test]
-fn wasm_corpus_equals_native_82_lines_req_web_006() {
+fn wasm_corpus_equals_native_82_lines() {
     on_big_stack(|| {
         let got = wasm_corpus::wasm_corpus();
         let native = wasm_corpus::wasm_corpus_on(&native_loader);

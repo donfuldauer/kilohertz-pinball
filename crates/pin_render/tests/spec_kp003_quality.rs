@@ -36,7 +36,7 @@ fn info(name: &str, device_type: DeviceType, backend: Backend) -> wgpu::AdapterI
 }
 
 #[test]
-fn req_lat_006_frame_latency_per_surface_role() {
+fn frame_latency_per_surface_role() {
     assert_eq!(PLAYFIELD_FRAME_LATENCY, 1);
     assert_eq!(SECONDARY_FRAME_LATENCY, 2);
     assert_eq!(frame_latency_for(SurfaceRole::Playfield), 1);
@@ -57,7 +57,7 @@ fn req_lat_006_frame_latency_per_surface_role() {
 }
 
 #[test]
-fn req_lat_006_is_cpu_adapter_by_device_type_only() {
+fn is_cpu_adapter_by_device_type_only() {
     for t in ALL_TYPES {
         for backend in [Backend::Vulkan, Backend::Gl, Backend::Noop] {
             let i = info("some adapter", t, backend);
@@ -71,7 +71,7 @@ fn req_lat_006_is_cpu_adapter_by_device_type_only() {
 }
 
 #[test]
-fn req_lat_006_is_cpu_adapter_ignores_name() {
+fn is_cpu_adapter_ignores_name() {
     assert!(is_cpu_adapter(&info(
         "NVIDIA GeForce RTX 4090",
         DeviceType::Cpu,
@@ -90,7 +90,7 @@ fn req_lat_006_is_cpu_adapter_ignores_name() {
 }
 
 #[test]
-fn req_lat_006_cpu_adapter_warns_once_and_goes_lean() {
+fn cpu_adapter_warns_once_and_goes_lean() {
     let i = info("Software Rasterizer XYZ", DeviceType::Cpu, Backend::Vulkan);
     let mut msgs: Vec<String> = Vec::new();
     let r = lean_quality_for(&i, &mut |m: &str| msgs.push(m.to_string()));
@@ -104,7 +104,7 @@ fn req_lat_006_cpu_adapter_warns_once_and_goes_lean() {
 }
 
 #[test]
-fn req_lat_006_non_cpu_adapters_never_warn_and_stay_default() {
+fn non_cpu_adapters_never_warn_and_stay_default() {
     for t in ALL_TYPES.into_iter().filter(|t| *t != DeviceType::Cpu) {
         let i = info("Real GPU", t, Backend::Vulkan);
         let mut count = 0u32;
@@ -115,7 +115,7 @@ fn req_lat_006_non_cpu_adapters_never_warn_and_stay_default() {
 }
 
 #[test]
-fn req_lat_006_repeated_calls_have_no_hidden_once_state() {
+fn repeated_calls_have_no_hidden_once_state() {
     let i = info("cpu0", DeviceType::Cpu, Backend::Vulkan);
     let mut count = 0u32;
     let mut results = Vec::new();
@@ -127,7 +127,7 @@ fn req_lat_006_repeated_calls_have_no_hidden_once_state() {
 }
 
 #[test]
-fn req_lat_006_lean_values_exact() {
+fn lean_values_exact() {
     let l = LeanQuality::lean();
     assert_eq!(l.msaa_samples, 1);
     assert!(!l.bloom);
@@ -137,7 +137,7 @@ fn req_lat_006_lean_values_exact() {
 }
 
 #[test]
-fn req_lat_006_apply_to_post_default() {
+fn apply_to_post_default() {
     let d = PostConfig::default();
     let r = LeanQuality::lean().apply_to_post(d);
     assert_eq!(r.aa, AaMode::Off);
@@ -158,7 +158,7 @@ fn req_lat_006_apply_to_post_default() {
 }
 
 #[test]
-fn req_lat_006_apply_to_post_neutral_unchanged() {
+fn apply_to_post_neutral_unchanged() {
     let n = PostConfig::neutral();
     assert_eq!(LeanQuality::lean().apply_to_post(n), n);
 }
@@ -216,7 +216,7 @@ fn arb_post() -> impl Strategy<Value = PostConfig> {
 proptest! {
     /// Lean settings disable exactly AA, bloom and blur, keep all else, idempotent.
     #[test]
-    fn req_lat_006_apply_to_post_properties(p in arb_post()) {
+    fn apply_to_post_properties(p in arb_post()) {
         let lean = LeanQuality::lean();
         let r = lean.apply_to_post(p);
         prop_assert_eq!(r.aa, AaMode::Off);

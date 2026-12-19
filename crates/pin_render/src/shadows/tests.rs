@@ -17,7 +17,7 @@ fn finite_dir() -> impl Strategy<Value = [f32; 3]> {
 
 /// OFF is the documented default and `Default`.
 #[test]
-fn req_vis_004_off_values() {
+fn off_values() {
     let off = ShadowSettings::OFF;
     assert!(!off.enabled);
     assert_eq!(off.map_size, 2048);
@@ -45,7 +45,7 @@ fn req_vis_004_off_values() {
 
 /// NaN fields take their OFF values; ranges are applied.
 #[test]
-fn req_vis_004_clamped_nan_and_ranges() {
+fn clamped_nan_and_ranges() {
     let s = ShadowSettings {
         enabled: true,
         map_size: 3000,
@@ -87,7 +87,7 @@ fn req_vis_004_clamped_nan_and_ranges() {
 
 /// Filter taps and PCF box weights.
 #[test]
-fn req_vis_004_pcf_weights_sum_to_one() {
+fn pcf_weights_sum_to_one() {
     for (f, taps, radius) in [
         (ShadowFilter::Hard, 1, 0),
         (ShadowFilter::Pcf3x3, 9, 1),
@@ -105,7 +105,7 @@ fn req_vis_004_pcf_weights_sum_to_one() {
 
 /// The KeyLight direction / radiance helpers.
 #[test]
-fn req_vis_004_key_light_helpers() {
+fn key_light_helpers() {
     let mut k = KeyLight {
         direction: [0.0, 0.0, -2.0],
         color: [1.0, 0.5, -1.0],
@@ -153,7 +153,7 @@ fn req_vis_004_key_light_helpers() {
 
 /// The analytic sphere occlusion (CPU reference).
 #[test]
-fn req_vis_004_sphere_occlusion_reference() {
+fn sphere_occlusion_reference() {
     let r = 0.0135;
     let ball = ShadowSphere {
         center: [0.0, 0.0, r],
@@ -226,7 +226,7 @@ fn req_vis_004_sphere_occlusion_reference() {
 /// The WGSL contact and PCF code uses the constants of the
 /// CPU reference (the shader mirrors it term for term).
 #[test]
-fn req_vis_004_shader_mirrors_cpu_reference() {
+fn shader_mirrors_cpu_reference() {
     let src = include_str!("../pbr/shaders/forward.wgsl");
     for needle in [
         format!("CONTACT_FADE_START: f32 = {:.1}", CONTACT_FADE_START),
@@ -254,7 +254,7 @@ proptest! {
     /// is idempotent; `effective_map_size` is a power of two in
     /// 256..=8192 and at most the request (once above 256).
     #[test]
-    fn req_vis_004_clamped_ranges(
+    fn clamped_ranges(
         map_size in any::<u32>(),
         depth_bias in any::<f32>(),
         normal_bias in any::<f32>(),
@@ -300,7 +300,7 @@ proptest! {
     /// clip x, y in -1..1 and depth in 0..1, the frame is orthonormal and
     /// the texel size is the footprint over the map size.
     #[test]
-    fn req_vis_004_light_frame_covers_footprint(
+    fn light_frame_covers_footprint(
         dir in finite_dir(),
         center in prop::array::uniform3(-2.0f32..2.0),
         radius in 0.05f32..2.0,
@@ -356,7 +356,7 @@ proptest! {
     /// (bias moves toward the light), the receiver-plane gradient is
     /// clamped and a flat receiver's taps predict its own depth.
     #[test]
-    fn req_vis_004_bias_maths(
+    fn bias_maths(
         dir in finite_dir(),
         n in prop::array::uniform3(-1.0f32..1.0),
         depth_bias in 0.0f32..0.01,
@@ -412,7 +412,7 @@ proptest! {
     /// monotonically with the receiver's distance from the contact point
     /// on a flat floor under a resting ball lit from above.
     #[test]
-    fn req_vis_004_sphere_occlusion_monotone(
+    fn sphere_occlusion_monotone(
         r in 0.005f32..0.05,
         x0 in 0.0f32..6.0,
         step in 0.001f32..1.0,

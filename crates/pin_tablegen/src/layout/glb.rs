@@ -581,7 +581,7 @@ mod tests {
     /// number of flat materials, #427 KP-181), and every other node (decks
     /// included) keeps the material index `write` gives it.
     #[test]
-    fn req_vis_003_art_json() {
+    fn art_json() {
         let (n, m) = fixture();
         let g = write_with_art(&n, &m, Some(&art()));
         check_layout(&g);
@@ -655,7 +655,7 @@ mod tests {
     /// and the deck keeps its flat material. Without the image file the glb
     /// does not load (why the art is opt-in).
     #[test]
-    fn req_vis_003_loads_with_the_art() {
+    fn loads_with_the_art() {
         let (n, m) = fixture();
         let dir = scratch("load");
         std::fs::write(

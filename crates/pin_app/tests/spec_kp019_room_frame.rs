@@ -464,7 +464,7 @@ fn check_room_frame(r: &TableRenderer, bounds: ([f32; 3], [f32; 3]), pitch_deg: 
 }
 
 #[test]
-fn req_view_001_room_frame_pitches_the_back_edge_up() {
+fn room_frame_pitches_the_back_edge_up() {
     let ctx = gpu();
     let (v, _) = table();
     assert_eq!(v.pitch_deg, DEFAULT_PITCH_DEG);
@@ -510,7 +510,7 @@ impl Pcg {
 }
 
 #[test]
-fn req_view_001_room_frame_property_sweep() {
+fn room_frame_property_sweep() {
     let ctx = gpu();
     let (v, _) = table();
     let b = bare(&v);
@@ -541,7 +541,7 @@ fn req_view_001_room_frame_property_sweep() {
 }
 
 #[test]
-fn req_view_001_out_of_range_pitch_falls_back_to_6_5_degrees() {
+fn out_of_range_pitch_falls_back_to_6_5_degrees() {
     let ctx = gpu();
     let (v, _) = table();
     let mut want_v = bare(&v);
@@ -614,7 +614,7 @@ fn assert_camera_relation(r: &TableRenderer, v: &TableVisuals, cam: &PbrCamera, 
 }
 
 #[test]
-fn req_view_001_set_camera_round_trip() {
+fn set_camera_round_trip() {
     let ctx = gpu();
     let (v, _) = table();
     let size = (400, 300);
@@ -681,7 +681,7 @@ fn assert_cam_close(got: &PbrCamera, want: &PbrCamera, tag: &str) {
 }
 
 #[test]
-fn req_view_001_default_camera_is_the_top_down_table_camera() {
+fn default_camera_is_the_top_down_table_camera() {
     let ctx = gpu();
     let (v, _) = table();
     let (lo, hi) = plan(&v);
@@ -717,7 +717,7 @@ fn req_view_001_default_camera_is_the_top_down_table_camera() {
 // ---------------------------------------------------------------- render tests
 
 #[test]
-fn req_view_001_top_down_render_is_unchanged() {
+fn top_down_render_is_unchanged() {
     let ctx = gpu();
     let (v, snap) = table();
     let (w, h) = (200u32, 400u32);
@@ -760,7 +760,7 @@ fn req_view_001_top_down_render_is_unchanged() {
 }
 
 #[test]
-fn req_view_001_pitched_view_from_the_player_side() {
+fn pitched_view_from_the_player_side() {
     let ctx = gpu();
     let (v, snap) = table();
     let size = (400u32, 300u32);
@@ -826,7 +826,7 @@ fn req_view_001_pitched_view_from_the_player_side() {
 }
 
 #[test]
-fn req_view_004_no_camera_shows_a_black_void() {
+fn no_camera_shows_a_black_void() {
     let ctx = gpu();
     let (v, snap) = table();
     let size = (320u32, 240u32);
@@ -896,7 +896,7 @@ fn req_view_004_no_camera_shows_a_black_void() {
 }
 
 #[test]
-fn req_view_004_the_room_has_a_back_wall() {
+fn the_room_has_a_back_wall() {
     let ctx = gpu();
     let (v, snap) = table();
     let size = (320u32, 240u32);
@@ -1068,7 +1068,7 @@ fn check_overlay(
 }
 
 #[test]
-fn req_view_001_debug_overlay_uses_the_perspective_camera() {
+fn debug_overlay_uses_the_perspective_camera() {
     let ctx = gpu();
     let (v, snap) = table();
     assert!(
@@ -1082,7 +1082,7 @@ fn req_view_001_debug_overlay_uses_the_perspective_camera() {
 }
 
 #[test]
-fn req_view_001_debug_overlay_matches_the_default_top_down_camera() {
+fn debug_overlay_matches_the_default_top_down_camera() {
     let ctx = gpu();
     let (v, snap) = table();
     // A window wider than the table: the perspective top-down camera fits

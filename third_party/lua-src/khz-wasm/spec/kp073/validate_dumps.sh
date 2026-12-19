@@ -6,7 +6,7 @@
 #     glibc snprintf via fmt_oracle.c ('%a' family and %q);
 #   - parse dump: Python float() / float.fromhex with Lua 5.4's tonumber rules;
 #   - libm dump: the Rust libm crate, asserted inside the test itself
-#     (req_web_005_libm_dump_equals_libm_crate_and_native_golden panics with
+#     (libm_dump_equals_libm_crate_and_native_golden panics with
 #     "LIBM_MISMATCH" on any difference).
 # The test is run with KHZ_KP073_DUMP_DIR so it writes its dumps; the golden
 # comparison in the test may fail (for example when regenerating) without

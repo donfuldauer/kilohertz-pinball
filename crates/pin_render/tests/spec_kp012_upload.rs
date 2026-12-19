@@ -127,7 +127,7 @@ fn variants(mesh: MeshId, material: MaterialKind) -> Vec<(&'static str, DrawItem
 /// centre pixel matches Lambert radiance at the +z pole, then UV upload is bit-identical
 /// for every draw variant (single, two-sided, mirrored, transparent).
 #[test]
-fn req_vis_003_uv_upload_renders_bit_identical_sphere() {
+fn uv_upload_renders_bit_identical_sphere() {
     let Some(ctx) = gpu() else { return };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).expect("renderer");
     let g = MeshGeometry::uv_sphere(1.0, 48, 24);
@@ -173,7 +173,7 @@ fn req_vis_003_uv_upload_renders_bit_identical_sphere() {
 
 /// The same on a quad, viewed from the front and from behind (back-face paths).
 #[test]
-fn req_vis_003_uv_upload_renders_bit_identical_quad() {
+fn uv_upload_renders_bit_identical_quad() {
     let Some(ctx) = gpu() else { return };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).expect("renderer");
     let g = MeshGeometry::quad(1.5);
@@ -202,7 +202,7 @@ fn req_vis_003_uv_upload_renders_bit_identical_quad() {
 
 /// Invalid `upload_mesh_data_uv` arguments return Err and leave the renderer usable.
 #[test]
-fn req_vis_003_uv_upload_errors_leave_renderer_usable() {
+fn uv_upload_errors_leave_renderer_usable() {
     let Some(ctx) = gpu() else { return };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).expect("renderer");
     let p = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
@@ -244,7 +244,7 @@ fn req_vis_003_uv_upload_errors_leave_renderer_usable() {
 
 /// The old `upload_mesh_data` still rejects bad input.
 #[test]
-fn req_vis_003_old_upload_error_cases_unchanged() {
+fn old_upload_error_cases_unchanged() {
     let Some(ctx) = gpu() else { return };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).expect("renderer");
     assert!(r.upload_mesh_data(&[[0.0; 3]], &[], &[0, 0, 0]).is_err());

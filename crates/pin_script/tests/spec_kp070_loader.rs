@@ -22,7 +22,7 @@ fn assert_unsupported(entry: &str, src: &[u8]) {
 }
 
 #[test]
-fn req_web_001_unknown_and_missing_extensions_are_unsupported() {
+fn unknown_and_missing_extensions_are_unsupported() {
     for entry in [
         "rules",
         "rules.txt",
@@ -38,7 +38,7 @@ fn req_web_001_unknown_and_missing_extensions_are_unsupported() {
 }
 
 #[test]
-fn req_web_001_lua_entries() {
+fn lua_entries() {
     for entry in ["rules.lua", "rules.LUA"] {
         #[cfg(feature = "lua")]
         assert!(load(entry, LUA_SRC).is_ok(), "{entry}");
@@ -48,7 +48,7 @@ fn req_web_001_lua_entries() {
 }
 
 #[test]
-fn req_web_001_wasm_entries() {
+fn wasm_entries() {
     for entry in ["rules.wasm", "rules.WASM"] {
         #[cfg(feature = "wasmtime")]
         {

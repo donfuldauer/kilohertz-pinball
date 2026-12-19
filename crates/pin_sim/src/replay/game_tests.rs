@@ -84,7 +84,7 @@ fn drive(sim: &mut Simulation, rec: &GameRecording) -> u64 {
 /// final state hash as [`GameRecording::play`] and as the recorded game,
 /// also for a recording with every operation kind.
 #[test]
-fn apply_game_op_matches_play_with_external_backend_req_web_001() {
+fn apply_game_op_matches_play_with_external_backend() {
     on_sim_thread(|| {
         let cfg = SimConfig {
             seed: 99,
@@ -120,7 +120,7 @@ fn apply_game_op_matches_play_with_external_backend_req_web_001() {
 /// every operation kind.
 #[cfg(feature = "native-backends")]
 #[test]
-fn apply_game_op_matches_play_with_built_in_backend_req_web_001() {
+fn apply_game_op_matches_play_with_built_in_backend() {
     on_sim_thread(|| {
         let cfg = SimConfig {
             seed: 7,
@@ -151,7 +151,7 @@ fn apply_game_op_matches_play_with_built_in_backend_req_web_001() {
 /// applies, and a cabinet switch the simulation does not know is
 /// [`SimError::UnknownSwitch`] (for set and release).
 #[test]
-fn apply_game_op_unknown_switch_req_web_001() {
+fn apply_game_op_unknown_switch() {
     on_sim_thread(|| {
         let (mut sim, _) = load_stub(SimConfig::default(), |_| {});
         let start = CabinetInput::Start;

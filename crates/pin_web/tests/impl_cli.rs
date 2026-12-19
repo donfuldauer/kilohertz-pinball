@@ -16,7 +16,7 @@ fn headless_bin() -> Command {
 
 /// The CLI's stdout is the library's digest text.
 #[test]
-fn headless_cli_prints_format_digests_req_web_002() {
+fn headless_cli_prints_format_digests() {
     let dir = fixtures::scratch("cli").expect("scratch");
     let zip = dir.join("t.zip");
     std::fs::write(&zip, ci_zip()).unwrap();

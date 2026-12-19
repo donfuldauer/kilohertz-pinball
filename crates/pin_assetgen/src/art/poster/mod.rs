@@ -511,7 +511,7 @@ mod print_tests {
     }
 
     #[test]
-    fn req_vis_003_captions_use_smooth_angled_strokes() {
+    fn captions_use_smooth_angled_strokes() {
         let mut img = Image::new(120, 64, ColorType::Rgb);
         assert!(caption(&mut img, "A V", [0, 0], 6, WHITE, BLACK));
         assert!(img.data.chunks_exact(3).filter(|p| *p == WHITE).count() > 140);

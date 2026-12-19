@@ -85,7 +85,7 @@ fn check_bundle(dir: &'static std::path::Path) -> Vec<MaterialKind> {
 /// library-mapped kind; rubber parts are rubber (no clear coat, weak
 /// specular), steel parts are metal, and acrylic decks stay transparent.
 #[test]
-fn req_build_004_kp015_greybox_meshes_get_library_kinds() {
+fn kp015_greybox_meshes_get_library_kinds() {
     let kinds = check_bundle(greybox_bundle());
     println!("[kp015] grey-box kinds: {kinds:?}");
     assert!(kinds.contains(&MaterialKind::PlayfieldWood));
@@ -101,7 +101,7 @@ fn req_build_004_kp015_greybox_meshes_get_library_kinds() {
 /// #95 KP-015: the rubber meshes of the grey box render
 /// as rubber: no clear coat, specular <= 0.5, rough.
 #[test]
-fn req_vis_004_kp015_greybox_rubber_has_no_clear_coat() {
+fn kp015_greybox_rubber_has_no_clear_coat() {
     let (c, v) = checked(greybox_bundle());
     let mut rubber = 0;
     for vm in &v.meshes {
@@ -125,7 +125,7 @@ fn req_vis_004_kp015_greybox_rubber_has_no_clear_coat() {
 /// #95 KP-015: with inserts, lamp-tagged
 /// meshes stay light inserts and everything else keeps its library kind.
 #[test]
-fn req_vis_004_kp015_inserts_bundle_kinds() {
+fn kp015_inserts_bundle_kinds() {
     let kinds = check_bundle(greybox_inserts_bundle());
     assert_eq!(
         kinds

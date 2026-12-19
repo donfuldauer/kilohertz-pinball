@@ -9,7 +9,7 @@
 //!   for the damaged and missing cases, `load_checked`). The GPU side (`TableRenderer::new` and a backglass
 //!   frame) is `spec_kp027_balls_gpu::garbage_backbox_scene_does_not_panic_the_renderer`;
 //!   random slot values through the renderer are
-//!   `spec_kp027_slots_gpu::req_vis_002_random_slots_never_break_the_renderer`.
+//!   `spec_kp027_slots_gpu::random_slots_never_break_the_renderer`.
 //! * The independent slot maths the bot-game harness poses the drawn parts
 //!   with is rigid for every kind and any finite slot,
 //!   and the identity slot is the rest pose: the harness's oracle is sound.

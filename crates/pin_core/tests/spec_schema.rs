@@ -218,15 +218,16 @@ fn fixture(rel: &str) -> String {
 }
 
 fn table() -> TableManifest {
-    TableManifest::from_toml_str(TABLE_TOML).expect("Appendix A.1 example must parse")
+    TableManifest::from_toml_str(TABLE_TOML).expect("the example table manifest must parse")
 }
 
 fn backglass() -> BackglassManifest {
-    BackglassManifest::from_toml_str(BACKGLASS_TOML).expect("Appendix A.2 example must parse")
+    BackglassManifest::from_toml_str(BACKGLASS_TOML)
+        .expect("the example backglass manifest must parse")
 }
 
 fn layout() -> LayoutManifest {
-    LayoutManifest::from_toml_str(LAYOUT_TOML).expect("Appendix A.3 example must parse")
+    LayoutManifest::from_toml_str(LAYOUT_TOML).expect("the example layout manifest must parse")
 }
 
 // ---------------------------------------------------------------- parsing
@@ -242,14 +243,18 @@ fn appendix_a_examples_parse() {
 fn committed_fixtures_parse_and_match_appendix_a() {
     let t = TableManifest::from_toml_str(&fixture("fixtures/table.toml"))
         .expect("fixtures/table.toml must parse");
-    assert_eq!(t, table(), "fixtures/table.toml differs from Appendix A.1");
+    assert_eq!(
+        t,
+        table(),
+        "fixtures/table.toml differs from the example table manifest"
+    );
 
     let b = BackglassManifest::from_toml_str(&fixture("fixtures/backglass.toml"))
         .expect("fixtures/backglass.toml must parse");
     assert_eq!(
         b,
         backglass(),
-        "fixtures/backglass.toml differs from Appendix A.2"
+        "fixtures/backglass.toml differs from the example backglass manifest"
     );
 
     let l = LayoutManifest::from_toml_str(&fixture("fixtures/layout.toml"))
@@ -257,7 +262,7 @@ fn committed_fixtures_parse_and_match_appendix_a() {
     assert_eq!(
         l,
         layout(),
-        "fixtures/layout.toml differs from Appendix A.3"
+        "fixtures/layout.toml differs from the example layout manifest"
     );
 }
 
@@ -289,7 +294,7 @@ fn physics_defaults_text_carries_appendix_c_material_pairs() {
     for needle in ["0.65", "0.78", "0.84", "1.2", "0.15"] {
         assert!(
             text.contains(needle),
-            "physics_defaults.toml lacks Appendix C value {needle}"
+            "physics_defaults.toml lacks the physics defaults material-pair value {needle}"
         );
     }
 }

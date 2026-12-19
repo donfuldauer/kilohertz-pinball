@@ -36,7 +36,7 @@ fn names(t: Shipped) -> Vec<String> {
 /// No part warning from `TableVisuals::of` on any shipped
 /// table.
 #[test]
-fn req_vis_001_visuals_have_no_missing_part_warnings() {
+fn visuals_have_no_missing_part_warnings() {
     for t in ALL {
         let warnings = on_big_stack(move || {
             let g = TableGeom::of(t);
@@ -61,7 +61,7 @@ fn req_vis_001_visuals_have_no_missing_part_warnings() {
 /// glTF, and the bundle's mechs are the source table's mechs (same ids, same
 /// order) plus generated `tablegen:` entries.
 #[test]
-fn req_vis_001_every_mech_has_a_drawn_node() {
+fn every_mech_has_a_drawn_node() {
     for t in ALL {
         let g = TableGeom::of(t);
         let names = names(t);
@@ -111,7 +111,7 @@ fn req_vis_001_every_mech_has_a_drawn_node() {
 /// moving-part node is bound to a `[[mechs]]` entry; every mech of a moving
 /// kind has at least one moving part (slot `i` has something to move).
 #[test]
-fn req_vis_002_bats_and_moving_parts_are_bound() {
+fn bats_and_moving_parts_are_bound() {
     use pin_core::schema::table::MechKind;
     for t in ALL {
         let g = TableGeom::of(t);
@@ -168,7 +168,7 @@ fn req_vis_002_bats_and_moving_parts_are_bound() {
 /// The floor triangles must stop at the capture opening.
 /// A drawn cup below an intact playfield would remain hidden at all angles.
 #[test]
-fn req_vis_007_generated_floor_exposes_scoop_and_vuk_interiors() {
+fn generated_floor_exposes_scoop_and_vuk_interiors() {
     for table in [Shipped::Apex, Shipped::SkyDeck, Shipped::FeatureLab] {
         let v = on_big_stack(move || TableVisuals::of(&TableGeom::of(table).checked));
         let floor = v.meshes.iter().find(|m| m.name == "floor").unwrap();

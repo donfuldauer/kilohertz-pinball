@@ -380,7 +380,7 @@ fn check_geometry(g: &CabinetGeometry, label: &str) -> GltfScene {
 /// Acceptance "width, length, body heights, leg lengths
 /// and lockdown height match the preset within 1 mm; legs touch the floor plane", all presets.
 #[test]
-fn req_cab_001_dimensions_match_every_preset() {
+fn dimensions_match_every_preset() {
     for id in PRESETS {
         check_geometry(&preset(id), id);
     }
@@ -388,7 +388,7 @@ fn req_cab_001_dimensions_match_every_preset() {
 
 /// Absolute cross-check of classic_standard against the specification's numbers.
 #[test]
-fn req_cab_001_classic_standard_absolute_numbers() {
+fn classic_standard_absolute_numbers() {
     let g = preset("classic_standard");
     let (_, s) = gen_scene(&g);
     let (lo, hi) = body_bounds(&s);
@@ -429,7 +429,7 @@ fn req_cab_001_classic_standard_absolute_numbers() {
 /// Legs touch the floor with leveler extension at min, default and max, all legs
 /// together and mixed per leg.
 #[test]
-fn req_cab_007_legs_touch_floor_across_leveler_extension() {
+fn legs_touch_floor_across_leveler_extension() {
     for id in PRESETS {
         let base = preset(id);
         for mode in 0..3 {
@@ -461,7 +461,7 @@ fn req_cab_007_legs_touch_floor_across_leveler_extension() {
 /// Legs are independent. Left and right levelers are set separately: the shaft z
 /// positions differ by the difference of the extensions.
 #[test]
-fn req_cab_007_left_and_right_levelers_are_independent() {
+fn left_and_right_levelers_are_independent() {
     for id in PRESETS {
         let mut g = preset(id);
         let (rl_min, rr_min) = (
@@ -520,7 +520,7 @@ fn diff(a: &GltfScene, b: &GltfScene) -> (Vec<String>, Vec<String>) {
 /// Changing only rear_left's section shape, finish, colour, bracket or bolt changes
 /// only the `cabinet.leg.rear_left*` nodes and the `cabinet.leg.rear_left` material.
 #[test]
-fn req_cab_007_rear_left_attributes_do_not_touch_other_legs() {
+fn rear_left_attributes_do_not_touch_other_legs() {
     let variants: [(&str, &str, &str); 5] = [
         (
             "section",
@@ -573,7 +573,7 @@ fn req_cab_007_rear_left_attributes_do_not_touch_other_legs() {
 /// Changing rear_left's length changes its own shaft by the difference and leaves
 /// the other three legs' nodes and every leg material untouched.
 #[test]
-fn req_cab_007_rear_left_length_is_independent() {
+fn rear_left_length_is_independent() {
     for id in PRESETS {
         let g0 = preset(id);
         let g1 = from_toml("[legs.rear_left]\nlength = 740.0\n", id);
@@ -636,7 +636,7 @@ fn metrics(g: &CabinetGeometry) -> Metrics {
 
 /// Dimensions are data. Each override in the TOML moves the model by its amount.
 #[test]
-fn req_cab_003_overrides_move_the_model() {
+fn overrides_move_the_model() {
     for id in PRESETS {
         let g0 = preset(id);
         let m0 = metrics(&g0);

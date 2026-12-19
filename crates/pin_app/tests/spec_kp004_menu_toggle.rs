@@ -26,19 +26,19 @@ fn toggles_with(routed: bool) {
 
 /// Esc toggles the menu (router set).
 #[test]
-fn req_view_006_esc_toggles_menu_with_router() {
+fn esc_toggles_menu_with_router() {
     toggles_with(true);
 }
 
 /// Esc toggles the menu (unrouted keymap path).
 #[test]
-fn req_view_006_esc_toggles_menu_without_router() {
+fn esc_toggles_menu_without_router() {
     toggles_with(false);
 }
 
 /// The Esc event is swallowed (Translated::Ignored).
 #[test]
-fn req_view_006_esc_is_ignored_by_caller() {
+fn esc_is_ignored_by_caller() {
     let mut r = Rig::new("ignored", true);
     let t = r.fwd.forward(&key(true, Scancode::Escape, 5, false));
     assert_eq!(t, Translated::Ignored);
@@ -46,7 +46,7 @@ fn req_view_006_esc_is_ignored_by_caller() {
 
 /// A repeat, a key-up and any other key do not toggle.
 #[test]
-fn req_view_006_repeat_keyup_and_other_keys_do_not_toggle() {
+fn repeat_keyup_and_other_keys_do_not_toggle() {
     let mut r = Rig::new("nontoggle", true);
     r.send(key(true, Scancode::Escape, 10, true));
     assert!(!r.is_open(), "repeat does not open");
@@ -83,19 +83,19 @@ fn guide_toggles_with(routed: bool) {
 
 /// The controller Guide button toggles (router).
 #[test]
-fn req_view_006_guide_button_toggles_with_router() {
+fn guide_button_toggles_with_router() {
     guide_toggles_with(true);
 }
 
 /// The controller Guide button toggles (unrouted).
 #[test]
-fn req_view_006_guide_button_toggles_without_router() {
+fn guide_button_toggles_without_router() {
     guide_toggles_with(false);
 }
 
 /// Start and Back (cabinet buttons) do not toggle the menu.
 #[test]
-fn req_view_006_start_and_back_do_not_toggle() {
+fn start_and_back_do_not_toggle() {
     let mut r = Rig::new("startback", false);
     for b in [Button::Start, Button::Back, Button::South, Button::East] {
         r.send(pad_button(true, b, 100));
@@ -114,7 +114,7 @@ fn req_view_006_start_and_back_do_not_toggle() {
 /// Without a menu the forwarder behaves as before (Esc is no
 /// cabinet event and nothing toggles).
 #[test]
-fn req_view_006_no_menu_esc_is_inert() {
+fn no_menu_esc_is_inert() {
     use pin_core::spsc::channel;
     let (itx, mut irx) = channel::<InputEvent>(16);
     let (wtx, _wrx) = channel::<pin_render::topology::WindowEvent>(16);
@@ -127,7 +127,7 @@ fn req_view_006_no_menu_esc_is_inert() {
 
 /// take_menu returns the controller and clears the slot.
 #[test]
-fn req_view_006_take_menu_returns_controller() {
+fn take_menu_returns_controller() {
     let mut r = Rig::new("take", true);
     r.esc(10);
     let m = r.fwd.take_menu().expect("menu");

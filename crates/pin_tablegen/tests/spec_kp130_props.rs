@@ -41,7 +41,7 @@ proptest! {
     /// identical glb bytes twice, one moving node per bound wall, no static
     /// drawing of it, and a clean validator report.
     #[test]
-    fn req_vis_001_generation_is_deterministic_and_clean(
+    fn generation_is_deterministic_and_clean(
         n in 3usize..16,
         picks in proptest::collection::vec((any::<u8>(), any::<bool>()), 1..4),
     ) {
@@ -74,7 +74,7 @@ proptest! {
     /// The diverter-at-rest invariants for random
     /// ribbons and random subsets of `{id, id.on, id.off}`.
     #[test]
-    fn req_vis_002_diverter_rest_invariants(
+    fn diverter_rest_invariants(
         mask in 0u8..8,
         ang in 0.0f64..180.0,
         cx in 80.0f64..400.0,
@@ -140,7 +140,7 @@ impl Rng {
 /// a diverter-bound wall: the loader, `validate_visuals` and
 /// `validate_bundle` return Ok or Err and never panic.
 #[test]
-fn req_vis_001_mutated_glb_never_panics() {
+fn mutated_glb_never_panics() {
     let g = gen_n(
         8,
         vec![

@@ -48,7 +48,7 @@ kind = "insert"      # insert | gi | flasher
 color = "#ff7a00"
 response = "led"     # led | incandescent
 
-# Added by pin_assets fixtures: the Appendix A example references these
+# Added by pin_assets fixtures: the pin_assets example bundle references these
 # without declaring them.
 [[switches]]
 id = "lower_left_eos"

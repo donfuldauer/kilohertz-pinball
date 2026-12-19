@@ -6,9 +6,9 @@ the Rec. 709 luma of the 8-bit frames, binary PGM (`P5`), one byte per pixel.
 
 | file | test | frame |
 |---|---|---|
-| `table_<table>_all_slots_moved.pgm` | `req_vis_002_identity_and_unpublished_slots_draw_at_rest` | Sky Deck, Apex Circuit, Feature Lab top-down (240×400) with every slot moved by its test slot |
-| `ball_standard_steel_turned.pgm` | `req_vis_002_ball_orientation_is_drawn` | a standard ball turned 90° about table `x`, top-down (200×200) |
-| `held_<table>.pgm` | `req_vis_007_held_ball_is_hidden` | the location of a ball held 0.5 s in a VUK / scoop (200×200) |
+| `table_<table>_all_slots_moved.pgm` | `identity_and_unpublished_slots_draw_at_rest` | Sky Deck, Apex Circuit, Feature Lab top-down (240×400) with every slot moved by its test slot |
+| `ball_standard_steel_turned.pgm` | `ball_orientation_is_drawn` | a standard ball turned 90° about table `x`, top-down (200×200) |
+| `held_<table>.pgm` | `held_ball_is_hidden` | the location of a ball held 0.5 s in a VUK / scoop (200×200) |
 | `backglass_feature_lab_with_backbox.pgm` | `backbox_scene_is_composited_on_the_backglass` | Feature Lab's backglass route over the frame (320×320) |
 
 They are the second evidence, never the only one: each test runs its

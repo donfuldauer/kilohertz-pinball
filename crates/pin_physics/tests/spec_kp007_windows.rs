@@ -28,7 +28,7 @@ const SLING_EXIT_M_S: (f32, f32) = (1.15, 2.75);
 /// exit speed (maximum ball speed in the 80 ticks after energising) inside
 /// `feel_windows.flipper_exit_speed_m_s` (3–7 m/s).
 #[test]
-fn req_feel_001_cradled_shot_inside_exit_speed_window() {
+fn cradled_shot_inside_exit_speed_window() {
     let w = PhysicsDefaults::builtin()
         .feel_windows
         .flipper_exit_speed_m_s;
@@ -53,7 +53,7 @@ fn req_feel_001_cradled_shot_inside_exit_speed_window() {
 /// `feel_windows.flipper_stroke_time_ms` (20–35 ms), left and right in
 /// step (same tick count, mirrored angles).
 #[test]
-fn req_feel_001_unloaded_stroke_inside_window_left_right_in_step() {
+fn unloaded_stroke_inside_window_left_right_in_step() {
     let w = PhysicsDefaults::builtin()
         .feel_windows
         .flipper_stroke_time_ms;
@@ -86,7 +86,7 @@ fn req_feel_001_unloaded_stroke_inside_window_left_right_in_step() {
 /// Every tunable default lies inside its bounds, and the
 /// `feel_windows` equal the windows.
 #[test]
-fn req_feel_001_tunable_defaults_in_bounds_and_windows_match_appendix_c() {
+fn tunable_defaults_in_bounds_and_windows_match_appendix_c() {
     let d = PhysicsDefaults::builtin();
     let t = d.tunables;
     let all: [(&str, Tunable); 11] = [

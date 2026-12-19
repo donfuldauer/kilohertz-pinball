@@ -241,7 +241,7 @@ class Gate:
         self.run("latency", ["sh", "scripts/windowed/run.sh", str(self.out / "windowed")])
         check_latency(self.out / "windowed")
         self.test("negative-latency", "pin_app", "windowed",
-                  "req_lat_001_check_b_raw_count_three_fails_even_with_in_flight_frame_in_window")
+                  "check_b_raw_count_three_fails_even_with_in_flight_frame_in_window")
 
         for table in TABLES:
             bundle = str(self.out / "bundles" / table)
@@ -250,7 +250,7 @@ class Gate:
             # The validator runs the visual/collider comparison and the pass-through rule.
             self.run("validate-"+table, ["cargo", "run", "--locked", "-p", "pin_tablegen", "--", "validate", bundle])
         self.test("negative-collider", "pin_tablegen", "parts_kit_validator",
-                  "req_vis_001_undrawn_collider_is_rejected_naming_the_part")
+                  "undrawn_collider_is_rejected_naming_the_part")
         for target in ("feel_cradle_shot", "feel_regress"):
             self.test(target, "pin_physics", target)
         self.test("framing", "pin_app", "camera_spec_framing")

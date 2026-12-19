@@ -38,7 +38,7 @@ fn shipped_generated(name: &str) -> GeneratedTable {
 /// use all ten mech kinds (a table change cannot silently drop one), and
 /// have at least one magnet.
 #[test]
-fn req_vis_001_shipped_tables_cover_every_mech_kind() {
+fn shipped_tables_cover_every_mech_kind() {
     let mut kinds = BTreeSet::new();
     let mut magnets = 0;
     for name in SHIPPED {
@@ -57,7 +57,7 @@ fn req_vis_001_shipped_tables_cover_every_mech_kind() {
 /// its cap; each collider-bearing mech's contact bounds equal its
 /// collider's within 0.1 mm; the scene loads within the default glb budgets.
 #[test]
-fn req_vis_001_002_shipped_tables_draw_every_mech_with_its_parts() {
+fn shipped_tables_draw_every_mech_with_its_parts() {
     let mut bad = Vec::new();
     for name in SHIPPED {
         let g = shipped_generated(name);
@@ -180,7 +180,7 @@ fn build(name: &str, out: &std::path::Path) {
 /// no UndrawnCollider and no ColliderVisualMismatch for a `mech:*` or
 /// `magnet:*` part (DrawnPassThrough belongs to #279 and is ignored).
 #[test]
-fn req_vis_001_shipped_bundles_have_no_mech_finding() {
+fn shipped_bundles_have_no_mech_finding() {
     let mut bad = Vec::new();
     for name in SHIPPED {
         let dir = scratch(&format!("shipped_{name}"));
@@ -268,7 +268,7 @@ fn is_kit3_drawing(name: &str, g: &GeneratedTable) -> bool {
 /// order, positions, normals, uvs, indices, transforms, materials, extras)
 /// and come first; `table.toml` is byte-identical to main's.
 #[test]
-fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
+fn existing_nodes_and_table_toml_are_unchanged() {
     let golden = golden();
     assert_eq!(golden.len(), 1 + SHIPPED.len());
     let mut bad = Vec::new();
@@ -324,7 +324,7 @@ fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
 /// R3 (brief requirement 8): `generate` is byte-identical across two runs
 /// (glb and table.toml) on the fixture and every shipped table.
 #[test]
-fn req_vis_001_generation_is_deterministic() {
+fn generation_is_deterministic() {
     let a = generated();
     let b = generated();
     assert!(a.glb == b.glb && a.table_toml == b.table_toml, "fixture");
@@ -342,7 +342,7 @@ fn req_vis_001_generation_is_deterministic() {
 /// `playfield.glb` and `table.toml` byte-identical to each other and to the
 /// in-process `generate`.
 #[test]
-fn req_vis_001_generation_is_deterministic_across_processes() {
+fn generation_is_deterministic_across_processes() {
     let g = generated();
     let mut outs = Vec::new();
     for k in 0..2 {

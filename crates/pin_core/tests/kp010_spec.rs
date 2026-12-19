@@ -10,7 +10,7 @@ use pin_core::{PhysicsDefaults, TableManifest};
 /// The example fixture parses, and resolves with the A.3 layout and the
 /// physics defaults.
 #[test]
-fn req_build_005_a5_fixture_parses_and_resolves() {
+fn a5_fixture_parses_and_resolves() {
     let t = TableManifest::from_toml_str(PARTS_TABLE).unwrap();
     let l = layout();
     let parts = t.all_parts(&l).unwrap();

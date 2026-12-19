@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn req_view_005_validate_snapshot_resolves_opt_in_and_rejects_unknown_lamps() {
+    fn validate_snapshot_resolves_opt_in_and_rejects_unknown_lamps() {
         let checked = |text: Option<&str>| {
             let vfs = bundle(text.map(str::as_bytes));
             let snapshot = BundleSnapshot::from_vfs(&vfs).unwrap();
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn req_view_005_bounded_action_file() {
+    fn bounded_action_file() {
         let mut cap = CAP.as_bytes().to_vec();
         cap.resize(MAX_BYTES as usize, b' ');
         assert!(
@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn req_view_005_strict_action_schema_and_lamp_bounds() {
+    fn strict_action_schema_and_lamp_bounds() {
         for (from, to) in [
             ("schema_version = 1", ""),
             ("schema_version = 1", "schema_version = 2"),

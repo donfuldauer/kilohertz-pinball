@@ -274,7 +274,7 @@ mod tests {
     /// CR-016: `coil_energised` defaults to false and survives
     /// `push_flipper`, a copy and a triple-buffer round trip.
     #[test]
-    fn req_lat_005_coil_energised_default_push_copy_and_triple_buffer() {
+    fn coil_energised_default_push_copy_and_triple_buffer() {
         assert!(!FlipperState::default().coil_energised);
         let mut s = FrameStateSnapshot::default();
         assert!(s.flippers.iter().all(|f| !f.coil_energised));

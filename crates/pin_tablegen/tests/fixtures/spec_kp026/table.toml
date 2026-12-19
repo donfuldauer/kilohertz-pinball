@@ -4,8 +4,8 @@
 # `splines:<id>`, one unbound on layer 2 over walls[5]), GI, flasher and
 # insert lamps with and without `position` and bound parts, and plastics and
 # decorations of every shape at several heights, rotations and materials.
-# The references (rules, sounds, scenes) are the pin_assets Appendix A
-# example bundle's, which backs every fixture bundle.
+# The references (rules, sounds, scenes) are the pin_assets example
+# bundle's, which backs every fixture bundle.
 schema_version = 1
 
 [meta]

@@ -29,7 +29,7 @@ fn fixture_dir() -> PathBuf {
 /// `pin_web::fixtures` builds (`replay_table_zip`, `ci_recording`).
 /// `PIN_WEB_BLESS=1` rewrites them.
 #[test]
-fn embedded_fixture_matches_generator_req_web_009() {
+fn embedded_fixture_matches_generator() {
     let zip = fixtures::replay_table_zip().expect("replay_table zip");
     let hash = fixtures::table_hash(&zip).expect("table hash");
     let rec = fixtures::ci_recording(hash).to_bytes();
@@ -49,7 +49,7 @@ fn embedded_fixture_matches_generator_req_web_009() {
 /// The embedded fixture replays to the committed golden
 /// (`replay_table_lua.golden`, `last=10000`), ten times in a row.
 #[test]
-fn fixture_replays_to_golden_ten_times_req_web_009() {
+fn fixture_replays_to_golden_ten_times() {
     on_big_stack(|| {
         let golden = std::fs::read_to_string(
             fixtures::fixtures_dir().join("goldens/replay_table_lua.golden"),
@@ -76,7 +76,7 @@ fn fixture_replays_to_golden_ten_times_req_web_009() {
 /// passes with a deterministic `us_per_tick`; a slow fake clock is NoJit
 /// and unsupported, with the other checks still run.
 #[test]
-fn run_with_fake_clock_req_web_009() {
+fn run_with_fake_clock() {
     on_big_stack(|| {
         let mut t = 1000.0;
         let mut fast = move || {

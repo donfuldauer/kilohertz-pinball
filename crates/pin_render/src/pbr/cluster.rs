@@ -676,7 +676,7 @@ mod tests {
     /// (`new` and `for_camera`), and `from_projection` of the symmetric
     /// matrix agrees with them at the ulp level.
     #[test]
-    fn symmetric_grid_is_unchanged_req_cam_004() {
+    fn symmetric_grid_is_unchanged() {
         for &(fov, aspect) in &[(0.9f32, 1.5f32), (0.6, 9.0 / 16.0), (1.2, 16.0 / 9.0)] {
             let g = ClusterGrid::new(DEFAULT_CLUSTER_DIMS, fov, aspect, 0.05, 20.0);
             assert_eq!(
@@ -717,7 +717,7 @@ mod tests {
     /// point that projects inside NDC lies in the box of the cluster
     /// `cluster_of` returns, and that cluster is the shader's pixel tile.
     #[test]
-    fn offaxis_point_in_box_and_round_trip_req_cam_004() {
+    fn offaxis_point_in_box_and_round_trip() {
         let shifts = [
             [0.5f32, 0.3],
             [-0.5, 0.3],
@@ -767,7 +767,7 @@ mod tests {
     /// The old symmetric boxes put an off-axis pixel in the
     /// wrong place, the projection-derived ones do not (the defect).
     #[test]
-    fn offaxis_boxes_differ_from_symmetric_req_cam_004() {
+    fn offaxis_boxes_differ_from_symmetric() {
         let cam = shifted_camera(0.8, 9.0 / 16.0, [0.5, 0.3]);
         let sym = ClusterGrid::new(
             DEFAULT_CLUSTER_DIMS,
@@ -788,7 +788,7 @@ mod tests {
     /// `matches` compares the projection entries, so a
     /// changed shift or scale rebuilds the grid.
     #[test]
-    fn matches_tracks_projection_req_cam_004() {
+    fn matches_tracks_projection() {
         let mut cam = shifted_camera(0.8, 16.0 / 9.0, [0.5, 0.3]);
         let g = ClusterGrid::for_camera(&cam);
         assert!(g.matches(DEFAULT_CLUSTER_DIMS, &cam));
@@ -935,7 +935,7 @@ mod tests {
     /// Under an off-axis projection (9:16 and 16:9) a light
     /// near each screen edge is listed in every cluster it can reach.
     #[test]
-    fn offaxis_lights_near_each_edge_are_conservative_req_cam_004() {
+    fn offaxis_lights_near_each_edge_are_conservative() {
         for &aspect in &[9.0f32 / 16.0, 16.0 / 9.0] {
             for &shift in &[[0.5f32, 0.3], [-0.5, -0.3], [0.0, 1.2]] {
                 let cam = shifted_camera(0.8, aspect, shift);
@@ -978,7 +978,7 @@ mod tests {
     /// boxes; `for_camera` falls back to the symmetric grid of
     /// fov_y/aspect, `from_projection` to the default symmetric projection.
     #[test]
-    fn degenerate_projection_falls_back_req_cam_004() {
+    fn degenerate_projection_falls_back() {
         let base = shifted_camera(0.8, 16.0 / 9.0, [0.0, 0.0]);
         let sym = ClusterGrid::new(
             DEFAULT_CLUSTER_DIMS,
@@ -1046,7 +1046,7 @@ mod tests {
     /// or puts the optical axis off screen (|s| > 1) still gives boxes that
     /// hold every point of their cluster, checked on all corners.
     #[test]
-    fn extreme_shift_boxes_hold_their_corners_req_cam_004() {
+    fn extreme_shift_boxes_hold_their_corners() {
         for &shift in &[[1.0f32, 0.0], [-1.0, 1.0], [2.5, -1.7]] {
             let mut proj = perspective(0.7, 9.0 / 16.0, 0.05, 20.0);
             proj[2][0] = shift[0];
@@ -1110,7 +1110,7 @@ mod tests {
         /// lies in the box of its cluster and a light reaching it is listed
         /// there (conservative assignment).
         #[test]
-        fn offaxis_point_in_box_and_conservative_req_cam_004(
+        fn offaxis_point_in_box_and_conservative(
             sx in -2.0f32..2.0,
             sy in -2.0f32..2.0,
             aspect in 0.4f32..2.5,
@@ -1150,7 +1150,7 @@ mod tests {
     /// `ndc` above agrees with the renderer's view-projection
     /// for a shifted camera (the formula the grid inverts).
     #[test]
-    fn ndc_formula_matches_view_proj_req_cam_004() {
+    fn ndc_formula_matches_view_proj() {
         let cam = shifted_camera(0.8, 9.0 / 16.0, [0.5, -0.3]);
         let vp = mul(&cam.proj, &cam.view);
         let w = [0.2f32, 0.1, 0.3];

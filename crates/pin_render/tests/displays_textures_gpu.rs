@@ -351,8 +351,8 @@ fn lcd_oracle(ctx: &GpuContext, spec: LcdSpec, list: &LcdDrawList, w: u32, h: u3
 /// Acceptance 1: all lit vs all off changes only the texture
 /// and its region means match the dot texture within 1/255.
 #[test]
-fn req_view_002_dmd_all_lit_vs_off_region_means() {
-    let (_g, ctx) = setup!("req_view_002_dmd_all_lit_vs_off_region_means");
+fn dmd_all_lit_vs_off_region_means() {
+    let (_g, ctx) = setup!("dmd_all_lit_vs_off_region_means");
     let (w, h) = (512, 128);
     let color = DmdColor::Orange;
     let spec = DmdSpec::new(128, 32, color).unwrap();
@@ -432,8 +432,8 @@ fn req_view_002_dmd_all_lit_vs_off_region_means() {
 
 /// A DMD texture redraws only when the frame changes.
 #[test]
-fn req_view_002_dmd_redraw_only_on_change() {
-    let (_g, ctx) = setup!("req_view_002_dmd_redraw_only_on_change");
+fn dmd_redraw_only_on_change() {
+    let (_g, ctx) = setup!("dmd_redraw_only_on_change");
     let spec = DmdSpec::new(128, 32, DmdColor::Orange).unwrap();
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Dmd(spec), 256, 64).unwrap();
     let mut frame = dmd_frame(&spec, false);
@@ -470,8 +470,8 @@ fn req_view_002_dmd_redraw_only_on_change() {
 
 /// An LCD texture redraws only when the draw list changes.
 #[test]
-fn req_view_002_lcd_redraw_only_on_change() {
-    let (_g, ctx) = setup!("req_view_002_lcd_redraw_only_on_change");
+fn lcd_redraw_only_on_change() {
+    let (_g, ctx) = setup!("lcd_redraw_only_on_change");
     let (spec, list) = lcd_content(1_234_567);
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), 256, 128).unwrap();
     assert!(
@@ -508,8 +508,8 @@ fn req_view_002_lcd_redraw_only_on_change() {
 
 /// Acceptance 2: a lamp toggle changes only its mask region.
 #[test]
-fn req_view_002_translite_lamp_toggle_only_mask_region() {
-    let (_g, ctx) = setup!("req_view_002_translite_lamp_toggle_only_mask_region");
+fn translite_lamp_toggle_only_mask_region() {
+    let (_g, ctx) = setup!("translite_lamp_toggle_only_mask_region");
     let desc = lamp_desc(LayerBlend::Over, LIT);
     let mut t = BackglassTexture::new(ctx, &desc, 256, 256).unwrap();
     assert_eq!(t.aspect(), (256, 256));
@@ -573,8 +573,8 @@ fn req_view_002_translite_lamp_toggle_only_mask_region() {
 /// A flasher layer adds about half its colour at level 0.5
 /// inside its mask and nothing outside.
 #[test]
-fn req_view_002_translite_flasher_additive() {
-    let (_g, ctx) = setup!("req_view_002_translite_flasher_additive");
+fn translite_flasher_additive() {
+    let (_g, ctx) = setup!("translite_flasher_additive");
     let desc = lamp_desc(LayerBlend::Additive, FLASH);
     let mut t = BackglassTexture::new(ctx, &desc, 256, 256).unwrap();
     let lamps = [0.0, 0.5, 0.0];
@@ -606,8 +606,8 @@ fn req_view_002_translite_flasher_additive() {
 
 /// Level 0 equals `render_backglass_to_image`.
 #[test]
-fn req_view_002_level0_equals_backglass_renderer() {
-    let (_g, ctx) = setup!("req_view_002_level0_equals_backglass_renderer");
+fn level0_equals_backglass_renderer() {
+    let (_g, ctx) = setup!("level0_equals_backglass_renderer");
     let desc = lamp_desc(LayerBlend::Over, LIT);
     let mut t = BackglassTexture::new(ctx, &desc, 256, 256).unwrap();
     for lamps in [[0.0, 1.0, 0.0], [0.0, 0.37, 0.0]] {
@@ -620,8 +620,8 @@ fn req_view_002_level0_equals_backglass_renderer() {
 
 /// Level 0 equals `render_dmd_to_image` for a text frame.
 #[test]
-fn req_view_002_level0_equals_dmd_renderer() {
-    let (_g, ctx) = setup!("req_view_002_level0_equals_dmd_renderer");
+fn level0_equals_dmd_renderer() {
+    let (_g, ctx) = setup!("level0_equals_dmd_renderer");
     let spec = DmdSpec::new(128, 32, DmdColor::Orange).unwrap();
     let mut model =
         ScoreDisplayModel::new(ScoreDisplayConfig::Dmd(spec), SceneLibrary::placeholders());
@@ -643,8 +643,8 @@ fn req_view_002_level0_equals_dmd_renderer() {
 
 /// Level 0 equals `render_lcd_to_image` for the score view.
 #[test]
-fn req_view_002_level0_equals_lcd_renderer() {
-    let (_g, ctx) = setup!("req_view_002_level0_equals_lcd_renderer");
+fn level0_equals_lcd_renderer() {
+    let (_g, ctx) = setup!("level0_equals_lcd_renderer");
     let (spec, list) = lcd_content(1_234_567);
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), 256, 128).unwrap();
     assert!(t.update(ctx, &DisplayContent::Lcd(list.clone())));
@@ -657,8 +657,8 @@ fn req_view_002_level0_equals_lcd_renderer() {
 /// The DMD mip chain (count, sizes, box filter, means), and
 /// every level is regenerated after a content change.
 #[test]
-fn req_view_002_dmd_mip_chain() {
-    let (_g, ctx) = setup!("req_view_002_dmd_mip_chain");
+fn dmd_mip_chain() {
+    let (_g, ctx) = setup!("dmd_mip_chain");
     let (w, h) = (512, 128);
     let spec = DmdSpec::new(128, 32, DmdColor::Orange).unwrap();
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Dmd(spec), w, h).unwrap();
@@ -695,8 +695,8 @@ fn req_view_002_dmd_mip_chain() {
 
 /// The LCD mip chain.
 #[test]
-fn req_view_002_lcd_mip_chain() {
-    let (_g, ctx) = setup!("req_view_002_lcd_mip_chain");
+fn lcd_mip_chain() {
+    let (_g, ctx) = setup!("lcd_mip_chain");
     let (w, h) = (256, 128);
     let (spec, list) = lcd_content(1_234_567);
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), w, h).unwrap();
@@ -710,8 +710,8 @@ fn req_view_002_lcd_mip_chain() {
 
 /// The translite mip chain, lamp off and on, regenerated.
 #[test]
-fn req_view_002_backglass_mip_chain() {
-    let (_g, ctx) = setup!("req_view_002_backglass_mip_chain");
+fn backglass_mip_chain() {
+    let (_g, ctx) = setup!("backglass_mip_chain");
     let (w, h) = (256, 256);
     let desc = lamp_desc(LayerBlend::Over, LIT);
     let mut t = BackglassTexture::new(ctx, &desc, w, h).unwrap();
@@ -743,8 +743,8 @@ fn req_view_002_backglass_mip_chain() {
 
 /// Format, usages and mip count of the textures.
 #[test]
-fn req_view_002_texture_facts() {
-    let (_g, ctx) = setup!("req_view_002_texture_facts");
+fn texture_facts() {
+    let (_g, ctx) = setup!("texture_facts");
     let desc = lamp_desc(LayerBlend::Over, LIT);
     let spec = DmdSpec::new(128, 32, DmdColor::Orange).unwrap();
     let b = BackglassTexture::new(ctx, &desc, 128, 128).unwrap();
@@ -915,8 +915,8 @@ fn sample_mip1(
 /// a different content B. The sampled level equals the analytic colours and
 /// the texture's own level 1 byte for byte.
 #[test]
-fn req_view_002_view_samples_mip1_through_one_binding() {
-    let (_g, ctx) = setup!("req_view_002_view_samples_mip1_through_one_binding");
+fn view_samples_mip1_through_one_binding() {
+    let (_g, ctx) = setup!("view_samples_mip1_through_one_binding");
     let (pipeline, bgl) = mip1_sampler(ctx);
 
     // Score display (LCD, explicit-height image layer): image A, then B.
@@ -982,8 +982,8 @@ fn req_view_002_view_samples_mip1_through_one_binding() {
 /// A non-power-of-two size constructs, updates and reads back
 /// with the documented level sizes.
 #[test]
-fn req_view_002_non_power_of_two() {
-    let (_g, ctx) = setup!("req_view_002_non_power_of_two");
+fn non_power_of_two() {
+    let (_g, ctx) = setup!("non_power_of_two");
     let (w, h) = (200, 50);
     let desc = lamp_desc(LayerBlend::Over, LIT);
     let mut b = BackglassTexture::new(ctx, &desc, w, h).unwrap();
@@ -1005,8 +1005,8 @@ fn req_view_002_non_power_of_two() {
 
 /// R11: bad sizes and bad images are refused, never a panic.
 #[test]
-fn req_view_002_validation_refuses_bad_input() {
-    let (_g, ctx) = setup!("req_view_002_validation_refuses_bad_input");
+fn validation_refuses_bad_input() {
+    let (_g, ctx) = setup!("validation_refuses_bad_input");
     let max = ctx.device().limits().max_texture_dimension_2d;
     let desc = lamp_desc(LayerBlend::Over, LIT);
     let spec = DmdSpec::new(128, 32, DmdColor::Orange).unwrap();
@@ -1055,8 +1055,8 @@ fn req_view_002_validation_refuses_bad_input() {
 /// `InvalidArgument` for a valid output size, never a wgpu panic on a
 /// zero-extent dot texture; the valid presets still construct.
 #[test]
-fn req_view_002_score_texture_refuses_invalid_dmd_spec() {
-    let (_g, ctx) = setup!("req_view_002_score_texture_refuses_invalid_dmd_spec");
+fn score_texture_refuses_invalid_dmd_spec() {
+    let (_g, ctx) = setup!("score_texture_refuses_invalid_dmd_spec");
     for (w, h) in [
         (0, 32),
         (128, 0),
@@ -1101,8 +1101,8 @@ fn req_view_002_score_texture_refuses_invalid_dmd_spec() {
 /// panic: `ScoreTexture::new` either refuses it with `InvalidArgument` or
 /// builds a display that updates and reads back without a panic.
 #[test]
-fn req_view_002_score_texture_degenerate_lcd_spec_never_panics() {
-    let (_g, ctx) = setup!("req_view_002_score_texture_degenerate_lcd_spec_never_panics");
+fn score_texture_degenerate_lcd_spec_never_panics() {
+    let (_g, ctx) = setup!("score_texture_degenerate_lcd_spec_never_panics");
     let max = ctx.device().limits().max_texture_dimension_2d;
     let (_, list) = lcd_content(1234);
     for (w, h) in [
@@ -1205,8 +1205,8 @@ const BG_RGBA: [u8; 4] = [IMG_BG[0], IMG_BG[1], IMG_BG[2], 255];
 /// the image colour), the rest shows the background, and mip levels 0, 1
 /// and 2 agree on both means.
 #[test]
-fn req_view_002_lcd_registered_image_renders() {
-    let (_g, ctx) = setup!("req_view_002_lcd_registered_image_renders");
+fn lcd_registered_image_renders() {
+    let (_g, ctx) = setup!("lcd_registered_image_renders");
     let (spec, list) = image_scene_list();
     let (w, h) = IMG_LCD;
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), w, h).unwrap();
@@ -1241,8 +1241,8 @@ fn req_view_002_lcd_registered_image_renders() {
 /// #97, documented behaviour: an image layer whose file is not registered
 /// is skipped (no error); its rectangle shows the background.
 #[test]
-fn req_view_002_lcd_unregistered_image_is_skipped() {
-    let (_g, ctx) = setup!("req_view_002_lcd_unregistered_image_is_skipped");
+fn lcd_unregistered_image_is_skipped() {
+    let (_g, ctx) = setup!("lcd_unregistered_image_is_skipped");
     let (spec, list) = image_scene_list();
     let (w, h) = IMG_LCD;
     let mut t = ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), w, h).unwrap();
@@ -1261,8 +1261,8 @@ fn req_view_002_lcd_unregistered_image_is_skipped() {
 /// update with unchanged content, and setting the file again replaces the
 /// image in place (the output changes to the new colour).
 #[test]
-fn req_view_002_lcd_image_set_later_and_replaced() {
-    let (_g, ctx) = setup!("req_view_002_lcd_image_set_later_and_replaced");
+fn lcd_image_set_later_and_replaced() {
+    let (_g, ctx) = setup!("lcd_image_set_later_and_replaced");
     let (spec, list) = image_scene_list();
     let (w, h) = IMG_LCD;
     let content = DisplayContent::Lcd(list);
@@ -1305,8 +1305,8 @@ fn req_view_002_lcd_image_set_later_and_replaced() {
 /// and the previous image of that file stays. A DMD score texture refuses
 /// every image (it has no image layers).
 #[test]
-fn req_view_002_lcd_bad_image_refused_previous_stays() {
-    let (_g, ctx) = setup!("req_view_002_lcd_bad_image_refused_previous_stays");
+fn lcd_bad_image_refused_previous_stays() {
+    let (_g, ctx) = setup!("lcd_bad_image_refused_previous_stays");
     let max = ctx.device().limits().max_texture_dimension_2d;
     let (spec, list) = image_scene_list();
     let (w, h) = IMG_LCD;
@@ -1464,8 +1464,8 @@ fn opaque(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 3]) -> RgbaImage {
 /// Review 6070807835: a 3x1 image `[0, 0, 255]` red has the
 /// whole-image average 85 as its 1x1 mip (the old 2x2 taps gave 0).
 #[test]
-fn req_view_002_odd_mip_3x1_is_whole_average() {
-    let (_g, ctx) = setup!("req_view_002_odd_mip_3x1");
+fn odd_mip_3x1_is_whole_average() {
+    let (_g, ctx) = setup!("odd_mip_3x1");
     let img = opaque(3, 1, |x, _| [if x == 2 { 255 } else { 0 }, 0, 0]);
     let t = image_texture(ctx, img.clone());
     assert_eq!(t.mip_level_count(), 2);
@@ -1478,8 +1478,8 @@ fn req_view_002_odd_mip_3x1_is_whole_average() {
 /// Review 6070807835: an edge-only 5x3 image (255 only in
 /// the last column and the last row) keeps its edge in every level.
 #[test]
-fn req_view_002_odd_mip_edge_only_5x3() {
-    let (_g, ctx) = setup!("req_view_002_odd_mip_edge_only_5x3");
+fn odd_mip_edge_only_5x3() {
+    let (_g, ctx) = setup!("odd_mip_edge_only_5x3");
     let img = opaque(5, 3, |x, y| {
         let v = if x == 4 || y == 2 { 255 } else { 0 };
         [v, v, v]
@@ -1507,8 +1507,8 @@ fn req_view_002_odd_mip_edge_only_5x3() {
 /// half a byte per reduction of the original mean). Every level of the
 /// gradient is written for the visual check.
 #[test]
-fn req_view_002_odd_mip_chain_255x129() {
-    let (_g, ctx) = setup!("req_view_002_odd_mip_chain_255x129");
+fn odd_mip_chain_255x129() {
+    let (_g, ctx) = setup!("odd_mip_chain_255x129");
     let (w, h) = (255, 129);
     let gradient = opaque(w, h, |x, y| {
         if x == w - 1 || y == h - 1 {
@@ -1548,8 +1548,8 @@ fn req_view_002_odd_mip_chain_255x129() {
 /// four-texel average `(sum + 2) / 4` byte for byte (a pseudo-random 64x64
 /// image, so every level is an exact 2:1 reduction on both axes).
 #[test]
-fn req_view_002_even_mip_chain_is_four_texel_average() {
-    let (_g, ctx) = setup!("req_view_002_even_mip_chain");
+fn even_mip_chain_is_four_texel_average() {
+    let (_g, ctx) = setup!("even_mip_chain");
     let (w, h) = (64, 64);
     let img = opaque(w, h, |x, y| {
         let v = (x * 131 + y * 71 + x * y * 17) ^ (x << 3);

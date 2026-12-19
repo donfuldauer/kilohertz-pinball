@@ -2435,7 +2435,7 @@ mod tests {
     }
 
     #[test]
-    fn req_lat_003_hook_runs_after_present_before_reconfigure() {
+    fn hook_runs_after_present_before_reconfigure() {
         for (suboptimal, want) in [
             (true, &["present", "hook", "reconfigure"][..]),
             (false, &["present", "hook"][..]),
@@ -2455,7 +2455,7 @@ mod tests {
     /// present for a presented direct slot (not again after the slot
     /// returned), otherwise once with the returned status.
     #[test]
-    fn req_lat_003_playfield_hook_fires_once_per_slot() {
+    fn playfield_hook_fires_once_per_slot() {
         let mut calls = Vec::new();
         {
             let mut rec = |st: SurfaceStatus| calls.push(st);
@@ -2838,7 +2838,7 @@ mod tests {
     /// The playfield slot config has frame latency 1, the
     /// secondary slots 2, and nothing else depends on the role.
     #[test]
-    fn req_lat_006_slot_surface_config_frame_latency() {
+    fn slot_surface_config_frame_latency() {
         let mk = |role| {
             slot_surface_config(
                 role,
@@ -2865,7 +2865,7 @@ mod tests {
 
     /// A CPU adapter yields lean options and one warning.
     #[test]
-    fn req_lat_006_cpu_adapter_starts_lean_with_one_warning() {
+    fn cpu_adapter_starts_lean_with_one_warning() {
         let mut input = TableRenderOptions {
             debug_overlay: true,
             profiler_hud: true,
@@ -2886,7 +2886,7 @@ mod tests {
 
     /// A non-CPU adapter leaves the options as they were.
     #[test]
-    fn req_lat_006_other_adapters_keep_options() {
+    fn other_adapters_keep_options() {
         let mut input = TableRenderOptions::default();
         input.post.bloom.enabled = true;
         for t in [
@@ -3098,7 +3098,7 @@ mod tests {
     /// (after its acquire): the frame draws tick 16, and `drawn` and
     /// `last_tick` name it (the snapshot the trace row records).
     #[test]
-    fn req_lat_001_late_latch_draws_the_later_snapshot() {
+    fn late_latch_draws_the_later_snapshot() {
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[10, 16]));
         assert_eq!(latch.last_tick(), 0);
         assert_eq!(latch.drawn().tick, 0);
@@ -3115,7 +3115,7 @@ mod tests {
     /// the source again, so the slots after the playfield draw the
     /// playfield's snapshot.
     #[test]
-    fn req_lat_001_latched_slot_does_not_reread() {
+    fn latched_slot_does_not_reread() {
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[3, 7, 11]));
         latch.latch();
         let dynl: &mut SnapshotLatch<dyn SnapshotSource> = &mut latch;
@@ -3129,7 +3129,7 @@ mod tests {
     /// is still counted as non-monotonic (once; the count resets when
     /// taken), and `last_tick` follows the snapshot actually drawn.
     #[test]
-    fn req_lat_001_late_latch_counts_a_non_monotonic_read() {
+    fn late_latch_counts_a_non_monotonic_read() {
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[20, 18, 25]));
         latch.latch();
         let dynl: &mut SnapshotLatch<dyn SnapshotSource> = &mut latch;
@@ -3145,7 +3145,7 @@ mod tests {
     /// a backglass drawn before it and every slot after it draw the
     /// latched snapshot.
     #[test]
-    fn req_lat_001_only_the_first_playfield_slot_latches_late() {
+    fn only_the_first_playfield_slot_latches_late() {
         let mut latched = false;
         let kinds: Vec<SlotLatch> = [
             SurfaceRole::Backglass,
@@ -3179,7 +3179,7 @@ mod tests {
     /// no frame of queueing added (the latch only moves the read inside
     /// the frame; the playfield keeps `desired_maximum_frame_latency` 1).
     #[test]
-    fn req_lat_006_late_latch_reads_the_triple_buffer_without_a_queued_frame() {
+    fn late_latch_reads_the_triple_buffer_without_a_queued_frame() {
         let (mut writer, reader) = pin_core::TripleBuffer::new(FrameStateSnapshot::default());
         let mut latch = SnapshotLatch::new(reader);
         let mut s = FrameStateSnapshot {
@@ -3200,7 +3200,7 @@ mod tests {
     /// [`AppSurfaces::render_with_playfield_hook`] path): latching it
     /// draws that snapshot.
     #[test]
-    fn req_lat_001_fixed_snapshot_source() {
+    fn fixed_snapshot_source() {
         let s = FrameStateSnapshot {
             tick: 42,
             ..Default::default()
@@ -3217,7 +3217,7 @@ mod tests {
     /// before the first present, or without a minimum lag (constructed
     /// instants; nothing sleeps).
     #[test]
-    fn req_lat_001_late_wait_tops_up_the_minimum_lag() {
+    fn late_wait_tops_up_the_minimum_lag() {
         let ms = Duration::from_millis;
         let t0 = Instant::now();
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[1])).with_min_lag(ms(11));
@@ -3237,7 +3237,7 @@ mod tests {
     /// the 1 degree raise) and stays well inside two 60 Hz refresh
     /// intervals.
     #[test]
-    fn req_lat_001_app_minimum_lag_covers_the_press_to_raise_bound() {
+    fn app_minimum_lag_covers_the_press_to_raise_bound() {
         assert_eq!(
             LATE_LATCH_MIN_LAG,
             Duration::from_millis(1 + 2) + Duration::from_millis(8)

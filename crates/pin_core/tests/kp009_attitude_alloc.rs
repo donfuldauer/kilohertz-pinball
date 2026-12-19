@@ -51,7 +51,7 @@ fn counter_detects_allocation() {
 
 /// No allocation in `playfield_attitude` on any preset.
 #[test]
-fn req_cab_008_playfield_attitude_does_not_allocate() {
+fn playfield_attitude_does_not_allocate() {
     let geoms = [
         CabinetGeometry::preset("classic_standard").unwrap(),
         CabinetGeometry::preset("classic_widebody").unwrap(),

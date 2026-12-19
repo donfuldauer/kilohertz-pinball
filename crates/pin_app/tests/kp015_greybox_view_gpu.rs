@@ -153,7 +153,7 @@ fn save(img: &RgbaImage, name: &str) -> PathBuf {
 /// from the pre-#95 render (rubber, plastic and brushed parts are no longer
 /// lacquered wood) while the meshes that kept their kind render as before.
 #[test]
-fn req_vis_004_kp015_greybox_player_view() {
+fn kp015_greybox_player_view() {
     let ctx = gpu();
     let (c, v, snap) = table();
     let (old, changed) = before(&c, &v);
@@ -193,7 +193,7 @@ fn req_vis_004_kp015_greybox_player_view() {
 /// (top-down table) camera at the windowed harness's 1280×720, to compare
 /// with the windowed app's frame (`kp015_greybox_top_down_1280x720.png`).
 #[test]
-fn req_vis_004_kp015_greybox_top_down_offscreen() {
+fn kp015_greybox_top_down_offscreen() {
     let ctx = gpu();
     let (_, v, snap) = table();
     let mut r = TableRenderer::new(

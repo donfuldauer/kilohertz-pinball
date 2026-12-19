@@ -20,7 +20,7 @@ use support::*;
 /// A generator edit can change the bundle hash without
 /// touching the table. Equal-length edits must invalidate the cached kit.
 #[test]
-fn req_web_002_bundle_stamp_tracks_generator_inputs() {
+fn bundle_stamp_tracks_generator_inputs() {
     let root = scratch("stamp");
     let write = |path: &str, data: &str| {
         let file = root.join(path);
@@ -63,7 +63,7 @@ fn req_web_002_bundle_stamp_tracks_generator_inputs() {
 /// A partial restore must not block publication or displace
 /// other kits already in use by readers.
 #[test]
-fn req_web_002_bundle_recovers_incomplete_stamp() {
+fn bundle_recovers_incomplete_stamp() {
     let base = scratch("partial_bundle");
     let out = base.join("demo-new");
     let other = base.join("demo-old");
@@ -100,7 +100,7 @@ fn req_web_002_bundle_recovers_incomplete_stamp() {
 /// cabinet metadata or artwork generated without the playfield layout.
 /// Compare the browser fixtures with the shipping build.sh output.
 #[test]
-fn req_web_002_browser_bundles_match_release_files() {
+fn browser_bundles_match_release_files() {
     big_stack(|| {
         for table in pin_web::fixtures::Table::ALL {
             let dir = scratch("fixture_art");
@@ -161,7 +161,7 @@ fn assert_not_vacuous(what: &str, d: &[Digest]) {
 /// ticks) on every included table, with `rules.lua` and with `rules.wasm`,
 /// give the oracle's digests tick for tick.
 #[test]
-fn req_web_002_bot_and_input_recordings_equal_oracle_every_table_both_backends() {
+fn bot_and_input_recordings_equal_oracle_every_table_both_backends() {
     big_stack(|| {
         for table in TABLES {
             let bot = bot_recording(table, 4_000, SEED);
@@ -182,7 +182,7 @@ fn req_web_002_bot_and_input_recordings_equal_oracle_every_table_both_backends()
 /// One 60 000-tick bot game per included table, with
 /// `rules.lua` and with `rules.wasm`, equals the oracle tick for tick.
 #[test]
-fn req_web_002_sixty_thousand_tick_bot_game_per_table_equals_oracle() {
+fn sixty_thousand_tick_bot_game_per_table_equals_oracle() {
     big_stack(|| {
         for table in TABLES {
             let bot = bot_recording(table, 60_000, SEED + 2);
@@ -199,7 +199,7 @@ fn req_web_002_sixty_thousand_tick_bot_game_per_table_equals_oracle() {
 /// eight balls) equals the oracle with both backends, and really has
 /// several balls in play.
 #[test]
-fn req_web_002_multiball_prelude_recording_equals_oracle() {
+fn multiball_prelude_recording_equals_oracle() {
     big_stack(|| {
         for table in TABLES {
             let rec = mb8(table, 6_000, SEED + 3);
@@ -241,7 +241,7 @@ fn req_web_002_multiball_prelude_recording_equals_oracle() {
 /// replays through `pin_web` to the committed golden `state_hash` on its
 /// last line, and equals the oracle on every tick.
 #[test]
-fn req_web_002_ci_replay_fixture_last_state_hash_equals_golden() {
+fn ci_replay_fixture_last_state_hash_equals_golden() {
     big_stack(|| {
         let (zip, _dir, golden) = ci_fixture();
         let sim = native_sim(&zip, pin_sim::DEFAULT_SEED);
@@ -267,7 +267,7 @@ fn req_web_002_ci_replay_fixture_last_state_hash_equals_golden() {
 /// R3 (replay hash ×10): ten replays of the same bot game and
 /// input recording give identical digest lists.
 #[test]
-fn req_web_002_r3_replay_identical_ten_times() {
+fn r3_replay_identical_ten_times() {
     big_stack(|| {
         let table = "apex_circuit";
         let bot = bot_recording(table, 3_000, SEED + 4);
@@ -293,7 +293,7 @@ fn req_web_002_r3_replay_identical_ten_times() {
 /// bit in the oracle's expected `ext_hash` input, or in one expected
 /// digest, is reported at the right tick; the comparison is not vacuous.
 #[test]
-fn req_web_002_oracle_self_check_detects_one_flipped_byte() {
+fn oracle_self_check_detects_one_flipped_byte() {
     big_stack(|| {
         let table = "sky_deck";
         let zip = &bundle(table, Rules::Lua).zip;
@@ -328,7 +328,7 @@ fn req_web_002_oracle_self_check_detects_one_flipped_byte() {
 /// `tests/fixtures/recordings/` replay on this file's own bundles, with
 /// both backends, exactly as the oracle does.
 #[test]
-fn req_web_002_committed_recordings_equal_oracle() {
+fn committed_recordings_equal_oracle() {
     big_stack(|| {
         let dir = repo_root().join("crates/pin_web/tests/fixtures/recordings");
         let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -361,7 +361,7 @@ fn req_web_002_committed_recordings_equal_oracle() {
 /// `"{tick} {state:016x} {ext:016x} {queue:016x}\n"` line per entry; an
 /// empty list is the empty string.
 #[test]
-fn req_web_002_format_digests_exact_text() {
+fn format_digests_exact_text() {
     use pin_web::headless::format_digests;
     assert_eq!(format_digests(&[]), "");
     let d = [
@@ -391,7 +391,7 @@ proptest::proptest! {
     /// `format_digests` of any list is the concatenation of
     /// the brief's lines.
     #[test]
-    fn req_web_002_format_digests_any_list(v in proptest::collection::vec(
+    fn format_digests_any_list(v in proptest::collection::vec(
         (proptest::prelude::any::<u64>(), proptest::prelude::any::<u64>(),
          proptest::prelude::any::<u64>(), proptest::prelude::any::<u64>()), 0..40)) {
         let d: Vec<TickDigest> = v.iter().map(|&(tick, state_hash, ext_hash, queue_hash)| {
@@ -423,7 +423,7 @@ fn headless(args: &[&std::ffi::OsStr]) -> std::process::Output {
 /// game and input); an unknown kind, a missing file and a corrupt recording
 /// exit 1 with a message on stderr and nothing on stdout.
 #[test]
-fn req_web_002_headless_cli_stdout_and_errors() {
+fn headless_cli_stdout_and_errors() {
     big_stack(|| {
         let dir = scratch("cli");
         let table = "feature_lab";
@@ -498,7 +498,7 @@ fn req_web_002_headless_cli_stdout_and_errors() {
 fn arb_queue() -> impl proptest::strategy::Strategy<Value = pin_core::HostCommandQueue> {
     use pin_core::*;
     use proptest::prelude::*;
-    // Every float class but NaN (NaN: `req_web_002_d9_queue_hash_nan_is_canonical`).
+    // Every float class but NaN (NaN: `d9_queue_hash_nan_is_canonical`).
     use proptest::num::f32 as pf;
     let f = pf::POSITIVE | pf::NEGATIVE | pf::NORMAL | pf::SUBNORMAL | pf::ZERO | pf::INFINITE;
     (
@@ -548,7 +548,7 @@ fn arb_queue() -> impl proptest::strategy::Strategy<Value = pin_core::HostComman
 /// The queue hash of an empty queue is the FNV-1a 64 offset
 /// basis (zero bytes hashed).
 #[test]
-fn req_web_002_empty_queue_hash_is_offset_basis() {
+fn empty_queue_hash_is_offset_basis() {
     let q = pin_core::HostCommandQueue::default();
     assert_eq!(pin_web::headless::EMPTY_QUEUE_HASH, 0xcbf2_9ce4_8422_2325);
     assert_eq!(pin_web::headless::queue_hash(&q), 0xcbf2_9ce4_8422_2325);
@@ -565,7 +565,7 @@ fn req_web_002_empty_queue_hash_is_offset_basis() {
 /// only in the payload or sign of a NaN (magnet power, lamp intensity, GI
 /// tint, sound gain) have the same queue hash, the oracle's.
 #[test]
-fn req_web_002_d9_queue_hash_nan_is_canonical() {
+fn d9_queue_hash_nan_is_canonical() {
     use pin_core::*;
     let nans = [
         f32::from_bits(0x7fc0_0000),
@@ -600,7 +600,7 @@ proptest::proptest! {
     /// oracle's (the brief's `encode_queue` byte order, little-endian), and
     /// a queue with a single command never hashes like the empty queue.
     #[test]
-    fn req_web_002_queue_hash_equals_oracle_for_any_queue(q in arb_queue()) {
+    fn queue_hash_equals_oracle_for_any_queue(q in arb_queue()) {
         proptest::prop_assert_eq!(pin_web::headless::queue_hash(&q), oracle_queue_hash(&q));
         let mut a = Vec::new();
         oracle_encode_queue(&q, &mut a);
@@ -633,7 +633,7 @@ proptest::proptest! {
     /// never panics `replay`; it returns `Err`, or digests whose count is
     /// the (still well-formed) recording's last tick + 1.
     #[test]
-    fn req_web_002_r11_mutated_recordings_never_panic(
+    fn r11_mutated_recordings_never_panic(
         which in 0usize..3,
         cut in proptest::prelude::any::<proptest::sample::Index>(),
         flips in proptest::collection::vec(
@@ -674,7 +674,7 @@ proptest::proptest! {
     /// R3: replaying the same input twice gives identical
     /// digests (any length, both kinds, both backends).
     #[test]
-    fn req_web_002_r3_same_input_same_digests(
+    fn r3_same_input_same_digests(
         ticks in 1u64..300,
         seed in proptest::prelude::any::<u64>(),
         game in proptest::prelude::any::<bool>(),

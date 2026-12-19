@@ -641,7 +641,7 @@ fn aim_backbox_vuk_sets_the_generated_vuk() {
 /// #442. The manifest's layer-0 entrance is the one the runtime captures
 /// on. Check the finished kit through the runtime GLB decoder.
 #[test]
-fn req_vis_001_playfield_mechs_include_the_backbox_entrance() {
+fn playfield_mechs_include_the_backbox_entrance() {
     let dir = scratch("all_mechs");
     build_from(&feature_lab_src(), &dir).unwrap();
     let text = std::fs::read_to_string(dir.join("table.toml")).unwrap();

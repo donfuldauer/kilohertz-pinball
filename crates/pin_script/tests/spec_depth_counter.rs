@@ -153,7 +153,7 @@ fn frame_weights_follow_the_published_formula_spec_3_4() {
 /// 64 / 200 / 1 000; the next n traps with `why == WHY_DEPTH`; the next
 /// `begin` clears `why` and the depth global, and a small n completes.
 #[test]
-fn recursion_limit_matches_the_spike_frame_counts_req_web_006() {
+fn recursion_limit_matches_the_spike_frame_counts() {
     let mut seen = Vec::new();
     for (l, want) in EXPECTED {
         let (mut r, _) = probe(l, None);
@@ -184,7 +184,7 @@ fn recursion_limit_matches_the_spike_frame_counts_req_web_006() {
 /// Fuel unchanged by depth instrumentation: completing
 /// recursions use exactly the fuel native wasmtime charges the original.
 #[test]
-fn depth_counter_leaves_fuel_equal_to_wasmtime_req_web_006() {
+fn depth_counter_leaves_fuel_equal_to_wasmtime() {
     for (l, _) in EXPECTED {
         let bin = recursion_module(l);
         let mut nat = Runner::native(&bin, 1).expect("native");

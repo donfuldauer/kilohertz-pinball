@@ -70,7 +70,7 @@ fn all_fields(p: &MaterialParams) -> Vec<(&'static str, f32)> {
 /// 13 kinds; the six original ones first, unchanged in order,
 /// then the seven new ones in contract order.
 #[test]
-fn req_vis_004_all_has_thirteen_kinds_in_contract_order() {
+fn all_has_thirteen_kinds_in_contract_order() {
     assert_eq!(MaterialKind::ALL.len(), 13);
     assert_eq!(&MaterialKind::ALL[..6], &OLD_KINDS[..]);
     let new: Vec<MaterialKind> = NEW_KINDS.iter().map(|(k, _)| *k).collect();
@@ -85,7 +85,7 @@ fn req_vis_004_all_has_thirteen_kinds_in_contract_order() {
 
 /// The new kinds' exact shader names round-trip.
 #[test]
-fn req_vis_004_new_shader_names_round_trip() {
+fn new_shader_names_round_trip() {
     for (kind, name) in NEW_KINDS {
         assert_eq!(kind.shader_name(), name, "{kind:?}");
         assert_eq!(MaterialKind::from_shader_name(name), Some(kind), "{name}");
@@ -95,7 +95,7 @@ fn req_vis_004_new_shader_names_round_trip() {
 /// Every kind's shader name round-trips and the names are
 /// distinct.
 #[test]
-fn req_vis_004_every_shader_name_round_trips_and_is_unique() {
+fn every_shader_name_round_trips_and_is_unique() {
     for (i, k) in MaterialKind::ALL.iter().enumerate() {
         assert_eq!(MaterialKind::from_shader_name(k.shader_name()), Some(*k));
         for other in &MaterialKind::ALL[i + 1..] {
@@ -108,7 +108,7 @@ fn req_vis_004_every_shader_name_round_trips_and_is_unique() {
 /// case-folded or trimmed match, and the bare material word is not a shader
 /// name.
 #[test]
-fn req_vis_004_shader_name_matching_is_exact() {
+fn shader_name_matching_is_exact() {
     for k in MaterialKind::ALL {
         let name = k.shader_name();
         let upper = name.to_uppercase();
@@ -154,7 +154,7 @@ fn req_vis_004_shader_name_matching_is_exact() {
 /// Subphase 5.1: exactly ClearAcrylic, Glass and Lens are
 /// drawn in the blended pass.
 #[test]
-fn req_vis_004_transparent_set_is_acrylic_glass_lens() {
+fn transparent_set_is_acrylic_glass_lens() {
     let transparent: Vec<MaterialKind> = MaterialKind::ALL
         .iter()
         .copied()
@@ -173,13 +173,13 @@ fn req_vis_004_transparent_set_is_acrylic_glass_lens() {
 /// `MaterialParams` stays 64 bytes (the per-draw uniform
 /// layout).
 #[test]
-fn req_vis_004_material_params_is_64_bytes() {
+fn material_params_is_64_bytes() {
     assert_eq!(std::mem::size_of::<MaterialParams>(), 64);
 }
 
 /// `MaterialParams::DEFAULT` is the documented neutral set.
 #[test]
-fn req_vis_004_default_params_are_the_documented_values() {
+fn default_params_are_the_documented_values() {
     let d = MaterialParams::DEFAULT;
     assert_eq!(d.emissive, [0.0; 3]);
     assert_eq!(d.metallic, 0.0);
@@ -196,7 +196,7 @@ fn req_vis_004_default_params_are_the_documented_values() {
 /// The six original kinds' parameters are unchanged (literal
 /// values from before KP-015).
 #[test]
-fn req_vis_004_old_kinds_parameters_are_unchanged() {
+fn old_kinds_parameters_are_unchanged() {
     let d = MaterialParams::DEFAULT;
     let expected = [
         (
@@ -268,7 +268,7 @@ fn req_vis_004_old_kinds_parameters_are_unchanged() {
 
 /// Every kind's parameters are finite and in range.
 #[test]
-fn req_vis_004_every_kind_is_finite_and_in_range() {
+fn every_kind_is_finite_and_in_range() {
     for k in MaterialKind::ALL {
         let p = k.params();
         for (name, v) in all_fields(&p) {
@@ -291,7 +291,7 @@ fn req_vis_004_every_kind_is_finite_and_in_range() {
 
 /// The opaque new kinds have no transmission.
 #[test]
-fn req_vis_004_opaque_new_kinds_do_not_transmit() {
+fn opaque_new_kinds_do_not_transmit() {
     for (k, _) in NEW_KINDS {
         if !k.is_transparent() {
             assert_eq!(k.params().transmission, 0.0, "{k:?}");
@@ -302,7 +302,7 @@ fn req_vis_004_opaque_new_kinds_do_not_transmit() {
 /// Painted wood is a matte-to-satin dielectric without clear
 /// coat.
 #[test]
-fn req_vis_004_painted_wood_constraints() {
+fn painted_wood_constraints() {
     let p = MaterialKind::PaintedWood.params();
     assert_eq!(p.metallic, 0.0);
     assert_eq!(p.clearcoat, 0.0);
@@ -313,7 +313,7 @@ fn req_vis_004_painted_wood_constraints() {
 /// Powder-coated metal is a non-metallic paint layer, no clear
 /// coat, mid roughness.
 #[test]
-fn req_vis_004_powder_coat_constraints() {
+fn powder_coat_constraints() {
     let p = MaterialKind::PowderCoatMetal.params();
     assert!(p.metallic < 0.5, "{}", p.metallic);
     assert_eq!(p.clearcoat, 0.0);
@@ -324,7 +324,7 @@ fn req_vis_004_powder_coat_constraints() {
 /// Chrome and brushed steel are distinct: brushed steel is a
 /// metal rougher than chrome.
 #[test]
-fn req_vis_004_brushed_steel_constraints() {
+fn brushed_steel_constraints() {
     let p = MaterialKind::BrushedSteel.params();
     let chrome = MaterialKind::ChromeSteel.params();
     assert_eq!(p.metallic, 1.0);
@@ -337,7 +337,7 @@ fn req_vis_004_brushed_steel_constraints() {
 /// Glass: a smooth, near-white, highly transmissive
 /// dielectric.
 #[test]
-fn req_vis_004_glass_constraints() {
+fn glass_constraints() {
     let p = MaterialKind::Glass.params();
     assert_eq!(p.metallic, 0.0);
     assert!(p.transmission >= 0.95, "{}", p.transmission);
@@ -350,7 +350,7 @@ fn req_vis_004_glass_constraints() {
 /// Rubber has no clear-coat specular peak: a rough
 /// dielectric with low specular and exactly zero clear coat.
 #[test]
-fn req_vis_004_rubber_constraints() {
+fn rubber_constraints() {
     let p = MaterialKind::Rubber.params();
     assert_eq!(p.metallic, 0.0);
     assert_eq!(p.clearcoat, 0.0);
@@ -362,7 +362,7 @@ fn req_vis_004_rubber_constraints() {
 /// Clear and coloured plastic: an opaque dielectric, little
 /// or no clear coat, satin roughness, limited subsurface.
 #[test]
-fn req_vis_004_plastic_constraints() {
+fn plastic_constraints() {
     let p = MaterialKind::Plastic.params();
     assert_eq!(p.metallic, 0.0);
     assert!(p.clearcoat <= 0.2, "{}", p.clearcoat);
@@ -374,7 +374,7 @@ fn req_vis_004_plastic_constraints() {
 /// Inserts and lenses: partly transmissive, smooth, lit by its
 /// lamp.
 #[test]
-fn req_vis_004_lens_constraints() {
+fn lens_constraints() {
     let p = MaterialKind::Lens.params();
     assert_eq!(p.metallic, 0.0);
     assert!((0.5..=0.9).contains(&p.transmission), "{}", p.transmission);
@@ -385,7 +385,7 @@ fn req_vis_004_lens_constraints() {
 /// The new kinds are distinct parameter sets, from each other
 /// and from the old ones (rubber no longer renders as lacquered wood).
 #[test]
-fn req_vis_004_every_kind_has_distinct_parameters() {
+fn every_kind_has_distinct_parameters() {
     for (i, a) in MaterialKind::ALL.iter().enumerate() {
         for b in &MaterialKind::ALL[i + 1..] {
             assert_ne!(a.params(), b.params(), "{a:?} and {b:?} share parameters");
@@ -421,7 +421,7 @@ proptest! {
     /// roughness stay in 0..=1 and the kind's transmission and clear coat
     /// are kept.
     #[test]
-    fn req_vis_004_from_gltf_factors_is_finite_for_any_input(
+    fn from_gltf_factors_is_finite_for_any_input(
         k in kind(),
         base in [any_f32(), any_f32(), any_f32(), any_f32()],
         metallic in proptest::option::of(any_f32()),
@@ -449,7 +449,7 @@ proptest! {
     /// In-range glTF factors (0..=1) keep every parameter in
     /// range for every kind.
     #[test]
-    fn req_vis_004_from_gltf_factors_in_range_inputs_stay_in_range(
+    fn from_gltf_factors_in_range_inputs_stay_in_range(
         k in kind(),
         base in [0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0],
         metallic in proptest::option::of(0.0f32..=1.0),
@@ -477,7 +477,7 @@ proptest! {
     /// `from_shader_name` never panics on arbitrary strings and
     /// only accepts the exact names of `ALL`.
     #[test]
-    fn req_vis_004_from_shader_name_accepts_only_exact_names(s in ".{0,24}") {
+    fn from_shader_name_accepts_only_exact_names(s in ".{0,24}") {
         match MaterialKind::from_shader_name(&s) {
             Some(k) => prop_assert_eq!(k.shader_name(), s.as_str()),
             None => prop_assert!(MaterialKind::ALL.iter().all(|k| k.shader_name() != s)),

@@ -18,7 +18,7 @@ fn check_table(cases: &[(&str, &str)]) {
 }
 
 #[test]
-fn req_view_006_kp120_bundle_exe_resolves_to_resources_tables() {
+fn kp120_bundle_exe_resolves_to_resources_tables() {
     check_table(&[
         (
             "/x/K.app/Contents/MacOS/kilohertz-pinball",
@@ -88,7 +88,7 @@ fn spec_4_7_2_kp120_root_and_empty_exe_not_under_resources() {
 }
 
 #[test]
-fn req_view_006_kp120_configured_folder_wins() {
+fn kp120_configured_folder_wins() {
     let cfg = Path::new("/data/t");
     for exe in [
         "/x/K.app/Contents/MacOS/kilohertz-pinball",
@@ -121,7 +121,7 @@ fn args(a: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn req_view_006_kp120_browser_dir_follows_bundle_rule() {
+fn kp120_browser_dir_follows_bundle_rule() {
     let bundle = Path::new("/x/K.app/Contents/MacOS/kilohertz-pinball");
     assert_eq!(
         browser_dir(&[], None, bundle),
@@ -140,7 +140,7 @@ fn req_view_006_kp120_browser_dir_follows_bundle_rule() {
 }
 
 #[test]
-fn req_view_006_kp120_browser_dir_matches_resolve_for_many_inputs() {
+fn kp120_browser_dir_matches_resolve_for_many_inputs() {
     let exes = [
         "/x/K.app/Contents/MacOS/kilohertz-pinball",
         "K.app/Contents/MacOS/kilohertz-pinball",

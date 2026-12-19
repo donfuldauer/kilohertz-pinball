@@ -187,7 +187,7 @@ mod tests {
     /// Every camera key maps to its action, every
     /// other scancode to none, and the cabinet keymap ignores camera keys.
     #[test]
-    fn req_cam_002_camera_keys() {
+    fn camera_keys() {
         let f_keys = [
             Scancode::F1,
             Scancode::F2,
@@ -225,7 +225,7 @@ mod tests {
     /// D-pad right/left are next/previous; no other
     /// button is a camera button, and neither is a default cabinet button.
     #[test]
-    fn req_cam_002_camera_buttons() {
+    fn camera_buttons() {
         use pin_input::GamepadButton as G;
         for b in G::ALL {
             let want = match b {

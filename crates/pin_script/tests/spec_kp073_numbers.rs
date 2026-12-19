@@ -208,7 +208,7 @@ fn vectors() -> Vec<(&'static str, u64, u64)> {
 /// Python's bits for the 4 vectors, consumes the whole numeral, and each
 /// result is subnormal.
 #[test]
-fn req_web_005_khz_strx2number_gives_python_bits_on_glibc_wrong_vectors() {
+fn khz_strx2number_gives_python_bits_on_glibc_wrong_vectors() {
     for (s, want, _) in vectors() {
         let c = CString::new(s).unwrap();
         let mut end: *mut c_char = std::ptr::null_mut();
@@ -233,7 +233,7 @@ fn req_web_005_khz_strx2number_gives_python_bits_on_glibc_wrong_vectors() {
 /// never asserted. The deterministic assertion is on the fixture data: the
 /// recorded glibc bits differ from Python's on every vector.
 #[test]
-fn req_web_005_c_library_strtod_is_the_wrong_one_on_the_vectors() {
+fn c_library_strtod_is_the_wrong_one_on_the_vectors() {
     let mut differ = 0;
     for (s, want, glibc) in vectors() {
         assert_ne!(glibc, want, "{s}: fixture glibc bits differ from Python's");
@@ -257,7 +257,7 @@ fn req_web_005_c_library_strtod_is_the_wrong_one_on_the_vectors() {
 /// in Lua against the neighbours with `string.format('%a')`, which detects a
 /// one-ulp error.
 #[test]
-fn req_web_005_lua_tonumber_and_literal_give_python_bits_on_vectors() {
+fn lua_tonumber_and_literal_give_python_bits_on_vectors() {
     let l = lua();
     for (s, want, _) in vectors() {
         assert_eq!(float_bits(&tonumber(&l, s), s), want, "tonumber('{s}')");
@@ -360,7 +360,7 @@ const HEX_CASES: [(&str, u64); 34] = [
 /// numerals correctly rounded (long mantissas, leading zeros, `0x.8`, `0x8.`,
 /// exponents up to overflow, subnormals, halfway ties to even, signs).
 #[test]
-fn req_web_005_hex_numerals_are_correctly_rounded() {
+fn hex_numerals_are_correctly_rounded() {
     let l = lua();
     assert_eq!(
         float_bits(&tonumber(&l, "0x1.8p3"), "0x1.8p3"),
@@ -393,7 +393,7 @@ fn req_web_005_hex_numerals_are_correctly_rounded() {
 /// #493. Each hex place shifts the leading one by four
 /// bits. Check both directions of cancellation on native and wasm32.
 #[test]
-fn req_web_005_hex_exponents_cancel_long_mantissas() {
+fn hex_exponents_cancel_long_mantissas() {
     let l = lua();
     let check = |s: String, want: f64| {
         let label = &s[s.len().saturating_sub(20)..];
@@ -442,7 +442,7 @@ fn req_web_005_hex_exponents_cancel_long_mantissas() {
 /// KHZ 30: invalid numerals give nil (Lua 5.4 rules); a hex
 /// numeral without `.` or `p` is an integer (wrapping), as in stock Lua.
 #[test]
-fn req_web_005_invalid_hex_numerals_give_nil() {
+fn invalid_hex_numerals_give_nil() {
     let l = lua();
     for s in [
         "0x", "0xp3", "0x1p", "0x1.2.3", "1e", "0x1p+", "0x.p1", "0x1q", "x1p3", "0x1p3 x", "0xg",
@@ -466,7 +466,7 @@ fn req_web_005_invalid_hex_numerals_give_nil() {
 /// random point and exponent, many near-halfway), through `tonumber` and as
 /// literals, equal the exact reference reader.
 #[test]
-fn req_web_005_random_long_hex_numerals_match_reference() {
+fn random_long_hex_numerals_match_reference() {
     let l = lua();
     let f = l
         .load("local s = ... return tonumber(s), load('return ' .. s)()")
@@ -523,7 +523,7 @@ fn req_web_005_random_long_hex_numerals_match_reference() {
 /// the largest subnormal, the smallest normal, the largest finite, inf and
 /// -inf gives glibc's text (subnormals in the `0x0.<hex>p-1022` form).
 #[test]
-fn req_web_005_percent_a_formats_equal_glibc() {
+fn percent_a_formats_equal_glibc() {
     let l = lua();
     let f = l.load("return string.format(...)").into_function().unwrap();
     let mut n = 0;
@@ -568,7 +568,7 @@ fn req_web_005_percent_a_formats_equal_glibc() {
 /// KHZ 36: every way of making a NaN prints as "nan" (no sign),
 /// with either sign bit.
 #[test]
-fn req_web_005_nan_text_is_nan_without_sign() {
+fn nan_text_is_nan_without_sign() {
     let l = lua();
     // Both sign bits really occur.
     let (a, b): (f64, f64) = l.load("return 0/0, -(0/0)").eval().unwrap();
@@ -604,7 +604,7 @@ fn req_web_005_nan_text_is_nan_without_sign() {
 /// give "NAN"; `%+f` gives "+nan"; `%q` gives `(0/0)`; infinities keep their
 /// sign. `%F` is not a Lua 5.4 conversion and stays an error.
 #[test]
-fn req_web_005_nan_formats_have_no_sign_and_keep_padding() {
+fn nan_formats_have_no_sign_and_keep_padding() {
     let l = lua();
     let fmt8 = "string.format('%f %e %g %a %.3f %.0e %5.1f %-8g|', N, N, N, N, N, N, N, N)";
     for nan in [
@@ -665,7 +665,7 @@ fn req_web_005_nan_formats_have_no_sign_and_keep_padding() {
 /// The rest of the number text is stock Lua 5.4 (`%.14g`, a
 /// `.0` on integral floats; values checked with Python's `'%.14g'`).
 #[test]
-fn req_web_005_number_text_is_unchanged_from_lua_5_4() {
+fn number_text_is_unchanged_from_lua_5_4() {
     let l = lua();
     for (expr, want) in [
         ("tostring(1e15)", "1e+15"),
@@ -719,7 +719,7 @@ fn tick(b: &mut LuaScriptBackend) {
 /// NaN text is "nan" and hex numerals read the same bits (a failed check
 /// raises, which faults the backend).
 #[test]
-fn req_web_005_engine_state_nan_text_and_hex_numerals() {
+fn engine_state_nan_text_and_hex_numerals() {
     let src = r#"
 function on_tick()
   local function check(got, want, what)
@@ -746,7 +746,7 @@ end
 /// Patch 15 unchanged: 40 × `tostring(1.5)` exceeds a 10 000-unit
 /// budget (256 units per float conversion) and runs clean at 100 000.
 #[test]
-fn req_web_005_float_to_string_is_still_charged() {
+fn float_to_string_is_still_charged() {
     for body in [
         "local x = tostring(1.5)",
         "local x = '' .. 1.5",
@@ -784,7 +784,7 @@ fn req_web_005_float_to_string_is_still_charged() {
 /// source literals, and random format strings to `string.format` with
 /// `%a %e %f %g` conversions: no panic, no crash (errors are fine).
 #[test]
-fn req_web_005_random_bytes_do_not_crash_number_parsers() {
+fn random_bytes_do_not_crash_number_parsers() {
     let l = lua();
     let to = l.load("return tonumber((...))").into_function().unwrap();
     let fmt = l
@@ -871,7 +871,7 @@ proptest! {
     /// (bits for a float result; an integral `%.17g` text such as "-0" reads back
     /// as a Lua integer, compared by value).
     #[test]
-    fn req_web_005_percent_a_and_17g_round_trip(x in finite_f64()) {
+    fn percent_a_and_17g_round_trip(x in finite_f64()) {
         let (a, g): (Value, Value) = PROP_LUA.with(|(_, f)| f.call(x)).unwrap();
         prop_assert!(matches!(a, Value::Number(y) if y.to_bits() == x.to_bits()), "%a of {:016x}: {:?}", x.to_bits(), a);
         match g {
@@ -884,7 +884,7 @@ proptest! {
     /// KHZ 30: any hexadecimal numeral with up to 40 digits and
     /// any exponent reads as the exact reference value.
     #[test]
-    fn req_web_005_any_hex_numeral_matches_reference(
+    fn any_hex_numeral_matches_reference(
         neg in any::<bool>(),
         ip in "[0-9a-f]{0,20}",
         fp in "[0-9a-f]{0,20}",

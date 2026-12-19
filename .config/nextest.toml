@@ -69,14 +69,14 @@ inherits = "default"
 #
 # drop_reset_escape (pin_sim), all 4 tests: CI 119 s for the binary; local 42 s to 48 s per
 #   test (124 s to 192 s when the grey-box build tools are cold). Gate A1 "a1-glass" regression (balls over the rising drop target stay under the glass).
-#   No REQ ID; not a determinism guard. glass_lid and glass_height (pin_sim) keep the glass on PRs.
+#   Not tied to a requirement; not a determinism guard. glass_lid and glass_height (pin_sim) keep the glass on PRs.
 # spec_2_8_kp054_fine_index_matches_legacy_on_random_scenes (pin_tablegen clearance_props):
 #   CI 60 s for the binary (this test is nearly all of it); local 52 s to 72 s. Property test
 #   KP-054 (fine index = legacy grid on random scenes). PRs keep KP-054 through clearance_index
 #   (spec_2_8_kp054_generated_tables_have_identical_verdicts, ..._shipped_tables_...) and the
 #   other four clearance_props tests.
 # spec_fix_2_9_bot_timing (pin_sim), its 1 test: CI 42 s; local 43 s to 46 s (4 worker threads). Bot
-#   skill-ordering regression of fix-2.9-bot-timing; no REQ ID, not a determinism guard.
+#   skill-ordering regression of fix-2.9-bot-timing; not tied to a requirement, not a determinism guard.
 #   spec_2_9_bot (expert_outplays_novice_over_fixed_seeds) keeps skill ordering on PRs.
 default-filter = '''
 not (

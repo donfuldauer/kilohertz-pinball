@@ -236,7 +236,7 @@ fn assert_digests(run: &Run, expected: &[(&str, u64)]) {
 /// exports `memory` and the `pwa_*` ABI; zero console and page errors under
 /// the CSP.
 #[test]
-fn req_web_022_d43_browser_worklet_digest_equals_native() {
+fn d43_browser_worklet_digest_equals_native() {
     let e48 = fnv1a(&native_script(48_000, &s6_sounds(), &s6_triggers(), QUANTA));
     let e44 = fnv1a(&native_script(44_100, &s6_sounds(), &s6_triggers(), QUANTA));
     assert_ne!(e48, e44);
@@ -265,7 +265,7 @@ fn req_web_022_d43_browser_worklet_digest_equals_native() {
 /// (-3 channels 3, -5 over the `budgetMiB` budget, 0 exactly at it, -2 bus
 /// 3, -1 id 65536); budget used and limit are 1 MiB.
 #[test]
-fn req_web_022_browser_message_protocol() {
+fn browser_message_protocol() {
     let e48 = fnv1a(&native_script(48_000, &s6_sounds(), &s6_triggers(), QUANTA));
     let mut late_trig = s6_triggers();
     late_trig.push((LATE_QUANTUM, LATE_ID, LATE_GAIN));
@@ -284,7 +284,7 @@ fn req_web_022_browser_message_protocol() {
 /// wasm it selects `worklet`. When `worklet.js` cannot load (served 404) the helper falls
 /// back and the fallback output still equals native S6 bit for bit.
 #[test]
-fn req_web_022_browser_bad_wasm_rejects() {
+fn browser_bad_wasm_rejects() {
     let e48 = fnv1a(&native_script(48_000, &s6_sounds(), &s6_triggers(), QUANTA));
     let Some(run) = run_browser("badwasm") else {
         return;
@@ -299,7 +299,7 @@ fn req_web_022_browser_bad_wasm_rejects() {
 /// `pin_web_audio latency: baseLatency=` line and returns `baseLatency` and
 /// `outputLatency` (number or null).
 #[test]
-fn req_web_022_browser_gesture_and_latency() {
+fn browser_gesture_and_latency() {
     let Some(run) = run_browser("gesture") else {
         return;
     };

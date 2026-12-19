@@ -148,7 +148,8 @@ kilohertz-pinball/
 │   ├── THREAT_MODEL.md            # Untrusted bundles and accepted risks
 │   └── briefs/                    # Kept delegation briefs (wave5/, wave6/ are history)
 ├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py
-│                                  # package.py · tests/ (unittest suites)
+│                                  # package.py · issue_status.py (issue statuses) · issue_labels.py (labels)
+│                                  # tests/ (unittest suites)
 │   └── web/                       # Browser build (POSIX sh): lib.sh · tools.lock · fetch_tools.sh · wasm_env.sh
 │                                  # build_web.sh · check_module.sh · size_report.sh · serve.cjs · tests/ (run_all.sh)
 ├── spikes/                        # Subphase 0.1 dependency probes (separate workspace) and spec_0_1 log tests
@@ -377,7 +378,8 @@ sh scripts/web/run_engines.sh fetch                # pinned shells -> target/web
 PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell/tier (12, JSC interpreter tiers included) -> target/web-engines/summary.md; exit 1 on any FAIL
 sh scripts/web/run_engines.sh run --engines "v8:default jsc:default sm160:default" --only "adv"   # the per-tick budget cases alone (seconds)
 python3 -I -B scripts/web/engines/adv/adv_test.py  # self-test of the per-tick budget case builder (run_engines.sh runs it too)
-python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
+python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites (issue_status_test: status helper and migration on a fake GitHub API; status_wording_test: no retired progress label in the process files)
+python3 scripts/issue_status.py <n> <status> [--if <status> ...]                    # set an issue's status (PROCESS.md P1 "Statuses"); also: get <n> · list <status> [--label work-unit] · migrate [--dry-run|--apply]
 python3 -I scripts/citation_check.py [--list]                                       # no citation of the deleted spec and record documents (exit 1 on a hit; --list also shows the allow-list)
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -667,7 +669,7 @@ driver sees on its first poll (every 50 ms) of the app's stderr (`RunDeadlines`)
 missing before the first frame, the driver falls back to the spawn time and logs `windowed: no "pin_app:
 latency trace: run started" line before the first frame; deadlines from the spawn`. The driver's
 mirror constant `driver::RUN_START_MARKER` is pinned to the app's by
-`req_lat_001_harness_deadlines_from_the_run_start` in `crates/pin_app/tests/windowed/main.rs`
+`harness_deadlines_from_the_run_start` in `crates/pin_app/tests/windowed/main.rs`
 (#246).
 
 **Press schedule** (#82): seeded and deterministic

@@ -150,13 +150,13 @@ fn check_placement(start: f64, stamps: &[f64]) {
 
 /// Start 0, all three staging modes.
 #[test]
-fn placement_exact_start_zero_req_web_019() {
+fn placement_exact_start_zero() {
     check_placement(0.0, &[0.0, 50.25, 100.0, 150.5, 200.75, 1000.0]);
 }
 
 /// A nonzero start (1234.5 ms).
 #[test]
-fn placement_exact_nonzero_start_req_web_019() {
+fn placement_exact_nonzero_start() {
     check_placement(1234.5, &[1234.0, 1300.5, 1400.0, 1500.25, 1612.0]);
 }
 
@@ -165,7 +165,7 @@ fn placement_exact_nonzero_start_req_web_019() {
 /// epoch, and one stamped inside the dropped time is applied by the next
 /// executed tick.
 #[test]
-fn placement_exact_after_drop_req_web_019() {
+fn placement_exact_after_drop() {
     let origin = 500.0 + 250.0;
     for t in [803.5, 840.0, 861.25, 900.0] {
         let mut l = FrameLoop::new(500.0).unwrap();

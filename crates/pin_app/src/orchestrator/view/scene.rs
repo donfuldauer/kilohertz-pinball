@@ -2826,7 +2826,7 @@ mod tests {
     /// (winding and normals agree); neither intersects the pitched
     /// playfield.
     #[test]
-    fn req_view_004_room_geometry() {
+    fn room_floor_and_wall_clear_the_playfield() {
         for pitch in [0.0, 6.5, 10.0, -3.0] {
             let bounds = ([0.0, 0.0, -0.02], [0.52, 1.07, 0.12]);
             let m = room_from_plan(pitch, ([0.0, 0.0], [0.52, 1.07]));
@@ -2921,7 +2921,7 @@ mod tests {
     /// tagged meshes gets their centroid raised by the lift; a lamp with
     /// neither gets no source; sources come in lamp-index order.
     #[test]
-    fn req_vis_004_lamp_sources_positions() {
+    fn lamp_sources_positions() {
         let mut a = lamp_def("a", LampKind::Insert);
         a.position = Some([100.0, 250.0, 30.0]);
         let b = lamp_def("b", LampKind::Insert);
@@ -2988,7 +2988,7 @@ mod tests {
     /// m; unusable values warn and fall back; other kinds ignore it) and
     /// the response.
     #[test]
-    fn req_vis_004_lamp_sources_colour_radius_response() {
+    fn lamp_sources_colour_radius_response() {
         let at = |mut d: LampDef| {
             d.position = Some([10.0, 20.0, 0.0]);
             d
@@ -3028,7 +3028,7 @@ mod tests {
     /// R11: an unusable explicit position warns and falls back
     /// to the meshes' centroid, or gives no source.
     #[test]
-    fn req_vis_004_lamp_sources_bad_positions() {
+    fn lamp_sources_bad_positions() {
         let meshes = [tagged_mesh(Some(3), [0.1, 0.1, 0.0])];
         for bad in [
             [f32::NAN, 0.0, 0.0],
@@ -3056,7 +3056,7 @@ mod tests {
     /// `TableVisuals::pitch_deg` is documented and reaches the transform
     /// sanitised.
     #[test]
-    fn req_view_001_renderer_pitch_is_clamped() {
+    fn renderer_pitch_is_clamped() {
         let plan = ([0.0, 0.0], [0.52, 1.07]);
         for bad in [f32::NAN, f32::INFINITY, 90.0, -90.0] {
             assert_eq!(
@@ -3068,7 +3068,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn req_vis_005_low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
+        fn low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
             let (a,b)=scene_size(Some(RenderQuality::Low),w,h);
             proptest::prop_assert_eq!(a,w/2+w%2);
             proptest::prop_assert_eq!(b,h/2+h%2);
@@ -3077,7 +3077,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_005_texture_cap_preserves_aspect() {
+    fn texture_cap_preserves_aspect() {
         let images = [ImageData {
             width: 8,
             height: 2,
@@ -3201,7 +3201,7 @@ mod tests {
         /// room_from_table`, and `resize` keeps a set camera while it
         /// recomputes the default one.
         #[test]
-        fn req_view_001_set_camera_round_trip_and_overlay_camera() {
+        fn set_camera_round_trip_and_overlay_camera() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             let mut r = renderer(ctx, &v, true);
@@ -3243,7 +3243,7 @@ mod tests {
         /// just beyond the silhouette and a patch of floor in the projected
         /// shadow of the playfield. Both views use the same key direction.
         #[test]
-        fn req_vis_004_room_key_and_visible_ball_contacts() {
+        fn room_key_and_visible_ball_contacts() {
             use pin_core::snapshot::BallState;
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
@@ -3428,7 +3428,7 @@ mod tests {
         /// travel. A tracked ball stays sharp, while cutting to the same view
         /// keeps the ball's full untracked streak.
         #[test]
-        fn req_web_015_tracking_preserves_shutter_history_until_a_cut() {
+        fn tracking_preserves_shutter_history_until_a_cut() {
             let Some(ctx) = ctx() else { return };
             let mut r = renderer(ctx, &visuals(false), false);
             let m = r.room_from_table();
@@ -3473,7 +3473,7 @@ mod tests {
         /// Matched geometry, camera, lights and chrome. Only
         /// the albedo or emissive texture changes between each exposure.
         #[test]
-        fn req_vis_005_chrome_reflects_art_and_emissive_panels() {
+        fn chrome_reflects_art_and_emissive_panels() {
             let Some(ctx) = ctx() else { return };
             let mut v = visuals(false);
             let floor = &mut v.meshes[0];
@@ -3571,7 +3571,7 @@ mod tests {
         /// A texture anywhere in the scene used to drop the
         /// probe binding. The ball should still mirror the red insert.
         #[test]
-        fn req_vis_004_textured_scene_binds_prepared_probes() {
+        fn textured_scene_binds_prepared_probes() {
             let Some(ctx) = ctx() else { return };
             let mut v = visuals(false);
             let wood = &mut v.meshes[0];
@@ -3671,7 +3671,7 @@ mod tests {
         /// Scene resolution can differ from the window. The
         /// floor and both horizontal edges must survive the final upscale.
         #[test]
-        fn req_vis_005_every_preset_renders_and_resizes() {
+        fn every_preset_renders_and_resizes() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             for quality in RenderQuality::ALL {
@@ -3722,7 +3722,7 @@ mod tests {
         /// player view and a high far view), every pixel shows lit floor,
         /// wall or the room background: luma at least 16, never black.
         #[test]
-        fn req_view_004_room_only_views_have_no_black_pixels() {
+        fn room_only_views_have_no_black_pixels() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(true);
             let mut r = renderer(ctx, &v, false);
@@ -3803,7 +3803,7 @@ mod tests {
         /// one whose lamps are all off, render pixel-identically to the
         /// pre-change lights-only path (key lights, no reflection source).
         #[test]
-        fn req_vis_004_unlit_table_matches_the_lights_only_path() {
+        fn unlit_table_matches_the_lights_only_path() {
             let Some(ctx) = ctx() else { return };
             let mut v = visuals(false);
             let mut r = renderer(ctx, &v, false);
@@ -3927,7 +3927,7 @@ mod tests {
         /// built in the same call; the right button rests; start / action
         /// press 4 mm along +y and light; the rod follows the plunger slot.
         #[test]
-        fn req_view_005_draw_list_button_and_bat_same_snapshot() {
+        fn draw_list_button_and_bat_same_snapshot() {
             let Some(ctx) = ctx() else { return };
             let v = with_cabinet();
             let mut r = renderer(ctx, &v, false);
@@ -4001,7 +4001,7 @@ mod tests {
         /// its frame is the pre-change frame; with a cabinet the nodes come
         /// after the room and before the balls.
         #[test]
-        fn req_cab_001_no_cabinet_keeps_the_draw_list() {
+        fn no_cabinet_keeps_the_draw_list() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             let mut r = renderer(ctx, &v, false);
@@ -4053,7 +4053,7 @@ mod tests {
         /// near the projection of each edge's midpoint the overlay image
         /// has a green pixel the plain image does not.
         #[test]
-        fn req_view_001_overlay_follows_the_perspective_camera() {
+        fn overlay_follows_the_perspective_camera() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             let mut plain = renderer(ctx, &v, false);

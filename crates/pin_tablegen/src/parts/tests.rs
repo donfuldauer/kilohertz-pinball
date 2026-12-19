@@ -209,7 +209,7 @@ fn check_flipper(c: &FlipperConfig) {
 /// wider, equal and narrower than the tip), both mirror images, tilted
 /// normals, 9 angles, both zipper offsets.
 #[test]
-fn req_vis_001_straight_flipper_agrees_with_the_physics_bat() {
+fn straight_flipper_agrees_with_the_physics_bat() {
     for (shape, rest, sweep, normal, zip) in [
         (
             straight(76.0, 11.0, 6.5),
@@ -248,7 +248,7 @@ fn req_vis_001_straight_flipper_agrees_with_the_physics_bat() {
 /// Bananas of several arc radii, both signs of
 /// `sweep_angle_deg` and `arc_sweep_deg`, both zipper offsets.
 #[test]
-fn req_vis_001_banana_flipper_agrees_with_the_physics_bat() {
+fn banana_flipper_agrees_with_the_physics_bat() {
     for (r, arc) in [(40.0, 30.0), (60.0, -20.0), (120.0, 25.0), (1000.0, -5.0)] {
         for (rest, sweep, zip) in [(-30.0, 50.0, Some([10.0, 0.0, 0.0])), (210.0, -50.0, None)] {
             check_flipper(&config(
@@ -265,7 +265,7 @@ fn req_vis_001_banana_flipper_agrees_with_the_physics_bat() {
 /// Outlines are counter-clockwise and their triangles tile
 /// them exactly once.
 #[test]
-fn req_vis_001_profiles_are_counter_clockwise_and_triangulated() {
+fn profiles_are_counter_clockwise_and_triangulated() {
     for p in [
         capsule_profile(0.076, 0.011, 0.0065),
         capsule_profile(0.06, 0.006, 0.01),
@@ -312,7 +312,7 @@ fn rubber_band_is_inside_the_bat() {
 
 /// `flipper_visual` refuses what the solver refuses, naming the field.
 #[test]
-fn req_vis_001_flipper_errors_name_the_field() {
+fn flipper_errors_name_the_field() {
     let ok = config(
         straight(76.0, 11.0, 6.5),
         -30.0,
@@ -587,7 +587,7 @@ fn names(r: &VisualReport) -> Vec<(VisualRule, String)> {
 /// radius, style heights move collider and visual alike, materials come
 /// from the library, and the bundle validates clean.
 #[test]
-fn req_vis_001_generator_draws_every_covered_part() {
+fn generator_draws_every_covered_part() {
     let (g, l) = kit_bundle("draws");
     let scene = &l.scene;
     let mut expected: Vec<String> = Vec::new();
@@ -741,7 +741,7 @@ fn req_vis_001_generator_draws_every_covered_part() {
 /// origin/main 44a5bd5 from `tables/<name>/build.sh`), and the full
 /// generator's non-visual nodes and materials equal it node for node.
 #[test]
-fn req_vis_001_shipped_tables_keep_their_colliders() {
+fn shipped_tables_keep_their_colliders() {
     fn fnv(b: &[u8]) -> u64 {
         b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &x| {
             (h ^ u64::from(x)).wrapping_mul(0x100_0000_01b3)
@@ -846,7 +846,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
 /// An undrawn collider is an error naming the part (posts,
 /// walls, guides, flippers, rollovers), with file and key path.
 #[test]
-fn req_vis_001_undrawn_collider_names_the_part() {
+fn undrawn_collider_names_the_part() {
     let (_, l) = kit_bundle("undrawn");
     let glb = l.table.manifest.meta.playfield_mesh.clone();
     let spline = |id: &str| {
@@ -954,7 +954,7 @@ fn shift(scene: &mut GltfScene, name: &str, all: bool, d: [f32; 3]) {
 /// A visual moved off its collider by more than 0.5 mm is a
 /// mismatch, in either direction; a detail beyond the post radius too.
 #[test]
-fn req_vis_001_mismatch_beyond_half_a_millimetre() {
+fn mismatch_beyond_half_a_millimetre() {
     let (_, l) = kit_bundle("mismatch");
     for (name, all, d, part) in [
         ("visual:posts[0]", false, [0.0006, 0.0, 0.0], "posts[0]"),
@@ -1089,7 +1089,7 @@ fn crossing(tag: &str, z: f32, deck_z: Option<f32>) -> Loaded {
 /// rejected naming the part, the wall and the numbers; at wall top + d it
 /// passes (boundaries just below and just above).
 #[test]
-fn req_vis_006_ramp_and_deck_over_a_drawn_wall() {
+fn ramp_and_deck_over_a_drawn_wall() {
     // 28 mm wall + 27 mm ball; the wire's lowest point is its centre line
     // minus the 1.5 mm tube.
     let need = 28.0 + 27.0 + 1.5;
@@ -1173,7 +1173,7 @@ fn req_vis_006_ramp_and_deck_over_a_drawn_wall() {
 /// R11: the pass-through check stops at its work budget and reports the
 /// part it could not verify instead of running unboundedly.
 #[test]
-fn req_vis_006_pass_through_work_is_bounded() {
+fn pass_through_work_is_bounded() {
     let l = crossing("budget", 10.0, Some(20.0));
     for budget in [0, 50] {
         let r = validate_with_budget(&l.table, &l.scene, budget);
@@ -1208,7 +1208,7 @@ fn req_vis_006_pass_through_work_is_bounded() {
 /// The ball is the largest declared profile, else the
 /// standard ball.
 #[test]
-fn req_vis_006_ball_diameter_is_the_largest_profile() {
+fn ball_diameter_is_the_largest_profile() {
     let (_, mut l) = kit_bundle("ball");
     l.table.manifest.balls.profiles = vec!["standard_steel".into(), "jumbo_xl_resin".into()];
     let jumbo = pin_core::builtin_profile("jumbo_xl_resin")
@@ -1225,7 +1225,7 @@ fn req_vis_006_ball_diameter_is_the_largest_profile() {
 /// line; a visual finding is a `file: path: message` line with exit code
 /// 1, merged with the clearance validator's.
 #[test]
-fn req_vis_001_cli_reports_visual_errors() {
+fn cli_reports_visual_errors() {
     let (_, l) = kit_bundle("cli");
     let dir = l.dir.0.to_string_lossy().into_owned();
     let args = std::slice::from_ref(&dir);
@@ -1263,7 +1263,7 @@ fn req_vis_001_cli_reports_visual_errors() {
 /// part and the wall; a ramp that clears the wall by one ball diameter
 /// passes with a `clearance ok` summary.
 #[test]
-fn req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall() {
+fn cli_rejects_a_ramp_through_a_drawn_wall() {
     let l = crossing("cli_pass", 10.0, None);
     assert!(!validate_bundle(&l.vfs).unwrap().is_ok());
     let dir = l.dir.0.to_string_lossy().into_owned();
@@ -1571,7 +1571,7 @@ proptest! {
     /// guides generate a bundle whose visuals validate clean, and dropping
     /// any one visual node names exactly its part.
     #[test]
-    fn req_vis_001_random_layouts_validate_clean(
+    fn random_layouts_validate_clean(
         (layout, flippers) in random_layout(),
         pick in any::<prop::sample::Index>(),
     ) {
@@ -1763,7 +1763,7 @@ fn mech_node_names(def: &pin_core::schema::table::MechDef) -> Vec<String> {
 /// `visual_of`, after every other node, in `[[mechs]]` then `[[magnets]]`
 /// order; the gate copies its bound collider; the bundle validates clean.
 #[test]
-fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
+fn generator_draws_every_mech_with_the_contract_names() {
     let (g, l) = mech_bundle("mechs");
     let scene = &l.scene;
     let manifest = &l.table.manifest;
@@ -1850,7 +1850,7 @@ fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
 /// naming `mech:<id>`, file `table.toml`, path `mechs[<i>]` (every kind);
 /// keeping any one of its nodes counts as drawn.
 #[test]
-fn req_vis_001_undrawn_mech_names_the_mech() {
+fn undrawn_mech_names_the_mech() {
     let (_, l) = mech_bundle("mech_undrawn");
     for (i, def) in l.table.manifest.mechs.iter().enumerate() {
         let owner = format!("mech:{}", def.id);
@@ -1898,7 +1898,7 @@ fn req_vis_001_undrawn_mech_names_the_mech() {
 /// the node); within 0.1 mm it is clean; a static piece lifted off the
 /// playfield where nothing collides breaks.
 #[test]
-fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
+fn moved_or_scaled_mech_node_is_a_mismatch() {
     let (_, l) = mech_bundle("mech_mismatch");
     let scale = |scene: &mut GltfScene, name: &str, f: f32| {
         let m = scene.meshes.iter_mut().find(|m| m.name == name).unwrap();
@@ -2007,9 +2007,9 @@ fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
 /// refuses (the loader reports those), and gives no finding for a sensor
 /// `target` switch with a position (it has no collider; a
 /// stand-up target with a collider is a `standup_target` mech since #282,
-/// see `req_vis_001_standup_mech_is_drawn_and_validated`).
+/// see `standup_mech_is_drawn_and_validated`).
 #[test]
-fn req_vis_001_mech_rule_skips_backbox_refused_and_pending() {
+fn mech_rule_skips_backbox_refused_and_pending() {
     let (_, l) = mech_bundle("mech_skip");
     let mut table = l.table.clone();
     let mut extra = table.manifest.mechs[0].clone();
@@ -2058,7 +2058,7 @@ fn hostile_mechs_are_gen_errors_naming_the_entry() {
 /// inside the loader's glb budgets (generation checks them), and the
 /// mech rules are clean (with the shipped `physics_defaults.toml`).
 #[test]
-fn req_vis_001_shipped_tables_draw_every_mech() {
+fn shipped_tables_draw_every_mech() {
     let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     let mut kinds = std::collections::BTreeSet::new();
     for name in ["greybox", "apex_circuit", "sky_deck", "feature_lab"] {
@@ -2152,7 +2152,7 @@ fn standup_bundle(tag: &str) -> (GeneratedTable, Loaded) {
 /// shifted by 0.2 mm, a stray vertex or a lifted base is a
 /// ColliderVisualMismatch naming `mech:<id>`.
 #[test]
-fn req_vis_001_standup_mech_is_drawn_and_validated() {
+fn standup_mech_is_drawn_and_validated() {
     let (_, l) = standup_bundle("standup");
     let scene = &l.scene;
     let manifest = &l.table.manifest;
@@ -2324,7 +2324,7 @@ fn hostile_standup_mechs_are_gen_errors_naming_the_entry() {
 /// A negative lowest vertex alone does not establish underpass clearance.
 /// Check the entire span and include the declared ball and tube radius.
 #[test]
-fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
+fn recessed_passage_needs_headroom_across_the_whole_run() {
     let mut l = crossing("underpass", -44.0, Some(56.0));
     shift(&mut l.scene, "decks[0]", true, [0.0, 0.0, -0.1]);
     let report = validate_visuals(&l.table, &l.scene);

@@ -1756,7 +1756,7 @@ mod tests {
     /// only the right corners by `width * sin(roll)`; at roll 0 the corners equal the
     /// pitch-only edge heights bit for bit.
     #[test]
-    fn playfield_corners_from_origin_req_cab_005() {
+    fn playfield_corners_from_origin() {
         let (w, l, g) = (514.0, 1070.0, 116.8);
         let c = playfield_corners(30.0, 80.0, w, l, 0.0, deg_to_rad(45.0), g);
         let s45 = libm::sin(deg_to_rad(45.0));
@@ -1810,7 +1810,7 @@ mod tests {
     /// height), so for the rolled and pitched cases the surface-below-bottom check
     /// subsumes a glass-below-bottom one; `validate` still tests both.
     #[test]
-    fn glass_never_below_surface_req_cab_005() {
+    fn glass_never_below_surface() {
         for (pitch, roll) in [
             (0.0, -45.0),
             (0.0, -8.0),
@@ -1845,7 +1845,7 @@ mod tests {
     /// Same input, same bits, input not mutated; signature by reference
     /// in, value out.
     #[test]
-    fn attitude_is_a_pure_function_req_cab_008() {
+    fn attitude_is_a_pure_function() {
         let f: fn(&CabinetGeometry) -> Attitude = playfield_attitude;
         let g = std_geom();
         let before = g.clone();
@@ -1882,7 +1882,7 @@ mod tests {
     /// Partial over partial keeps the upper value and the lower's rest,
     /// and an upper `[legs.default]` beats a lower per-leg value.
     #[test]
-    fn overlay_of_partials_req_build_003() {
+    fn overlay_of_partials() {
         let lower = CabinetOverride {
             body: Some(BodyOverride {
                 width: Some(1.0),
@@ -1938,7 +1938,7 @@ mod tests {
 
     /// Each self-consistency rule names its field.
     #[test]
-    fn consistency_errors_name_the_field_req_cab_005() {
+    fn consistency_errors_name_the_field() {
         type Edit = fn(&mut CabinetGeometry);
         let cases: &[(&str, Edit)] = &[
             ("body.width", |g| g.body.width = 0.0),

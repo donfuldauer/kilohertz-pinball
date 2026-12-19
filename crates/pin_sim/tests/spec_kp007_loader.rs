@@ -244,11 +244,15 @@ fn all() -> &'static All {
 /// The unchanged grey box strokes its left flipper from
 /// rest to EOS within the window (20–35 ms).
 #[test]
-fn req_feel_001_greybox_stroke_inside_window() {
+fn greybox_stroke_inside_window() {
     let w = PhysicsDefaults::builtin()
         .feel_windows
         .flipper_stroke_time_ms;
-    assert_eq!((w.min, w.max), (20.0, 35.0), "Appendix C stroke window");
+    assert_eq!(
+        (w.min, w.max),
+        (20.0, 35.0),
+        "the 20 to 35 ms stroke window"
+    );
     let m = &all().base[0];
     let t = m.stroke.expect("EOS opens");
     println!("grey-box stroke: {t} ms (EOS switch)");
@@ -269,7 +273,7 @@ fn req_feel_001_greybox_stroke_inside_window() {
 /// it and strictly faster than the 40 ms copy: the loader passes the
 /// table's resolved tunables into the flipper set.
 #[test]
-fn req_feel_001_greybox_coil_override_reaches_flipper() {
+fn greybox_coil_override_reaches_flipper() {
     let a = &all();
     let base = a.base[0].stroke.expect("base stroke");
     let slow = a.rise40[0].stroke.expect("40 ms stroke");
@@ -294,7 +298,7 @@ fn req_feel_001_greybox_coil_override_reaches_flipper() {
 /// bit-identically to the unchanged bundle: same stroke, same stroke
 /// trace, same `state_hash` after the scripted 2,000 ticks.
 #[test]
-fn req_feel_001_greybox_explicit_shipped_coil_is_identical() {
+fn greybox_explicit_shipped_coil_is_identical() {
     let a = &all();
     let (b, e) = (&a.base[0], &a.explicit[0]);
     println!(
@@ -313,7 +317,7 @@ fn req_feel_001_greybox_explicit_shipped_coil_is_identical() {
 /// D, R3: every measurement of (a)–(c) repeats
 /// bit-identically on a second load and run.
 #[test]
-fn req_feel_001_greybox_measurements_are_deterministic() {
+fn greybox_measurements_are_deterministic() {
     let a = &all();
     for (name, m) in [
         ("base", &a.base),

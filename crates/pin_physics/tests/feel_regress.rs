@@ -75,7 +75,7 @@ fn ball_energy(s: &BallSolver, h: BallHandle, g: Vec3) -> f64 {
 /// velocity is exact for a constant acceleration, its position carries a
 /// half-tick offset).
 #[test]
-fn req_feel_002_a_deck_acceleration_within_0_1_percent() {
+fn a_deck_acceleration_within_0_1_percent() {
     let theta = PITCH_DEG.to_radians();
     let rot = Quat::from_rotation_x(theta);
     for c_roll in [solver_config().rolling_resistance, 0.0] {
@@ -156,7 +156,7 @@ fn slide_to_roll(profile: ProfileId, speed: f32, g_n: f32) -> f64 {
 /// along-slope component left out so that the slip decays along one line,
 /// as the formula assumes).
 #[test]
-fn req_feel_002_b_slide_to_roll_time_within_5_percent() {
+fn b_slide_to_roll_time_within_5_percent() {
     let d = PhysicsDefaults::builtin();
     let mu = f64::from(
         d.material_pair(Material::Steel, Material::Wood)
@@ -211,7 +211,7 @@ fn restitution(profile: ProfileId, material: Material, speed: f32) -> f32 {
 /// material-pair restitution within ±0.005 for approach speeds from
 /// 0.1 m/s up, for every pair a ball material meets in the table.
 #[test]
-fn req_feel_002_c_normal_restitution_matches_the_pair_table() {
+fn c_normal_restitution_matches_the_pair_table() {
     const STEEL_BALL: ProfileId = STEEL;
     const CERAMIC: ProfileId = ProfileId(2);
     const PLASTIC: ProfileId = ProfileId(3);
@@ -303,7 +303,7 @@ impl Audit {
 /// mechanical energy, bat kinetic energy, minus the drive's work) never
 /// rises above its start.
 #[test]
-fn req_feel_002_d_no_passive_energy_gain() {
+fn d_no_passive_energy_gain() {
     let g = pitched_gravity(PITCH_DEG);
     let pair = || {
         [
@@ -414,7 +414,7 @@ impl ExternalForce for SubstepProbe {
 /// differs from it by the sampling offset `m g·v h/2`, which grows with
 /// the fall speed and is not a drift of the solution.
 #[test]
-fn req_feel_002_e_free_flight_energy_drift_with_gravity_at_most_0_1_percent() {
+fn e_free_flight_energy_drift_with_gravity_at_most_0_1_percent() {
     let world = StaticWorldBuilder::new().build();
     let geo = Geometry::new(&world);
     let g = pitched_gravity(PITCH_DEG);
@@ -472,7 +472,7 @@ fn req_feel_002_e_free_flight_energy_drift_with_gravity_at_most_0_1_percent() {
 /// flight without gravity keeps its kinetic energy within 0.1 % over 1 s
 /// (the Magnus force turns the velocity and does no work).
 #[test]
-fn req_feel_002_e_free_flight_energy_drift_with_magnus_at_most_0_1_percent() {
+fn e_free_flight_energy_drift_with_magnus_at_most_0_1_percent() {
     const GLOBALL: ProfileId = ProfileId(3);
     let world = StaticWorldBuilder::new().build();
     let geo = Geometry::new(&world);
@@ -529,7 +529,7 @@ fn thin_wall() -> StaticWorld {
 /// reaches the other side; a ball shot at the resting, the held and the
 /// swinging flipper bat at 1–20 m/s never passes through the bat.
 #[test]
-fn req_feel_002_f_no_tunnelling_up_to_20_m_s() {
+fn f_no_tunnelling_up_to_20_m_s() {
     let world = thin_wall();
     let geo = Geometry::new(&world);
     let r = radius(STEEL);

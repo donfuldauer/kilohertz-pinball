@@ -60,12 +60,14 @@ by a polling `/automation` job. The `run-plan` skill loops over every ready issu
   in `.agents/skills/pr-watch/SKILL.md`; never sleep-poll) and merge without waiting for a person.
 - **GitHub (P1).** In Claude Code (and Gemini/Antigravity sessions with a GitHub MCP server), use
   the GitHub MCP tools (`mcp__github__*`) for issues, comments, labels and PRs, and
-  `gh api -X GET search/issues` (explicit paging) for searches by label. In Gemini / Antigravity
+  `gh api -X GET search/issues` (explicit paging) for searches by label or status. In Gemini / Antigravity
   sessions without GitHub MCP tools, use the official `gh` CLI (`gh issue`, `gh pr`, `gh run`,
   `gh api`, with explicit paging on `search/issues` when a proxy blocks `--paginate`). Claude Code
   sessions without GitHub MCP tools (scheduled cloud sessions) use REST `gh api`, and Claude Code
-  label changes use `python3 scripts/issue_labels.py` (P1 "Labels"). Dependencies
-  are the issue body's "Depends on" list; a claim is released by editing it to `Released: <reason>`.
+  label changes use `python3 scripts/issue_labels.py` (P1 "Labels"). Work-unit progress is the
+  issue's GitHub status (Backlog, Todo, In progress, In review, Done, Not planned), never a label,
+  read and changed with `python3 scripts/issue_status.py` in every harness (P1 "Statuses").
+  Dependencies are the issue body's "Depends on" list; a claim is released by editing it to `Released: <reason>`.
 - **Commit attribution (all harnesses).** Agent-made commits credit the human contributor the
   agent works for as well as the agent. `scripts/install-git-hooks.sh` (run by the Claude Code
   `SessionStart` hook in `.claude/settings.json` and by `.agents/setup-env.sh`; otherwise run it

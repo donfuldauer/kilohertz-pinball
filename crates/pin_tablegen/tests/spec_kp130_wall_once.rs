@@ -34,7 +34,7 @@ fn sweep() -> Vec<(usize, usize)> {
 /// moving node, no static drawing, an unchanged collider, and every other
 /// wall keeps its drawing.
 #[test]
-fn req_vis_002_gate_bound_wall_has_only_the_moving_node() {
+fn gate_bound_wall_has_only_the_moving_node() {
     let mut bad = Vec::new();
     for (n, w) in sweep() {
         let base = gen_n(n, vec![]);
@@ -97,7 +97,7 @@ fn req_vis_002_gate_bound_wall_has_only_the_moving_node() {
 /// A gate's flap equals the wall surface: its bounds equal the
 /// wall collider's bounds within 0.1 mm.
 #[test]
-fn req_vis_001_gate_flap_equals_the_wall_collider() {
+fn gate_flap_equals_the_wall_collider() {
     let mut bad = Vec::new();
     for (n, w) in sweep() {
         let id = format!("walls[{w}]");
@@ -119,7 +119,7 @@ fn req_vis_001_gate_flap_equals_the_wall_collider() {
 /// a flush blade: every vertex within FLUSH_MM above the mech's z, so no
 /// blade stands in the ball's path.
 #[test]
-fn req_vis_006_diverter_on_a_bare_wall_draws_a_flush_blade() {
+fn diverter_on_a_bare_wall_draws_a_flush_blade() {
     assert!((FLUSH_MM - 0.5).abs() < 1e-6);
     let mut bad = Vec::new();
     for (n, w) in sweep() {
@@ -146,7 +146,7 @@ fn req_vis_006_diverter_on_a_bare_wall_draws_a_flush_blade() {
 /// `walls[16]` at the midpoint of wall 16: exactly one node starting
 /// `mech:walls[16].` (the moving flap), zero `visual:walls[16]*`.
 #[test]
-fn req_vis_002_feature_lab_shaped_gate_wall_has_one_flap() {
+fn feature_lab_shaped_gate_wall_has_one_flap() {
     for n in [17usize, 20] {
         let g = gen_n(n, vec![wall_mech(16, MechKind::Gate)]);
         let (_b, _t, s) = loaded(&g, "fl");
@@ -176,7 +176,7 @@ fn req_vis_002_feature_lab_shaped_gate_wall_has_one_flap() {
 /// (read-only): its gate-bound wall `walls[16]` has exactly one drawn node,
 /// the gate's moving flap.
 #[test]
-fn req_vis_002_shipped_feature_lab_gate_wall_has_one_flap() {
+fn shipped_feature_lab_gate_wall_has_one_flap() {
     let (lay, table) = shipped("feature_lab");
     let g = gen_ok(&lay, &table);
     let s = scene_of(&g.glb, "fl_shipped");
@@ -196,7 +196,7 @@ fn req_vis_002_shipped_feature_lab_gate_wall_has_one_flap() {
 /// A generated table is deterministic (R3) with gate- and
 /// diverter-bound walls: two runs give identical glb bytes and table text.
 #[test]
-fn req_vis_001_generation_with_bound_walls_is_deterministic() {
+fn generation_with_bound_walls_is_deterministic() {
     for (n, w) in sweep() {
         for (kind, _) in KINDS {
             let a = gen_n(n, vec![wall_mech(w, kind)]);

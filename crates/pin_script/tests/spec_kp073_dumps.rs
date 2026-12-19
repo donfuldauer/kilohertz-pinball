@@ -491,7 +491,7 @@ fn check_golden(lines: &[(String, String)]) {
 /// checks the input set is the spike's (1 396 subnormals) and that every
 /// round trip gives the input's bits back.
 #[test]
-fn req_web_005_format_dump_equals_native_golden() {
+fn format_dump_equals_native_golden() {
     let xs = sample_floats(10_000, 0x5eed_f10a);
     let subnormals = xs
         .iter()
@@ -532,7 +532,7 @@ fn req_web_005_format_dump_equals_native_golden() {
 /// KHZ 30: the parse dump (10 000 `tonumber` strings) equals
 /// the golden.
 #[test]
-fn req_web_005_parse_dump_equals_native_golden() {
+fn parse_dump_equals_native_golden() {
     let ss = sample_strings(10_000, 0x5eed_57d0);
     let lines = parse_dump(&ss);
     export("parse_inputs.txt", &ss);
@@ -543,7 +543,7 @@ fn req_web_005_parse_dump_equals_native_golden() {
 /// §3.4, KHZ 32: the libm dump (13 functions ×
 /// 100 000 inputs) equals the libm crate bit for bit and the golden.
 #[test]
-fn req_web_005_libm_dump_equals_libm_crate_and_native_golden() {
+fn libm_dump_equals_libm_crate_and_native_golden() {
     let mut all = Vec::new();
     let mut digests = Vec::new();
     let mut bad = Vec::new();

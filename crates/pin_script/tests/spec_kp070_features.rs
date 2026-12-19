@@ -27,7 +27,7 @@ fn feature<'a>(features: &'a str, name: &str) -> &'a str {
 }
 
 #[test]
-fn req_web_001_feature_table() {
+fn feature_table() {
     let m = manifest();
     let f = section(&m, "features");
     let d = feature(f, "default");
@@ -46,7 +46,7 @@ fn req_web_001_feature_table() {
 }
 
 #[test]
-fn req_web_001_wasm_tooling_is_unconditional() {
+fn wasm_tooling_is_unconditional() {
     let m = manifest();
     let deps = section(&m, "dependencies");
     for name in ["wasmparser", "wasm-encoder"] {
@@ -60,7 +60,7 @@ fn req_web_001_wasm_tooling_is_unconditional() {
 }
 
 #[test]
-fn req_web_001_wasm_smith_dev_dependency() {
+fn wasm_smith_dev_dependency() {
     let m = manifest();
     let dev = section(&m, "dev-dependencies");
     assert!(

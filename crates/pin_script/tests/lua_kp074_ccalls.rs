@@ -99,7 +99,7 @@ fn first_line(e: &ScriptError) -> String {
 
 /// KHZ 38: 98 nested levels run in every shape.
 #[test]
-fn khz38_req_web_005_nesting_below_the_limit_runs() {
+fn khz38_nesting_below_the_limit_runs() {
     for (name, def, _) in SHAPES {
         let (b, q) = run(def, MAX_NESTED);
         assert!(!b.is_faulted(), "{name}: {:?}", b.last_error());
@@ -111,7 +111,7 @@ fn khz38_req_web_005_nesting_below_the_limit_runs() {
 /// anything deeper raise "C stack overflow", which faults the callback (its
 /// score is dropped) with exactly this text, and the next tick returns.
 #[test]
-fn khz38_req_web_005_nesting_past_the_limit_faults_with_c_stack_overflow() {
+fn khz38_nesting_past_the_limit_faults_with_c_stack_overflow() {
     for (name, def, text) in SHAPES {
         for n in [MAX_NESTED + 1, MAX_NESTED + 3, 150] {
             let (mut b, q) = run(def, n);

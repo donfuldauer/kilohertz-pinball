@@ -187,7 +187,7 @@ pub(crate) fn load_stub(cfg: SimConfig, tweak: impl Fn(&mut Stub)) -> (Simulatio
 /// runs once at tick 0 and its commands apply from tick 1; a stepped sim
 /// sees the stub's per-tick commands.
 #[test]
-fn factory_gets_entry_bytes_and_names_and_on_init_runs_once_req_web_001() {
+fn factory_gets_entry_bytes_and_names_and_on_init_runs_once() {
     on_sim_thread(|| {
         let vfs = fixture_vfs();
         let table = load_table(&vfs).unwrap();
@@ -243,7 +243,7 @@ fn factory_gets_entry_bytes_and_names_and_on_init_runs_once_req_web_001() {
 /// defaults are 0 / false / 0 / None / not exempt, and the `script_*`
 /// accessors read them for an external backend.
 #[test]
-fn external_script_defaults_req_web_001() {
+fn external_script_defaults() {
     let p = Plain;
     assert_eq!(p.overflow_count(), 0);
     assert!(!p.is_faulted());
@@ -274,7 +274,7 @@ fn external_script_defaults_req_web_001() {
 /// [`ExternalScript`] methods is what `script_queue_overflows`,
 /// `script_faulted`, `script_fault_count` and `script_error` report.
 #[test]
-fn external_script_overrides_reach_the_accessors_req_web_001() {
+fn external_script_overrides_reach_the_accessors() {
     on_sim_thread(|| {
         let (sim, _) = load_stub(SimConfig::default(), |s| {
             s.overflows = 7;
@@ -315,7 +315,7 @@ fn guarded_steps(sim: &mut Simulation, n: u64) -> (u64, u64) {
 /// it does not, and the default (non-exempt) stub that does not allocate
 /// passes the guard.
 #[test]
-fn alloc_exempt_selects_the_exempt_scope_req_web_001() {
+fn alloc_exempt_selects_the_exempt_scope() {
     on_sim_thread(|| {
         assert!(is_installed(), "counting allocator not installed");
         const WARM: u64 = 2_000;
@@ -350,7 +350,7 @@ fn alloc_exempt_selects_the_exempt_scope_req_web_001() {
 /// Deliverable 4 (test c): a factory error aborts the
 /// load as [`SimError::Script`] carrying the factory's error.
 #[test]
-fn factory_error_is_sim_error_script_req_web_001() {
+fn factory_error_is_sim_error_script() {
     let mut factory = |entry: &str, _: &[u8], _: &NameTables| {
         Err::<Box<dyn ExternalScript>, _>(ScriptError::UnsupportedBackend(format!(
             "{entry}: refused by host"
@@ -377,7 +377,7 @@ fn factory_error_is_sim_error_script_req_web_001() {
 /// Deliverable 4: the external path is deterministic (two
 /// loads with the same stub and seed give the same state hash every tick).
 #[test]
-fn external_backend_runs_are_deterministic_req_web_001() {
+fn external_backend_runs_are_deterministic() {
     on_sim_thread(|| {
         let (mut a, _) = load_stub(SimConfig::default(), |_| {});
         let (mut b, _) = load_stub(SimConfig::default(), |_| {});
@@ -395,7 +395,7 @@ fn external_backend_runs_are_deterministic_req_web_001() {
 /// `UnsupportedBackend` naming the entry, while the factory path loads it.
 #[cfg(not(feature = "native-backends"))]
 #[test]
-fn without_native_backends_lua_entry_is_unsupported_req_web_001() {
+fn without_native_backends_lua_entry_is_unsupported() {
     match Simulation::load_from_vfs(&fixture_vfs(), SimConfig::default()) {
         Err(SimError::Script(ScriptError::UnsupportedBackend(m))) => {
             assert!(m.contains("rules.lua"), "{m}");
@@ -477,7 +477,7 @@ fn load_wrapped(vfs: &Vfs, cfg: SimConfig) -> Simulation {
 /// fixed tick count with the cabinet pattern inputs.
 #[cfg(feature = "native-backends")]
 #[test]
-fn factory_path_matches_built_in_path_req_web_001() {
+fn factory_path_matches_built_in_path() {
     on_sim_thread(|| {
         let vfs = fixture_vfs();
         let cfg = SimConfig {
@@ -513,7 +513,7 @@ fn factory_path_matches_built_in_path_req_web_001() {
 /// exemption (Lua exempt, Wasm not) and their accessors.
 #[cfg(feature = "native-backends")]
 #[test]
-fn built_in_backends_keep_their_exemption_req_web_001() {
+fn built_in_backends_keep_their_exemption() {
     let names = NameTables::default();
     let cfg = SimConfig::default();
     let mut lua = build_script("rules.lua", b"function on_tick() end", &names, &cfg).unwrap();

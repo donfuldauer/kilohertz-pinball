@@ -803,7 +803,7 @@ fn wasm_cal() -> WasmCal {
 /// `BudgetExceeded`. The pool never kills inside 200 000 units, and the
 /// overshoot is below 2 100 units (S8).
 #[test]
-fn d45_req_web_005_lua_single_on_tick_boundary_is_the_pool() {
+fn d45_lua_single_on_tick_boundary_is_the_pool() {
     let cal = lua_cal();
     let n1 = max_pass(400_000, |n| lua_pass(&[Call::Tick { work: n }], BIG))
         .expect("an empty tick passes");
@@ -824,7 +824,7 @@ fn d45_req_web_005_lua_single_on_tick_boundary_is_the_pool() {
 /// k`, for `k` across many hook intervals and both edge kinds: the pool
 /// subtracts the edge's exact units, one unit per loop iteration.
 #[test]
-fn d45_req_web_005_lua_pool_subtracts_exact_units() {
+fn d45_lua_pool_subtracts_exact_units() {
     let cal = lua_cal();
     for k in [
         0u64, 1, 2, 3, 499, 998, 999, 1_000, 1_001, 1_007, 12_345, 99_999, 150_000, 198_000,
@@ -872,7 +872,7 @@ fn split(total: u64, parts: usize, seed: u64) -> Vec<u64> {
 /// callback in the same tick faults, while it passes when its own units are
 /// left.
 #[test]
-fn d45_req_web_005_lua_513_callbacks_share_one_pool() {
+fn d45_lua_513_callbacks_share_one_pool() {
     let cal = lua_cal();
     let n1 = max_pass(400_000, |n| lua_pass(&[Call::Tick { work: n }], BIG)).expect("passes");
     let ks = split(100_000 - 512 * cal.open, 512, 0x0169);
@@ -1034,7 +1034,7 @@ fn d45_lua_adversarial_tick_faults_on_the_third_callback() {
 /// finds nothing left), its commands are rolled back and the coils held by the
 /// earlier ones are released.
 #[test]
-fn d45_req_web_006_wasm_callbacks_pass_until_the_pool_is_crossed() {
+fn d45_wasm_callbacks_pass_until_the_pool_is_crossed() {
     let cal = wasm_cal();
     for c in [13_400u64, 20_000, 40_000, 50_000, 66_667, 100_000, 200_000] {
         let edge = cal.costing(Call::closed(0), c);
@@ -1059,7 +1059,7 @@ fn d45_req_web_006_wasm_callbacks_pass_until_the_pool_is_crossed() {
 /// 200 000) all 513 pass; one more fuel unit in any edge or in `on_tick` makes
 /// `on_tick` (the last one) fault with its scene rolled back.
 #[test]
-fn d45_req_web_006_wasm_513_callbacks_use_exactly_the_pool() {
+fn d45_wasm_513_callbacks_use_exactly_the_pool() {
     let cal = wasm_cal();
     let tick = Call::Tick { work: 0 };
     let tick_use = 3_333;
@@ -1110,7 +1110,7 @@ fn d45_req_web_006_wasm_513_callbacks_use_exactly_the_pool() {
 /// callback needing 2 000 passes there, one needing 2 001 faults), so the
 /// tick's allowance is exactly 200 000 fuel.
 #[test]
-fn d45_req_web_006_wasm_adversarial_tick_uses_exactly_the_pool() {
+fn d45_wasm_adversarial_tick_uses_exactly_the_pool() {
     let cal = wasm_cal();
     let engine = WasmConfig::engine();
     assert_eq!(engine.fuel_per_callback, 100_000);
@@ -1158,7 +1158,7 @@ fn run_cheap(b: &mut dyn TableScriptBackend, same_tick: bool) -> usize {
 /// tick); the same load in a single tick exceeds the pool and faults with
 /// `BudgetExceeded`, in the group the model predicts.
 #[test]
-fn d45_req_web_005_lua_cheap_edges_reset_every_tick() {
+fn d45_lua_cheap_edges_reset_every_tick() {
     let cal = lua_cal();
     let ticks = cheap_ticks();
     let mut b = lua_backend(&ticks, 0, lua_cfg(BIG));
@@ -1187,7 +1187,7 @@ fn d45_req_web_005_lua_cheap_edges_reset_every_tick() {
 /// The Wasm twin of the cheap-edge test, under
 /// `WasmConfig::engine()`.
 #[test]
-fn d45_req_web_006_wasm_cheap_edges_reset_every_tick() {
+fn d45_wasm_cheap_edges_reset_every_tick() {
     let cal = wasm_cal();
     let mut b = wasm_backend(WasmConfig::engine());
     assert_eq!(run_cheap(&mut b, false), 100, "every on_tick ran");
@@ -1237,7 +1237,7 @@ fn run_reset(b: &mut dyn Faults, seq: &[(u64, Call)]) {
 /// with the same tick share it (whatever their number or kind), a different
 /// tick (later or earlier) refills it.
 #[test]
-fn d45_req_web_005_lua_allowance_resets_when_view_tick_changes() {
+fn d45_lua_allowance_resets_when_view_tick_changes() {
     let cal = lua_cal();
     let edge = Call::open(150_000 - cal.open);
     let tick = Call::Tick {
@@ -1257,7 +1257,7 @@ fn d45_req_web_005_lua_allowance_resets_when_view_tick_changes() {
 
 /// The Wasm allowance is keyed on `view.tick` the same way.
 #[test]
-fn d45_req_web_006_wasm_allowance_resets_when_view_tick_changes() {
+fn d45_wasm_allowance_resets_when_view_tick_changes() {
     let cal = wasm_cal();
     let edge = cal.costing(Call::open(0), 150_000);
     let tick = cal.costing(Call::Tick { work: 0 }, 150_000);
@@ -1280,7 +1280,7 @@ fn d45_req_web_006_wasm_allowance_resets_when_view_tick_changes() {
 /// `view.tick`, still has the full allowance: the single-`on_tick` boundary
 /// passes and one more iteration faults.
 #[test]
-fn d45_req_web_005_lua_on_init_is_uncounted() {
+fn d45_lua_on_init_is_uncounted() {
     let n1 = lua_tick_max(POOL);
     for (n, faults) in [(n1, false), (n1 + 1, true)] {
         let ticks = vec![vec![Call::Tick { work: n }]];
@@ -1304,7 +1304,7 @@ fn d45_req_web_005_lua_on_init_is_uncounted() {
 /// `view.tick`) still has exactly 200 000 fuel: an `on_tick` of 200 000 passes,
 /// of 200 001 faults.
 #[test]
-fn d45_req_web_006_wasm_start_and_on_init_are_uncounted() {
+fn d45_wasm_start_and_on_init_are_uncounted() {
     let cal = wasm_cal();
     for (units, faults) in [(POOL, false), (POOL + 1, true)] {
         let mut b = WasmScriptBackend::new(
@@ -1359,7 +1359,7 @@ fn fault_ticks() -> Vec<Vec<Call>> {
 /// released, tick 3 ignored), same error and count. After `apply_reload` with
 /// a valid source a new tick has the full allowance again.
 #[test]
-fn d45_req_web_005_lua_pool_fault_is_a_budget_kill_and_reload_restores_service() {
+fn d45_lua_pool_fault_is_a_budget_kill_and_reload_restores_service() {
     let ticks = fault_ticks();
     let mut seen = Vec::new();
     for budget in [BIG, 100_000] {
@@ -1396,7 +1396,7 @@ fn d45_req_web_005_lua_pool_fault_is_a_budget_kill_and_reload_restores_service()
 /// per callback) give the same queues, error and count; after `apply_reload`
 /// an `on_tick` of exactly 200 000 fuel passes.
 #[test]
-fn d45_req_web_006_wasm_pool_fault_is_a_budget_kill_and_reload_restores_service() {
+fn d45_wasm_pool_fault_is_a_budget_kill_and_reload_restores_service() {
     let cal = wasm_cal();
     let ticks = fault_ticks();
     let mut seen = Vec::new();
@@ -1490,7 +1490,7 @@ fn production_digest(b: &mut dyn Faults, switches: &[u16]) -> u64 {
 /// and the command stream equals the run with a per-callback budget of
 /// 1 000 000.
 #[test]
-fn d45_req_web_005_lua_production_rules_never_fault_and_are_unchanged() {
+fn d45_lua_production_rules_never_fault_and_are_unchanged() {
     let fixtures: [(&[u8], NameTables, &[u16]); 2] = [
         (
             SPEC_RULES_LUA,
@@ -1517,7 +1517,7 @@ fn d45_req_web_005_lua_production_rules_never_fault_and_are_unchanged() {
 /// bursts under `WasmConfig::engine()` without a fault, and its command stream
 /// equals the run with `fuel_per_callback` 1 000 000.
 #[test]
-fn d45_req_web_006_wasm_production_rules_never_fault_and_are_unchanged() {
+fn d45_wasm_production_rules_never_fault_and_are_unchanged() {
     let engine = WasmConfig::engine();
     let off = WasmConfig {
         fuel_per_callback: 1_000_000,
@@ -1572,7 +1572,7 @@ fn ticks_strategy(max_work: u64) -> impl Strategy<Value = Vec<Vec<Call>>> {
 /// model says (the shape of the pinned seed: edges, then a last `on_tick`
 /// crossing a grant of 64..1 000 units).
 #[test]
-fn d45_req_web_005_lua_grant_below_one_hook_interval_has_one_boundary() {
+fn d45_lua_grant_below_one_hook_interval_has_one_boundary() {
     let cal = lua_cal();
     let hook = u64::from(HOOK_INTERVAL);
     for c in [Call::open(0), Call::closed(0), Call::Tick { work: 0 }] {
@@ -1630,7 +1630,7 @@ proptest! {
     /// rolled back, held coils are released, and no later callback (in that
     /// tick or later ones) changes the queue.
     #[test]
-    fn d45_req_web_005_lua_random_ticks_follow_the_pool_model(
+    fn d45_lua_random_ticks_follow_the_pool_model(
         ticks in ticks_strategy(800),
     ) {
         let cal = lua_cal();
@@ -1676,7 +1676,7 @@ proptest! {
     /// nothing left) faults with `BudgetExceeded`, its commands are rolled
     /// back, held coils are released, and nothing after it changes the queue.
     #[test]
-    fn d45_req_web_006_wasm_random_ticks_follow_the_pool_model(
+    fn d45_wasm_random_ticks_follow_the_pool_model(
         ticks in ticks_strategy(800),
     ) {
         let cal = wasm_cal();

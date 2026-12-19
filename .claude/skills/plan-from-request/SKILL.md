@@ -72,8 +72,11 @@ line "Start work on issue #<n>". A unit that changes the layout, commands or con
 machines, games, products, websites) anywhere in an issue: state values and generic names, never
 the source.
 
-**Labels:** `work-unit`; `ready` / `blocked` (later `in-progress`, `status:blocked-failure`);
-`type:feature`, `type:fix`, `type:infra`, `type:docs`, `type:content` (tables, rules, art data);
+**Status** (GitHub's issue status, PROCESS.md P1 "Statuses"): Backlog when a dependency is not
+yet complete, Todo when every dependency is; sessions later move it to In progress, GitHub to In
+review and Done. Progress is never a label.
+
+**Labels:** `work-unit`; `status:blocked-failure` (only ever added later, by P7); `type:feature`, `type:fix`, `type:infra`, `type:docs`, `type:content` (tables, rules, art data);
 `area:` app, render, physics, sim, input, audio, assets, tablegen, assetgen, script, tables, ci,
 release, process, web; `phase:NN-name`; `tier:T1` / `tier:T2` (expected; T3 is never planned); and
 `review:gate` only on an issue that should carry a gate review although it may not be the last of
@@ -119,10 +122,12 @@ cabinet, art) → tables → automated gates → cohesive gate review → accept
    names an existing issue number. Pace the calls (about one per second) to stay under GitHub's
    content-creation limits. Attach each one to its tracking issue (`sub_issue_write`, method
    `add`, with the new issue's numeric `id`, not its number).
-3. The body's "Depends on" list is the only dependency record (no "blocked by" links). Label a
-   unit `ready` only when every dependency is complete under the merged-PR rule (PROCESS.md P6
-   routine step 3, `work-issue` §1 step 2); label the rest `blocked`. An open dependency, or one
-   closed as not planned without a qualifying replacement, is not complete.
+3. The body's "Depends on" list is the only dependency record (no "blocked by" links). Give a
+   unit status Todo only when every dependency is complete under the merged-PR rule (PROCESS.md P6
+   routine step 3, `work-issue` §1 step 2); give the rest status Backlog. Set it in the create
+   call (`status` in `gh api -X POST repos/donfuldauer/kilohertz-pinball/issues`) or right after
+   it with `python3 scripts/issue_status.py <n> <Todo|Backlog> --if none`. An open dependency, or
+   one closed as not planned without a qualifying replacement, is not complete.
 4. Re-read the created issues against §3 and fix any gap with an issue edit.
 5. Nothing is committed for the plan itself. Then: "Start work on issue X" (`work-issue`) or
    `run-plan`.

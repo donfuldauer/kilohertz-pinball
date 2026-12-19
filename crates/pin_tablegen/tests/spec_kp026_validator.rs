@@ -85,7 +85,7 @@ fn shift(m: &mut MeshData, d: [f32; 3]) {
 /// no UndrawnCollider and no ColliderVisualMismatch; its DrawnPassThrough
 /// set equals the one with the kit III nodes stripped.
 #[test]
-fn req_vis_001_shipped_bundles_are_clean_and_add_no_pass_through() {
+fn shipped_bundles_are_clean_and_add_no_pass_through() {
     let mut bad = Vec::new();
     for name in SHIPPED {
         let dir = scratch(&format!("shipped_{name}"));
@@ -128,7 +128,7 @@ fn req_vis_001_shipped_bundles_are_clean_and_add_no_pass_through() {
 /// no UndrawnCollider and no ColliderVisualMismatch, in memory and through
 /// `validate_bundle`.
 #[test]
-fn req_vis_001_fixture_bundle_has_no_undrawn_or_mismatch_finding() {
+fn fixture_bundle_has_no_undrawn_or_mismatch_finding() {
     let (b, _g, table, scene) = fixture_bundle("clean");
     let f = rule_findings(&validate_visuals(&table, &scene))
         .into_iter()
@@ -149,7 +149,7 @@ fn req_vis_001_fixture_bundle_has_no_undrawn_or_mismatch_finding() {
 /// part `<id>`, file `table.toml`, path `splines[<i>]` (and no
 /// UndrawnCollider or mismatch for another part).
 #[test]
-fn req_vis_001_renamed_wireform_node_is_an_undrawn_collider() {
+fn renamed_wireform_node_is_an_undrawn_collider() {
     let g = generated();
     let b = Bundle::with(&g, "renamed");
     let mut bad = Vec::new();
@@ -190,7 +190,7 @@ fn req_vis_001_renamed_wireform_node_is_an_undrawn_collider() {
 /// wireform shifted 1 mm (along z, and along x) gives a
 /// ColliderVisualMismatch naming the spline; shifted 0.05 mm, none.
 #[test]
-fn req_vis_001_shifted_wireform_node_is_a_mismatch_naming_the_spline() {
+fn shifted_wireform_node_is_a_mismatch_naming_the_spline() {
     let (_b, g, table, scene) = fixture_bundle("shifted");
     let mut bad = Vec::new();
     for (_, def) in wire_ids(&g.table) {
@@ -231,7 +231,7 @@ fn req_vis_001_shifted_wireform_node_is_a_mismatch_naming_the_spline() {
 /// give a ColliderVisualMismatch naming `part:<id>`, for plates at z = 0,
 /// 30, a rotated polygon and a capsule.
 #[test]
-fn req_vis_001_lifted_plastic_is_a_mismatch_naming_the_part() {
+fn lifted_plastic_is_a_mismatch_naming_the_part() {
     let (_b, _g, table, scene) = fixture_bundle("lifted");
     let mut bad = Vec::new();
     for id in ["pl_z0", "pl_z30", "pl_poly_rot", "pl_capsule"] {
@@ -260,7 +260,7 @@ fn req_vis_001_lifted_plastic_is_a_mismatch_naming_the_part() {
 /// of a shipped wireform from the loaded scene gives an UndrawnCollider
 /// naming the spline at `splines[<i>]`.
 #[test]
-fn req_vis_001_shipped_wireform_without_visual_is_undrawn() {
+fn shipped_wireform_without_visual_is_undrawn() {
     let mut bad = Vec::new();
     for name in ["greybox", "sky_deck"] {
         let dir = scratch(&format!("undrawn_{name}"));

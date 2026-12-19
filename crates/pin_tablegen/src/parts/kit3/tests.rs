@@ -196,7 +196,7 @@ fn mesh_bounds(m: &MeshData) -> (DVec3, DVec3) {
 /// every vertex within the tube radius + 0.5 mm; the node follows the
 /// naming contract.
 #[test]
-fn req_vis_001_wireform_tubes_follow_the_physics_rails() {
+fn wireform_tubes_follow_the_physics_rails() {
     let straight = wire(
         "straight",
         vec![[100.0, 100.0, 50.0], [100.0, 300.0, 60.0]],
@@ -243,7 +243,7 @@ fn req_vis_001_wireform_tubes_follow_the_physics_rails() {
 /// material (A.5: `wireform_chrome`); out-of-range values are errors
 /// naming the spline.
 #[test]
-fn req_vis_001_wireform_part_styles_the_tubes() {
+fn wireform_part_styles_the_tubes() {
     let t = base(
         r#"
 [[splines]]
@@ -287,7 +287,7 @@ overrides = { tube_radius = 2.5, tube_sides = 12 }
 /// R11: degenerate or hostile splines are errors naming the
 /// spline and the field, never panics.
 #[test]
-fn req_vis_001_degenerate_wireforms_are_errors_naming_the_spline() {
+fn degenerate_wireforms_are_errors_naming_the_spline() {
     let ok = vec![[0.0, 0.0, 10.0], [0.0, 100.0, 10.0]];
     let cases: Vec<(SplineDef, &str)> = vec![
         (wire("one", vec![[0.0, 0.0, 0.0]], 13.0, None), "points"),
@@ -340,7 +340,7 @@ fn req_vis_001_degenerate_wireforms_are_errors_naming_the_spline() {
 /// A long, curly 64-sided wireform stays within the vertex
 /// budget (the ring count is capped) and its rings stay on the rails.
 #[test]
-fn req_vis_001_ring_count_is_capped_by_the_vertex_budget() {
+fn ring_count_is_capped_by_the_vertex_budget() {
     let points: Vec<[f32; 3]> = (0..15)
         .map(|i| {
             let a = i as f32 * 0.9;
@@ -393,7 +393,7 @@ fn req_vis_001_ring_count_is_capped_by_the_vertex_budget() {
 /// (from the post's top to below a resting ball), numbered from the
 /// spline start; nowhere else.
 #[test]
-fn req_vis_006_supports_stand_only_on_posts() {
+fn supports_stand_only_on_posts() {
     let def = wire(
         "sup",
         vec![
@@ -485,7 +485,7 @@ fn section(wf: &Wireform, p: DVec3) -> (f64, f64, f64) {
 /// `thickness` thick at the floor's edges) and `#flap` (before the
 /// spline start, in the floor's plane): defaults and overrides.
 #[test]
-fn req_vis_001_plastic_ramp_floor_walls_and_flap() {
+fn plastic_ramp_floor_walls_and_flap() {
     for (over, want) in [
         ("", [60.0, 25.0, 3.0]),
         (
@@ -576,7 +576,7 @@ fn req_vis_001_plastic_ramp_floor_walls_and_flap() {
 /// A plastic ramp's sizes out of range are errors naming the
 /// spline; the trim material dresses the walls and the flap.
 #[test]
-fn req_vis_001_plastic_ramp_style_errors_and_trim() {
+fn plastic_ramp_style_errors_and_trim() {
     let t = base(RAMP_TABLE);
     let l = layout(RAMP_LAYOUT);
     let parts = t.all_parts(&l).unwrap();
@@ -624,7 +624,7 @@ fn plastic(extra: &str) -> ResolvedPart {
 /// declared `z` (within 1 µm in f32) and its top `thickness` above; the
 /// node is `visual:part:<id>`, layer 0, the style's material.
 #[test]
-fn req_vis_004_plastics_sit_at_their_declared_heights() {
+fn plastics_sit_at_their_declared_heights() {
     for z in [0.0f32, 27.5, 50.0, 61.3] {
         let p = plastic(&format!(
             "kind = \"plastic\"\nposition = [200.0, 500.0, {z}]\n"
@@ -648,7 +648,7 @@ fn req_vis_004_plastics_sit_at_their_declared_heights() {
 /// swaps the plan extents, a 90° `rx` stands the plate up (local `z`
 /// along `-y`, local `y` along `z`).
 #[test]
-fn req_vis_004_plastic_rotations_follow_appendix_a5() {
+fn plastic_rotations_follow_appendix_a5() {
     let at = "kind = \"plastic\"\nposition = [200.0, 500.0, 40.0]\n";
     let rz = plastic(&format!("{at}rotation_deg = [0.0, 0.0, 90.0]\n"));
     let (lo, hi) = bounds(&plastic_visual(&rz).unwrap());
@@ -676,7 +676,7 @@ fn req_vis_004_plastic_rotations_follow_appendix_a5() {
 /// Every A.5 shape draws within its declared extents; a
 /// polygon follows its outline (either winding); a star has its points.
 #[test]
-fn req_vis_004_plastic_shapes() {
+fn plastic_shapes() {
     let at = "position = [250.0, 500.0, 30.0]";
     let p = |kind: &str, o: &str| format!("kind = \"{kind}\"\n{at}\noverrides = {{ {o} }}");
     let cases: Vec<(String, [f64; 2])> = vec![
@@ -859,7 +859,7 @@ fn lamp_scene() -> KitScene {
 /// a flasher dome off the playfield whole (38 × 30 mm); a lamp without a
 /// position is skipped.
 #[test]
-fn req_vis_004_gi_bulbs_and_flasher_domes() {
+fn gi_bulbs_and_flasher_domes() {
     let lib = PartLibrary::builtin().unwrap();
     let gi = lib.resolve_style("gi_bulb").unwrap().fields;
     let fl = lib.resolve_style("flasher_dome").unwrap().fields;
@@ -916,7 +916,7 @@ fn req_vis_004_gi_bulbs_and_flasher_domes() {
 /// bound part, a lamp without a position and the backbox's lamps get no
 /// node; nodes follow `[[lamps]]` order.
 #[test]
-fn req_vis_004_table_lamps_and_insert_lenses() {
+fn table_lamps_and_insert_lenses() {
     let t = base(
         r#"
 [[lamps]]
@@ -1041,7 +1041,7 @@ overrides = { shape = "rectangle", size = 20.0, lift = 0.3 }
 /// cover spans the trough switches; an open front, a collider in front of
 /// the edge or a front wall lower than a ball draws neither.
 #[test]
-fn req_vis_006_apron_and_trough_cover_stay_off_the_playfield() {
+fn apron_and_trough_cover_stay_off_the_playfield() {
     let troughs = r#"
 [[switches]]
 id = "trough_a"
@@ -1114,7 +1114,7 @@ position = [300.0, 20.0, 0.0]
 /// `tablegen:` splines and backbox parts skipped; errors name the element;
 /// generation is byte-identical across runs.
 #[test]
-fn req_vis_001_table_order_and_errors() {
+fn table_order_and_errors() {
     let t = base(
         r#"
 [[splines]]
@@ -1258,7 +1258,7 @@ fn findings(r: &VisualReport) -> Vec<(VisualRule, String)> {
 /// tube without vertices, with one rail or fatter than its style are
 /// ColliderVisualMismatch naming the owner.
 #[test]
-fn req_vis_001_validator_kit3_rules() {
+fn validator_kit3_rules() {
     let (_, l) = kit3_bundle("k3val");
     let names: Vec<&str> = l.scene.meshes.iter().map(|m| m.name.as_str()).collect();
     assert!(names.contains(&"visual:w1#support0"), "{names:?}");
@@ -1400,7 +1400,7 @@ fn req_vis_001_validator_kit3_rules() {
 /// every kit-III node comes after the pre-existing ones; `table.toml` is
 /// unchanged; the apron and trough cover lie in front of the floor.
 #[test]
-fn req_vis_001_shipped_tables_validate_with_kit3() {
+fn shipped_tables_validate_with_kit3() {
     let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     for name in ["greybox", "apex_circuit", "sky_deck", "feature_lab"] {
         let dir = tables.join(name);
@@ -1496,7 +1496,7 @@ proptest! {
     /// chords on the rails within 0.5 mm, vertices within the radius +
     /// 0.5 mm.
     #[test]
-    fn req_vis_001_random_wireforms_follow_the_rails(
+    fn random_wireforms_follow_the_rails(
         n in 2usize..=30,
         turns in proptest::collection::vec(-0.6f32..0.6, 30),
         steps in proptest::collection::vec(25.0f32..80.0, 30),
@@ -1540,7 +1540,7 @@ proptest! {
     /// declared z when unrotated about x and y, finite, deterministic,
     /// under the budget.
     #[test]
-    fn req_vis_004_random_plastics(
+    fn random_plastics(
         x in -500.0f32..1000.0, y in -500.0f32..1500.0, z in -50.0f32..200.0,
         rz in -360.0f32..360.0,
         w in 0.5f32..400.0, l in 0.5f32..400.0, t in 0.1f32..20.0,
@@ -1658,7 +1658,7 @@ fn mesh_data(n: &MechNode) -> MeshData {
 /// the floor and a flap moved off the start are ColliderVisualMismatch
 /// naming the spline.
 #[test]
-fn req_vis_001_validator_plastic_ramp_details() {
+fn validator_plastic_ramp_details() {
     let t = base(RAMP_TABLE);
     let l = layout(RAMP_LAYOUT);
     let g = generate(&l, &t).unwrap();
@@ -1700,7 +1700,7 @@ fn req_vis_001_validator_plastic_ramp_details() {
 }
 
 /// The wireform of issue #382's minimal failing input of
-/// `req_vis_001_random_wireforms_follow_the_rails` (built exactly as the
+/// `random_wireforms_follow_the_rails` (built exactly as the
 /// property builds it), with its tube style.
 fn issue_382_wire() -> (SplineDef, ResolvedPart) {
     let turns: [f32; 17] = [
@@ -1790,7 +1790,7 @@ fn issue_382_wire() -> (SplineDef, ResolvedPart) {
 /// two turns) keeps every ring centre and every chord midpoint of both
 /// tubes within 0.5 mm of the rails, with the ring count uncapped.
 #[test]
-fn req_vis_001_issue_382_chord_midpoint_regression() {
+fn issue_382_chord_midpoint_regression() {
     let (def, part) = issue_382_wire();
     let out = wireform_visual(&def, Some(&part), None, &empty_scene()).unwrap();
     assert_eq!(out[0].name, "visual:rnd");

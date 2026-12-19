@@ -47,19 +47,19 @@ fn replay_fixtures_of(t: Table) {
 
 /// Apex Circuit's three fixtures, Lua and `rules.wasm`.
 #[test]
-fn apex_circuit_fixtures_equal_goldens_req_web_002() {
+fn apex_circuit_fixtures_equal_goldens() {
     on_big_stack(|| replay_fixtures_of(Table::ApexCircuit));
 }
 
 /// Sky Deck's three fixtures, Lua and `rules.wasm`.
 #[test]
-fn sky_deck_fixtures_equal_goldens_req_web_002() {
+fn sky_deck_fixtures_equal_goldens() {
     on_big_stack(|| replay_fixtures_of(Table::SkyDeck));
 }
 
 /// Feature Lab's three fixtures, Lua and `rules.wasm`.
 #[test]
-fn feature_lab_fixtures_equal_goldens_req_web_002() {
+fn feature_lab_fixtures_equal_goldens() {
     on_big_stack(|| replay_fixtures_of(Table::FeatureLab));
 }
 
@@ -89,7 +89,7 @@ fn ci_fixture_equals_pin_sim_golden_d9() {
 /// The generated 600 000-tick soak (Apex Circuit, Lua)
 /// equals its compact golden.
 #[test]
-fn soak_equals_golden_req_web_002() {
+fn soak_equals_golden() {
     on_big_stack(|| {
         let b = table(Table::ApexCircuit);
         let hash = fixtures::table_hash(&b.lua_zip).expect("hash");
@@ -175,7 +175,7 @@ fn fixtures_play_balls_and_mb8_reaches_eight() {
 /// covered field changes (ball position, velocity, angular velocity,
 /// orientation, layer; the tick; a switch).
 #[test]
-fn ext_hash_stable_and_sensitive_req_web_002() {
+fn ext_hash_stable_and_sensitive() {
     on_big_stack(|| {
         let hash = fixtures::table_hash(ci_zip()).expect("hash");
         let rec = fixtures::pattern_recording(pin_sim::DEFAULT_SEED, hash, 400, false).to_bytes();
@@ -219,7 +219,7 @@ fn ext_hash_stable_and_sensitive_req_web_002() {
 /// R11: a refused bundle leaves nothing behind: a good one
 /// loads and replays identically afterwards.
 #[test]
-fn rejected_bundle_leaves_engine_usable_req_web_007() {
+fn rejected_bundle_leaves_engine_usable() {
     on_big_stack(|| {
         let hash = fixtures::table_hash(ci_zip()).expect("hash");
         let rec = fixtures::pattern_recording(pin_sim::DEFAULT_SEED, hash, 50, false).to_bytes();

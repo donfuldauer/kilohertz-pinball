@@ -210,7 +210,7 @@ mod tests {
     /// (bindings 0, 2, 5, 7, 9), their samplers (1, 3, 6, 8, 10) and the
     /// uniform (4); `vs_main_tex` passes the world tangent at location 4.
     #[test]
-    fn req_vis_004_forward_shader_validates_with_material_group_3() {
+    fn forward_shader_validates_with_material_group_3() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
         let module = naga::front::wgsl::parse_str(FORWARD_SOURCE)
             .unwrap_or_else(|e| panic!("parse:\n{}", e.emit_to_string(FORWARD_SOURCE)));
@@ -291,7 +291,7 @@ mod tests {
     /// the shadow uniform (4), the depth shadow map (5) and the comparison
     /// sampler (6); the shadow module validates with its `vs_shadow`.
     #[test]
-    fn req_vis_004_group_0_adds_the_shadow_bindings() {
+    fn group_0_adds_the_shadow_bindings() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
         let parse = |src: &str| {
             let m = naga::front::wgsl::parse_str(src)
@@ -366,7 +366,7 @@ mod tests {
     /// The per-stage texture / sampler counts fit the
     /// downlevel defaults; fewer are refused.
     #[test]
-    fn req_vis_004_stage_limits_checked() {
+    fn stage_limits_checked() {
         use crate::gpu::GpuError;
         let ok = wgpu::Limits::downlevel_defaults();
         assert!(renderer::check_stage_limits(&ok).is_ok());

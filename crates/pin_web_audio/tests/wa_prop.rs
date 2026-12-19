@@ -21,7 +21,7 @@ proptest! {
     /// `parse_record(encode_trigger(..))` round-trips every
     /// valid id, every gain bit pattern and every `at`.
     #[test]
-    fn req_web_022_round_trip(id in 0u32..=65_535, bits in any::<u32>(), at in any::<u32>()) {
+    fn round_trip(id in 0u32..=65_535, bits in any::<u32>(), at in any::<u32>()) {
         let gain = f32::from_bits(bits);
         let c = parse_record(&encode_trigger(id, gain, at)).unwrap();
         prop_assert_eq!(c.sound, SoundId(id as u16));
@@ -36,7 +36,7 @@ proptest! {
 
     /// Ids above 65535 and any op other than 1 are rejected.
     #[test]
-    fn req_web_022_rejects(op in any::<u32>(), id in any::<u32>(), tail in any::<[u8; 8]>()) {
+    fn rejects_large_ids_and_unknown_ops(op in any::<u32>(), id in any::<u32>(), tail in any::<[u8; 8]>()) {
         let mut r = [0u8; 16];
         r[0..4].copy_from_slice(&op.to_le_bytes());
         r[4..8].copy_from_slice(&id.to_le_bytes());
@@ -49,7 +49,7 @@ proptest! {
     /// panic, and every record (a trailing partial one included) is either
     /// accepted, rejected or dropped.
     #[test]
-    fn req_web_022_random_bytes_submit(
+    fn random_bytes_submit(
         chunks in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..5000), 0..4),
         renders in proptest::collection::vec(1u32..200, 0..4),
     ) {
@@ -77,7 +77,7 @@ proptest! {
     /// The engine equals a reference `Mixer` driven by an
     /// independent model of the scheduling rule, bit for bit.
     #[test]
-    fn req_web_022_differential(
+    fn engine_equals_reference_mixer(
         ring in 1u32..6,
         ops in proptest::collection::vec(op_strategy(), 1..60),
     ) {
@@ -359,7 +359,7 @@ fn differential(ring: u32, ops: &[Op]) -> Result<(), TestCaseError> {
 /// A fixed scenario through the differential harness that hits
 /// ring-full, pending-full, a past `at`, equal `at` and NaN/inf gains.
 #[test]
-fn req_web_022_differential_fixed_edges() {
+fn differential_fixed_edges() {
     let nan = f32::NAN.to_bits();
     let inf = f32::INFINITY.to_bits();
     let ops = vec![

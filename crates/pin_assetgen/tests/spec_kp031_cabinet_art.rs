@@ -42,7 +42,7 @@ const EXPECTED: [(&str, &str); 11] = [
 /// The id table is exactly the 11 surfaces, with unique
 /// ids, unique valid bundle paths and valid id characters.
 #[test]
-fn req_cab_002_ids_and_paths() {
+fn ids_and_paths() {
     assert_eq!(CABINET_ART, &EXPECTED[..]);
     let mut ids = std::collections::BTreeSet::new();
     let mut paths = std::collections::BTreeSet::new();
@@ -62,7 +62,7 @@ fn req_cab_002_ids_and_paths() {
 
 /// Unknown ids give None.
 #[test]
-fn req_cab_002_unknown_id_is_none() {
+fn unknown_id_is_none() {
     let t = apex_theme();
     let m = meta(&t, 0);
     let c = preset("classic_standard");
@@ -81,7 +81,7 @@ fn req_cab_002_unknown_id_is_none() {
 /// Sizes follow the mm -> px rule for every preset, and the
 /// image has the right layout and a PNG that decodes to the same size.
 #[test]
-fn req_cab_002_sizes_per_preset() {
+fn sizes_per_preset() {
     let t = apex_theme();
     let m = meta(&t, 7);
     for p in PRESETS {
@@ -102,7 +102,7 @@ fn req_cab_002_sizes_per_preset() {
 
 /// The 2048 px cap on the longer side, hand-modified geometry.
 #[test]
-fn req_cab_002_size_cap() {
+fn size_cap() {
     let t = apex_theme();
     let m = meta(&t, 0);
     for len in [2048.0f32, 2049.0, 5000.0, 1e9] {
@@ -122,7 +122,7 @@ fn req_cab_002_size_cap() {
 
 /// R11: degenerate geometry never panics and stays in 1..=2048.
 #[test]
-fn req_cab_002_degenerate_geometry() {
+fn degenerate_geometry() {
     let t = apex_theme();
     let m = meta(&t, 0);
     let bad = [0.0f32, -5.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
@@ -164,7 +164,7 @@ fn req_cab_002_degenerate_geometry() {
 /// Non-uniform: luminance sd >= 10 and >= 8 colours for every
 /// id x preset x theme (images >= 16 x 16).
 #[test]
-fn req_cab_002_non_uniform() {
+fn non_uniform() {
     for th in themes() {
         let m = meta(&th, 3);
         for p in PRESETS {
@@ -185,7 +185,7 @@ fn req_cab_002_non_uniform() {
 /// Theme palette: palette entries 0..3 occur as
 /// exact pixel values, including empty and one-colour palettes.
 #[test]
-fn req_cab_002_uses_theme_palette() {
+fn uses_theme_palette() {
     let mut all = themes();
     let mut empty = apex_theme();
     empty.palette.clear();
@@ -215,7 +215,7 @@ fn req_cab_002_uses_theme_palette() {
 /// Stable hashes: equal inputs give identical PNG bytes and
 /// SHA-256, independent of call order.
 #[test]
-fn req_cab_002_deterministic_and_order_independent() {
+fn deterministic_and_order_independent() {
     for th in themes() {
         let m = meta(&th, 99);
         let c = preset("classic_widebody");
@@ -243,7 +243,7 @@ fn differs(a: &TableMeta, ta: &Theme, b: &TableMeta, tb: &Theme, id: &str) -> bo
 
 /// Palette and motif changes change every image.
 #[test]
-fn req_cab_002_palette_and_motif_vary_every_image() {
+fn palette_and_motif_vary_every_image() {
     let t = apex_theme();
     let m = meta(&t, 5);
     for k in 0..3 {
@@ -276,7 +276,7 @@ fn req_cab_002_palette_and_motif_vary_every_image() {
 /// The title shows on the 7 title surfaces; other surfaces
 /// still render fine.
 #[test]
-fn req_cab_002_title_varies_title_surfaces() {
+fn title_varies_title_surfaces() {
     let t = apex_theme();
     let mut t2 = t.clone();
     t2.title = "Zed Quartz".into();
@@ -296,7 +296,7 @@ fn req_cab_002_title_varies_title_surfaces() {
 /// The table seed varies the five side images (cabinet sides,
 /// front, backbox sides).
 #[test]
-fn req_cab_002_seed_varies_sides() {
+fn seed_varies_sides() {
     let t = apex_theme();
     let (m, m2) = (meta(&t, 1), meta(&t, 2));
     for id in [
@@ -312,7 +312,7 @@ fn req_cab_002_seed_varies_sides() {
 
 /// R11: an unknown motif id still renders every surface.
 #[test]
-fn req_cab_002_unknown_motif_is_total() {
+fn unknown_motif_is_total() {
     let mut t = apex_theme();
     t.motif = "no_such_motif \u{1f3b1}".into();
     let m = meta(&t, 0);
@@ -324,7 +324,7 @@ fn req_cab_002_unknown_motif_is_total() {
 
 /// The 11 PNGs of one theme are pairwise different.
 #[test]
-fn req_cab_002_images_pairwise_distinct() {
+fn images_pairwise_distinct() {
     for th in themes() {
         let m = meta(&th, 0);
         for p in PRESETS {
@@ -360,7 +360,7 @@ proptest! {
     /// R11: arbitrary titles, palettes, seeds and geometry never
     /// panic, always give Some for known ids and sizes within the rule.
     #[test]
-    fn req_cab_002_robust_arbitrary_inputs(
+    fn robust_arbitrary_inputs(
         title in prop_oneof!["\\PC{0,64}", "\\PC{1000,1500}", Just(String::new())],
         palette in proptest::collection::vec(any::<[u8; 3]>(), 0..=16),
         seed in any::<u64>(),
@@ -428,7 +428,7 @@ fn check_kit(dir: &std::path::Path, man: &KitManifest) {
 /// the manifest, hashes match, output is byte-identical across runs, and the
 /// stable ids end with the 11 ids.
 #[test]
-fn req_cab_002_kit() {
+fn kit_writes_the_eleven_files_with_matching_hashes() {
     let table = apex_table();
     let layout = apex_layout();
     let th = table.effective_theme();
@@ -476,7 +476,7 @@ fn req_cab_002_kit() {
 /// Visual support, not an assertion: with `KP031_DUMP_DIR` set,
 /// writes the apex theme's 11 PNGs there for the verifier.
 #[test]
-fn req_cab_002_dump_images() {
+fn dump_images() {
     let Ok(dir) = std::env::var("KP031_DUMP_DIR") else {
         return;
     };

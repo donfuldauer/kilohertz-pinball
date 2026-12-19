@@ -1647,7 +1647,7 @@ mod tests {
     /// at the push, in the same order; the stamp ring has
     /// `RECEIPT_STAMP_RING_CAPACITY` (`INPUT_RING_CAPACITY + 4`) slots.
     #[test]
-    fn req_lat_003_stamps_are_pushed_in_lockstep_with_events() {
+    fn stamps_are_pushed_in_lockstep_with_events() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1683,7 +1683,7 @@ mod tests {
     /// its stamp at the retry push that succeeded (the retry time, not the
     /// original SDL event's), still in lockstep.
     #[test]
-    fn req_lat_003_full_ring_pushes_no_stamp_and_retry_is_stamped_at_retry() {
+    fn full_ring_pushes_no_stamp_and_retry_is_stamped_at_retry() {
         let (itx, mut irx) = channel(1);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1717,7 +1717,7 @@ mod tests {
     /// a fresh stamp ring for the new input ring (the new engine's trace
     /// writer takes its consumer); the old ring gets nothing more.
     #[test]
-    fn req_lat_003_replace_channels_creates_a_fresh_stamp_ring() {
+    fn replace_channels_creates_a_fresh_stamp_ring() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1741,7 +1741,7 @@ mod tests {
     /// #147: stamping is off by default: no stamp ring,
     /// events flow as before (also after `replace_channels`).
     #[test]
-    fn req_lat_003_stamping_disabled_has_no_stamp_ring() {
+    fn stamping_disabled_has_no_stamp_ring() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1762,7 +1762,7 @@ mod tests {
     /// stamps, a consumer that pops an event and then its stamp keeps them in
     /// lockstep, and pushing never fails for the stamp alone.
     #[test]
-    fn req_lat_003_stamp_ring_never_full_while_the_input_ring_has_room() {
+    fn stamp_ring_never_full_while_the_input_ring_has_room() {
         let (itx, mut irx) = channel(INPUT_RING_CAPACITY);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1815,7 +1815,7 @@ mod tests {
     /// its receipt stamp t0 (`t1 > t0`); nothing is in the publish ring
     /// before the send. The consumer is handed out once.
     #[test]
-    fn req_lat_004_publish_stamp_follows_each_event() {
+    fn publish_stamp_follows_each_event() {
         let (itx, irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         PROBE_READS.with(|c| c.set(0));
@@ -1848,7 +1848,7 @@ mod tests {
     /// either stamp; the retained release's retry goes through the same
     /// send and gets its own publish stamp, after the event.
     #[test]
-    fn req_lat_004_full_ring_and_retry_publish_stamps() {
+    fn full_ring_and_retry_publish_stamps() {
         let (itx, irx) = channel(1);
         let (wtx, _wrx) = channel(1);
         PROBE_READS.with(|c| c.set(0));
@@ -1887,7 +1887,7 @@ mod tests {
     /// fresh publish ring whose consumer can be taken (once); the old one
     /// gets nothing more. Stamping off: never a publish consumer.
     #[test]
-    fn req_lat_004_replace_channels_creates_a_fresh_publish_ring() {
+    fn replace_channels_creates_a_fresh_publish_ring() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);

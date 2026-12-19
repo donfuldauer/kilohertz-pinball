@@ -139,7 +139,7 @@ fn write_f32(path: &Path, xs: &[f32]) {
 /// Worklet and fallback digests equal native in Chromium;
 /// CSP, no imports, 128-frame quanta, zero errors, gesture start, latency.
 #[test]
-fn req_web_022_chromium_offline_digest_and_gesture() {
+fn chromium_offline_digest_and_gesture() {
     let pcm = vec![
         (1u16, Bus::Sfx, Sample::from_mono_vec(noise(9_600, 7))),
         (2, Bus::Music, Sample::from_mono_vec(noise(24_000, 11))),

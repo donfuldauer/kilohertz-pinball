@@ -1848,7 +1848,7 @@ mod art_tests {
     /// that material (#427 KP-181), and every other node keeps `generate`'s
     /// material.
     #[test]
-    fn req_vis_003_generate_with_art_matches_generate() {
+    fn generate_with_art_matches_generate() {
         for t in SHIPPED {
             let (dir, g, scene, layout, base) = art_bundle(t);
             let plain = generate(&layout, &base).unwrap();

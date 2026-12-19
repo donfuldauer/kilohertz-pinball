@@ -45,7 +45,7 @@ fn bundles() -> [(&'static str, PathBuf); 3] {
 /// playfield flipper has exactly one bat body; no backbox flipper is drawn
 /// on the playfield.
 #[test]
-fn req_vis_001_002_part_nodes_are_bound_once() {
+fn part_nodes_are_bound_once() {
     for (name, dir) in bundles() {
         let (c, v) = checked(&dir);
         let mechs = &c.table.manifest.mechs;
@@ -174,7 +174,7 @@ fn check_cap(points: &[[f32; 3]], body: &pin_tablegen::parts::PartMesh, n: usize
 /// by the published angle and zipper offset) is the solver's bat at that
 /// angle (`flipper_visual`) within 0.1 mm, vertex for vertex.
 #[test]
-fn req_vis_002_drawn_bat_is_the_solver_bat_in_bot_play() {
+fn drawn_bat_is_the_solver_bat_in_bot_play() {
     let dir = apex_support::apex_bundle().to_path_buf();
     support::on_big_stack(move || {
         let (c, v) = checked(&dir);

@@ -1156,7 +1156,7 @@ fn mirrored_models_keep_their_front_faces() {
 /// the clear colour when `double_sided: false` (across 1x and 4x MSAA, and
 /// under mirrored transforms).
 #[test]
-fn req_vis_001_double_sided_opaque_quad_renders_flipped_normal_from_behind() {
+fn double_sided_opaque_quad_renders_flipped_normal_from_behind() {
     let Some(ctx) = ctx() else { return };
     let mut sc = scene(ctx);
     // MeshGeometry::quad lies in z = 0 with normal +z (front face seen from

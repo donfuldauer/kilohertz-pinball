@@ -24,7 +24,7 @@ fn flipper(id: u16, angle: f32, coil: bool) -> FlipperState {
 
 /// The struct keeps its derives and the flag defaults to false.
 #[test]
-fn req_lat_005_flag_defaults_to_false() {
+fn flag_defaults_to_false() {
     assert_traits::<FlipperState>();
     assert!(!FlipperState::default().coil_energised);
     let snap = FrameStateSnapshot::default();
@@ -34,7 +34,7 @@ fn req_lat_005_flag_defaults_to_false() {
 /// Copy, clone and equality carry the flag; two states that
 /// differ only in the flag are not equal.
 #[test]
-fn req_lat_005_flag_survives_copy_and_partial_eq() {
+fn flag_survives_copy_and_partial_eq() {
     let on = flipper(3, 0.25, true);
     let copied = on;
     #[allow(clippy::clone_on_copy)]
@@ -59,7 +59,7 @@ fn req_lat_005_flag_survives_copy_and_partial_eq() {
 
 /// `push_flipper` stores the flag as given, entry by entry.
 #[test]
-fn req_lat_005_flag_survives_push_flipper() {
+fn flag_survives_push_flipper() {
     let mut snap = FrameStateSnapshot::default();
     let flags = [true, false, true, true, false];
     for (i, &c) in flags.iter().enumerate() {
@@ -78,7 +78,7 @@ fn req_lat_005_flag_survives_push_flipper() {
 /// A snapshot with several flippers and mixed flags survives a
 /// triple-buffer publish and read unchanged, across successive publishes.
 #[test]
-fn req_lat_005_flag_survives_triple_buffer() {
+fn flag_survives_triple_buffer() {
     let (mut w, mut r) = TripleBuffer::new(FrameStateSnapshot::default());
     for tick in 1..=50u64 {
         let mut snap = FrameStateSnapshot {
@@ -112,7 +112,7 @@ proptest! {
     /// Any mixed set of flags pushed into a snapshot reads back
     /// identically after push, copy and a triple-buffer round trip.
     #[test]
-    fn req_lat_005_mixed_flags_round_trip(flags in proptest::collection::vec(any::<bool>(), 1..=MAX_FLIPPERS)) {
+    fn mixed_flags_round_trip(flags in proptest::collection::vec(any::<bool>(), 1..=MAX_FLIPPERS)) {
         let mut snap = FrameStateSnapshot::default();
         for (i, &c) in flags.iter().enumerate() {
             prop_assert!(snap.push_flipper(flipper(i as u16, 0.0, c)));

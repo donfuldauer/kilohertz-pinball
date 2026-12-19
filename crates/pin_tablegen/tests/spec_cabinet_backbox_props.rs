@@ -238,7 +238,7 @@ proptest! {
     /// rule and every generator rule holds always generates, and the bounds set spans
     /// x +-W/2, y [Y0, Y0 + D], z [zb, zb + H] within 1 mm.
     #[test]
-    fn req_cab_003_consistent_random_backbox_generates(
+    fn consistent_random_backbox_generates(
         p in 0usize..3,
         w in 500.0f64..900.0,
         h in 500.0f64..900.0,

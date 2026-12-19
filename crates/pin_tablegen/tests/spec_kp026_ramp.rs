@@ -191,7 +191,7 @@ fn ramp_problems(
 /// `ramp_c`: width 20 < gauge 30, default height 25 and thickness 3,
 /// default `plastic_translucent`).
 #[test]
-fn req_vis_001_plastic_ramp_floor_walls_and_flap_follow_the_rails() {
+fn plastic_ramp_floor_walls_and_flap_follow_the_rails() {
     let g = generated();
     let l = layout();
     let mut bad = Vec::new();
@@ -207,7 +207,7 @@ fn req_vis_001_plastic_ramp_floor_walls_and_flap_follow_the_rails() {
 /// overrides swept (the default style, narrow and low, wide and tall,
 /// thin and thick).
 #[test]
-fn req_vis_001_plastic_ramp_overrides_sweep() {
+fn plastic_ramp_overrides_sweep() {
     let l = layout();
     let mut bad = Vec::new();
     let cases: [Option<(f32, f32, f32)>; 5] = [
@@ -250,7 +250,7 @@ fn req_vis_001_plastic_ramp_overrides_sweep() {
 /// floor shifted 1 mm along z, or its walls 10 % taller in the frame,
 /// fail the floor-top and wall-height checks.
 #[test]
-fn req_vis_001_plastic_ramp_oracle_rejects_a_moved_floor_and_tall_walls() {
+fn plastic_ramp_oracle_rejects_a_moved_floor_and_tall_walls() {
     let g = generated();
     let l = layout();
     let clean = ramp_problems("clean", &l, &g.table, &g.glb, "wire_b", [0.0; 3], 1.0);
@@ -281,7 +281,7 @@ fn req_vis_001_plastic_ramp_oracle_rejects_a_moved_floor_and_tall_walls() {
 /// Contract 1: a wireform not bound to a plastic ramp gets no
 /// ramp detail nodes.
 #[test]
-fn req_vis_001_plain_wireforms_have_no_ramp_details() {
+fn plain_wireforms_have_no_ramp_details() {
     let g = generated();
     let scene = scene_of(&g.glb, "plain");
     for id in ["wire_a", "wire_d"] {

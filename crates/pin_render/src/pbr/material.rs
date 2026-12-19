@@ -379,7 +379,7 @@ mod tests {
     /// #95 KP-015: `ALL` order, exact shader names (round
     /// trip, exact matching) and the blended kinds.
     #[test]
-    fn req_vis_004_kp015_all_names_and_transparency() {
+    fn kp015_all_names_and_transparency() {
         assert_eq!(MaterialKind::ALL.len(), 13);
         for (i, (k, name)) in KINDS_KP015.iter().enumerate() {
             assert_eq!(MaterialKind::ALL[i], *k);
@@ -408,7 +408,7 @@ mod tests {
     /// #95 KP-015: the six 5.1 kinds keep their parameters
     /// bit for bit.
     #[test]
-    fn req_vis_004_kp015_old_kinds_unchanged() {
+    fn kp015_old_kinds_unchanged() {
         let p = MaterialParams::DEFAULT;
         let expected = [
             MaterialParams {
@@ -463,7 +463,7 @@ mod tests {
     /// #95 KP-015: every constraint of the brief's item 2 on
     /// the seven new kinds.
     #[test]
-    fn req_vis_004_kp015_new_kind_constraints() {
+    fn kp015_new_kind_constraints() {
         let pw = MaterialKind::PaintedWood.params();
         assert_eq!(pw.metallic, 0.0);
         assert_eq!(pw.clearcoat, 0.0);
@@ -513,7 +513,7 @@ mod tests {
     /// #95 KP-015: every kind's parameters are finite and in
     /// range, and the 64-byte GPU layout round-trips through `Pod`.
     #[test]
-    fn req_vis_004_kp015_params_pod_valid() {
+    fn kp015_params_pod_valid() {
         assert_eq!(core::mem::size_of::<MaterialParams>(), 64);
         for k in MaterialKind::ALL {
             let p = k.params();
@@ -544,7 +544,7 @@ mod tests {
         /// #95 KP-015: `from_gltf_factors` clamps any input
         /// (NaN, ±inf, out of range) for every kind, the new ones included.
         #[test]
-        fn req_vis_004_kp015_gltf_factors_clamp(
+        fn kp015_gltf_factors_clamp(
             k in 0usize..13,
             base in proptest::array::uniform4(proptest::num::f32::ANY),
             m in proptest::option::of(proptest::num::f32::ANY),

@@ -348,7 +348,7 @@ fn check_move(
 /// the mech's own raised details (cover, cap) are masked out of the
 /// regions (they hide the parts under them).
 #[test]
-fn req_vis_002_slots_move_each_mech_kind() {
+fn slots_move_each_mech_kind() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut kinds_seen = Vec::new();
@@ -431,7 +431,7 @@ fn req_vis_002_slots_move_each_mech_kind() {
 /// it when dropped, and from above its white top looks the same 20 mm
 /// lower: it is reported, not asserted here (the 15° slot test checks it).
 #[test]
-fn req_vis_002_dropped_target_shows_the_deck() {
+fn dropped_target_shows_the_deck() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut checked = 0;
@@ -497,7 +497,7 @@ fn req_vis_002_dropped_target_shows_the_deck() {
             if clear {
                 // Seen from above through a see-through deck, a white face
                 // 20 mm down looks like the raised one: the drop is checked
-                // from 15° by `req_vis_002_slots_move_each_mech_kind`.
+                // from 15° by `slots_move_each_mech_kind`.
                 println!(
                     "[kp027_spec] {tag}: on a see-through deck (not asserted here); dropped \
                      differs from raised on {:.0} %",
@@ -535,7 +535,7 @@ fn req_vis_002_dropped_target_shows_the_deck() {
 /// moved transforms there. Then (b) a luma snapshot of each table with
 /// every slot moved.
 #[test]
-fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
+fn identity_and_unpublished_slots_draw_at_rest() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut shots = Vec::new();
@@ -658,7 +658,7 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
 /// rest bat; the maths-posed footprint changed (the bat is drawn there)
 /// and the rest footprint changed (it reverted to the deck).
 #[test]
-fn req_vis_002_rendered_bat_matches_the_physics_pose() {
+fn rendered_bat_matches_the_physics_pose() {
     let ctx = gpu();
     let t = Shipped::Apex;
     let f = fixture(t);
@@ -819,7 +819,7 @@ proptest! {
     /// 8-bit pixels cannot hold a NaN, so this is the non-finite-pixel
     /// check).
     #[test]
-    fn req_vis_002_random_slots_never_break_the_renderer(
+    fn random_slots_never_break_the_renderer(
         slots in proptest::collection::vec(any_slot(), 64),
         count in 0u8..=64,
         table in 0usize..2,

@@ -129,21 +129,21 @@ fn boundary(bin: &[u8], want: u32, case: &str) {
 
 /// Random loop: last ok 9 091, first exhausted 9 092.
 #[test]
-fn random_loop_boundary_9091_req_web_006() {
+fn random_loop_boundary_9091() {
     boundary(&random_loop(), 9_091, "random loop");
 }
 
 /// Constant `memory.fill` of 100 bytes per
 /// iteration: last ok 893, first exhausted 894.
 #[test]
-fn constant_fill_boundary_893_req_web_006() {
+fn constant_fill_boundary_893() {
     boundary(&const_fill_loop(), 893, "constant fill");
 }
 
 /// The same size held in a local (run-time size,
 /// charged after the fill): last ok 892, first exhausted 893.
 #[test]
-fn constant_via_local_boundary_892_req_web_006() {
+fn constant_via_local_boundary_892() {
     boundary(&const_via_local_loop(), 892, "constant via a local");
 }
 
@@ -151,7 +151,7 @@ fn constant_via_local_boundary_892_req_web_006() {
 /// `len + 1`: one call uses 60 018 fuel in total on both engines, a
 /// second call exhausts both.
 #[test]
-fn id_of_long_name_60018_then_exhausts_req_web_006() {
+fn id_of_long_name_60018_then_exhausts() {
     let bin = id_of_loop();
     let mut nat = Harness::native(&bin, 3);
     let mut ins = Harness::instrumented(&bin, 3);
@@ -172,7 +172,7 @@ fn id_of_long_name_60018_then_exhausts_req_web_006() {
 /// A 2 MiB `memory.fill` (run-time-sized after
 /// a grow to 32 pages) exhausts the 100 000 budget on both engines.
 #[test]
-fn deferred_2mib_fill_exhausts_req_web_006() {
+fn deferred_2mib_fill_exhausts() {
     let bin = wat(&m(
         "",
         "",
@@ -192,7 +192,7 @@ fn deferred_2mib_fill_exhausts_req_web_006() {
 /// The exported fuel and why globals agree with the helper
 /// functions, and `begin` clears `why`.
 #[test]
-fn globals_match_helpers_req_web_006() {
+fn globals_match_helpers() {
     let bin = random_loop();
     let out = instrument(&bin, &Config::engine(BUDGET)).expect("instrument");
     let names = out.names.clone();
@@ -398,7 +398,7 @@ proptest! {
     /// same fuel instrumented as on wasmtime, and budgets just under, at
     /// and over that amount end the same way on both engines.
     #[test]
-    fn random_programs_fuel_equal_req_web_006(
+    fn random_programs_fuel_equal(
         sts in prop::collection::vec(st(), 1..10),
         id in 0i32..1_000,
         closed in 0i32..2,
@@ -424,7 +424,7 @@ proptest! {
     /// never-taken `unreachable` branch) uses exactly the same fuel, on
     /// both engines.
     #[test]
-    fn dead_code_is_free_req_web_006(
+    fn dead_code_is_free(
         sts in prop::collection::vec(st(), 1..6),
         dead in prop::collection::vec(st(), 1..6),
         id in 0i32..1_000,
@@ -469,7 +469,7 @@ proptest! {
 /// 128 and 129 (and the same sizes at run time) use the same fuel on both
 /// engines: `memory.fill`, `memory.copy`, `table.fill`, `memory.grow`.
 #[test]
-fn bulk_constant_sizes_equal_req_web_006() {
+fn bulk_constant_sizes_equal() {
     let ops: [(&str, &str); 4] = [
         (
             "memory.fill",
@@ -549,7 +549,7 @@ fn production() -> Vec<(&'static str, Vec<u8>)> {
 /// valid module under the feature set of the original (the pre-scan's),
 /// for the production modules and the boundary modules.
 #[test]
-fn instrument_is_deterministic_and_valid_req_web_006() {
+fn instrument_is_deterministic_and_valid() {
     let mut mods = production();
     mods.push(("random loop", random_loop()));
     mods.push(("constant fill", const_fill_loop()));
@@ -569,7 +569,7 @@ fn instrument_is_deterministic_and_valid_req_web_006() {
 /// R11: every single-byte mutation at a stride over each
 /// production module gives `Ok` or `Err`, never a panic.
 #[test]
-fn instrument_survives_mutated_production_modules_req_web_006() {
+fn instrument_survives_mutated_production_modules() {
     let mut rng = <pin_core::Pcg32 as pin_core::SeedableRng>::seed_from_u64(171);
     for (name, bin) in production() {
         for pos in (0..bin.len()).step_by(7) {
@@ -591,7 +591,7 @@ proptest! {
     /// R11: random bytes (up to 4 KiB, half behind a valid
     /// header) give `Ok` or `Err`, never a panic.
     #[test]
-    fn instrument_survives_random_bytes_req_web_006(
+    fn instrument_survives_random_bytes(
         header in any::<bool>(),
         bytes in prop::collection::vec(any::<u8>(), 0..4_096),
     ) {

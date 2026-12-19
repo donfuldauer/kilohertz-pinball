@@ -77,7 +77,7 @@ fn growth_per_tick(make: &str) -> Vec<i64> {
 /// KHZ 33: `used_memory()` counts the LP64 size of each
 /// object, whatever the target's real layout, and is the same every run.
 #[test]
-fn khz33_req_web_005_used_memory_counts_lp64_object_sizes() {
+fn khz33_used_memory_counts_lp64_object_sizes() {
     for (make, size) in [
         ("{}", 56),
         ("string.rep('x', 100)", 24 + 100 + 1),

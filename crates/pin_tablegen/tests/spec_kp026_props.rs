@@ -202,7 +202,7 @@ fn wire_part(radius: Option<f32>, sides: Option<u32>) -> PartDef {
 /// spline), the drawing is sane, within budget, named by the contract,
 /// deterministic, and its tubes pass checks i-iii.
 #[test]
-fn req_vis_001_prop_random_wireforms_are_sane_and_on_the_rails() {
+fn prop_random_wireforms_are_sane_and_on_the_rails() {
     let l = bare_layout();
     runner(32, 0x1070_0001)
         .run(&wire_case(), |c| {
@@ -296,7 +296,7 @@ fn rotation(deg: [f32; 3]) -> [[f64; 3]; 3] {
 /// bottom face (local z = 0) and the top (local z = thickness), within
 /// 0.01 mm; unrotated plates have their bottom at exactly z (1 µm).
 #[test]
-fn req_vis_001_prop_random_plastics_sit_in_their_rotated_slab() {
+fn prop_random_plastics_sit_in_their_rotated_slab() {
     let l = bare_layout();
     let strategy = (
         shape_case(),
@@ -397,7 +397,7 @@ fn plate(id: &str, f: StyleFields, pos: [f32; 3], rot: [f32; 3]) -> PartDef {
 /// non-finite or over-budget drawing; each returns a generator error or is
 /// handled (skipped) as the contract says.
 #[test]
-fn req_vis_001_hostile_values_error_or_skip_without_panicking() {
+fn hostile_values_error_or_skip_without_panicking() {
     let l = bare_layout();
     let mut bad = Vec::new();
     let nan = f32::NAN;
@@ -834,7 +834,7 @@ fn parts_soup() -> impl Strategy<Value = String> {
 /// Err, and whatever parses generates (Ok or Err) without panicking or a
 /// non-finite drawing.
 #[test]
-fn req_vis_001_random_parts_sections_never_panic() {
+fn random_parts_sections_never_panic() {
     let base = std::fs::read_to_string(fixture_dir().join("table.toml")).unwrap();
     let l = layout();
     let bad = std::cell::RefCell::new(Vec::new());
@@ -864,7 +864,7 @@ fn req_vis_001_random_parts_sections_never_panic() {
 /// (half in the header and JSON chunk), truncated, or replaced by random
 /// bytes, through `validate_bundle` and `validate_visuals`: no panic.
 #[test]
-fn req_vis_001_random_glb_bytes_never_panic_the_validator() {
+fn random_glb_bytes_never_panic_the_validator() {
     let g = generated();
     let b = Bundle::with(&g, "random_glb");
     let glb = g.glb.clone();

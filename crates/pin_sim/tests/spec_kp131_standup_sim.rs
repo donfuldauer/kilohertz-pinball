@@ -68,7 +68,7 @@ fn bundle() -> Dir {
 /// One slot per mech in `[[mechs]]` order, the stand-up's slot
 /// is the identity on every tick.
 #[test]
-fn req_vis_002_standup_slot_is_identity_every_tick() {
+fn standup_slot_is_identity_every_tick() {
     let b = bundle();
     let path = b.0.clone();
     on_sim_thread(move || {

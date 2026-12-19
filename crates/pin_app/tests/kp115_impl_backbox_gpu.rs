@@ -403,7 +403,7 @@ fn image_mean_linear(img: &RgbaImage) -> f64 {
 /// a table without a cabinet, or with a `cabinet.glb` that lacks the two
 /// nodes (those quads then keep their glTF material and the PiPs stay).
 #[test]
-fn kp115_impl_req_view_002_backbox_shows_displays() {
+fn kp115_impl_backbox_shows_displays() {
     let (v, _) = greybox();
     assert!(TableRenderOptions::default().backbox_displays);
     assert_eq!(BACKBOX_TRANSLITE_NODE, "cabinet.backbox.translite");
@@ -449,7 +449,7 @@ fn kp115_impl_req_view_002_backbox_shows_displays() {
 /// at the texture's size (`render_dmd_to_image`, decoded sRGB → linear)
 /// within 10 %.
 #[test]
-fn kp115_impl_req_view_002_dmd_lit_vs_off_changes_only_the_display_quad() {
+fn kp115_impl_dmd_lit_vs_off_changes_only_the_display_quad() {
     let (v, snap) = greybox();
     let cam = front_camera(v, BACKBOX_DISPLAY_NODE);
     let mut r = renderer(v, (W, H), analytic_options());
@@ -544,7 +544,7 @@ fn solid(w: u32, h: u32, px: [u8; 4]) -> RgbaImage {
 /// only the projected mask area (fractions 0.25..0.75 of the sheet) and a
 /// filter margin around it; the masked area brightens.
 #[test]
-fn kp115_impl_req_view_002_translite_lamp_changes_only_its_mask() {
+fn kp115_impl_translite_lamp_changes_only_its_mask() {
     let (v, snap) = greybox();
     let mut v = v.clone();
     v.displays.as_mut().expect("displays").backglass =
@@ -587,7 +587,7 @@ fn kp115_impl_req_view_002_translite_lamp_changes_only_its_mask() {
 /// translite seen from the front (sample boxes at 35 % / 65 % of the sheet,
 /// inside the translite opening).
 #[test]
-fn kp115_impl_req_view_002_translite_orientation() {
+fn kp115_impl_translite_orientation() {
     let (v, snap) = greybox();
     let mut v = v.clone();
     let mut art = solid(64, 48, [20, 20, 20, 255]);
@@ -639,7 +639,7 @@ fn probes_see_the_current_backbox_before_the_main_pass() {
 /// translite's lamp redraws the translite only; a new score content
 /// redraws the score display only.
 #[test]
-fn kp115_impl_req_view_002_textures_redraw_only_on_change() {
+fn kp115_impl_textures_redraw_only_on_change() {
     let (v, snap) = greybox();
     let mut v = v.clone();
     v.displays.as_mut().expect("displays").backglass =
@@ -687,7 +687,7 @@ fn frame_of(v: &TableVisuals) -> MachineFrame {
 /// (nothing of the displays reaches the 3D scene); a table without a
 /// cabinet renders byte-identically with the option on or off.
 #[test]
-fn kp115_impl_req_view_003_multi_mode_frame_is_unchanged() {
+fn kp115_impl_multi_mode_frame_is_unchanged() {
     let (v, snap) = greybox();
     let aspect = 480.0 / 270.0;
     let cam = CameraRig::static_camera(&frame_of(v), CameraPreset::FullMachine, aspect);
@@ -810,7 +810,7 @@ fn kp115_impl_visual_checklist_images() {
 /// The app's surfaces take `show_pip` from the menu state
 /// the render thread receives (live), default off.
 #[test]
-fn kp115_impl_req_view_002_surfaces_take_show_pip_from_the_menu_state() {
+fn kp115_impl_surfaces_take_show_pip_from_the_menu_state() {
     let (v, _) = greybox();
     let mut s = AppSurfaces::new(
         gpu(),
@@ -927,11 +927,11 @@ fn dmd_pattern(v: &TableVisuals, on: impl Fn(u32, u32) -> bool) -> DmdFrame {
 /// over the middle of the projected display quad is within 10 % of 0.5
 /// (the linear fraction of lit dots). Encoded-space mips gave about 0.29
 /// here. This is the Implementer's own measurement (the Independent
-/// Tester's `req_view_002_dmd_hdr_ratio_matches_texture_ratio` is the
+/// Tester's `dmd_hdr_ratio_matches_texture_ratio` is the
 /// acceptance); the region is the central 60 % × 40 % of the quad's
 /// projected bounding box, away from its edges and frame.
 #[test]
-fn kp115_impl_req_view_002_minified_dmd_checkerboard_is_half_bright_in_linear_light() {
+fn kp115_impl_minified_dmd_checkerboard_is_half_bright_in_linear_light() {
     let (v, snap) = greybox();
     let (w, h) = (960u32, 540u32);
     let mut snap = *snap;

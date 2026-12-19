@@ -202,7 +202,7 @@ fn big<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
 /// `lua_corpus` has 79 lines, equal to pin_script's API run of
 /// the same 79 cases and to the reference outcomes.
 #[test]
-fn req_web_005_lua_corpus_79_lines_equal_native() {
+fn lua_corpus_79_lines_equal_native() {
     big(|| {
         let got = pin_web::headless::corpus::lua_corpus();
         assert_eq!(lua_cases::CASES.len(), 79);
@@ -369,7 +369,7 @@ fn audit_line(name: &str, run: &str, mem: &str) -> String {
 /// HEAP), and for `b_memstep_engine` the length and FNV-1a 64 of the
 /// accounted heap after every one of its 801 callbacks.
 #[test]
-fn req_web_005_audit_probes_equal_native_with_memstep_heap_trace() {
+fn audit_probes_equal_native_with_memstep_heap_trace() {
     big(|| {
         let got = pin_web::headless::corpus::audit_probes();
         let mut native = String::new();
@@ -479,7 +479,7 @@ fn n_max(body: &str) -> u64 {
 /// `budget_edge <name>=<n_max> …` over the eight operations, equal to the
 /// native measurement and to KP-072's reference values.
 #[test]
-fn req_web_005_budget_edge_one_line_equals_native() {
+fn budget_edge_one_line_equals_native() {
     big(|| {
         let got = pin_web::headless::corpus::budget_edge();
         let mut want = String::from("budget_edge");
@@ -522,7 +522,7 @@ fn golden_hints() -> BTreeMap<String, String> {
 /// wasmtime running the instrumented module, and those native lines equal
 /// pin_script's wasmi lines (82/82).
 #[test]
-fn req_web_006_wasm_corpus_82_lines_equal_native_wasmtime_and_wasmi() {
+fn wasm_corpus_82_lines_equal_native_wasmtime_and_wasmi() {
     use spec_wasmi_support::web::corpus;
     use spec_wasmi_support::web::{BOUNDARY_CASES, FuelMode, parse_fuels, table_file};
     use spec_wasmi_support::{Engine, boundary_line, case_line};

@@ -266,7 +266,7 @@ fn descending_wire_returns_to_the_lower_left_bat() {
 }
 
 #[test]
-fn req_tbl_001_expert_shots_and_returns() {
+fn expert_shots_and_returns() {
     let result = on_big_stack(|| observe(sky_deck_bundle(), 100));
     eprintln!("{result:?}");
     assert!(result.shots.iter().all(|&n| n > 0), "{result:?}");

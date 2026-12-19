@@ -70,7 +70,7 @@ fn held(events: &[(u64, CabinetInput, bool)], input: CabinetInput, tick: u64) ->
 /// tick's snapshot and while held, false in the release's applying tick;
 /// the other flipper stays false throughout.
 #[test]
-fn req_lat_005_press_and_release_flag_in_applying_ticks() {
+fn press_and_release_flag_in_applying_ticks() {
     let snaps = on_sim_thread(|| {
         run(
             &[
@@ -98,7 +98,7 @@ fn req_lat_005_press_and_release_flag_in_applying_ticks() {
 
 /// The same for the right flipper with the left one idle.
 #[test]
-fn req_lat_005_right_flipper_flag_and_left_untouched() {
+fn right_flipper_flag_and_left_untouched() {
     let snaps = on_sim_thread(|| {
         run(
             &[
@@ -120,7 +120,7 @@ fn req_lat_005_right_flipper_flag_and_left_untouched() {
 
 /// Two identical runs publish equal snapshots, flag included.
 #[test]
-fn req_lat_005_two_identical_runs_publish_equal_snapshots() {
+fn two_identical_runs_publish_equal_snapshots() {
     let events = [
         (12, CabinetInput::LeftFlipper, true),
         (30, CabinetInput::RightFlipper, true),
@@ -160,7 +160,7 @@ fn schedule() -> impl Strategy<Value = Vec<(u64, CabinetInput, bool)>> {
 /// flippers, every tick's flag equals whether that flipper's button is held
 /// at that tick.
 #[test]
-fn req_lat_005_flag_equals_held_button_property() {
+fn flag_equals_held_button_property() {
     on_sim_thread(|| {
         let mut runner = TestRunner::new(Config {
             cases: 24,
@@ -203,7 +203,7 @@ fn golden() -> u64 {
 /// still ends at the golden hash, and an idle run (flag never set) is
 /// deterministic.
 #[test]
-fn req_lat_005_flag_leaves_replay_state_hash_unchanged() {
+fn flag_leaves_replay_state_hash_unchanged() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay_table");
     let want = golden();
     let (pressed, idle_a, idle_b) = on_sim_thread(move || {

@@ -137,7 +137,7 @@ between GPU submissions are excluded. CPU and GPU work overlap.
 60, 120, 144 Hz (16.67, 8.33, 6.94 ms) and the reported display rate. Small
 FIFO timing variations can cross a period. Inspect the tails and repeats.
 These diagnostics do not certify refresh, scanout, input latency or hardware
-acceptance. Keep the existing and REQ-LAT requirements.
+acceptance. The existing latency diagnostics and requirements stay in force.
 
 For a separate live check, from the unpacked Windows release use a fresh CSV path.
 Play for a minute after warmup, press F1 for Standard, alternate the flippers

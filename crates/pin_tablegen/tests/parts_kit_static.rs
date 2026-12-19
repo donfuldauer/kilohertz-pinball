@@ -50,7 +50,7 @@ fn require(scene: &GltfScene, name: &str) {
 /// walls, posts, guide splines (generated lane rails and the hand-authored
 /// guide), the positioned rollover and both flippers (with rubber and shaft).
 #[test]
-fn req_vis_001_every_collider_owner_has_a_visual_node() {
+fn every_collider_owner_has_a_visual_node() {
     assert_eq!(VISUAL_PREFIX, "visual:");
     let (_b, table, scene) = fixture_bundle("owners");
     let lay = layout();
@@ -93,7 +93,7 @@ fn req_vis_001_every_collider_owner_has_a_visual_node() {
 /// Every new node is drawn only (`collider: false`) and the old
 /// collider nodes are still there, tagged as before.
 #[test]
-fn req_vis_001_visual_nodes_are_not_colliders_and_old_nodes_remain() {
+fn visual_nodes_are_not_colliders_and_old_nodes_remain() {
     let (_b, _table, scene) = fixture_bundle("flags");
     let mut visuals = 0;
     for m in &scene.meshes {
@@ -127,7 +127,7 @@ fn req_vis_001_visual_nodes_are_not_colliders_and_old_nodes_remain() {
 /// `wall_height` otherwise), and detail nodes `visual:posts[i]#*` stay within
 /// collider radius + 0.5 mm of the axis in plan.
 #[test]
-fn req_vis_001_post_visuals_match_their_collider_cylinders() {
+fn post_visuals_match_their_collider_cylinders() {
     let (_b, _table, scene) = fixture_bundle("posts");
     let lay = layout();
     for (i, post) in lay.posts.iter().enumerate() {
@@ -187,7 +187,7 @@ fn req_vis_001_post_visuals_match_their_collider_cylinders() {
 /// collider vertex within 0.5 mm of the visual surface, both at the wall's
 /// height (35 mm for the bound walls[3], `wall_height` otherwise).
 #[test]
-fn req_vis_001_wall_visuals_match_their_collider_ribbons() {
+fn wall_visuals_match_their_collider_ribbons() {
     let (_b, _table, scene) = fixture_bundle("walls");
     let lay = layout();
     for i in 0..lay.walls.len() {
@@ -225,7 +225,7 @@ fn req_vis_001_wall_visuals_match_their_collider_ribbons() {
 /// A bound `[[parts]]` height (35 mm) is both collided and
 /// drawn; walls and posts without one keep `playfield.wall_height` (28 mm).
 #[test]
-fn req_vis_006_bound_height_is_collided_and_drawn() {
+fn bound_height_is_collided_and_drawn() {
     let (_b, _table, scene) = fixture_bundle("heights");
     let lay = layout();
     let wall_h = f64::from(lay.playfield.wall_height);
@@ -252,7 +252,7 @@ fn req_vis_006_bound_height_is_collided_and_drawn() {
 /// `CubicSpline` through the points, sampled finely) and between the floor
 /// and the guide height (`playfield.wall_height`).
 #[test]
-fn req_vis_001_guide_visuals_follow_their_spline_centre_lines() {
+fn guide_visuals_follow_their_spline_centre_lines() {
     let (_b, table, scene) = fixture_bundle("guides");
     let wall_h = f64::from(layout().playfield.wall_height);
     let mut checked = 0;
@@ -289,7 +289,7 @@ fn req_vis_001_guide_visuals_follow_their_spline_centre_lines() {
 /// the physics bat by more than 0.5 mm, and together they reach as far from
 /// the pivot as the bat does (within 0.5 mm).
 #[test]
-fn req_vis_001_flipper_nodes_sit_on_the_physics_bat_at_rest() {
+fn flipper_nodes_sit_on_the_physics_bat_at_rest() {
     let (_b, table, scene) = fixture_bundle("flippers");
     for def in &table.manifest.flippers {
         let cfg = config_of(def);
@@ -323,7 +323,7 @@ fn req_vis_001_flipper_nodes_sit_on_the_physics_bat_at_rest() {
 /// R3: generation is deterministic (identical glb and
 /// table.toml bytes) and idempotent on its own output.
 #[test]
-fn req_vis_001_generation_is_deterministic_and_idempotent() {
+fn generation_is_deterministic_and_idempotent() {
     let (lay, base) = (layout(), base_table());
     let a = generate(&lay, &base).unwrap();
     let b = generate(&lay, &base).unwrap();

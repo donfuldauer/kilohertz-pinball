@@ -198,7 +198,7 @@ fn with_flipper(s: &FrameStateSnapshot, id: usize, angle: f32) -> FrameStateSnap
 /// longer at full angle; the full-angle footprint shows the bat colour the
 /// rest footprint had.
 #[test]
-fn req_vis_002_bat_moves_to_its_full_angle() {
+fn bat_moves_to_its_full_angle() {
     let t = greybox();
     let (f, fo) = (0usize, t.v.flippers[0]);
     let mut r = renderer(&t.v);
@@ -256,7 +256,7 @@ fn req_vis_002_bat_moves_to_its_full_angle() {
 /// face is flush with the playfield); a mid-travel target is drawn exactly
 /// at its slot's offset (`room · slot · node`).
 #[test]
-fn req_vis_002_drop_target_follows_its_slot() {
+fn drop_target_follows_its_slot() {
     let t = greybox();
     let slot = t
         .mechs
@@ -327,7 +327,7 @@ fn ball_at(p: [f32; 3], q: [f32; 4]) -> BallState {
 /// Checklist 3: two balls identical except orientation
 /// differ: turning a ball 90° about `x` brings a mark to its top.
 #[test]
-fn req_vis_002_ball_orientation_is_visible() {
+fn ball_orientation_is_visible() {
     let t = greybox();
     let p = [0.12, 0.3, 0.0135];
     let mut r = renderer(&t.v);
@@ -351,7 +351,7 @@ fn req_vis_002_ball_orientation_is_visible() {
 /// hidden (its footprint equals the frame without the ball), then is drawn
 /// at the exit at once on eject.
 #[test]
-fn req_vis_007_held_ball_hidden_then_drawn_on_eject() {
+fn held_ball_hidden_then_drawn_on_eject() {
     let t = greybox();
     let h = t.v.parts.holes[0];
     let hold = [h.floor_m[0], h.floor_m[1], h.floor_m[2] + 0.0135];

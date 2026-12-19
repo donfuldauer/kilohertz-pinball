@@ -27,7 +27,7 @@ fn expected_map_size(v: u32) -> u32 {
 /// `ShadowSettings::OFF`, and OFF has exactly the documented field values
 /// with shadows disabled.
 #[test]
-fn req_vis_004_default_is_off_with_documented_values() {
+fn default_is_off_with_documented_values() {
     let off = ShadowSettings::OFF;
     assert_eq!(ShadowSettings::default(), off);
     assert!(!off.enabled, "OFF must be disabled");
@@ -46,7 +46,7 @@ fn req_vis_004_default_is_off_with_documented_values() {
 /// (100 -> 256, 3000 -> 2048, 4096 -> 4096, 9000 -> 8192, 2047 -> 1024),
 /// through both `clamped` and `effective_map_size`.
 #[test]
-fn req_vis_004_clamped_map_size_examples() {
+fn clamped_map_size_examples() {
     for (input, want) in [
         (100u32, 256u32),
         (3000, 2048),
@@ -70,7 +70,7 @@ fn req_vis_004_clamped_map_size_examples() {
 /// Brief requirement 2: every NaN field becomes the OFF value
 /// of that field; infinities and negatives are clamped into range.
 #[test]
-fn req_vis_004_clamped_nan_and_infinite_fields() {
+fn clamped_nan_and_infinite_fields() {
     let s = ShadowSettings {
         enabled: true,
         depth_bias: f32::NAN,
@@ -149,7 +149,7 @@ proptest! {
     /// fields untouched; `clamped` is idempotent and `effective_map_size`
     /// equals the clamped map size.
     #[test]
-    fn req_vis_004_clamped_ranges_hold_for_arbitrary_input(
+    fn clamped_ranges_hold_for_arbitrary_input(
         enabled in any::<bool>(),
         map_size in any::<u32>(),
         filter in any_filter(),
@@ -214,7 +214,7 @@ proptest! {
 /// with the documented derives (Debug, Clone, Copy, PartialEq; Eq on the
 /// filter).
 #[test]
-fn req_vis_004_public_api_shape() {
+fn public_api_shape() {
     assert_eq!(MAX_SHADOW_SPHERES, 16);
 
     let key = KeyLight {

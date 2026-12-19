@@ -66,7 +66,7 @@ fn pattern(w: u32, h: u32) -> Vec<u8> {
 /// Chain shape (level count floor(log2(max))+1, each side
 /// max(1, parent/2), byte lengths, level 0 is the input) for both modes.
 #[test]
-fn req_vis_003_mip_chain_shape() {
+fn mip_chain_shape() {
     for (w, h) in [
         (1, 1),
         (2, 2),
@@ -91,7 +91,7 @@ fn req_vis_003_mip_chain_shape() {
 /// (srgb = false: rounded per-channel mean; srgb = true: RGB mean in linear
 /// light re-encoded, +-1 byte; alpha averaged as a value in both modes).
 #[test]
-fn req_vis_003_two_by_two_exact_values() {
+fn two_by_two_exact_values() {
     let cases: [[u8; 16]; 4] = [
         [
             255, 64, 32, 255, 32, 200, 64, 128, 64, 64, 255, 0, 240, 240, 240, 100,
@@ -136,7 +136,7 @@ proptest! {
     /// Random 2x2 images reduce to the analytic mean in both
     /// modes (same references as the fixed cases).
     #[test]
-    fn req_vis_003_two_by_two_random(img in proptest::collection::vec(any::<u8>(), 16), srgb in any::<bool>()) {
+    fn two_by_two_random(img in proptest::collection::vec(any::<u8>(), 16), srgb in any::<bool>()) {
         let levels = generate_mips(&img, 2, 2, srgb).expect("valid");
         let got = &levels[1].rgba8;
         for c in 0..4 {
@@ -153,7 +153,7 @@ proptest! {
     /// A constant image stays constant (within 1 byte) at every
     /// level, any size, any colour, both modes.
     #[test]
-    fn req_vis_003_constant_stays_constant(
+    fn constant_stays_constant(
         w in 1u32..=64, h in 1u32..=64, col in any::<[u8; 4]>(), srgb in any::<bool>()
     ) {
         let img: Vec<u8> = (0..w * h).flat_map(|_| col).collect();
@@ -199,7 +199,7 @@ proptest! {
 /// srgb = true and to byte 127 or 128 with srgb = false. Every even size
 /// 2..=64 (square and rectangular) plus 100, 128 and 256.
 #[test]
-fn req_vis_003_checker_averages_in_linear_light() {
+fn checker_averages_in_linear_light() {
     let mut sizes: Vec<(u32, u32)> = Vec::new();
     for s in (2..=64).step_by(2) {
         sizes.push((s, s));
@@ -279,7 +279,7 @@ fn r11_invalid_images_are_errors() {
 /// R11: the largest permitted side (16384) is accepted and
 /// yields a 15-level chain.
 #[test]
-fn req_vis_003_max_side_is_accepted() {
+fn max_side_is_accepted() {
     let img = vec![200u8; 16384 * 4];
     let levels = generate_mips(&img, 16384, 1, true).expect("16384x1 is valid");
     assert_shape(&levels, 16384, 1);
