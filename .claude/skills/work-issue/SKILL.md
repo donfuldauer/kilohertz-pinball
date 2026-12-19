@@ -545,6 +545,8 @@ wait; step 0's gate test still applies.
 In **Claude Code**, a scheduled task with a GitHub trigger on pull requests merged into `main` from
 `issue/` branches starts a fresh session with the prompt "Work on the next issue". This session
 does nothing to hand off: never call `create_session`, `fire_trigger` or `update_trigger` to chain.
+(A coordinator session the owner started for a coordinated run may start child sessions, one per
+issue, PROCESS.md P1 "Coordinated runs"; that is not chaining, and a child never starts one.)
 A session started by another session asks a person to approve every remote-session tool call, and a
 session can neither fire nor edit a task it did not create. The chain runs until no issue is at Todo,
 or until a session ends without merging an `issue/` branch; the owner then restarts it with the
@@ -555,7 +557,8 @@ no scheduled task exists yet, nothing starts automatically: creating it is a per
 
 ## Never
 
-Start a session to chain to the next issue; archive, delete or interrupt a session, or create,
+Start a session to chain to the next issue (a coordinator's child sessions, PROCESS.md P1
+"Coordinated runs", are allowed); archive, delete or interrupt a session, or create,
 fire, update or delete a scheduled task (PROCESS.md P1 "Unattended sessions"); delete a branch,
 local or remote, or rewrite git history (reset, rebase, force-push); start an issue whose dependencies are not
 satisfied; push to `main`; merge with a failing required check or an unresolved thread; skip,
