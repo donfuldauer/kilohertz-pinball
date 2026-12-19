@@ -115,7 +115,7 @@ fn sky() -> Table {
     Table {
         name: "sky_deck",
         dir: sky_deck_support::sky_deck_bundle().to_path_buf(),
-        period: 315,
+        period: 319,
     }
 }
 fn lab() -> Table {
@@ -357,8 +357,8 @@ fn feature_lab_bounded_soak_is_deterministic() {
 
 /// The same checks on runs long enough for the scripted game to have two or
 /// more balls in play at once. The 445-tick rhythm reaches multiball on
-/// Feature Lab. On Sky Deck the 315-tick rhythm starts Night Overdrive
-/// and puts the second ball in play at tick 23,505. Apex Circuit never
+/// Feature Lab. On Sky Deck the 319-tick rhythm starts Night Overdrive
+/// and puts the second ball in play at tick 11,998. Apex Circuit never
 /// serves a second ball while one is live. Its bounded test above covers
 /// it and this limitation is stated in the decision log.
 #[test]

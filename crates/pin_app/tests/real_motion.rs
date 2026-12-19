@@ -333,8 +333,9 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
     for period in [314, 340, 378] {
         check_returns(period, 10_000, 0, 0);
     }
-    check_returns(220, 20_000, 64, -1);
-    check_returns(220, 20_000, 56, 1);
+    // The plastic ball's new surface pairs changed its spin, so both delays were re-derived.
+    check_returns(220, 20_000, 67, -1);
+    check_returns(220, 20_000, 55, 1);
 }
 
 // Keep the steel return identical through landing. Vary the upper-right
@@ -485,23 +486,23 @@ fn check_returns(period: u64, end: u64, deck_delay: u64, spin_sign: i32) {
     });
 }
 
-/// With the 62 ms delay the Glo-Ball grazes the top of the folded
+/// With seed 66 and the 50 ms delay the Glo-Ball grazes the top of the folded
 /// pocket. A 2D infinite wall or a floor bounce would give a different
 /// impulse. Measure in the plane perpendicular to the wooden edge.
 #[test]
 fn spinning_drop_grazes_the_top_edge_of_the_pocket() {
     on_big_stack(|| {
-        let mut sim = load_seeded(SEED);
+        let mut sim = load_seeded(66);
         let mut frame = *sim.snapshot();
         let mut events = Vec::new();
         let mut right = 54;
-        for tick in 1..=17_917 {
+        for tick in 1..=17_897 {
             inputs(
                 tick,
                 220,
                 &frame,
                 &mut right,
-                deck_stroke(tick, 62),
+                deck_stroke(tick, 50),
                 &mut events,
             );
             sim.step_1ms(tick, &events, &mut frame);
@@ -513,8 +514,8 @@ fn spinning_drop_grazes_the_top_edge_of_the_pocket() {
             .find(|&h| sim.ball(h).unwrap().profile == uv)
             .unwrap();
         let before = sim.ball(h).unwrap();
-        inputs(17_918, 220, &frame, &mut right, 62, &mut events);
-        sim.step_1ms(17_918, &events, &mut frame);
+        inputs(17_898, 220, &frame, &mut right, 50, &mut events);
+        sim.step_1ms(17_898, &events, &mut frame);
         let after = sim.ball(h).unwrap();
 
         // Edge from (257,725,35) to (312,715,35) mm. The signed

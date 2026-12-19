@@ -9,7 +9,7 @@ in playfield coordinates, with +Y upfield, unless marked as image coordinates.
 Work is in progress. The checks below were completed at `cf02d5de7d9f`
 and are summarised in [the final checks](#final-checks). A second batch
 of physics and rendering changes followed. Its results and the four
-scenario tests it leaves to re-derive are in
+scripted scenes re-derived after it are in
 [the second batch](#the-second-batch).
 
 ## Evaluation procedure
@@ -1075,17 +1075,39 @@ pass. Of the GPU, audio and app tests 3,853 pass and five fail. The
 gate and its soaks have not been run on this batch.
 
 One failure was an expectation that predates the lacquer on inserts and
-is corrected. The other four are scripted scenes whose history passes
+is corrected. The other four were scripted scenes whose history passes
 through a contact that was changed on purpose. Turning off each new
 mechanism in turn showed that none is moved by the extra sub-step
 boundary and none involves a lone steel ball.
 
-| Test | Why it moved | To do |
+| Test | Why it moved | Re-derived route |
 | --- | --- | --- |
-| `real_flipper` `launch_dead_bounce` | The launch-button plunge strikes the captive ball, which now returns the ball at 0.90. The ball goes left and never reaches the right bat. | Find a launch route that gives a dead-bounce transfer under the new contact, or use a second manual pull. Keep the contact checks. |
-| `real_motion` `spinning_drop_grazes_the_top_edge_of_the_pocket` | A steel and a plastic ball. The plastic ball's earlier bounces changed, so it is no longer at the edge at tick 17,918. | Search the deck delay again. Keep the 0.35 ratio check. |
-| `real_motion` `upper_deck_roll_off_is_a_ballistic_drop` | The plastic ball reaches the drop with different spin. One of four returns deflects +0.0053 m/s where a negative value is required. | Find a delay for that return. Keep the 0.0005 m/s threshold. |
-| `spec_7_1_soak` `sky_deck_multiball_replay_is_deterministic` | The 75 s scripted game diverges after the second captive hit and no longer starts multiball. | Sweep the rhythm period again. 285 reached two balls at tick 27,820 in a partial sweep and is not yet checked against the tests that share it. |
+| `real_flipper` `launch_dead_bounce` | The launch-button plunge strikes the captive ball, which now returns the ball at 0.90. The ball goes left and never reaches the right bat. | Two manual pulls. No launch-button route exists: 1,409 press times, 16 press lengths and 800 later-ball relaunches all follow the path into the captive ball. Pull 0.621 gives dead contacts at ticks 5,239 and 5,512; pull 0.6395 still gives 4,313 and 4,718. Fourteen of 1,500 pull strengths give a route that passes every check. |
+| `real_motion` `spinning_drop_grazes_the_top_edge_of_the_pocket` | A steel and a plastic ball. The plastic ball now lands about 25 mm to the right of the pocket edge and comes no closer than 17.5 mm for any deck delay, rhythm period from 180 to 260 or stroke step. | Seed 66 with a 50 ms deck delay. The graze is at tick 17,898: closing 0.797 m/s, rebound 0.279 m/s, ratio 0.35000. Four grazes in 150 seeds, all at 0.35000. |
+| `real_motion` `upper_deck_roll_off_is_a_ballistic_drop` | The plastic ball reaches the drop with different spin. At delay 64 the return deflects +0.0053 m/s where a negative value is required, and at delay 56 the other return no longer flies. | Delays 67 and 55. Deflections -0.00506 and +0.00164 m/s against the 0.0005 m/s threshold. Both windows are one delay wide. |
+| `spec_7_1_soak` `sky_deck_multiball_replay_is_deterministic` | The 75 s scripted game diverges after the second captive hit and no longer starts multiball. | Rhythm period 319. The second ball arrives at tick 11,998. Of the periods from 310 to 400, 35 reach two balls. The bounded soak and the profiler test that share the period pass. |
 
-Still open after those: the full gate with soaks on this batch, a run
-on a hardware GPU, and an independent verification.
+Every assertion and threshold in the four tests is unchanged. Before
+each new route was accepted, the search that found it reproduced the
+old one with the changed contacts turned off: dead contacts at ticks
+2,719 and 3,027, the graze at step 17,918 with ratio 0.34999, a
+negative deflection at delay 64, and two balls at tick 29,805.
+
+The routes are narrow. A later change to ball-on-ball, captive or
+plastic-ball contact will move them again.
+
+### Feature Lab's bot replay
+
+Feature Lab has no captive ball, yet its 60 s bot recording changed with
+this batch. Its Glo-Ball mode puts a plastic ball into play beside the
+steel one. The two first collide at tick 15,975, and that contact now
+uses the ball-on-ball table: steel on plastic at 0.80 where it fell back
+to 0.50 on the guide pair. The bot reacts to the new paths, so its
+recorded inputs differ. With the ball-on-ball table turned off the old
+recording returns byte for byte; turning off any of the other three
+changes makes no difference. The state is identical through tick
+15,974, which includes all the single-ball play, and the fixed-pattern
+recording with one steel ball is unchanged.
+
+Still open: the full gate with soaks on this batch, a run on a hardware
+GPU, and an independent verification.

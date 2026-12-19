@@ -65,30 +65,28 @@ fn dead_contact(a: &Frame, b: &Frame, pivot_x: f32) -> bool {
 #[test]
 fn launch_dead_bounce() {
     on_big_stack(|| {
-        use CabinetInput::{Launch, RightFlipper, Start};
-        // Repeat with the launch button and a manual plunge. Neither run
+        use CabinetInput::{RightFlipper, Start};
+        // Repeat with two manual plunges of different strength. Neither run
         // touches a bat until 25 ms before the predicted passive impact.
-        // The manual shot hits at 4313 ms and 4718 ms. With the new
-        // pocket geometry the old 63.2% shot drains before the transfer.
-        for (manual, decision, transfer) in [(false, 2694, 333), (true, 4288, 430)] {
+        // The 62.1% shot hits at 5239 ms and 5512 ms, the 63.95% shot at
+        // 4313 ms and 4718 ms. With the new pocket geometry the old 63.2%
+        // shot drains before the transfer. The launch button is no longer
+        // used: its fixed-strength plunge strikes the captive ball, which
+        // returns the ball at 0.90 restitution, and no launch-button timing
+        // (any press time or length, or a relaunch of a later ball) gives a
+        // passive transfer on this seed.
+        for (pull, decision, transfer) in [(0.621, 5214, 298), (0.6395, 4288, 430)] {
             for flip in [false, true] {
                 let mut s = load_seeded(SEED);
                 for (t, down) in [(10, true), (40, false)] {
                     s.advance(t - s.tick() - 1);
                     edge(&mut s, Start, down);
                 }
-                if manual {
-                    for (t, pull) in [(500, 0.6395), (1100, 0.)] {
-                        s.advance(t - s.tick() - 1);
-                        let axis = pin_core::input::CabinetAxis::Plunger;
-                        let e = InputEvent::axis(t * TICK_NS, axis, pull);
-                        s.step_1ms(t, &[e], &mut Default::default());
-                    }
-                } else {
-                    for (t, down) in [(176, true), (206, false)] {
-                        s.advance(t - s.tick() - 1);
-                        edge(&mut s, Launch, down);
-                    }
+                for (t, pull) in [(500, pull), (1100, 0.)] {
+                    s.advance(t - s.tick() - 1);
+                    let axis = pin_core::input::CabinetAxis::Plunger;
+                    let e = InputEvent::axis(t * TICK_NS, axis, pull);
+                    s.step_1ms(t, &[e], &mut Default::default());
                 }
                 s.advance(decision - 1 - s.tick());
                 let h = only_ball(&s);
@@ -126,7 +124,7 @@ fn launch_dead_bounce() {
                 }
                 if !flip {
                     eprintln!(
-                        "manual={manual} from t={decision}: passive right=+{right:?} left=+{left:?}"
+                        "pull={pull} from t={decision}: passive right=+{right:?} left=+{left:?}"
                     );
                     assert_eq!((right, left), (Some(25), Some(transfer)));
                 }
