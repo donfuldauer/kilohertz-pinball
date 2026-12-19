@@ -8,9 +8,16 @@
 //!
 //! * [`menu`]: panels, focus, settings edits, table-switch lifecycle, the
 //!   command stream and cabinet-input routing while the menu is open;
+//! * [`panels`]: one module per menu panel behind the [`panels::Panel`]
+//!   trait (title, visibility, gamepad row order, drawing); the Game,
+//!   Physics, Graphics, Audio, Controls and Cabinet panels are registered
+//!   there but hidden until the M3 unit that owns each fills its file;
 //! * [`scan`]: the table directory scan ([`scan_tables`]);
 //! * [`config`]: the typed `config.toml` model ([`AppConfig`]) with
-//!   [`AppConfig::load`] / [`AppConfig::save`];
+//!   [`AppConfig::load`] / [`AppConfig::save`], one module per section
+//!   (`config/<section>.rs`; the M3 sections `game`, `physics`, `graphics`,
+//!   `controls` and `cabinet` are registered empty and never written until
+//!   a unit fills them) plus the generic per-table override helper;
 //! * [`live`]: live input readings for the calibration display, OR-ing the
 //!   input sources per cabinet input (3.2 review N5);
 //! * [`view`]: builds the egui widgets of one menu frame from a
@@ -53,6 +60,7 @@ pub mod config;
 pub mod live;
 pub mod menu;
 pub mod overlay;
+pub mod panels;
 pub mod scan;
 pub mod view;
 

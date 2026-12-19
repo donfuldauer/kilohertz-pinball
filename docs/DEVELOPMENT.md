@@ -206,6 +206,23 @@ kilohertz-pinball/
 | `pin_testmain` | yes | none set | — | Dev-only test helper. |
 | `pin_guest_sdk` | yes | none set | — | Built for `wasm32-unknown-unknown` by the rule ports. |
 
+### `pin_app` menu and settings layout (`crates/pin_app/src/ui/`)
+
+One file per menu panel and per `config.toml` section, so M3 units that add settings run in
+parallel. Each later unit owns **one panel file and one config file** and edits neither root.
+
+| Path | Role |
+|---|---|
+| `menu.rs` | Root of the menu state machine: `MenuState`, `MenuInput`, `UiCommand`, `SettingRow`, the load lifecycle. The `menu::Panel` enum is the *shown* tabs (`Panel::ALL`). |
+| `panels/mod.rs` | The `panels::Panel` trait (`title`, `visible`, `nav_rows` for gamepad order, `row_count`, `draw`) and `ALL_PANELS`, the one registration list. |
+| `panels/{tables,display,input}.rs` | The three shown panels (widgets moved from `view.rs`, which only dispatches). |
+| `panels/{game,physics,graphics,audio,controls,cabinet}.rs` | Registered, empty and hidden (`visible() == false`): no tab, no navigation row, no snapshot. A unit fills its file and flips `visible()`. |
+| `config.rs` | Root of `config.toml`: `AppConfig`, the known-key lists, the registered M3 sections (`M3_SECTIONS`, `M3_F32_KEYS`) and `sanitize` order. Re-exports every public item, so `ui::config::*` paths are unchanged. |
+| `config/{display,camera,calibration,input,audio,telemetry,dof}.rs` | The existing sections (types, known keys, range checks). |
+| `config/{game,physics,graphics,controls,cabinet}.rs` | Registered empty sections: never written while empty, an empty table loads silently, unknown keys keep their own `extra` and warn as `<section>.<key>`. `[audio]` keeps `decoded_budget_mib`. |
+| `config/overrides.rs` | Generic per-table overrides over `BTreeMap<String, T>`: `get_or`, `set`/`clear` (cap 256, ids 1..=128 bytes), `take_table` and `retain_valid` (bad entries dropped alone with a warning). The camera override is its first user. |
+| `config/{io,validate,warning}.rs` | Shared load/save (size cap, atomic durable write, symlink write-through, shortest round-trip `f32`), per-value validation and unknown-key preservation, `ConfigWarning`. |
+
 The simulation and table generators build on `pin_core` and the domain libraries.
 `pin_engine` exposes them to any host. Run `bash scripts/check_engine.sh` to check
 transitive dependencies and exercise CAD and portable play in isolation.

@@ -1,0 +1,27 @@
+camera_preset = "desktop"
+ui_scale = 9.0
+playfield_display = 99
+wireframe = "yes"
+input_profile = ""
+unknown_top = 3
+camera_distance_m = 100.0
+
+[audio]
+decoded_budget_mib = -3
+extra = 1
+
+[telemetry]
+endpoint = ""
+enabled = 5
+
+[camera_overrides]
+good = "standard"
+bad = "nonsense"
+"" = "standard"
+
+[calibration.nudge]
+gain = 99.0
+bogus = 1
+
+[backglass_pip]
+width_fraction = 7.0
