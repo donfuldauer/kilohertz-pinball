@@ -1,6 +1,9 @@
 //! REQ-GATE-001, Appendix F.4. The screenshot is copied from the SDL swapchain
 //! texture that is presented, before presentation hands it to the compositor.
-#![cfg(all(feature = "gpu-tests", target_os = "linux"))]
+//!
+//! Linux captures run on X11 (Xvfb) with lavapipe; Windows captures run on
+//! the desktop with DX12 (`WGPU_BACKEND=dx12`).
+#![cfg(all(feature = "gpu-tests", any(target_os = "linux", windows)))]
 mod metrics;
 mod readability;
 #[allow(unused_imports)]
@@ -198,7 +201,10 @@ fn capture_with(
     let (width, height) = size;
     let sdl = sdl3::init().unwrap();
     let video = sdl.video().unwrap();
+    #[cfg(target_os = "linux")]
     assert_eq!(video.current_video_driver(), "x11");
+    #[cfg(windows)]
+    assert_eq!(video.current_video_driver(), "windows");
     let window = video
         .window("Kilohertz Pinball · Gate A3", width, height)
         .position(0, 0)
