@@ -23,6 +23,10 @@
 //!    luminance is unchanged up to border losses.
 //! 3. **Tone mapping** — ACES filmic fit ([`aces_film`]) or a linear clamp,
 //!    then the sRGB curve unless the output format encodes it.
+//! 4. **Render scale** — when the output view's size differs from the
+//!    chain's (scene) size, the tone-mapped image is resampled to it: plain
+//!    bilinear, or the edge-adaptive upscaler with contrast-adaptive
+//!    sharpening ([`Upscaler`], [`PostChain::set_upscale`], [`scene_size`]).
 //!
 //! Anti-aliasing is MSAA 4× in the PBR pass ([`AaMode`]), applied by
 //! [`FrameRenderer`], which also runs the reflection probes.
@@ -41,6 +45,11 @@ pub(crate) mod readback;
 
 pub use chain::{HdrInput, MAX_BLUR_BALLS, PostChain, PostStats, shader_sources};
 pub use frame::{FrameRenderer, RenderedFrame, SceneBall};
+mod upscale;
+pub use upscale::{
+    MAX_RENDER_SCALE, MIN_RENDER_SCALE, RENDER_SCALE_STEP_PERCENT, UpscaleConfig, Upscaler,
+    render_scale_percent, scene_size, scene_size_within, snap_render_scale,
+};
 
 use crate::pbr::PbrCamera;
 

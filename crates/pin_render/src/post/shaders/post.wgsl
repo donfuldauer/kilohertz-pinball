@@ -417,9 +417,110 @@ fn composite_output(c: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(mapped, 1.0);
 }
 
+// ---- supersampling (scene larger than the output, KP-233) -----------------
+// Each output pixel is the box mean, over its footprint on the scene, of the
+// display-encoded (tone-mapped, sRGB-curve) values: at most three scene
+// texels per axis, each weighted by its covered length; the weights are
+// normalised, so a constant image stays constant.
+
+fn srgb_decode(x: vec3<f32>) -> vec3<f32> {
+    let c = clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+// Whether the output is smaller than the scene on an axis.
+fn downscaling() -> bool {
+    return post.image.z > 0.0 && (post.image.x * post.image.z > 1.0 || post.image.y * post.image.w > 1.0);
+}
+
+// Tone-mapped, sRGB-encoded value of linear `c`.
+fn display_value(c: vec3<f32>) -> vec3<f32> {
+    var mapped: vec3<f32>;
+    if (post.params.w > 0.5) {
+        mapped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        mapped = aces_film(c);
+    }
+    return srgb_encode(mapped);
+}
+
+fn box_overlap(lo: f32, hi: f32, k: f32) -> f32 {
+    return max(min(hi, k + 1.0) - max(lo, k), 0.0);
+}
+
+struct Footprint {
+    start: vec2<i32>,
+    wx: vec3<f32>,
+    wy: vec3<f32>,
+};
+
+fn footprint(frag: vec2<f32>) -> Footprint {
+    let ratio = post.image.xy * post.image.zw;
+    let pixel = floor(frag);
+    let lo = pixel * ratio;
+    let hi = min((pixel + vec2<f32>(1.0)) * ratio, post.image.xy);
+    let s = floor(lo);
+    return Footprint(
+        vec2<i32>(s),
+        vec3<f32>(box_overlap(lo.x, hi.x, s.x), box_overlap(lo.x, hi.x, s.x + 1.0), box_overlap(lo.x, hi.x, s.x + 2.0)),
+        vec3<f32>(box_overlap(lo.y, hi.y, s.y), box_overlap(lo.y, hi.y, s.y + 1.0), box_overlap(lo.y, hi.y, s.y + 2.0)),
+    );
+}
+
+// The box mean `sum` / weights, written for the output format (an sRGB
+// format encodes on write, so it gets the linear value).
+fn downscaled_output(sum: vec3<f32>, f: Footprint) -> vec4<f32> {
+    let d = sum / max((f.wx.x + f.wx.y + f.wx.z) * (f.wy.x + f.wy.y + f.wy.z), 1e-6);
+    if (post.flags.y > 0.5) {
+        return vec4<f32>(d, 1.0);
+    }
+    return vec4<f32>(srgb_decode(d), 1.0);
+}
+
+fn scene_texel(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2<i32>(0), vec2<i32>(post.image.xy) - vec2<i32>(1));
+}
+
+fn plain_row(y: i32, x0: i32, wx: vec3<f32>) -> vec3<f32> {
+    return wx.x * display_value(load_a(scene_texel(vec2<i32>(x0, y))))
+        + wx.y * display_value(load_a(scene_texel(vec2<i32>(x0 + 1, y))))
+        + wx.z * display_value(load_a(scene_texel(vec2<i32>(x0 + 2, y))));
+}
+
+fn bloom_tap(p: vec2<i32>) -> vec3<f32> {
+    let q = scene_texel(p);
+    return display_value(scattered(q, load_a(q)));
+}
+
+fn bloom_row(y: i32, x0: i32, wx: vec3<f32>) -> vec3<f32> {
+    return wx.x * bloom_tap(vec2<i32>(x0, y)) + wx.y * bloom_tap(vec2<i32>(x0 + 1, y))
+        + wx.z * bloom_tap(vec2<i32>(x0 + 2, y));
+}
+
+fn downscale_plain(frag: vec2<f32>) -> vec4<f32> {
+    let f = footprint(frag);
+    var sum = f.wy.x * plain_row(f.start.y, f.start.x, f.wx);
+    sum = sum + f.wy.y * plain_row(f.start.y + 1, f.start.x, f.wx);
+    sum = sum + f.wy.z * plain_row(f.start.y + 2, f.start.x, f.wx);
+    return downscaled_output(sum, f);
+}
+
+fn downscale_bloom(frag: vec2<f32>) -> vec4<f32> {
+    let f = footprint(frag);
+    var sum = f.wy.x * bloom_row(f.start.y, f.start.x, f.wx);
+    sum = sum + f.wy.y * bloom_row(f.start.y + 1, f.start.x, f.wx);
+    sum = sum + f.wy.z * bloom_row(f.start.y + 2, f.start.x, f.wx);
+    return downscaled_output(sum, f);
+}
+
 // The Metal no-bloom pipeline has no reachable bloom sampling code.
 @fragment
 fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (downscaling()) {
+        return downscale_plain(frag.xy);
+    }
     if (post.image.z > 0.0) {
         return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb);
     }
@@ -429,6 +530,12 @@ fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
 @fragment
 fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (downscaling()) {
+        if (post.flags.w > 0.5) {
+            return downscale_bloom(frag.xy);
+        }
+        return downscale_plain(frag.xy);
+    }
     let p = vec2<i32>(floor(frag.xy));
     var c = load_a(p);
     if (post.image.z > 0.0) {
