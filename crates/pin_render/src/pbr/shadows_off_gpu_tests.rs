@@ -6,16 +6,20 @@
 //! forward shader (`shaders/fixtures/forward_556aad6.wgsl`, base commit
 //! 556aad6). Before any head-vs-base assertion, one `[kp016 off diag]`
 //! line per scene reports the differences (count, max |delta|, max ULP).
-//! The comparison is chosen by backend (#413 KP-176):
-//! - Vulkan, DX12, GL and every backend other than Metal: the outputs must
-//!   be bit-identical.
-//! - Metal: Metal compiles shaders with fast math, so the two modules
-//!   (algebraically identical, textually different) may round
-//!   differently. The read-back target is `Rgba16Float`, so the bound is
-//!   in half (f16) ULP: every channel finite and half-representable,
-//!   within [`METAL_MAX_F16_ULP`] half ULP of the base-shader channel,
-//!   and at most [`METAL_MAX_DIFFERING_CHANNELS`] differing channels per
-//!   scene.
+//! The comparison is chosen by adapter (#413 KP-176):
+//! - Software adapters (device type `Cpu`, or a known software rasteriser
+//!   name: llvmpipe, lavapipe, SwiftShader, "Microsoft Basic Render
+//!   Driver" (WARP)) on any backend other than Metal: the outputs must be
+//!   bit-identical.
+//! - Metal, and hardware adapters on every backend: the driver's shader
+//!   compiler may contract and reorder floating-point operations (Metal
+//!   compiles with fast math; the NVIDIA DX12 and Vulkan compilers fuse
+//!   differently for the two texts), so the two modules (algebraically
+//!   identical, textually different) may round differently. The read-back
+//!   target is `Rgba16Float`, so the bound is in half (f16) ULP: every
+//!   channel finite and half-representable, within [`METAL_MAX_F16_ULP`]
+//!   half ULP of the base-shader channel, and at most
+//!   [`METAL_MAX_DIFFERING_CHANNELS`] differing channels per scene.
 //!
 //! Configuring OFF versus never configuring it renders with the same
 //! shader module and stays bit-identical on every backend. The pinned
@@ -112,7 +116,8 @@ fn pinned_digests(adapter: &str) -> Option<[u64; 4]> {
     }
 }
 
-/// Largest distance, in half (f16) ULP, allowed on Metal between a head
+/// Largest distance, in half (f16) ULP, allowed on Metal (and on hardware
+/// adapters, see [`METAL_MAX_DIFFERING_CHANNELS`]) between a head
 /// channel and the base-shader channel. Metal compiles with fast math, so
 /// two textually different but algebraically identical shader modules can
 /// round differently; the read-back is `Rgba16Float`, so one half ULP
@@ -124,10 +129,18 @@ fn pinned_digests(adapter: &str) -> Option<[u64; 4]> {
 /// job 149336987578) reached 3 to 4 half ULP.
 const METAL_MAX_F16_ULP: u64 = 1;
 
-/// Largest number of differing channels per scene allowed on Metal: 16
+/// Largest number of differing channels per scene allowed on Metal and on
+/// hardware adapters: 16
 /// of 49152 (0.033 %), 16x the measured worst of 1 (run 48598247393) and
 /// about 1700x below the 1.001 mutation's 27525 to 27559 per scene (run
 /// 48598252726).
+///
+/// Measured on hardware outside Metal (NVIDIA GeForce RTX 4070): DX12
+/// had 1 differing channel at 1 half ULP in every scene (x 91 y 80 ch 0,
+/// |delta| 2.4414063e-4); Vulkan had 1 differing channel at 1 half ULP in
+/// scene 2 only (x 67 y 60 ch 1, |delta| 6.1035156e-5). Both are the same
+/// at commit ae57c33b, so they come from the driver compilers, not from a
+/// source change; the Metal bound covers them and is used unchanged.
 const METAL_MAX_DIFFERING_CHANNELS: usize = 16;
 
 /// How the head image is compared with the base-shader image.
@@ -146,15 +159,34 @@ enum Oracle {
     },
 }
 
-/// The head-vs-base oracle for `backend`: bounded on Metal (fast math),
-/// exact everywhere else.
-fn oracle_for(backend: wgpu::Backend) -> Oracle {
-    match backend {
-        wgpu::Backend::Metal => Oracle::Bounded {
+/// Whether an adapter is a software rasteriser: device type `Cpu`, or a
+/// name of a known one (llvmpipe, lavapipe, SwiftShader, WARP), in case a
+/// backend reports another device type.
+fn is_software_adapter(device_type: wgpu::DeviceType, name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    device_type == wgpu::DeviceType::Cpu
+        || [
+            "llvmpipe",
+            "lavapipe",
+            "swiftshader",
+            "microsoft basic render driver",
+        ]
+        .iter()
+        .any(|s| name.contains(s))
+}
+
+/// The head-vs-base oracle for an adapter: exact on software adapters
+/// (outside Metal), bounded at the Metal limits on Metal (fast math) and
+/// on every hardware adapter (the driver compiler may contract or reorder
+/// differently for the two shader texts).
+fn oracle_for(backend: wgpu::Backend, device_type: wgpu::DeviceType, name: &str) -> Oracle {
+    if backend != wgpu::Backend::Metal && is_software_adapter(device_type, name) {
+        Oracle::Exact
+    } else {
+        Oracle::Bounded {
             max_f16_ulp: METAL_MAX_F16_ULP,
             max_differing: METAL_MAX_DIFFERING_CHANNELS,
-        },
-        _ => Oracle::Exact,
+        }
     }
 }
 
@@ -553,11 +585,12 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
         assert!(centre[0] + centre[1] + centre[2] > 0.05, "{centre:?}");
     }
     // Primary oracle: the base-commit forward shader on this adapter,
-    // compared per backend (exact; bounded half ULP and count on Metal).
+    // compared per adapter (exact on software adapters; bounded half ULP
+    // and count on Metal and hardware adapters).
     // Diagnostics for
     // every scene first, then the assertions.
     let info = ctx.adapter_info();
-    let oracle = oracle_for(info.backend);
+    let oracle = oracle_for(info.backend, info.device_type, &info.name);
     let source = baseline(ctx.device().limits().max_storage_buffers_per_shader_stage);
     let mut base_renderer = PbrRenderer::with_forward_source(ctx, W, H, &source).unwrap();
     let base_shader = render_scenes(ctx, &mut base_renderer);
@@ -817,27 +850,111 @@ fn req_vis_004_bounded_checker_rejects_size_and_non_half() {
     assert!(check_scene(UNLIMITED, 0, &h, &o, &d).is_err());
 }
 
-/// REQ-VIS-004 (#413): Metal gets the bounded oracle at
-/// `METAL_MAX_F16_ULP` (1) and `METAL_MAX_DIFFERING_CHANNELS` (16); every
-/// other backend keeps exact bit-identity.
+/// REQ-VIS-004 (#413): software adapters (device type `Cpu` or a known
+/// software rasteriser name, on any backend but Metal) keep exact
+/// bit-identity; Metal and every hardware adapter get the bounded oracle
+/// at `METAL_MAX_F16_ULP` (1) and `METAL_MAX_DIFFERING_CHANNELS` (16),
+/// which covers the measured NVIDIA GeForce RTX 4070 differences (DX12: 1
+/// channel at 1 half ULP per scene; Vulkan: 1 channel at 1 half ULP in
+/// scene 2).
 #[test]
 fn req_vis_004_oracle_is_exact_except_on_metal() {
+    use wgpu::{Backend, DeviceType};
     assert_eq!((METAL_MAX_F16_ULP, METAL_MAX_DIFFERING_CHANNELS), (1, 16));
-    assert_eq!(
-        oracle_for(wgpu::Backend::Metal),
-        Oracle::Bounded {
-            max_f16_ulp: METAL_MAX_F16_ULP,
-            max_differing: METAL_MAX_DIFFERING_CHANNELS,
-        }
+    let bounded = Oracle::Bounded {
+        max_f16_ulp: METAL_MAX_F16_ULP,
+        max_differing: METAL_MAX_DIFFERING_CHANNELS,
+    };
+    let software = [
+        (
+            Backend::Vulkan,
+            DeviceType::Cpu,
+            "llvmpipe (LLVM 22.1.2, 256 bits)",
+        ),
+        (
+            Backend::Vulkan,
+            DeviceType::Other,
+            "llvmpipe (LLVM 20.1.2, 256 bits)",
+        ),
+        (
+            Backend::Gl,
+            DeviceType::Other,
+            "llvmpipe (LLVM 22.1.2, 256 bits)",
+        ),
+        (Backend::Vulkan, DeviceType::Other, "lavapipe"),
+        (
+            Backend::Vulkan,
+            DeviceType::Other,
+            "SwiftShader Device (Subzero)",
+        ),
+        (
+            Backend::Dx12,
+            DeviceType::Cpu,
+            "Microsoft Basic Render Driver",
+        ),
+        (
+            Backend::Dx12,
+            DeviceType::Other,
+            "Microsoft Basic Render Driver",
+        ),
+        (Backend::Gl, DeviceType::Cpu, "some renderer"),
+        (Backend::Noop, DeviceType::Cpu, "noop"),
+    ];
+    for (b, t, name) in software {
+        assert!(is_software_adapter(t, name), "{b:?} {t:?} {name}");
+        assert_eq!(oracle_for(b, t, name), Oracle::Exact, "{b:?} {t:?} {name}");
+    }
+    let hardware = [
+        (
+            Backend::Dx12,
+            DeviceType::DiscreteGpu,
+            "NVIDIA GeForce RTX 4070",
+        ),
+        (
+            Backend::Vulkan,
+            DeviceType::DiscreteGpu,
+            "NVIDIA GeForce RTX 4070",
+        ),
+        (
+            Backend::Vulkan,
+            DeviceType::IntegratedGpu,
+            "AMD Radeon Graphics",
+        ),
+        (
+            Backend::Gl,
+            DeviceType::IntegratedGpu,
+            "Mesa Intel(R) Graphics",
+        ),
+        (Backend::Dx12, DeviceType::VirtualGpu, "a virtual GPU"),
+        (Backend::Vulkan, DeviceType::Other, "an unknown GPU"),
+        (Backend::Metal, DeviceType::IntegratedGpu, "Apple M1"),
+        (
+            Backend::Metal,
+            DeviceType::VirtualGpu,
+            "Apple Paravirtual device",
+        ),
+        // Metal stays bounded even if a software device were reported.
+        (Backend::Metal, DeviceType::Cpu, "a software device"),
+    ];
+    for (b, t, name) in hardware {
+        assert_eq!(oracle_for(b, t, name), bounded, "{b:?} {t:?} {name}");
+    }
+    // The bound rejects what it must on hardware too: one channel two
+    // half ULP off, and seventeen channels one half ULP off.
+    let rtx = oracle_for(
+        Backend::Dx12,
+        DeviceType::DiscreteGpu,
+        "NVIDIA GeForce RTX 4070",
     );
-    for b in [
-        wgpu::Backend::Vulkan,
-        wgpu::Backend::Dx12,
-        wgpu::Backend::Gl,
-        wgpu::Backend::BrowserWebGpu,
-        wgpu::Backend::Noop,
+    let o = halves(32);
+    for (h, want_ok) in [
+        (bumped(&o, 1, 1), true),
+        (bumped(&o, 16, 1), true),
+        (bumped(&o, 1, 2), false),
+        (bumped(&o, 17, 1), false),
     ] {
-        assert_eq!(oracle_for(b), Oracle::Exact, "{b:?}");
+        let d = diff_images(&h, &o);
+        assert_eq!(check_scene(rtx, 0, &h, &o, &d).is_ok(), want_ok, "{d:?}");
     }
 }
 
