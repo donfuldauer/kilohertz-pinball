@@ -947,16 +947,16 @@ pub fn playfield_shadow_focus(
                 if k & 4 == 0 { lo[2] } else { hi[2] },
             ],
         );
+        // `f32::min` drops a NaN: reject non-finite corners explicitly.
+        if !p.iter().all(|c| c.is_finite()) {
+            return None;
+        }
         for (a, c) in p.into_iter().enumerate() {
             out.0[a] = out.0[a].min(c);
             out.1[a] = out.1[a].max(c);
         }
     }
-    out.0
-        .iter()
-        .chain(out.1.iter())
-        .all(|c| c.is_finite())
-        .then_some(out)
+    Some(out)
 }
 
 fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
