@@ -20,8 +20,8 @@ art/inserts/super_jackpot.png 585 e187192cd70bd625
 art/inserts/x2.png 364 d66bae86f2864631
 art/inserts/x3.png 372 79de30574f5607da
 art/inserts/x5.png 360 fbaccdd97d246d51
-art/playfield.png 274546 63bd1390fc8cf9a7
-assets.toml 9190 64e41b478c513c34
+art/playfield.png 274560 e48b06ab67c3a628
+assets.toml 9190 f85144d1b37e955b
 audio/callout_ball_saved.wav 62444 769d803cd204f44a
 audio/callout_extra_ball.wav 62444 332c2e56d8ff7bf3
 audio/callout_game_over.wav 127244 ea6c104165f591f1

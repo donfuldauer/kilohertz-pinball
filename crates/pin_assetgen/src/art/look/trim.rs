@@ -386,16 +386,18 @@ pub(crate) fn frame(img: &mut Image, house: Hand, c: [Ink; 3]) {
     }
 }
 
+/// A colour near the lamp colour `c` but clearly apart from it (every
+/// channel moved 28 towards the middle): only the insert's lens and its
+/// outline print the lamp colour itself, so the print around it (bezels,
+/// tags) cannot be mistaken for the insert's art or pull it off the
+/// insert.
+pub(crate) fn off_lamp(c: Ink) -> Ink {
+    c.map(|v| if v >= 128 { v - 28 } else { v + 28 })
+}
+
 /// An insert bezel of `house` round a lens of radius `r` at `(x, y)`
 /// (pixels); `k` is pixels per millimetre (at least 1) and `ink` the
 /// lamp colour. Nothing is drawn inside the lens.
-/// A colour next to the lamp colour `c` but never equal to it: only the
-/// insert's lens prints the exact lamp colour, so print around it (bezels,
-/// tags) cannot pull the lit art off the insert.
-pub(crate) fn off_lamp(c: Ink) -> Ink {
-    c.map(|v| if v >= 128 { v - 6 } else { v + 6 })
-}
-
 pub(crate) fn bezel(img: &mut Image, house: Hand, x: i64, y: i64, r: i64, k: f64, ink: Ink) {
     let q = |mm: f64| libm::round(mm * k) as i64;
     // The lens alone shows the exact lamp colour.
