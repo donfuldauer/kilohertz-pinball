@@ -38,12 +38,19 @@ fn render(ctx: &GpuContext, dither: bool, f: impl Fn(u32, u32) -> f64) -> LdrIma
             pixels.push([v, v, v, 1.0]);
         }
     }
-    let img = HdrImage {
-        width: W,
-        height: H,
-        pixels,
-    };
-    let input = HdrInput::from_image(ctx, &img).unwrap();
+    render_image(
+        ctx,
+        dither,
+        &HdrImage {
+            width: W,
+            height: H,
+            pixels,
+        },
+    )
+}
+
+fn render_image(ctx: &GpuContext, dither: bool, img: &HdrImage) -> LdrImage {
+    let input = HdrInput::from_image(ctx, img).unwrap();
     let mut chain = PostChain::new(ctx, W, H, wgpu::TextureFormat::Rgba8Unorm).unwrap();
     chain.set_config(PostConfig::neutral());
     assert!(!chain.dither(), "off by default");
@@ -134,4 +141,137 @@ fn dither_keeps_black_and_white_exact() {
             }
         }
     }
+}
+
+/// Positive finite IEEE half `h` (bits below 0x7c00) as `f64`.
+fn half_value(h: u16) -> f64 {
+    let e = i32::from((h >> 10) & 0x1f);
+    let m = f64::from(h & 0x3ff);
+    if e == 0 {
+        m * 2f64.powi(-24)
+    } else {
+        (1024.0 + m) * 2f64.powi(e - 25)
+    }
+}
+
+/// The half nearest to `x` among 0.0..=1.0 (bits 0..=0x3c00).
+fn nearest_half(x: f64) -> u16 {
+    (0u16..=0x3c00)
+        .min_by(|&a, &b| {
+            (half_value(a) - x)
+                .abs()
+                .total_cmp(&(half_value(b) - x).abs())
+        })
+        .unwrap()
+}
+
+/// The shader's per-pixel integer hash (PCG output permutation).
+fn pixel_hash(v: u32) -> u32 {
+    let s = v.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+    let w = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277_803_737);
+    (w >> 22) ^ w
+}
+
+/// Linear 0..1 → sRGB-encoded 0..1, the shader's formula in `f64`.
+fn srgb_encode(x: f64) -> f64 {
+    let c = x.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Distance in code from a rounding boundary below which the model accepts
+/// either neighbouring code: covers the GPU's `pow` and `f32` error (well
+/// under 0.001 code), far below the 0.063 code by which a late 8-bit
+/// conversion misses the boundary.
+const MODEL_TIE: f64 = 0.004;
+
+/// Channel `k` of pixel (`x`, `y`) for the linear input `linear` (exactly
+/// representable as a half): the encoded code plus the triangular noise of
+/// the shader's hash, plus 0.5, so that its `floor` is the expected code.
+fn model_code(x: u32, y: u32, k: usize, linear: f64) -> f64 {
+    let a = pixel_hash(x.wrapping_add(pixel_hash(y)));
+    let b = pixel_hash(a ^ 0x9e37_79b9);
+    let shift = [0u32, 10, 20][k];
+    let u = (f64::from((a >> shift) & 1023) + 0.5) / 1024.0;
+    let v = (f64::from((b >> shift) & 1023) + 0.5) / 1024.0;
+    let c = srgb_encode(linear);
+    let room = (c.min(1.0 - c) * 255.0).clamp(0.0, 1.0);
+    c * 255.0 + (u - v) * room + 0.5
+}
+
+/// Renders `bits` (half bits per pixel and channel) dithered and compares
+/// every channel with [`model_code`]. Returns the number of channels that
+/// differ and the number within [`MODEL_TIE`] of a rounding boundary.
+fn compare_with_model(ctx: &GpuContext, bits: impl Fn(u32, u32, usize) -> u16) -> (usize, usize) {
+    let mut pixels = Vec::with_capacity((W * H) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let c = |k| half_value(bits(x, y, k)) as f32;
+            pixels.push([c(0), c(1), c(2), 1.0]);
+        }
+    }
+    let img = HdrImage {
+        width: W,
+        height: H,
+        pixels,
+    };
+    let out = render_image(ctx, true, &img);
+    let (mut mismatches, mut ties) = (0usize, 0usize);
+    let mut by_delta = [0usize; 5];
+    let mut first = None;
+    for y in 0..H {
+        for x in 0..W {
+            let got = out.at(x, y);
+            for (k, &code) in got.iter().take(3).enumerate() {
+                let t = model_code(x, y, k, half_value(bits(x, y, k)));
+                let want = t.floor();
+                let frac = t - want;
+                let g = f64::from(code);
+                let tie = !(MODEL_TIE..=1.0 - MODEL_TIE).contains(&frac);
+                ties += usize::from(tie);
+                let ok = g == want
+                    || (frac < MODEL_TIE && g == want - 1.0)
+                    || (frac > 1.0 - MODEL_TIE && g == want + 1.0);
+                if !ok {
+                    mismatches += 1;
+                    let d = (g - want).clamp(-2.0, 2.0) as i32;
+                    by_delta[(d + 2) as usize] += 1;
+                    first.get_or_insert((x, y, k, code, t));
+                }
+            }
+        }
+    }
+    println!(
+        "model: {mismatches} of {} channels differ (by -2..=+2: {by_delta:?}), \
+         {ties} within {MODEL_TIE} code of a rounding boundary, first {first:?}",
+        W * H * 3
+    );
+    (mismatches, ties)
+}
+
+/// Every dithered channel equals the CPU model of the dither (same hash,
+/// same half input, rounding to the nearest code), so the rounding is the
+/// shader's and the 8-bit conversion of the target only stores whole codes:
+/// a flat field at code 20.3 and a ramp over every half in 0..=1 (codes 0
+/// to 255, including the faded noise next to 0 and 255).
+#[test]
+fn dither_matches_the_cpu_model_exactly() {
+    let Some(ctx) = ctx() else { return };
+    let flat = nearest_half(f64::from(linear_of_code(20.3)));
+    let (m, _) = compare_with_model(ctx, |_, _, _| flat);
+    assert_eq!(
+        m, 0,
+        "flat field at code 20.3: channels differ from the model"
+    );
+    let n = u64::from(W * H) * 3;
+    let ramp = |x: u32, y: u32, k: usize| {
+        let i = (u64::from(y * W + x)) * 3 + k as u64;
+        (i * 0x3c00 / (n - 1)) as u16
+    };
+    let (m, ties) = compare_with_model(ctx, ramp);
+    assert_eq!(m, 0, "ramp over 0..=1: channels differ from the model");
+    assert!(ties < (n / 100) as usize, "{ties} ties");
 }

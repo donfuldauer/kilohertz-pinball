@@ -483,11 +483,14 @@ fn pixel_hash(v: u32) -> u32 {
     return (w >> 22u) ^ w;
 }
 
-// The display-encoded colour `e` (0..1) of pixel `p` before 8-bit
-// rounding: plus triangular noise of +-1 code per channel (the difference
-// of two uniform variables), which keeps the expected rounded value equal
-// to the exact one and removes the steps of dim gradients. The noise
-// fades out within one code of 0 and 1, so black and white stay exact.
+// The display-encoded colour `e` (0..1) of pixel `p`, rounded to 8 bits:
+// plus triangular noise of +-1 code per channel (the difference of two
+// uniform variables), which keeps the expected rounded value equal to the
+// exact one and removes the steps of dim gradients. The noise fades out
+// within one code of 0 and 1, so black and white stay exact. The shader
+// rounds to a whole code itself: the float-to-UNORM conversion may round
+// a value just past a half code either way (some GPUs switch up to 0.06
+// code late), which would bias the mean.
 fn dither_output(e: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
     if (post.aa.y < 0.5) {
         return e;
@@ -500,7 +503,7 @@ fn dither_output(e: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
     let v = (vec3<f32>((vec3<u32>(b) >> shift) & vec3<u32>(1023u)) + 0.5) / 1024.0;
     let c = clamp(e, vec3<f32>(0.0), vec3<f32>(1.0));
     let room = clamp(min(c, vec3<f32>(1.0) - c) * 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    return c + (u - v) * room / 255.0;
+    return floor(c * 255.0 + (u - v) * room + 0.5) / 255.0;
 }
 
 fn composite_output(c: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
