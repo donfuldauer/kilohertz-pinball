@@ -32,10 +32,11 @@
 //!   tick (velocity 0, the seam's owner obligation 2) and leaves it at the
 //!   next tick with `−e_s·ω` ([`GATE_STOP_RESTITUTION`] 0.3, wire on its
 //!   bracket). At the closed stop with nothing driving it open the flap is
-//!   *engaged*: [`inverse_mass`](Gate::inverse_mass) is 0 for every push
-//!   that would close it further, so a ball from the blocked side meets a
-//!   static steel bar (and the gravity of a pitched table, which leans a
-//!   flap facing up the table onto its stop, cannot push it through).
+//!   *engaged*: its inverse mass (the seam's `inverse_mass_at`) is 0 for
+//!   every push that would close it further, so a ball from the blocked
+//!   side meets a static steel bar (and the gravity of a pitched table,
+//!   which leans a flap facing up the table onto its stop, cannot push it
+//!   through).
 //! * **Integration.** Per tick, from the committed `(φ₀, ω₀)`: gravity and
 //!   friction are applied to `ω` at the start (semi-implicit Euler), the
 //!   viscous term as the exact factor `e^{−d·dt}`, then the stop limit of
