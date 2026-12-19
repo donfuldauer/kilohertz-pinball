@@ -27,12 +27,6 @@ pin_tablegen = { path = "../pin_tablegen" }
 pin_engine = { path = "../pin_engine", default-features = false }
 pin_sim = { path = "../pin_sim", default-features = false }
 
-# Windows only: `--latency-trace` recognises a device destination (`NUL`,
-# `CONOUT$`), whose metadata std cannot read, with GetFileType. windows-sys
-# 0.61.2 is already in Cargo.lock (also a dev-dependency below).
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
-
 # Browser builds share the validated table, camera and scene renderer.
 # Native threads, script defaults, SDL and the filesystem UI stay native.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -41,11 +35,13 @@ pin_sim = { path = "../pin_sim" }
 pin_input = { path = "../pin_input" }
 sdl3.workspace = true
 
-# Windows thread priorities of the input, sim and audio threads. The same
-# pinned windows-sys the dependency tree already builds, so no new crate
-# enters the lock file.
+# Windows only. Thread priorities of the input, sim and audio threads
+# (Threading), and `--latency-trace` recognising a device destination (`NUL`,
+# `CONOUT$`), whose metadata std cannot read, with GetFileType
+# (Storage_FileSystem). The same pinned windows-sys the dependency tree
+# already builds, so no new crate enters the lock file.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [features]
 # Tests that need a GPU and a native window (the CI `gpu-tests` job):
