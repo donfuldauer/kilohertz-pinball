@@ -904,10 +904,14 @@ impl Default for TableRenderOptions {
     }
 }
 
+/// Scene (PBR and post) size for a `width`×`height` output: the preset's
+/// render scale through [`pin_render::post::scene_size`] (Low is
+/// `ceil(w / 2)`×`ceil(h / 2)`, the others the output); without a preset
+/// the scene has the output size.
 fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
     match quality {
-        Some(RenderQuality::Low) => (width.div_ceil(2), height.div_ceil(2)),
-        _ => (width, height),
+        Some(q) => pin_render::post::scene_size((width, height), q.settings().render_scale),
+        None => (width, height),
     }
 }
 
@@ -3073,6 +3077,8 @@ mod tests {
             proptest::prop_assert_eq!(a,w/2+w%2);
             proptest::prop_assert_eq!(b,h/2+h%2);
             proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h),(w,h));
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::Medium),w,h),(w,h));
+            proptest::prop_assert_eq!(scene_size(None,w,h),(w,h));
         }
     }
 

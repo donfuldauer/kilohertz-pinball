@@ -38,11 +38,13 @@ fn post_source(macos: bool, backend: wgpu::Backend) -> &'static str {
 }
 
 /// `(name, WGSL source)` of every 5.2 shader module, each complete on its
-/// own (for naga validation): the post chain and the probe remap.
+/// own (for naga validation): the post chain, the probe remap and the
+/// render-scale upscaler.
 pub fn shader_sources() -> &'static [(&'static str, &'static str)] {
-    static SOURCES: [(&str, &str); 2] = [
+    static SOURCES: [(&str, &str); 3] = [
         ("post_chain", POST_SOURCE),
         ("probe_remap", crate::reflections::REMAP_SOURCE),
+        ("post_upscale", super::upscale::UPSCALE_SOURCE),
     ];
     &SOURCES
 }
@@ -79,6 +81,11 @@ pub struct PostStats {
     pub blurred_balls: u32,
     /// Longest streak (pixels, after the length clamp) in the last frame.
     pub max_blur_px: f32,
+    /// Upscale/downscale and sharpen passes encoded by the last frame: 0 for
+    /// pass-through and [`Upscaler::Bilinear`](super::Upscaler::Bilinear),
+    /// 1 for edge-adaptive at sharpness 0, 2 for edge-adaptive at sharpness
+    /// above 0.
+    pub upscale_passes: u32,
 }
 
 /// An HDR image uploaded as an [`HDR_FORMAT`] texture (feed a CPU-made image
@@ -335,6 +342,8 @@ pub struct PostChain {
     /// The camera of the previous presented frame (see [`PostChain::encode`]).
     prev_camera: Option<PbrCamera>,
     coverage: bool,
+    /// Render-scale resampling (KP-233).
+    pub(super) upscale: super::upscale::Upscale,
 }
 
 fn check_size(device: &wgpu::Device, w: u32, h: u32) -> Result<(), GpuError> {
@@ -481,6 +490,16 @@ impl PostChain {
             })
         };
         let config = PostConfig::default();
+        let display = super::upscale::DISPLAY_FORMAT;
+        let upscale = super::upscale::Upscale::new(
+            device,
+            &tex_layout,
+            output_format,
+            is_srgb,
+            pipeline("post composite display", "fs_composite", display),
+            metal_post(cfg!(target_os = "macos"), ctx.adapter_info().backend)
+                .then(|| pipeline("post no bloom display", "fs_no_bloom", display)),
+        );
         let chain = PostChain {
             device: device.clone(),
             queue: ctx.queue().clone(),
@@ -515,6 +534,7 @@ impl PostChain {
             stats: PostStats::default(),
             prev_camera: None,
             coverage: false,
+            upscale,
         };
         // Pipelines and targets are created above, inside the scope.
         if let Some(e) = crate::gpu::pop_scope(scope, "post") {
@@ -776,7 +796,7 @@ impl PostChain {
         self.prev_camera = Some(*frame.camera);
     }
 
-    fn encode_impl(
+    pub(super) fn encode_impl(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         input: &wgpu::TextureView,
@@ -785,15 +805,30 @@ impl PostChain {
         hdr_out: bool,
     ) {
         let mut uniform = self.uniform_for(frame, hdr_out);
-        // The final pass can resolve a half-size scene directly to the
-        // full surface. Keep every intermediate pass at scene resolution.
-        if let Some(view) = output {
+        let output_size = output.map(|view| {
             let size = view.texture().size();
-            if (size.width, size.height) != self.size() {
-                uniform.image[2] = 1.0 / size.width as f32;
-                uniform.image[3] = 1.0 / size.height as f32;
-            }
+            (size.width, size.height)
+        });
+        let plan = self.upscale.plan(self.size(), output_size, hdr_out);
+        if let Some(plan) = plan {
+            // Edge-adaptive: tone-map at scene size into the display-encoded
+            // intermediate; the upscale passes write the output.
+            uniform.flags[1] = 1.0;
+            self.upscale.prepare(
+                &self.device,
+                &self.queue,
+                &self.tex_layout,
+                &self.sampler,
+                self.size(),
+                plan,
+            );
+        } else if let Some((w, h)) = output_size.filter(|s| *s != self.size()) {
+            // Bilinear: the final pass resolves the scene directly to the
+            // output. Keep every intermediate pass at scene resolution.
+            uniform.image[2] = 1.0 / w as f32;
+            uniform.image[3] = 1.0 / h as f32;
         }
+        self.stats.upscale_passes = plan.map_or(0, |p| p.passes());
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.stats.frames += 1;
@@ -845,7 +880,15 @@ impl PostChain {
         } else {
             output.unwrap_or(&t.ldr.view)
         };
-        self.pass(encoder, "post composite", pipeline, &g, target);
+        match (plan, output) {
+            (Some(plan), Some(output)) => {
+                let up = &self.upscale;
+                let display = up.display_pipeline(bloom_on);
+                self.pass(encoder, "post composite", display, &g, up.display_view());
+                up.encode(encoder, plan, output);
+            }
+            _ => self.pass(encoder, "post composite", pipeline, &g, target),
+        }
     }
 
     /// Runs the chain on `input` into the chain's own output and reads it
