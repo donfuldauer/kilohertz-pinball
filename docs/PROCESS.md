@@ -123,13 +123,20 @@ same repository conventions apply in both harnesses:
 Scheduled-task sessions run with nobody watching, so a permission prompt stalls them until a
 person answers. Agents therefore never take an action that prompts: they never archive, delete or interrupt a session,
 never create, fire, update or delete a scheduled task (`send_later` check-ins and
-`subscribe_pr_activity` are fine), never delete a branch (local or remote: the repository deletes
+`subscribe_pr_activity` are fine), never start another session except as below, never delete a branch (local or remote: the repository deletes
 merged branches, and stale `review-base/*` and `review/*` branches are inert), and never reset,
 rebase, clean, tag, force-push or otherwise rewrite git history (fix forward with new commits and
 `git merge`). `.claude/settings.json` denies these outright, so an attempt fails at once instead of
 waiting for approval; an agent that hits a denial continues without that step. Routine git
 (`add`, `commit`, `fetch`, `merge`, `switch`, `checkout`, `worktree`, a plain `push`) and `gh` are
 allowed without a prompt.
+
+**Coordinated runs.** When the owner asks for a coordinated run (for example the
+`todo-orchestrator` skill: one child session per Todo issue), the coordinator session the owner
+started may create child sessions with `create_session`, one per issue, each working its issue
+through `work-issue`. Child sessions never create sessions themselves, and no session creates one
+to chain to the next issue after a merge (`work-issue` §8). Archiving, interrupting or deleting a
+session and every scheduled-task change stay denied.
 
 ## P2. Execution rules (R1–R12)
 
