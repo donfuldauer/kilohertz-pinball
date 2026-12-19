@@ -1166,6 +1166,61 @@ mod tests {
         }
     }
 
+    /// Overlap (metres) below which `separate` cannot be guaranteed to grow
+    /// the centre distance in `f32`. For an overlap under about 3e-8 m the
+    /// parameter step `separate` takes is below half an ulp of `t` (`t` is 15
+    /// to 29 on the hairpin), so the new parameters round back to the old
+    /// ones and the distance stays; position rounding can also shrink it by
+    /// up to 1.3e-8 m. The bound is `ulp(t) * |T| <= 3.8e-8 m` plus position
+    /// rounding; 1e-7 m is about 2.6x margin over the measured worst case.
+    const SEPARATE_RESOLUTION: f32 = 1.0e-7;
+
+    /// #561: overlaps below [`SEPARATE_RESOLUTION`] on a hairpin. (a) is the
+    /// stagnant case (`d1 == d0`), (b) the decrease case (`d1 < d0`); in both
+    /// the order, the distance bound and the [`CHAIN_TOUCH`] gap hold after
+    /// `separate` and after one `advance`.
+    #[test]
+    fn separate_below_f32_resolution_on_a_hairpin() {
+        let cases = [
+            (0.022035515f32, 0.14161055f32, 8.707147e-5f32),
+            (0.014681976, 0.10859817, 2.0311595e-6),
+        ];
+        for (w, x1, f) in cases {
+            let mut c = overlapping_hairpin(w, x1, f);
+            let (gap0, _, _) = c.centre_line(0).unwrap();
+            assert!(gap0 < 0.0, "w {w} x1 {x1} f {f}: gap0 {gap0}");
+            assert!(
+                -gap0 <= SEPARATE_RESOLUTION,
+                "w {w} x1 {x1} f {f}: gap0 {gap0}"
+            );
+            let d0 = centre_distance(&c);
+            c.separate();
+            let d1 = centre_distance(&c);
+            let gap1 = c.gap(0);
+            assert!(
+                c.ball_t(0) < c.ball_t(1),
+                "w {w} x1 {x1} f {f}: t {} {}",
+                c.ball_t(0),
+                c.ball_t(1)
+            );
+            assert!(
+                d1 >= d0 - SEPARATE_RESOLUTION,
+                "w {w} x1 {x1} f {f}: gap0 {gap0}, d0 {d0} -> d1 {d1}"
+            );
+            assert!(
+                gap1 >= -CHAIN_TOUCH,
+                "w {w} x1 {x1} f {f}: gap0 {gap0} -> {gap1}"
+            );
+            let mut c = overlapping_hairpin(w, x1, f);
+            c.advance(1.0e-3, Vec3::ZERO, 0.0);
+            assert!(
+                c.gap(0) >= -CHAIN_TOUCH,
+                "w {w} x1 {x1} f {f}: gap0 {gap0} -> {} after advance",
+                c.gap(0)
+            );
+        }
+    }
+
     /// The `separate` of e86a430 (tangent lengths only), kept as the
     /// reference for the straight-chain bit-identity test.
     fn separate_straight_reference(c: &mut NewtonChain) {
@@ -1587,7 +1642,10 @@ mod tests {
 
         /// `separate` on an overlapping hairpin pair: parameters stay finite,
         /// inside the path and in order, and the centre distance grows
-        /// (or, for a skipped pair with `S < MIN_COSINE²`, stays).
+        /// whenever the overlap exceeds [`SEPARATE_RESOLUTION`]. Below it the
+        /// parameter step is under half an ulp of `t`, so the distance is not
+        /// reduced by more than that resolution (and may stay). For a skipped
+        /// pair with `S < MIN_COSINE²` it stays exactly. (#561)
         #[test]
         fn hairpin_separate_invariants(
             w in 1.0f32 * R..1.95 * R,
@@ -1605,7 +1663,18 @@ mod tests {
             }
             proptest::prop_assert!(c.ball_t(0) < c.ball_t(1));
             if gap0 < 0.0 && ca * ca + cb * cb >= 0.01 {
-                proptest::prop_assert!(d1 > d0, "a {} {}: {} -> {}", ca, cb, d0, d1);
+                if -gap0 > SEPARATE_RESOLUTION {
+                    proptest::prop_assert!(d1 > d0, "a {} {}: {} -> {}", ca, cb, d0, d1);
+                } else {
+                    proptest::prop_assert!(
+                        d1 >= d0 - SEPARATE_RESOLUTION,
+                        "a {} {}: {} -> {}",
+                        ca,
+                        cb,
+                        d0,
+                        d1
+                    );
+                }
             } else {
                 proptest::prop_assert_eq!(d1, d0);
             }
