@@ -3,6 +3,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::RgbaImage;
+use super::faces::{Face, FaceFont, face_font, face_large, face_style, wave_offset};
 use super::fonts::DisplayFonts;
 #[cfg(not(target_arch = "wasm32"))]
 use super::quad::render_offscreen;
@@ -189,6 +190,109 @@ fn pick_font(
     (DmdFont::Font5x7, s)
 }
 
+/// The glyph source of one DMD text run.
+#[derive(Copy, Clone)]
+enum Glyphs<'a> {
+    /// A kit (or bundle) bitmap font.
+    Kit(&'a BitmapFont),
+    /// A display face.
+    Face(&'a FaceFont),
+}
+
+impl Glyphs<'_> {
+    fn width(self) -> u32 {
+        match self {
+            Glyphs::Kit(f) => f.width(),
+            Glyphs::Face(f) => f.width(),
+        }
+    }
+
+    fn text_dots(self, text: &str, scale: u32) -> (u32, u32) {
+        let (w, h) = match self {
+            Glyphs::Kit(f) => (f.text_width(text), f.height()),
+            Glyphs::Face(f) => (f.text_width(text), f.height()),
+        };
+        (w.saturating_mul(scale), h.saturating_mul(scale))
+    }
+
+    fn render(self, text: &str, out: &mut Vec<u8>) -> (u32, u32) {
+        match self {
+            Glyphs::Kit(f) => render_text(f, text, out),
+            Glyphs::Face(f) => f.render(text, out),
+        }
+    }
+}
+
+/// Glyphs and scale of `text` in a styled `face` (not the default face):
+/// the face's large font at the biggest scale that fits, else its small
+/// font at the biggest scale ≤ the size that fits (at least 1).
+fn pick_face(text: &str, size: f32, face: Face, max_w: u32) -> Option<(Glyphs<'static>, u32)> {
+    let small = face_font(face)?;
+    let fits = |g: Glyphs<'_>, s| g.text_dots(text, s).0 <= max_w;
+    if let Some(large) = face_large(face) {
+        let mut s = (size / large.height() as f32).floor().max(0.0) as u32;
+        while s >= 1 {
+            if fits(Glyphs::Face(large), s) {
+                return Some((Glyphs::Face(large), s));
+            }
+            s -= 1;
+        }
+    }
+    let mut s = ((size / small.height() as f32).floor() as u32).max(1);
+    while s > 1 && !fits(Glyphs::Face(small), s) {
+        s -= 1;
+    }
+    Some((Glyphs::Face(small), s))
+}
+
+/// Where one DMD text run lands: its glyphs, integer scale and box in dots
+/// (before clipping). `amp` is the wave baseline's reach above and below.
+#[derive(Copy, Clone)]
+pub(super) struct TextExtent<'a> {
+    glyphs: Glyphs<'a>,
+    pub(super) scale: u32,
+    pub(super) left: i64,
+    pub(super) top: i64,
+    pub(super) w: i64,
+    pub(super) h: i64,
+    pub(super) amp: i64,
+}
+
+/// The [`TextExtent`] of `text` drawn as [`Canvas::text`] draws it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn text_extent<'a>(
+    text: &str,
+    anchor: [f32; 2],
+    size_dots: f32,
+    align: Align,
+    valign: VAlign,
+    font: FontChoice,
+    face: Face,
+    max_w: u32,
+    fonts: &'a DisplayFonts,
+) -> TextExtent<'a> {
+    let (glyphs, scale) = match pick_face(text, size_dots, face, max_w) {
+        Some(picked) => picked,
+        None => {
+            let (font, scale) = pick_font(text, size_dots, font, max_w, fonts);
+            (Glyphs::Kit(font.bitmap(fonts)), scale)
+        }
+    };
+    let (fw_dots, th) = glyphs.text_dots(text, scale);
+    let (w, h) = (i64::from(fw_dots), i64::from(th));
+    // A wave baseline moves whole characters up or down.
+    let wave = face != Face::Default && face_style(face).wave;
+    TextExtent {
+        glyphs,
+        scale,
+        left: align.left_of(anchor[0], w as f32).round() as i64,
+        top: valign.top_of(anchor[1], h as f32).round() as i64,
+        w,
+        h,
+        amp: if wave { i64::from(scale) } else { 0 },
+    }
+}
+
 /// One frame of DMD dot drive levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DmdFrame {
@@ -262,33 +366,75 @@ impl Canvas {
         align: Align,
         valign: VAlign,
         font: FontChoice,
+        face: Face,
         col: [f32; 3],
         a: f32,
         max_w: u32,
         fonts: &DisplayFonts,
     ) {
-        let (font, scale) = pick_font(text, size_dots, font, max_w, fonts);
-        let (fw_dots, th) = dmd_text_dots_with(text, font, scale, fonts);
-        let s = i64::from(scale);
-        let (w, h) = (i64::from(fw_dots), i64::from(th));
-        let left = align.left_of(anchor[0], w as f32).round() as i64;
-        let top = valign.top_of(anchor[1], h as f32).round() as i64;
-        let (x0, y0, x1, y1) = self.range(left, top, left.saturating_add(w), top.saturating_add(h));
+        let ext = text_extent(
+            text, anchor, size_dots, align, valign, font, face, max_w, fonts,
+        );
+        let TextExtent {
+            glyphs,
+            left,
+            top,
+            w,
+            h,
+            amp,
+            ..
+        } = ext;
+        let s = i64::from(ext.scale);
+        let wave = amp > 0;
+        let (x0, y0, x1, y1) = self.range(
+            left,
+            top - amp,
+            left.saturating_add(w),
+            top.saturating_add(h + amp),
+        );
         if x0 >= x1 || y0 >= y1 {
             return;
         }
         // Rasterise only the characters that reach the clip.
-        let cell = i64::from(font.bitmap(fonts).width() + GLYPH_SPACING) * s;
+        let cell = i64::from(glyphs.width() + GLYPH_SPACING) * s;
         let first = ((x0 - left) / cell).max(0) as usize;
         let last = ((x1 - 1 - left) / cell).max(0) as usize;
         let visible: String = text.chars().skip(first).take(last + 1 - first).collect();
         let left = left + first as i64 * cell;
         let mut bits = Vec::new();
-        let (tw, th) = render_text(font.bitmap(fonts), &visible, &mut bits);
+        let (tw, th) = glyphs.render(&visible, &mut bits);
+        if wave {
+            // Character `i` (of the whole text) drops by its wave offset.
+            let sh: Vec<i64> = (0..visible.chars().count())
+                .map(|i| (wave_offset(first + i) * s as f32).round() as i64)
+                .collect();
+            for (i, &d) in sh.iter().enumerate() {
+                let cx0 = i * (glyphs.width() + GLYPH_SPACING) as usize;
+                let cx1 = (cx0 + glyphs.width() as usize).min(tw as usize);
+                for x in cx0..cx1 {
+                    for y in 0..th as i64 {
+                        let lit = bits[y as usize * tw as usize + x] != 0;
+                        let ty = top + y * s + d;
+                        if !lit {
+                            continue;
+                        }
+                        let (px0, py0, px1, py1) =
+                            self.range(left + x as i64 * s, ty, left + (x as i64 + 1) * s, ty + s);
+                        for yy in py0..py1 {
+                            if px0 < px1 {
+                                self.blend_run(yy, px0, px1, col, a);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let (x1, y1) = (
             x1.min(left + i64::from(tw) * s),
             y1.min(top + i64::from(th) * s),
         );
+        let y0 = y0.max(top);
         // Lit runs of each glyph row, as clipped dot spans; each source row is
         // reused for its `scale` output rows.
         let mut spans: Vec<(i64, i64)> = Vec::new();
@@ -451,6 +597,7 @@ impl DmdFrame {
                         layer.align,
                         layer.valign,
                         layer.font,
+                        scene.face_of(layer),
                         col,
                         a,
                         (fw * layer.w.min(1.0)).round() as u32,
@@ -536,6 +683,7 @@ impl DmdFrame {
                             t.align,
                             t.valign,
                             layer.font,
+                            scene.face_of(layer),
                             tc,
                             a,
                             (bw * t.max_w).max(0.0) as u32,

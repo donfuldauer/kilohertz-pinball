@@ -25,6 +25,7 @@
 //! ```
 
 use super::Instrument;
+use super::faces::Face;
 use super::media::{MediaHardware, SceneAudioCue, validate_audio};
 use pin_core::SceneId;
 use pin_core::schema::table::SceneDef;
@@ -176,19 +177,75 @@ impl VAlign {
     }
 }
 
-/// Font of a text layer on the DMD (the LCD always uses the vector font).
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+/// Font of a text or score layer (layer key `font = "…"`).
+///
+/// `auto`, `5x7` and `8x16` pick the kit's DMD fonts (the LCD draws them
+/// with its vector font); `auto` follows the scene's `font` face when the
+/// scene names one ([`Scene::font`]). A [`Face`] name (`italic`, `readout`,
+/// `stencil`, `slab`, `rounded`, `extended`, `board`, `wave`) draws the
+/// layer in that face on both displays. Any other value is a scene error,
+/// as before faces existed. (The scene-level `font` key is lenient
+/// instead: an unknown face there falls back to the default look.)
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum FontChoice {
-    /// 8×16 when it fits the size, else 5×7.
+    /// 8×16 when it fits the size, else 5×7 (or the scene's face).
     #[default]
-    #[serde(rename = "auto")]
     Auto,
     /// The 5×7 font.
-    #[serde(rename = "5x7")]
     Dmd5x7,
     /// The 8×16 font.
-    #[serde(rename = "8x16")]
     Dmd8x16,
+    /// A display face (never [`Face::Default`], which is [`Auto`](Self::Auto)).
+    Face(Face),
+}
+
+impl FontChoice {
+    /// The choice named `name`, or `None` for an unknown name.
+    pub fn from_name(name: &str) -> Option<FontChoice> {
+        match name {
+            "auto" => Some(FontChoice::Auto),
+            "5x7" => Some(FontChoice::Dmd5x7),
+            "8x16" => Some(FontChoice::Dmd8x16),
+            _ => match Face::from_name(name) {
+                Some(Face::Default) => Some(FontChoice::Auto),
+                Some(f) => Some(FontChoice::Face(f)),
+                None => None,
+            },
+        }
+    }
+
+    /// The face this layer draws with in a scene whose face is
+    /// `scene_face`: its own face, the scene's for `auto`, and the kit
+    /// fonts ([`Face::Default`]) for an explicit `5x7` / `8x16`.
+    pub fn face_in(self, scene_face: Face) -> Face {
+        match self {
+            FontChoice::Face(f) => f,
+            FontChoice::Auto => scene_face,
+            FontChoice::Dmd5x7 | FontChoice::Dmd8x16 => Face::Default,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for FontChoice {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        FontChoice::from_name(&s).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unknown font {:?} (auto, 5x7, 8x16 or a face name)",
+                s.chars().take(32).collect::<String>()
+            ))
+        })
+    }
+}
+
+/// The scene-level face (`font = "…"` at the top of a scene file). Lenient
+/// by design: a missing, unknown, over-long or mistyped value is the
+/// default face, never an error.
+fn scene_face(v: Option<&toml::Value>) -> Face {
+    v.and_then(toml::Value::as_str)
+        .filter(|s| s.len() <= 32)
+        .and_then(Face::from_name)
+        .unwrap_or_default()
 }
 
 /// What a layer draws.
@@ -330,13 +387,25 @@ pub struct Scene {
     pub repeat: bool,
     /// Background colour.
     pub background: [u8; 3],
+    /// Face of the scene's `auto`-font text and score layers (scene key
+    /// `font`; [`Face::Default`] when absent or unknown).
+    pub font: Face,
     /// Layers, back to front.
     pub layers: Vec<SceneLayer>,
+}
+
+impl Scene {
+    /// The face `layer` draws with in this scene.
+    pub fn face_of(&self, layer: &SceneLayer) -> Face {
+        layer.font.face_in(self.font)
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawScene {
+    #[serde(default)]
+    font: Option<toml::Value>,
     #[serde(default)]
     hardware: MediaHardware,
     #[serde(default)]
@@ -465,6 +534,7 @@ impl Scene {
             duration_ms: raw.duration_ms,
             repeat: raw.repeat,
             background,
+            font: scene_face(raw.font.as_ref()),
             layers,
         })
     }

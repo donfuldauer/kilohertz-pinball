@@ -13,7 +13,8 @@
 //!   * **LCD** ([`LcdRenderer`]): a 16:9 compositor of rectangles, sprites and
 //!     scalable "vector" text from an [`LcdDrawList`].
 //! * **Fonts** ([`DisplayFonts`]): the kit's built-in 5×7 / 8×16 bitmap
-//!   fonts or a bundle's `font_dmd_*` sheets (D32); persist values
+//!   fonts or a bundle's `font_dmd_*` sheets (D32), plus the display faces
+//!   ([`Face`]) a scene can name for its own typography; persist values
 //!   ([`PersistValues`]) fill the `{persist:<key>}` scene text placeholder
 //!   ([`expand_text_with`]).
 //! * **Scenes** ([`Scene`], [`SceneLibrary`], [`ScenePlayer`]): the display
@@ -61,6 +62,7 @@
 
 mod backglass;
 mod dmd;
+mod faces;
 mod fonts;
 mod instrument;
 pub use instrument::{Instrument, InstrumentCell};
@@ -77,6 +79,8 @@ pub(crate) use texture::{MIP_LINEAR_WGSL, MIP_WGSL};
 pub use video::{VideoClip, VideoFrame};
 
 #[cfg(test)]
+mod identity_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +94,11 @@ pub use dmd::{
     DMD_128X32, DMD_192X64, DMD_BACKGROUND, DMD_DOT_RADIUS, DMD_UNLIT_LEVEL, DmdFont, DmdFrame,
     DmdGeometry, DmdRenderer, DmdSpec, dmd_dot_color, dmd_geometry, dmd_text_dots,
     dmd_text_dots_with, dmd_tint,
+};
+pub use faces::{
+    Face, FaceFont, FaceRows, FaceStyle, GLYPH_COUNT, MAX_FACE_CELL, READOUT, STYLED_BASE,
+    face_font, face_large, face_style, plain_text, styled_char, styled_text, text_face,
+    unstyle_char, wave_offset,
 };
 pub use fonts::{DisplayFonts, FONT_5X7_ASSET, FONT_8X16_ASSET, MAX_ASSETS_TOML_BYTES};
 #[cfg(not(target_arch = "wasm32"))]
