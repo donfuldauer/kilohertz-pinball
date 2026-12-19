@@ -90,7 +90,7 @@ fn slip(b: &Ball) -> Vec3 {
 /// accelerates within 0.1 % of 5/7·g·(sin θ − c cos θ), c the shipped
 /// `rolling_resistance`, measured over more than 1 m of travel.
 #[test]
-fn req_feel_002_a_deck_acceleration_of_rolling_ball() {
+fn a_deck_acceleration_of_rolling_ball() {
     let c = f64::from(shipped().rolling_resistance);
     let th = pitch_rad();
     let want = 5.0 / 7.0 * G * (libm::sin(th) - c * libm::cos(th));
@@ -133,7 +133,7 @@ fn req_feel_002_a_deck_acceleration_of_rolling_ball() {
 /// launch) starts rolling within 5 % of 2v/(7 μ g cos θ), μ the steel–wood
 /// pair friction, for 0.5, 1 and 2 m/s.
 #[test]
-fn req_feel_002_b_slide_to_roll_time() {
+fn b_slide_to_roll_time() {
     let d = PhysicsDefaults::builtin();
     let mu = f64::from(
         d.material_pair(Material::Steel, Material::Wood)
@@ -193,7 +193,7 @@ const APPROACH: [f32; 5] = [0.1, 0.5, 1.0, 2.0, 5.0];
 /// pair-table restitution ±0.005: steel–wood (the playfield drop),
 /// steel–steel and steel–plastic.
 #[test]
-fn req_feel_002_c_normal_restitution_matches_pair_table() {
+fn c_normal_restitution_matches_pair_table() {
     let d = PhysicsDefaults::builtin();
     let mut out = Vec::new();
     for m in [Material::Wood, Material::Steel, Material::Plastic] {
@@ -235,7 +235,7 @@ fn req_feel_002_c_normal_restitution_matches_pair_table() {
 /// at a closing speed of 0.1–5 m/s separate with the steel–steel
 /// restitution ±0.005.
 #[test]
-fn req_feel_002_c_ball_ball_restitution_matches_pair_table() {
+fn c_ball_ball_restitution_matches_pair_table() {
     let e = PhysicsDefaults::builtin()
         .material_pair(Material::Steel, Material::Steel)
         .expect("steel–steel")
@@ -317,7 +317,7 @@ fn flipper_scene(cfg: &FlipperConfig, gravity: Vec3) -> Scene {
 /// rest stop, against its lower side knocking it up to the EOS stop) never
 /// gain energy between ticks beyond 1e-6 J.
 #[test]
-fn req_feel_002_d_no_passive_energy_gain_deenergised_flipper() {
+fn d_no_passive_energy_gain_deenergised_flipper() {
     let cfg = left_cfg([0.0, 0.0, 0.0]);
     let inertia = shipped().flipper_inertia;
     let g = common::table_gravity(Quat::IDENTITY);
@@ -361,7 +361,7 @@ fn req_feel_002_d_no_passive_energy_gain_deenergised_flipper() {
 /// total energy (with the drive's work counted) never increases between
 /// ticks beyond 1e-6 J.
 #[test]
-fn req_feel_002_d_no_passive_energy_gain_released_flipper_on_resting_ball() {
+fn d_no_passive_energy_gain_released_flipper_on_resting_ball() {
     let cfg = left_cfg([0.0, 0.0, 0.0]);
     let inertia = shipped().flipper_inertia;
     let g = v(0.0, 0.0, -9.81);
@@ -452,7 +452,7 @@ impl ExternalForce for SubstepProbe {
 /// |E(t) − E(0)| / E(0): at most 0.1 %. The tick-end sampled value and the
 /// drift relative to the launch kinetic energy are printed too.
 #[test]
-fn req_feel_002_e_free_flight_energy_drift() {
+fn e_free_flight_energy_drift() {
     let world = common::empty_world();
     let g = common::table_gravity(Quat::IDENTITY);
     let gn = f64::from(g.length());
@@ -528,7 +528,7 @@ const SPEEDS: [f32; 6] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0];
 /// A ball fired at a 1 mm thick static wall at 1–20 m/s
 /// (no gravity) never reaches the far side.
 #[test]
-fn req_feel_002_f_no_tunnelling_through_thin_wall() {
+fn f_no_tunnelling_through_thin_wall() {
     let mut b = StaticWorldBuilder::new();
     b.add_collider(
         StaticShape::Cuboid {
@@ -582,7 +582,7 @@ fn bat_local(s: &Scene, cfg: &FlipperConfig, p: Vec3) -> (f32, f32) {
 /// presses the bat into a stop (upper face at rest, lower face at EOS) the
 /// ball ends on its own side, moving away.
 #[test]
-fn req_feel_002_f_no_tunnelling_through_flipper_bat() {
+fn f_no_tunnelling_through_flipper_bat() {
     let cfg = left_cfg([0.0, 0.0, 0.0]);
     let mut out = Vec::new();
     for energised in [false, true] {

@@ -12,11 +12,11 @@
 #          PIN_REQUIRE_BROWSER); the Orchestrator, the verifier and CI set it
 #      KHZ_WEB_TEST_WORK  work directory (default <repo>/target/web-tests)
 #
-# Tests (each names its acceptance criterion and REQ IDs in its header):
-#   test_wasm_env.sh      AC4   wasm_env.sh removal list and exact flags, -026
+# Tests (each names its acceptance criterion in its header):
+#   test_wasm_env.sh      AC4   wasm_env.sh removal list and exact flags
 #   test_tools_lock.sh    AC8   tools.lock pins vs publishers
 #   test_fetch.sh         AC3   fetch_tools.sh verify/extract/cache/quarantine
-#   test_check_module.sh  AC6   check_module.sh on generated modules, -012
+#   test_check_module.sh  AC6   check_module.sh on generated modules
 #   test_portability.sh   AC2   dash / bash --posix / busybox sh, ShellCheck; AC1 exit 3
 #   serve.test.cjs        AC7   serve.cjs over real sockets (node --test)
 #   test_build.sh         AC1   clean-checkout build, SHA256SUMS, checks; AC9 Node checks

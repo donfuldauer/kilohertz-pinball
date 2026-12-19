@@ -34,7 +34,7 @@ fn sources(tag: &str) -> (std::path::PathBuf, String, String) {
 /// --table` writes exactly what `generate_kit_for_layout` writes for the
 /// same title and palette (and seed).
 #[test]
-fn req_cab_002_cli_layout_flags_equal_generate_kit_for_layout() {
+fn cli_layout_flags_equal_generate_kit_for_layout() {
     let (src, l, t) = sources("cli_src");
     let palette: Vec<String> = FIX_PALETTE.iter().map(|c| hex(*c)).collect();
     let pal = palette.join(",");
@@ -79,7 +79,7 @@ fn req_cab_002_cli_layout_flags_equal_generate_kit_for_layout() {
 /// `--layout` and `--table` only together: either alone is a
 /// usage error (non-zero exit, usage text on stderr, nothing written).
 #[test]
-fn req_cab_002_cli_layout_and_table_flags_only_together() {
+fn cli_layout_and_table_flags_only_together() {
     let (src, l, t) = sources("cli_one");
     for args in [["--layout", l.as_str()], ["--table", t.as_str()]] {
         let out = tmp("cli_one_out");

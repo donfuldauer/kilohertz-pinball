@@ -2220,7 +2220,7 @@ mod tests {
     /// renames the trace over it); an unwritable path or a missing value is
     /// an error naming the flag; without the flag nothing is opened.
     #[test]
-    fn req_lat_003_latency_trace_flag_opens_the_file_up_front() {
+    fn latency_trace_flag_opens_the_file_up_front() {
         assert!(
             open_latency_trace(&args(&["--table", "x"]))
                 .unwrap()
@@ -2257,7 +2257,7 @@ mod tests {
     /// is an option, not a path: rejected before any file is created; an
     /// explicit relative path `./--x` stays a path.
     #[test]
-    fn req_lat_003_latency_trace_rejects_an_option_as_its_path() {
+    fn latency_trace_rejects_an_option_as_its_path() {
         let e = open_latency_trace(&args(&["--latency-trace", "--run-ms", "5"])).unwrap_err();
         assert_eq!(e, "--latency-trace needs a path");
         assert!(
@@ -2281,7 +2281,7 @@ mod tests {
     /// CSV, and (where the platform can tell) the two paths are no longer
     /// the same file.
     #[test]
-    fn req_lat_003_hard_links_the_bundle_to_the_trace_path() {
+    fn hard_links_the_bundle_to_the_trace_path() {
         let dir = fresh_dir("hard");
         let bundle = dir.join("table.zip");
         let bytes = b"PK\x03\x04 bundle bytes".to_vec();
@@ -2314,7 +2314,7 @@ mod tests {
     /// distinct path keeps its content until the commit; a `--table`
     /// directory aliases the trace file only when it holds it.
     #[test]
-    fn req_lat_003_latency_trace_equal_to_the_table_is_refused() {
+    fn latency_trace_equal_to_the_table_is_refused() {
         let dir = fresh_dir("same");
         let bundle = dir.join("table.zip");
         let bytes = b"PK\x03\x04 bundle bytes".to_vec();
@@ -2360,7 +2360,7 @@ mod tests {
     /// byte-for-byte unchanged (Unix: same device and inode).
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_latency_trace_never_overwrites_the_table_bundle() {
+    fn latency_trace_never_overwrites_the_table_bundle() {
         let dir = fresh_dir("alias");
         let bundle = dir.join("table.zip");
         let bytes = b"PK\x03\x04 bundle bytes".to_vec();
@@ -2383,7 +2383,7 @@ mod tests {
     /// replaced by the trace; the link's target is left unchanged.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_symlinked_trace_path_leaves_the_target_unchanged() {
+    fn symlinked_trace_path_leaves_the_target_unchanged() {
         let dir = fresh_dir("sym");
         let target = dir.join("target.bin");
         std::fs::write(&target, b"target bytes").unwrap();
@@ -2408,7 +2408,7 @@ mod tests {
     /// met) still commits its trace over the destination, and its failure
     /// is kept.
     #[test]
-    fn req_lat_003_failed_run_still_commits_its_trace() {
+    fn failed_run_still_commits_its_trace() {
         let dir = fresh_dir("failcommit");
         let p = dir.join("t.csv");
         std::fs::write(&p, "old").unwrap();
@@ -2430,7 +2430,7 @@ mod tests {
     /// A commit error is merged into the run's failure (also
     /// when the run already failed) and the destination keeps its content.
     #[test]
-    fn req_lat_003_commit_error_fails_the_run() {
+    fn commit_error_fails_the_run() {
         let dir = fresh_dir("commiterr");
         let p = dir.join("t.csv");
         std::fs::write(&p, "old").unwrap();
@@ -2460,7 +2460,7 @@ mod tests {
     /// before the threads were joined) drops the sink without a commit: the
     /// temp file is removed and an existing destination is left intact.
     #[test]
-    fn req_lat_003_dropped_sink_removes_the_temp_file() {
+    fn dropped_sink_removes_the_temp_file() {
         let dir = fresh_dir("drop");
         let p = dir.join("t.csv");
         std::fs::write(&p, "keep me").unwrap();
@@ -2482,7 +2482,7 @@ mod tests {
     /// written directly, without a temp file.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_device_destination_is_written_directly() {
+    fn device_destination_is_written_directly() {
         let sink = open_latency_trace(&args(&["--latency-trace", "/dev/null"]))
             .unwrap()
             .unwrap();
@@ -2495,7 +2495,7 @@ mod tests {
     /// is refused before anything is created.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_trace_path_under_a_regular_file_is_refused() {
+    fn trace_path_under_a_regular_file_is_refused() {
         let dir = fresh_dir("notdir");
         let file = dir.join("trace.csv");
         std::fs::write(&file, "keep").unwrap();
@@ -2515,7 +2515,7 @@ mod tests {
     /// separator is a directory path, refused before anything is created;
     /// a new plain file name (also below a relative directory) still works.
     #[test]
-    fn req_lat_003_trailing_separator_trace_path_is_refused() {
+    fn trailing_separator_trace_path_is_refused() {
         let dir = fresh_dir("sep");
         for sep in ['/', std::path::MAIN_SEPARATOR] {
             let bad = format!("{}{sep}new{sep}", dir.display());
@@ -2545,7 +2545,7 @@ mod tests {
     /// anything is opened, so the start can never block on it.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_fifo_trace_destination_is_refused() {
+    fn fifo_trace_destination_is_refused() {
         let dir = fresh_dir("fifo");
         let fifo = dir.join("trace.fifo");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
@@ -2580,7 +2580,7 @@ mod tests {
     /// ends `0600`, so the rename never widens access.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_trace_commit_never_widens_permissions() {
+    fn trace_commit_never_widens_permissions() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("perm");
         for old in [0o600, 0o640] {
@@ -2623,7 +2623,7 @@ mod tests {
     /// trace with the new content; the destination's bits are not copied.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_existing_0644_destination_is_published_0600() {
+    fn existing_0644_destination_is_published_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("d0644");
         let p = dir.join("t.csv");
@@ -2642,7 +2642,7 @@ mod tests {
     /// replaced by an owner-only (`0600`) trace through the real commit.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_group_and_world_writable_destinations_are_published_0600() {
+    fn group_and_world_writable_destinations_are_published_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("dwide");
         for old in [0o664, 0o666] {
@@ -2671,7 +2671,7 @@ mod tests {
     /// gone, so no destination change at any moment reaches the result.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_destination_chmod_after_open_still_publishes_0600() {
+    fn destination_chmod_after_open_still_publishes_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("chmodrace");
         for late in [0o644, 0o666, 0o604] {
@@ -2779,7 +2779,7 @@ mod tests {
     /// environment, not a pass of the property.
     #[test]
     #[cfg(target_os = "linux")]
-    fn req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users() {
+    fn default_acl_dir_never_opens_the_trace_to_named_users() {
         use std::os::unix::fs::PermissionsExt as _;
         const NAMED: u32 = 65534;
         let dir = fresh_dir("acl");
@@ -2815,7 +2815,7 @@ mod tests {
                 );
             }
             eprintln!(
-                "SKIPPED req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users: POSIX ACLs unsupported here (errno {errno}) (set KP_REQUIRE_POSIX_ACL=1 to fail instead)"
+                "SKIPPED default_acl_dir_never_opens_the_trace_to_named_users: POSIX ACLs unsupported here (errno {errno}) (set KP_REQUIRE_POSIX_ACL=1 to fail instead)"
             );
             return;
         }
@@ -2871,7 +2871,7 @@ mod tests {
     /// target's bytes and `0644` are unchanged.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_symlinked_trace_path_publishes_0600() {
+    fn symlinked_trace_path_publishes_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("sym0644");
         let target = dir.join("target.csv");
@@ -2925,7 +2925,7 @@ mod tests {
     /// destination's name, so a destination whose name is 255 bytes (the
     /// usual file-name limit) still gets a temp file and commits.
     #[test]
-    fn req_lat_003_long_trace_file_name_still_commits() {
+    fn long_trace_file_name_still_commits() {
         let dir = fresh_dir("long");
         let name = format!("{}.csv", "t".repeat(251));
         assert_eq!(name.len(), 255);
@@ -3553,7 +3553,7 @@ mod tests {
     }
 
     /// Whether the POSIX ACL fixture of
-    /// `req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users`
+    /// `default_acl_dir_never_opens_the_trace_to_named_users`
     /// must be set up (gate 163 round 11, review 6070807835, R10): in CI
     /// (`GITHUB_ACTIONS=true`) or when `KP_REQUIRE_POSIX_ACL=1`.
     #[cfg(target_os = "linux")]
@@ -3592,7 +3592,7 @@ mod tests {
     /// configuration file keeps its bytes. A separate destination still
     /// opens.
     #[test]
-    fn req_lat_003_trace_destination_equal_to_the_config_is_refused() {
+    fn trace_destination_equal_to_the_config_is_refused() {
         let dir = fresh_dir("r11_config");
         let cfg = dir.join("session.toml");
         let c = cfg.to_str().unwrap().to_owned();
@@ -3664,7 +3664,7 @@ mod tests {
     /// the default one (`pin_app::ui::default_config_path`); a trace
     /// destination naming it is refused before anything is created.
     #[test]
-    fn req_lat_003_trace_destination_equal_to_the_default_config_is_refused() {
+    fn trace_destination_equal_to_the_default_config_is_refused() {
         let (default, _) = pin_app::ui::default_config_path();
         assert_eq!(super::config_path(&args(&[])).unwrap(), default);
         let existed = default.exists();
@@ -3694,7 +3694,7 @@ mod tests {
     /// `O_NONBLOCK` cleared again and written.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_direct_open_never_blocks_on_a_fifo() {
+    fn direct_open_never_blocks_on_a_fifo() {
         use super::open_direct;
         use std::io::Write as _;
         use std::os::fd::AsRawFd as _;
@@ -3767,7 +3767,7 @@ mod tests {
     /// `links/current/../trace.csv` still opens and publishes.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_first_save_symlink_then_dotdot_is_refused() {
+    fn first_save_symlink_then_dotdot_is_refused() {
         let dir = fresh_dir("r12_symlink_dotdot");
         let profiles = dir.join("profiles");
         std::fs::create_dir_all(profiles.join("player")).unwrap();
@@ -3816,7 +3816,7 @@ mod tests {
     /// resolved (a symlink there stays itself).
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_normalised_path_resolves_existing_ancestors_first() {
+    fn normalised_path_resolves_existing_ancestors_first() {
         use super::normalised_path;
         let dir = fresh_dir("r12_normalise");
         let root = std::fs::canonicalize(&dir).unwrap();
@@ -3849,7 +3849,7 @@ mod tests {
     /// run fails with `... is the configuration file: the trace was not
     /// published`. A distinct destination still publishes.
     #[test]
-    fn req_lat_003_config_saved_during_run_is_never_replaced_by_the_trace() {
+    fn config_saved_during_run_is_never_replaced_by_the_trace() {
         use super::finish_trace;
         use std::sync::atomic::AtomicBool;
         let dir = fresh_dir("r12_case");
@@ -3919,7 +3919,7 @@ mod tests {
     /// row or a frame lost to a full ring; never twice, never without a
     /// frame.
     #[test]
-    fn req_lat_003_first_frame_marker_on_the_shutdown_path() {
+    fn first_frame_marker_on_the_shutdown_path() {
         use super::{final_trace, first_frame_at_shutdown};
         let framed = final_trace(None, Some(engine_trace(1, 5)), 10);
         assert!(first_frame_at_shutdown(false, framed.as_ref()));

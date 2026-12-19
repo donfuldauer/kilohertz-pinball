@@ -147,7 +147,7 @@ fn dmd_renders() -> &'static DmdRenders {
 /// least 8/255. Writes `dmd_lit.png`, `dmd_off.png` and `diff_x16.png`
 /// (difference × 16, quad outline in green) after the checks.
 #[test]
-fn req_view_002_dmd_lit_vs_off_changes_only_the_quad() {
+fn dmd_lit_vs_off_changes_only_the_quad() {
     let d = dmd_renders();
     let n_vis = d.quad.count();
     println!(
@@ -252,7 +252,7 @@ fn tex_means(spec: DmdSpec, p: Pattern, dot_px: u32) -> (f64, f64) {
 /// off-independent quotient (half − off) / (lit − off) of a checkerboard
 /// frame also matches the texture's within 10 %.
 #[test]
-fn req_view_002_dmd_hdr_ratio_matches_texture_ratio() {
+fn dmd_hdr_ratio_matches_texture_ratio() {
     let d = dmd_renders();
     let inner = d.quad.erode(2);
     assert!(
@@ -419,7 +419,7 @@ fn snap_with_lamp(level: f32) -> FrameStateSnapshot {
 /// inside. Writes `translite_ul_lit.png`, `translite_lamp_off.png`,
 /// `translite_lamp_on.png` after the checks.
 #[test]
-fn req_view_002_translite_upright_and_lamp_changes_only_its_quad() {
+fn translite_upright_and_lamp_changes_only_its_quad() {
     let ctx = gpu();
     let v = translite_visuals();
     let (cam, cab) = standard();
@@ -563,7 +563,7 @@ fn no_cabinet(v: &TableVisuals) -> TableVisuals {
 /// (`DisplayAssets::score` is not optional), so `(true, false)` is not
 /// reachable here.
 #[test]
-fn req_view_002_backbox_shows_displays_reports_what_is_drawn() {
+fn backbox_shows_displays_reports_what_is_drawn() {
     let ctx = gpu();
     let v = grey();
     assert!(TableRenderOptions::default().backbox_displays);
@@ -634,7 +634,7 @@ fn req_view_002_backbox_shows_displays_reports_what_is_drawn() {
 /// byte; another override frame changes the frame (inside the display
 /// quad); going back restores the first frame byte for byte.
 #[test]
-fn req_view_002_display_redraw_only_on_change() {
+fn display_redraw_only_on_change() {
     let ctx = gpu();
     let v = grey();
     let spec = dmd_spec(v);
@@ -684,7 +684,7 @@ fn req_view_002_display_redraw_only_on_change() {
 /// cabinet renders the same frame for `backbox_displays` true and false.
 /// Standard camera, no ball.
 #[test]
-fn req_view_002_req_vis_003_no_backbox_display_frames_are_byte_identical() {
+fn no_backbox_display_frames_are_byte_identical() {
     let ctx = gpu();
     let v = grey();
     let spec = dmd_spec(v);
@@ -775,7 +775,7 @@ fn req_view_002_req_vis_003_no_backbox_display_frames_are_byte_identical() {
 /// drawn on the backbox), with and without an override set, for the
 /// default and the neutral post chains.
 #[test]
-fn req_view_003_cabinet_mode_playfield_frame_has_no_backbox_display() {
+fn cabinet_mode_playfield_frame_has_no_backbox_display() {
     let ctx = gpu();
     let v = grey();
     let spec = dmd_spec(v);

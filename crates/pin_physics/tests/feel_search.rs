@@ -513,7 +513,7 @@ fn feel_search_report() {
     let prev = evaluate(previous());
     let shipped = evaluate(Candidate::shipped()).expect("shipped defaults evaluate");
     let (best_score, fastest) = envelope(&coarse());
-    println!("KP-128 flipper feel parameter search (Appendix C bounds)");
+    println!("KP-128 flipper feel parameter search (physics defaults bounds)");
     println!(
         "Targets: cradled full shot {TARGET} ± {TOLERANCE} m/s at 50–70 %, ≥4 m/s at 35–85 %, samples {:?} of the 76 mm bat; unloaded stroke rest → EOS strictly inside {}–{} ms; Subphase 2.3 criteria 1–3 pass in this rig (dead spot ≤ 50 % of held at 50 % and 70 % contact with a flip beating held, drop catch, monotone shot spread; the zipper is geometry only).",
         FRACTIONS, STROKE.0, STROKE.1

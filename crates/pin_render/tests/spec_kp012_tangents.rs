@@ -44,7 +44,7 @@ fn quad_case(s: f32, flip_u: bool) -> (Vec<[f32; 4]>, Vec<V3>) {
 
 /// UV quad has t = +x and handedness +1, for several sizes.
 #[test]
-fn req_vis_004_quad_tangent_is_plus_x_with_positive_handedness() {
+fn quad_tangent_is_plus_x_with_positive_handedness() {
     for s in [0.01f32, 0.5, 1.0, 2.5, 100.0] {
         let (t, n) = quad_case(s, false);
         assert_eq!(t.len(), n.len());
@@ -62,7 +62,7 @@ fn req_vis_004_quad_tangent_is_plus_x_with_positive_handedness() {
 
 /// Reversed u gives t = -x and w = -1 so that w*cross(n,t) still follows +v.
 #[test]
-fn req_vis_004_quad_reversed_u_flips_tangent_and_handedness() {
+fn quad_reversed_u_flips_tangent_and_handedness() {
     for s in [0.1f32, 1.0, 3.0] {
         let (t, n) = quad_case(s, true);
         for (tv, nv) in t.iter().zip(&n) {
@@ -122,7 +122,7 @@ fn sphere_check(segments: u32, rings: u32, r: f32, strict_dir: bool) {
 /// UV sphere tangents are orthonormal, aligned with dP/du (> 0.999) and have
 /// w = -1 at every non-pole vertex; at fine tessellation, over several radii.
 #[test]
-fn req_vis_004_sphere_tangents_align_with_dp_du() {
+fn sphere_tangents_align_with_dp_du() {
     for (segs, rings, r) in [(128u32, 32u32, 1.0f32), (160, 64, 0.0135), (200, 48, 4.0)] {
         sphere_check(segs, rings, r, true);
     }
@@ -131,7 +131,7 @@ fn req_vis_004_sphere_tangents_align_with_dp_du() {
 /// Unit length, orthogonality and w = -1 hold for coarse tessellations too
 /// (direction is not asserted here since faceting dominates).
 #[test]
-fn req_vis_004_sphere_tangents_orthonormal_across_tessellations() {
+fn sphere_tangents_orthonormal_across_tessellations() {
     for segs in [3u32, 4, 7, 16, 33] {
         for rings in [2u32, 3, 5, 12] {
             sphere_check(segs, rings, 1.0, false);
@@ -141,7 +141,7 @@ fn req_vis_004_sphere_tangents_orthonormal_across_tessellations() {
 
 /// Invalid arguments are rejected with `GpuError::InvalidArgument`.
 #[test]
-fn req_vis_003_invalid_arguments_return_invalid_argument() {
+fn invalid_arguments_return_invalid_argument() {
     let p = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
     let n = [[0.0f32, 0.0, 1.0]; 3];
     let uv = [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]];
@@ -167,7 +167,7 @@ fn req_vis_003_invalid_arguments_return_invalid_argument() {
 
 /// Degenerate input stays finite, unit tangent for valid normals.
 #[test]
-fn req_vis_004_degenerate_input_is_finite_and_unit() {
+fn degenerate_input_is_finite_and_unit() {
     let n = [0.0f32, 0.0, 1.0];
     let tri = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
     // All UVs equal.
@@ -224,7 +224,7 @@ fn req_vis_004_degenerate_input_is_finite_and_unit() {
 
 /// R3: identical input gives bit-identical output.
 #[test]
-fn req_vis_004_deterministic_bit_identical() {
+fn deterministic_bit_identical() {
     let g = MeshGeometry::uv_sphere(1.0, 24, 12);
     let uvs: Vec<[f32; 2]> = g
         .positions
@@ -251,7 +251,7 @@ proptest! {
 
     /// Random valid small meshes give finite, unit, orthogonal tangents, |w| = 1.
     #[test]
-    fn req_vis_004_random_valid_meshes_orthonormal(
+    fn random_valid_meshes_orthonormal(
         verts in prop::collection::vec(
             ((-1.0f32..1.0, -1.0f32..1.0, -1.0f32..1.0), unit_vec(), (0.0f32..1.0, 0.0f32..1.0)),
             3..12,
@@ -276,7 +276,7 @@ proptest! {
 
     /// R11: arbitrary bit patterns never panic; Ok results are finite.
     #[test]
-    fn req_vis_003_hostile_bytes_never_panic(
+    fn hostile_bytes_never_panic(
         p in prop::collection::vec(any::<[u32; 3]>(), 0..8),
         n in prop::collection::vec(any::<[u32; 3]>(), 0..8),
         uv in prop::collection::vec(any::<[u32; 2]>(), 0..8),

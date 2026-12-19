@@ -539,7 +539,7 @@ fn geometry_and_buffer_budgets() {
 }
 
 #[test]
-fn req_vis_001_material_double_sided_parsing_and_defaults() {
+fn material_double_sided_parsing_and_defaults() {
     let bin = tri_bin();
     let extra = json!({
         "materials": [
@@ -590,7 +590,7 @@ fn req_vis_001_material_double_sided_parsing_and_defaults() {
 /// whole document is rejected with `AssetError::Gltf`, as for an overflowing
 /// `roughnessFactor`) and never panics.
 #[test]
-fn req_vis_001_non_bool_double_sided_is_a_gltf_error() {
+fn non_bool_double_sided_is_a_gltf_error() {
     let bin = tri_bin();
     for value in [
         json!(1),
@@ -634,7 +634,7 @@ mod double_sided_fuzz {
         /// R11: any `doubleSided` value loads without panicking;
         /// a bool is read as given and anything else is a `Gltf` error.
         #[test]
-        fn req_vis_001_double_sided_random_values_never_panic(value in json_value()) {
+        fn double_sided_random_values_never_panic(value in json_value()) {
             let bin = tri_bin();
             let extra = json!({"materials": [{"name": "m", "doubleSided": value.clone()}]});
             let gltf = serde_json::to_vec(&tri_gltf("b.bin", extra)).unwrap();

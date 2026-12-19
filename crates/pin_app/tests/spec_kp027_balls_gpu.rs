@@ -88,7 +88,7 @@ fn ball_disc(r: &pin_app::orchestrator::TableRenderer, p: V3, rad: f64) -> Mask 
 /// ball out (its mean luma at least half the identity's): no non-finite
 /// value reaches the frame.
 #[test]
-fn req_vis_002_ball_orientation_is_drawn() {
+fn ball_orientation_is_drawn() {
     let ctx = gpu();
     let t = Shipped::Apex;
     let v = visuals(t);
@@ -206,7 +206,7 @@ fn req_vis_002_ball_orientation_is_drawn() {
 /// seen (at least half the pixels change, counted over the pixels that are
 /// not clipped white in both the control and the no-ball frame).
 #[test]
-fn req_vis_007_held_ball_is_hidden() {
+fn held_ball_is_hidden() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut found = 0;

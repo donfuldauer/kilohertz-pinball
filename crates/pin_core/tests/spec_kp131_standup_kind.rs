@@ -35,7 +35,7 @@ fn parse(kind: &str, extra: &str) -> Result<MechDef, toml::de::Error> {
 /// `standup_target` parses to `MechKind::StandupTarget`, with
 /// the stand-up's own keys.
 #[test]
-fn req_vis_001_standup_target_parses() {
+fn standup_target_parses() {
     let d = parse(
         "standup_target",
         "switch = \"sw\"\nangle_deg = 30.0\nlayer = 1\nlength = 20.0\nheight = 30.0\nthickness = 4.0\n",
@@ -57,7 +57,7 @@ fn req_vis_001_standup_target_parses() {
 /// Serialising a stand-up gives `kind = "standup_target"` and
 /// the result parses back to an equal entry.
 #[test]
-fn req_vis_001_standup_target_round_trips() {
+fn standup_target_round_trips() {
     let d = parse("standup_target", "switch = \"sw\"\nangle_deg = 200.0\n").unwrap();
     let text = toml::to_string(&d).unwrap();
     assert!(
@@ -71,7 +71,7 @@ fn req_vis_001_standup_target_round_trips() {
 /// Every previous kind string still parses to its variant and
 /// serialises back to the same string; no previous kind became the new one.
 #[test]
-fn req_vis_001_previous_kinds_are_unchanged() {
+fn previous_kinds_are_unchanged() {
     for (s, k) in PREVIOUS {
         let d = parse(s, "").unwrap_or_else(|e| panic!("{s}: {e}"));
         assert_eq!(d.kind, k, "{s}");
@@ -83,7 +83,7 @@ fn req_vis_001_previous_kinds_are_unchanged() {
 
 /// An unknown kind (and near misses of the new one) is an error.
 #[test]
-fn req_vis_001_unknown_kind_is_an_error() {
+fn unknown_kind_is_an_error() {
     for s in [
         "standup",
         "stand_up_target",
@@ -101,7 +101,7 @@ fn req_vis_001_unknown_kind_is_an_error() {
 
 /// An unknown key on a stand-up entry is still rejected.
 #[test]
-fn req_vis_001_unknown_key_on_a_standup_is_rejected() {
+fn unknown_key_on_a_standup_is_rejected() {
     assert!(parse("standup_target", "").is_ok());
     assert!(parse("standup_target", "bogus = 1\n").is_err());
     assert!(parse("standup_target", "width = 3.0\n").is_err());
@@ -113,7 +113,7 @@ fn req_vis_001_unknown_key_on_a_standup_is_rejected() {
 /// `kind = "standup_target"`, re-parses equal, and an unknown key added to
 /// the stand-up's entry makes the table an error.
 #[test]
-fn req_vis_001_standup_in_a_whole_table() {
+fn standup_in_a_whole_table() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../pin_tablegen/tests/fixtures/spec_kp131/table.toml");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

@@ -220,7 +220,7 @@ const SECOND: [u8; 4] = [30, 170, 90, 255];
 /// is `Ok` and marks the display changed, the image is drawn with exactly
 /// its uploaded colour, and replacing it keeps the texture count (in place).
 #[test]
-fn req_view_002_lcd_image_upload_uses_owning_queue() {
+fn lcd_image_upload_uses_owning_queue() {
     let (_g, a, b) = setup!();
     let devices = [a.device(), b.device()];
     let spec = LcdSpec::new(32, 18).unwrap();
@@ -301,7 +301,7 @@ fn req_view_002_lcd_image_upload_uses_owning_queue() {
 /// context A takes frames through context B's queue: no panic, no
 /// validation error, and the lit dot centre shows the frame.
 #[test]
-fn req_view_002_dmd_frame_upload_uses_owning_queue() {
+fn dmd_frame_upload_uses_owning_queue() {
     let (_g, a, b) = setup!();
     let devices = [a.device(), b.device()];
     let spec = DmdSpec::new(16, 8, pin_core::schema::backglass::DmdColor::Rgb).unwrap();
@@ -360,7 +360,7 @@ fn req_view_002_dmd_frame_upload_uses_owning_queue() {
 /// context B: no panic, no validation error, and level 0 holds the uploaded
 /// image colour (the redraw is recorded and submitted on A).
 #[test]
-fn req_view_002_display_textures_use_owning_queue() {
+fn display_textures_use_owning_queue() {
     let (_g, a, b) = setup!();
     let devices = [a.device(), b.device()];
     let spec = LcdSpec::new(32, 18).unwrap();
@@ -423,7 +423,7 @@ fn target(ctx: &GpuContext, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView
 /// would compare lamp 0 with lamp 2's level and redraw), ignores
 /// unreferenced lamps, and allocates nothing on the unchanged path.
 #[test]
-fn req_view_002_needs_redraw_repeated_lamps_no_alloc() {
+fn needs_redraw_repeated_lamps_no_alloc() {
     let (_g, a, _b) = setup!();
     let plain = |c| BackglassLayer {
         image: solid(4, 3, c),

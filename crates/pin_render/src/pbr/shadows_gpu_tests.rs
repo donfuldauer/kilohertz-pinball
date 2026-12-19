@@ -125,8 +125,8 @@ fn enabled(filter: ShadowFilter, map_size: u32) -> ShadowSettings {
 /// floor facing it reflects `E / π`, at 60° incidence `E cos 60° / π`;
 /// `None` removes it again.
 #[test]
-fn req_vis_004_key_light_radiometry() {
-    let Some(ctx) = gpu("req_vis_004_key_light_radiometry") else {
+fn key_light_radiometry() {
+    let Some(ctx) = gpu("key_light_radiometry") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, 64, 64).unwrap();
@@ -257,8 +257,8 @@ fn crossing(profile: &[f32], x0: u32, level: f32) -> f32 {
 /// within 0.5 %); the shadow is dark; the 256-texel map gives a wider edge
 /// than the 2048 one; with shadows off the floor is uniformly lit.
 #[test]
-fn req_vis_004_box_shadow_edge_matches_projection() {
-    let Some(ctx) = gpu("req_vis_004_box_shadow_edge_matches_projection") else {
+fn box_shadow_edge_matches_projection() {
+    let Some(ctx) = gpu("box_shadow_edge_matches_projection") else {
         return;
     };
     let mut scene = EdgeScene::new(ctx);
@@ -407,8 +407,8 @@ fn ball_camera() -> PbrCamera {
 /// the map and the analytic term combine with `min`). A ball 6 radii above
 /// the floor adds no contact darkening (brief test 8).
 #[test]
-fn req_vis_004_ball_contact_shadow() {
-    let Some(ctx) = gpu("req_vis_004_ball_contact_shadow") else {
+fn ball_contact_shadow() {
+    let Some(ctx) = gpu("ball_contact_shadow") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, BALL_W, BALL_H).unwrap();
@@ -504,8 +504,8 @@ fn req_vis_004_ball_contact_shadow() {
 /// unshadowed-key + contact path combines with `min` (the region under the
 /// sphere is never darker than with the map alone plus contact).
 #[test]
-fn req_vis_004_contact_terms_without_map_caster() {
-    let Some(ctx) = gpu("req_vis_004_contact_terms_without_map_caster") else {
+fn contact_terms_without_map_caster() {
+    let Some(ctx) = gpu("contact_terms_without_map_caster") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, BALL_W, BALL_H).unwrap();
@@ -571,8 +571,8 @@ fn req_vis_004_contact_terms_without_map_caster() {
 /// unshadowed even with shadows enabled, and the main pass still renders
 /// the shadow afterwards; transparent draws cast no map shadow.
 #[test]
-fn req_vis_004_probe_faces_and_transparent_draws_cast_no_map_shadow() {
-    let Some(ctx) = gpu("req_vis_004_probe_faces_and_transparent_draws") else {
+fn probe_faces_and_transparent_draws_cast_no_map_shadow() {
+    let Some(ctx) = gpu("probe_faces_and_transparent_draws") else {
         return;
     };
     let (w, h) = (96u32, 96u32);
@@ -731,8 +731,8 @@ fn read_texture(
 /// Analytic guard: the shadowed floor beside the ball is darker with
 /// shadows on than off, and the far floor is the same.
 #[test]
-fn req_vis_004_visual_checklist_ball_on_playfield() {
-    let Some(ctx) = gpu("req_vis_004_visual_checklist_ball_on_playfield") else {
+fn visual_checklist_ball_on_playfield() {
+    let Some(ctx) = gpu("visual_checklist_ball_on_playfield") else {
         return;
     };
     let (w, h) = (1920u32, 1080u32);

@@ -171,7 +171,7 @@ fn both(bin: &[u8]) -> (u64, u64) {
 /// (`0x7fc00000` / `0x7ff8000000000000`), equal to native wasmtime, on an
 /// engine that does not canonicalise.
 #[test]
-fn canonicalised_operators_req_web_006() {
+fn canonicalised_operators() {
     for (name, e) in canon_f32() {
         let bin = module(&format!("(i64.extend_i32_u (i32.reinterpret_f32 {e}))"));
         let (native, instr) = both(&bin);
@@ -200,7 +200,7 @@ fn raw_engine_keeps_payloads() {
 /// copysign, reinterpret, load/store, select, local/global access,
 /// constants) keep their NaN bits, equal to native wasmtime.
 #[test]
-fn untouched_operators_keep_bits_req_web_006() {
+fn untouched_operators_keep_bits() {
     for (name, body, want) in untouched() {
         let (native, instr) = both(&module(&body));
         assert_eq!(native, want, "native {name}");
@@ -249,7 +249,7 @@ fn non_nan_results_unchanged() {
 /// The canonicalisation is uncharged: fuel and kill point of a
 /// float loop equal native wasmtime's.
 #[test]
-fn canonicalisation_uncharged_req_web_006() {
+fn canonicalisation_uncharged() {
     let bin = wat(&format!(
         r#"(module
           (func (export "run") (param i32) (result i64) (local $f f32) (local $d f64)

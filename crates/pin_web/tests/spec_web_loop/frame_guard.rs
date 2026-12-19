@@ -97,7 +97,7 @@ impl Scripted {
 /// t0 = 1000); `guard_stopped` and `owed` are reported; the clock is read
 /// once at the start and once after each executed tick.
 #[test]
-fn req_web_018_guard_stops_at_8_ms_not_before() {
+fn guard_stops_at_8_ms_not_before() {
     assert_eq!(FRAME_GUARD_MS, 8.0);
     for t0 in [0.0, 1000.0] {
         // 7.999 after tick 1 continues; 8.0 after tick 2 stops.
@@ -131,7 +131,7 @@ fn req_web_018_guard_stops_at_8_ms_not_before() {
 /// At least one tick runs when one is due, however slow it is;
 /// the guard does not "stop" a frame whose last due tick crossed 8 ms.
 #[test]
-fn req_web_018_guard_runs_at_least_one_tick() {
+fn guard_runs_at_least_one_tick() {
     let mut fl = FrameLoop::new(0.0).unwrap();
     let mut c = Scripted::new(&[0.0, 100.0]);
     let r = fl.frame(&mut Stub::new(), 10.0, &mut c.clock()).unwrap();
@@ -154,7 +154,7 @@ fn req_web_018_guard_runs_at_least_one_tick() {
 /// at the next frame, where the 50-tick cap applies afresh; a frame with
 /// nothing due never reads the clock.
 #[test]
-fn req_web_018_owed_ticks_stay_due_and_cap_applies_afresh() {
+fn owed_ticks_stay_due_and_cap_applies_afresh() {
     let mut fl = FrameLoop::new(0.0).unwrap();
     let mut sim = Stub::new();
     let mut c = Scripted::new(&[0.0, 7.0, 9.0]);
@@ -219,7 +219,7 @@ proptest! {
     /// script time, no step starts after that, and stepping resumes in the
     /// next frame.
     #[test]
-    fn req_web_018_fuel_callbacks_never_more_than_one_past_8_ms(
+    fn fuel_callbacks_never_more_than_one_past_8_ms(
         ns_per_fuel in 1u32..120,
         pattern in proptest::collection::vec(1u8..=2, 1..8),
         gaps in proptest::collection::vec(1u32..200, 1..60),
@@ -288,7 +288,7 @@ fn hundreds(from: u32, to: u32) -> Vec<f64> {
 /// the report says `too_slow`: false at 1999.9 ms, true at 2000.0 ms, and
 /// the message says the rules are too slow.
 #[test]
-fn req_web_018_too_slow_after_2_s_of_throttling() {
+fn too_slow_after_2_s_of_throttling() {
     assert_eq!(THROTTLE_LIMIT_MS, 2000.0);
     assert!(rules_too_slow_message().contains("rules too slow"));
     assert_eq!(rules_too_slow_message(), RULES_TOO_SLOW_MESSAGE);
@@ -333,7 +333,7 @@ fn req_web_018_too_slow_after_2_s_of_throttling() {
 /// One non-throttled frame in the middle resets the run; a
 /// hide/resume resets it.
 #[test]
-fn req_web_018_throttle_run_resets() {
+fn throttle_run_resets() {
     let mut sim = Stub::new();
     let mut fl = FrameLoop::new(0.0).unwrap();
     frames(&mut fl, &mut sim, &hundreds(1, 10));
@@ -367,7 +367,7 @@ fn req_web_018_throttle_run_resets() {
 /// frame per ms, each owing a tick because every tick costs 10 ms of script
 /// time, goes "too slow" at 2000 ms and never drops.
 #[test]
-fn req_web_018_guard_stops_count_as_throttled() {
+fn guard_stops_count_as_throttled() {
     let clock = AtomicU64::new(0f64.to_bits());
     let mut sim = Stub::charging(&clock, 10.0);
     let mut fl = FrameLoop::new(0.0).unwrap();
@@ -530,7 +530,7 @@ fn assert_hashes_unchanged(p: Pressure, hashes: &[(u64, u64, u64)]) {
 /// frames early, every tick's `state_hash` and `ext_hash` equal
 /// `headless::replay`'s, and tick 10 000 equals the golden.
 #[test]
-fn req_web_018_hashes_unchanged_under_guard() {
+fn hashes_unchanged_under_guard() {
     let (h, stops, dropped) = drive(Pressure::Guard);
     assert!(stops > 100, "the guard stopped {stops} frames");
     let _ = dropped;
@@ -541,7 +541,7 @@ fn req_web_018_hashes_unchanged_under_guard() {
 /// frame, the hashes are unchanged (dropping moves the epoch, never a tick
 /// number).
 #[test]
-fn req_web_018_hashes_unchanged_under_cap_drops() {
+fn hashes_unchanged_under_cap_drops() {
     let (h, _stops, dropped) = drive(Pressure::Cap);
     assert!(dropped >= 30_000, "dropped {dropped} ticks");
     assert_hashes_unchanged(Pressure::Cap, &h);
@@ -550,7 +550,7 @@ fn req_web_018_hashes_unchanged_under_cap_drops() {
 /// With no guard pressure and no drops the hashes are
 /// unchanged.
 #[test]
-fn req_web_018_hashes_unchanged_without_pressure() {
+fn hashes_unchanged_without_pressure() {
     let (h, stops, dropped) = drive(Pressure::None);
     assert_eq!((stops, dropped), (0, 0));
     assert_hashes_unchanged(Pressure::None, &h);

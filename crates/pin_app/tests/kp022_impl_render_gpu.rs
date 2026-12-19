@@ -344,7 +344,7 @@ fn reflection_pixel(
 /// red in its analytic reflection region (red ≥ 1.5 × green and blue) and
 /// is redder there than with the insert unlit (lamps[0] = 0).
 #[test]
-fn req_vis_004_chrome_ball_reflects_a_lit_red_insert() {
+fn chrome_ball_reflects_a_lit_red_insert() {
     let (w, h) = (1280, 720);
     let v = red_insert_table();
     let ball = ball_beside_insert();
@@ -383,7 +383,7 @@ fn req_vis_004_chrome_ball_reflects_a_lit_red_insert() {
 /// heights h1 and h2 brightens (lit minus unlit) by `(h2/h1)²` within
 /// 10 %, and by `albedo · I / (π d²)` within the documented tolerance.
 #[test]
-fn req_vis_004_floor_brightens_by_inverse_square() {
+fn floor_brightens_by_inverse_square() {
     let (w, h) = (320, 240);
     let floor = [0.0f32, -1.0, 0.0];
     let probe = |height: f32| {
@@ -453,7 +453,7 @@ fn req_vis_004_floor_brightens_by_inverse_square() {
 /// brightens the playfield by the tint-weighted amount (`rgb · a`); a
 /// flasher with a small radius does not reach beyond it.
 #[test]
-fn req_vis_004_gi_tint_and_flasher_reach() {
+fn gi_tint_and_flasher_reach() {
     let (w, h) = (320, 480);
     let gi_pos = [0.26, 0.50, 0.05];
     let with_gi = table(Vec::new(), vec![lamp(0, LampKind::Gi, gi_pos, [1.0; 3])]);
@@ -527,7 +527,7 @@ fn req_vis_004_gi_tint_and_flasher_reach() {
 /// tick after switching on than 100 ticks later and brightens
 /// monotonically; an LED insert is at full brightness by tick 5.
 #[test]
-fn req_vis_004_insert_warm_up_in_the_image() {
+fn insert_warm_up_in_the_image() {
     let (w, h) = (256, 384);
     let mut v = red_insert_table();
     v.lamp_sources[0].incandescent = true;
@@ -575,7 +575,7 @@ fn req_vis_004_insert_warm_up_in_the_image() {
 /// very first frame with three balls (budget 2) every ball renders (none
 /// black); a static scene does not flicker.
 #[test]
-fn req_vis_004_probe_wiring() {
+fn probe_wiring() {
     let (w, h) = (640, 480);
     let green = [0.0, 1.0, 0.0];
     let g_c = [0.24, 0.70, 0.0005];
@@ -641,7 +641,7 @@ fn req_vis_004_probe_wiring() {
 /// `gi` 0 and 1; each also checked analytically (no black void, no
 /// magenta, lit brighter than unlit, no white-out).
 #[test]
-fn req_vis_004_checklist_images() {
+fn checklist_images() {
     let load = |dir: PathBuf| {
         support::on_big_stack(move || {
             let checked = validate_table(&dir).unwrap();

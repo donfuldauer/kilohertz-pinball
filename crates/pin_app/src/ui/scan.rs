@@ -590,7 +590,7 @@ mod tests {
     /// The tables folder is the configured one, else
     /// `tables` next to the executable, else `./tables`.
     #[test]
-    fn req_view_006_resolve_tables_dir() {
+    fn tables_dir_is_configured_else_next_to_the_exe() {
         let exe = Path::new("/opt/kp/pin_app");
         assert_eq!(
             resolve_tables_dir(None, exe),
@@ -613,7 +613,7 @@ mod tests {
     /// `--table` (also `--table=x` and a malformed bare
     /// `--table`) disables the browser.
     #[test]
-    fn req_view_006_browser_dir_respects_the_table_flag() {
+    fn browser_dir_respects_the_table_flag() {
         let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let exe = Path::new("/opt/kp/pin_app");
         for args in [
@@ -636,7 +636,7 @@ mod tests {
     /// Inside a macOS `.app` the tables
     /// folder is `Contents/Resources/tables`.
     #[test]
-    fn req_view_006_resolve_tables_dir_macos_bundle() {
+    fn resolve_tables_dir_macos_bundle() {
         assert_eq!(
             resolve_tables_dir(None, Path::new("/x/K.app/Contents/MacOS/kilohertz-pinball")),
             PathBuf::from("/x/K.app/Contents/Resources/tables")
@@ -646,7 +646,7 @@ mod tests {
     /// `MacOS` / `Contents` names alone
     /// (wrong nesting, wrong case) do not trigger the bundle rule.
     #[test]
-    fn req_view_006_resolve_tables_dir_non_bundle_macos_names() {
+    fn resolve_tables_dir_non_bundle_macos_names() {
         for (exe, want) in [
             ("/x/MacOS/kilohertz-pinball", "/x/MacOS/tables"),
             ("/x/Other/MacOS/kilohertz-pinball", "/x/Other/MacOS/tables"),
@@ -670,7 +670,7 @@ mod tests {
     /// Windows and Linux layouts keep
     /// `<exe dir>/tables`.
     #[test]
-    fn req_view_006_resolve_tables_dir_windows_and_linux_unchanged() {
+    fn resolve_tables_dir_windows_and_linux_unchanged() {
         assert_eq!(
             resolve_tables_dir(None, Path::new("C:/Games/K/kilohertz-pinball.exe")),
             PathBuf::from("C:/Games/K/tables")
@@ -684,7 +684,7 @@ mod tests {
     /// A configured folder wins, also
     /// for a bundle executable path; `browser_dir` follows the same rules.
     #[test]
-    fn req_view_006_configured_and_browser_dir_with_macos_bundle() {
+    fn configured_and_browser_dir_with_macos_bundle() {
         let exe = Path::new("/x/K.app/Contents/MacOS/kilohertz-pinball");
         assert_eq!(
             resolve_tables_dir(Some(Path::new("/data/t")), exe),

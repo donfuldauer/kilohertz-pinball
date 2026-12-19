@@ -627,7 +627,7 @@ fn angle_deg(n: V3, toward: V3) -> f64 {
 /// is rotated by 30 degrees). The same holds with the light sweeping toward -x
 /// for a -x tilt; and the +x map lit from -x follows the same oracle.
 #[test]
-fn req_vis_004_normal_map_tilt_x_matches_cosine_lobe() {
+fn normal_map_tilt_x_matches_cosine_lobe() {
     let ctx = need_gpu!();
     let (t, _, nn) = quad_frame();
     assert!(
@@ -676,7 +676,7 @@ fn req_vis_004_normal_map_tilt_x_matches_cosine_lobe() {
 /// analytic lobe swept along its own tilt direction and peaks at 30 degrees,
 /// and the +B map is brighter with the light on the world -y side than on +y.
 #[test]
-fn req_vis_004_normal_map_tilt_y_handedness() {
+fn normal_map_tilt_y_handedness() {
     let ctx = need_gpu!();
     let (_, b, _) = quad_frame();
     assert!(
@@ -717,7 +717,7 @@ fn req_vis_004_normal_map_tilt_y_handedness() {
 /// Acceptance 1 (`normal_scale`): scale 0.5 on the 30-degree map
 /// matches the analytic lobe of the decoded normal with x, y halved (3 %).
 #[test]
-fn req_vis_004_normal_scale_half_matches_analytic() {
+fn normal_scale_half_matches_analytic() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let mesh = quad_mesh(&mut r, 1.0);
@@ -764,7 +764,7 @@ fn full_quad_render(
 /// renders byte-identically to no normal map, for a Lambert and for a full
 /// specular material under a light and the environment.
 #[test]
-fn req_vis_004_normal_scale_zero_is_no_map() {
+fn normal_scale_zero_is_no_map() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let mut r = renderer(ctx);
@@ -866,7 +866,7 @@ fn flatten(t: [[u8; 4]; 4]) -> Vec<u8> {
 /// Repeat and 16x16 Clamp, on a flat quad and a curved UV sphere, with a base
 /// colour texture present, full f16 image compared.
 #[test]
-fn req_vis_004_identity_normal_map_is_byte_identical() {
+fn identity_normal_map_is_byte_identical() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let quad = quad_mesh(&mut r, 1.0);
@@ -965,7 +965,7 @@ fn render_sphere(
 /// minified through its mip chain, under light + environment, light only and
 /// environment only.
 #[test]
-fn req_vis_004_constant_metallic_roughness_matches_uniform() {
+fn constant_metallic_roughness_matches_uniform() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let sphere = sphere_mesh(&mut r, 0.5, 1.0);
@@ -1021,7 +1021,7 @@ fn req_vis_004_constant_metallic_roughness_matches_uniform() {
 /// byte-identical to no MR texture, and the texture really is in use (a
 /// non-neutral texel changes the image).
 #[test]
-fn req_vis_004_neutral_metallic_roughness_is_byte_identical() {
+fn neutral_metallic_roughness_is_byte_identical() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let sphere = sphere_mesh(&mut r, 0.5, 1.0);
@@ -1086,7 +1086,7 @@ fn occ_material() -> MaterialParams {
 /// strength 0 (R = 64) is byte-identical to no occlusion texture, under light
 /// + environment.
 #[test]
-fn req_vis_004_neutral_occlusion_is_byte_identical() {
+fn neutral_occlusion_is_byte_identical() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let sphere = sphere_mesh(&mut r, 0.5, 1.0);
@@ -1114,7 +1114,7 @@ fn req_vis_004_neutral_occlusion_is_byte_identical() {
 /// {64, 128} and s in {1, 0.5}. c = 128 at s = 1 gives about 0.502, not the
 /// about 0.216 an sRGB decode would give.
 #[test]
-fn req_vis_004_constant_occlusion_scales_environment() {
+fn constant_occlusion_scales_environment() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let sphere = sphere_mesh(&mut r, 0.5, 1.0);
@@ -1181,7 +1181,7 @@ fn req_vis_004_constant_occlusion_scales_environment() {
 /// environment the result is `light-only + occ x environment-only` (1 % per
 /// region mean), and with emission + environment `emission + occ x env`.
 #[test]
-fn req_vis_004_occlusion_spares_direct_light_and_emission() {
+fn occlusion_spares_direct_light_and_emission() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let sphere = sphere_mesh(&mut r, 0.5, 1.0);
@@ -1291,7 +1291,7 @@ fn req_vis_004_occlusion_spares_direct_light_and_emission() {
 /// environment renders finite output; (d) constant MR with identity normal
 /// and base colour equals the uniform-parameter render (one f16 ULP).
 #[test]
-fn req_vis_004_combined_set() {
+fn combined_set() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let mut r = renderer(ctx);
@@ -1426,7 +1426,7 @@ fn dome_map(size: u32) -> Vec<u8> {
 /// Item 7: a single-colour (1x1) non-neutral normal map renders
 /// the same under Repeat and Clamp for UVs within 0..1.
 #[test]
-fn req_vis_004_normal_map_single_texel_wrap_agnostic() {
+fn normal_map_single_texel_wrap_agnostic() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let mut r = renderer(ctx);
@@ -1464,7 +1464,7 @@ fn req_vis_004_normal_map_single_texel_wrap_agnostic() {
 /// each 4x4 cell centre (a texel centre on a pixel centre) matches the
 /// analytic Lambert value of its texel's decoded normal within 3 %.
 #[test]
-fn req_vis_004_normal_map_repeat_and_clamp_wrap() {
+fn normal_map_repeat_and_clamp_wrap() {
     let ctx = need_gpu!();
     // 76 px per metre: cell centres (world +-0.125, +-0.375) are pixel centres.
     let cam = Cam::with_quad_pixels(76.0, 40.0);
@@ -1592,7 +1592,7 @@ const SLOTS: [&str; 5] = [
 /// create nothing: ids from successful calls stay valid and distinct and a
 /// following valid call works.
 #[test]
-fn req_vis_004_validation_errors() {
+fn validation_errors() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let mut r = renderer(ctx);
@@ -1781,7 +1781,7 @@ fn quad_sphere_like(
 /// renders byte-identically to the #93 `create_material_textures(None, None,
 /// 1.0)` id.
 #[test]
-fn req_vis_004_empty_set_matches_kp013_defaults() {
+fn empty_set_matches_kp013_defaults() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let quad = quad_mesh(&mut r, 1.0);
@@ -1847,7 +1847,7 @@ impl Pcg {
 /// under a light and the environment is finite (no NaN / inf in the f16
 /// readback).
 #[test]
-fn req_vis_004_random_bytes_never_panic() {
+fn random_bytes_never_panic() {
     let ctx = need_gpu!();
     let mut r = PbrRenderer::new(ctx, 32, 32).expect("renderer");
     let quad = quad_mesh(&mut r, 1.0);
@@ -1946,7 +1946,7 @@ fn wide_camera(aspect: f32) -> PbrCamera {
 /// highlight rises as roughness falls; the occluded sphere is darker in its
 /// ambient-lit region.
 #[test]
-fn req_vis_004_sample_images() {
+fn sample_images() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let mut r = renderer(ctx);

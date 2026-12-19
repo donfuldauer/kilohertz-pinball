@@ -90,7 +90,7 @@ fn failed_text(r: Result<(String, Vec<String>), CliError>) -> String {
 /// pre-existing nodes, a non-collider; the bundle validates clean through
 /// `validate_bundle` and `pin_tablegen validate`.
 #[test]
-fn req_vis_001_kit3_bundle_validates_clean() {
+fn kit3_bundle_validates_clean() {
     let g = kit3_generated();
     let b = Bundle::with(&g, "kit3_clean");
     let (_, scene) = b.load();
@@ -126,7 +126,7 @@ fn req_vis_001_kit3_bundle_validates_clean() {
 /// UndrawnCollider naming the spline at `table.toml: splines[i]`, through
 /// `validate_bundle` and the `validate` command.
 #[test]
-fn req_vis_001_validate_rejects_an_undrawn_wireform() {
+fn validate_rejects_an_undrawn_wireform() {
     let g = kit3_generated();
     let b = Bundle::with(&g, "kit3_undrawn");
     // The node and its mesh carry the name.
@@ -156,7 +156,7 @@ fn req_vis_001_validate_rejects_an_undrawn_wireform() {
 /// A plastic raised 1 mm in the glb (every
 /// vertex) is a ColliderVisualMismatch naming `part:plastic_k`.
 #[test]
-fn req_vis_004_validate_rejects_a_raised_plastic() {
+fn validate_rejects_a_raised_plastic() {
     let g = kit3_generated();
     let b = Bundle::with(&g, "kit3_raised");
     let (table, mut scene) = b.load();

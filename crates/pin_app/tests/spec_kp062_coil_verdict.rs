@@ -107,7 +107,7 @@ fn names_coil(v: &Verdict) -> bool {
 /// The head-shaped row (coil in the applying tick, the bat at
 /// 1 degree 6 ticks later) passes check a.
 #[test]
-fn req_lat_005_head_shaped_row_passes_check_a() {
+fn head_shaped_row_passes_check_a() {
     let p = params();
     assert!(
         p.coil_to_move_ticks >= 6,
@@ -127,7 +127,7 @@ fn req_lat_005_head_shaped_row_passes_check_a() {
 /// 1 degree within the old total bound (apply + 8 ticks) fails check a, and
 /// the failure names `coil_tick`.
 #[test]
-fn req_lat_005_acceptance_late_coil_within_old_total_bound_fails() {
+fn acceptance_late_coil_within_old_total_bound_fails() {
     let p = params();
     // Documented expectation: the two default legs sum to at most the old
     // single bound of 8 ticks.
@@ -150,7 +150,7 @@ fn req_lat_005_acceptance_late_coil_within_old_total_bound_fails() {
 /// The apply-to-coil bound is inclusive: `coil_energise_ticks`
 /// passes, one more fails.
 #[test]
-fn req_lat_005_apply_to_coil_bound_is_inclusive() {
+fn apply_to_coil_bound_is_inclusive() {
     let p = params();
     let ce = p.coil_energise_ticks;
     assert!(eval(press_cm(ce, 0), &p).a.passed());
@@ -162,7 +162,7 @@ fn req_lat_005_apply_to_coil_bound_is_inclusive() {
 /// Coil at the applying tick and `move - coil ==
 /// coil_to_move_ticks` passes; one more fails.
 #[test]
-fn req_lat_005_coil_to_move_bound_is_inclusive() {
+fn coil_to_move_bound_is_inclusive() {
     let p = params();
     let cm = p.coil_to_move_ticks;
     let v = eval(press_cm(0, cm), &p);
@@ -176,7 +176,7 @@ fn req_lat_005_coil_to_move_bound_is_inclusive() {
 /// a widened apply-to-coil leg, where the move still follows the applying
 /// tick).
 #[test]
-fn req_lat_005_move_before_coil_fails() {
+fn move_before_coil_fails() {
     let p = params();
     let ce = p.coil_energise_ticks;
     let v = eval(press(Some(APPLY + ce), Some(APPLY + ce - 1)), &p);
@@ -194,7 +194,7 @@ fn req_lat_005_move_before_coil_fails() {
 
 /// A coil before the applying tick fails.
 #[test]
-fn req_lat_005_coil_before_apply_fails() {
+fn coil_before_apply_fails() {
     let v = eval(press(Some(APPLY - 1), Some(APPLY)), &params());
     assert!(!v.a.passed());
     assert!(names_coil(&v), "{:?}", v.a.failures);
@@ -203,7 +203,7 @@ fn req_lat_005_coil_before_apply_fails() {
 /// A press with a move but no `coil_tick` fails (outside the
 /// end tail) and the failure names `coil_tick`.
 #[test]
-fn req_lat_005_missing_coil_with_move_fails() {
+fn missing_coil_with_move_fails() {
     let v = eval(press(None, Some(APPLY + 1)), &params());
     assert!(!v.a.passed());
     assert!(names_coil(&v), "{:?}", v.a.failures);
@@ -222,7 +222,7 @@ fn eval_with_end(row: Row, run_end: u64, p: &Params) -> Verdict {
 /// its applying tick ended within the tail of `run_end_ns` and it was
 /// stamped at or before `run_end_ns`.
 #[test]
-fn req_lat_005_missing_coil_passes_only_in_end_tail() {
+fn missing_coil_passes_only_in_end_tail() {
     let p = params();
     let tail = tail_ticks(&p);
     let row = press(None, None);
@@ -240,7 +240,7 @@ fn req_lat_005_missing_coil_passes_only_in_end_tail() {
 
 /// A press with a coil but no move follows the same tail rule.
 #[test]
-fn req_lat_005_coil_without_move_follows_the_tail_rule() {
+fn coil_without_move_follows_the_tail_rule() {
     let p = params();
     let tail = tail_ticks(&p);
     let row = press(Some(APPLY), None);
@@ -274,7 +274,7 @@ fn stalled(c: u64, m: u64) -> Row {
 
 /// A stall adds no allowance to either tick leg.
 #[test]
-fn req_lat_005_stall_adds_no_allowance_to_the_tick_legs() {
+fn stall_adds_no_allowance_to_the_tick_legs() {
     let p = params();
     let (ce, cm) = (p.coil_energise_ticks, p.coil_to_move_ticks);
     let ok = eval(stalled(ce, cm), &p);
@@ -310,7 +310,7 @@ fn frames_after(move_tick: u64) -> Vec<Frame> {
 /// fine (check b keeps `move_tick`): check b is the same as for the in-time
 /// row with the same move.
 #[test]
-fn req_lat_001_late_coil_does_not_fail_check_b() {
+fn late_coil_does_not_fail_check_b() {
     let p = params();
     let mv = APPLY + 8;
     let frame = |mut r: Row| {
@@ -335,7 +335,7 @@ fn req_lat_001_late_coil_does_not_fail_check_b() {
 /// Releases and non-flipper presses are ignored by the coil
 /// rules (no `coil_tick`, or one far out of bounds).
 #[test]
-fn req_lat_005_release_and_non_flipper_rows_are_ignored() {
+fn release_and_non_flipper_rows_are_ignored() {
     let p = params();
     let press_row = press_cm(0, 1);
     let release = Row {
@@ -451,7 +451,7 @@ fn text(header: &str, row: &str) -> String {
 /// accepted as `None`), and rejects a 19-column trace, a non-integer
 /// `coil_tick` and a 21-field row.
 #[test]
-fn req_lat_005_parser_width_and_coil_field() {
+fn parser_width_and_coil_field() {
     let f = fields();
     let t = parse_trace(&text(HEADER20, &f.join(","))).expect("20 columns");
     assert_eq!(t.rows.len(), 1);
@@ -505,7 +505,7 @@ proptest! {
     /// R11: `parse_trace` never panics on arbitrary bytes, nor on a valid
     /// trace with a field replaced or with a truncation.
     #[test]
-    fn req_lat_005_parse_trace_survives_random_bytes(
+    fn parse_trace_survives_random_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..300),
         idx in 0usize..20,
         junk in ".{0,24}",
@@ -526,7 +526,7 @@ proptest! {
     /// `move = coil + m` passes check a iff `c <= coil_energise_ticks` and
     /// `m <= coil_to_move_ticks`.
     #[test]
-    fn req_lat_005_check_a_iff_both_legs_in_bound(c in 0u64..12, m in 0u64..14) {
+    fn check_a_iff_both_legs_in_bound(c in 0u64..12, m in 0u64..14) {
         let p = params();
         let v = eval(press_cm(c, m), &p);
         let want = c <= p.coil_energise_ticks && m <= p.coil_to_move_ticks;

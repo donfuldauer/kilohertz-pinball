@@ -51,7 +51,7 @@ fn golden_last() -> (u64, u64, u64, u64) {
 /// The expected constants are the committed golden's tick
 /// 10 000 hashes.
 #[test]
-fn req_web_009_expected_constants_equal_golden() {
+fn expected_constants_equal_golden() {
     let (tick, state, ext, _queue) = golden_last();
     assert_eq!(FIXTURE_TICKS, 10_000);
     assert_eq!(tick, FIXTURE_TICKS);
@@ -63,7 +63,7 @@ fn req_web_009_expected_constants_equal_golden() {
 /// R3: replaying the embedded CI fixture gives the expected
 /// (state_hash, ext_hash), ten times in a row.
 #[test]
-fn req_web_009_sim_fixture_matches_expected_ten_times() {
+fn sim_fixture_matches_expected_ten_times() {
     big_stack(|| {
         for i in 0..10 {
             assert_eq!(
@@ -100,7 +100,7 @@ const SPIKE_REFERENCE: [(&str, u64); 15] = [
 /// The glam operation digests have the 15 names in the
 /// specified order, are deterministic, and equal `EXPECTED_GLAM_OPS`.
 #[test]
-fn req_web_009_glam_ops_names_order_determinism() {
+fn glam_ops_names_order_determinism() {
     let names = [
         "quat_mul",
         "quat_normalize",
@@ -140,7 +140,7 @@ fn req_web_009_glam_ops_names_order_determinism() {
 /// lists them; if they differ the failure prints both sets so the
 /// Orchestrator can decide whether the spike measured an older tree).
 #[test]
-fn req_web_009_glam_ops_match_spike_reference() {
+fn glam_ops_match_spike_reference() {
     let got = glam_ops_digests();
     let fmt = |s: &[(&str, u64)]| {
         s.iter()
@@ -161,7 +161,7 @@ fn req_web_009_glam_ops_match_spike_reference() {
 
 /// The brief's corpus line is the committed one.
 #[test]
-fn req_web_009_cstack_corpus_line_committed() {
+fn cstack_corpus_line_committed() {
     let text = std::fs::read_to_string(crate_file("tests/fixtures/corpus/lua_outcomes.txt"))
         .expect("lua_outcomes.txt");
     assert!(text.lines().any(|l| l
@@ -172,7 +172,7 @@ fn req_web_009_cstack_corpus_line_committed() {
 /// default features.
 #[cfg(feature = "lua")]
 #[test]
-fn req_web_009_lua_cstack_check_passes() {
+fn lua_cstack_check_passes() {
     big_stack(|| {
         assert_eq!(lua_cstack_check(), Check::Pass);
         assert_eq!(lua_cstack_check(), Check::Pass, "a second run passes too");
@@ -182,7 +182,7 @@ fn req_web_009_lua_cstack_check_passes() {
 /// Without the `lua` feature the check is skipped.
 #[cfg(not(feature = "lua"))]
 #[test]
-fn req_web_009_lua_cstack_check_skipped_without_lua() {
+fn lua_cstack_check_skipped_without_lua() {
     assert!(matches!(lua_cstack_check(), Check::Skipped(_)));
 }
 
@@ -192,7 +192,7 @@ fn req_web_009_lua_cstack_check_skipped_without_lua() {
 /// above is not; 0 ticks, NaN and negative elapsed are `Jit`; infinite
 /// elapsed is `NoJit`; huge tick counts do not panic.
 #[test]
-fn req_web_009_judge_speed_boundaries() {
+fn judge_speed_boundaries() {
     assert_eq!(NO_JIT_US_PER_TICK, 100.0);
     assert!(NO_JIT_MESSAGE.contains("this browser runs WebAssembly without a JIT"));
     let cases = [
@@ -240,7 +240,7 @@ proptest! {
     /// away from the exact boundary, and is monotone: more elapsed time
     /// never turns `NoJit` into `Jit`.
     #[test]
-    fn req_web_009_judge_speed_total_and_monotone(
+    fn judge_speed_total_and_monotone(
         ticks in prop_oneof![Just(0u64), 1u64..20_000, any::<u64>()],
         a in any::<f64>(),
         b in any::<f64>(),
@@ -280,7 +280,7 @@ fn checks() -> [Check; 3] {
 /// yet leaves the engine supported; a NoJit report is unsupported and its
 /// summary carries the no-JIT message.
 #[test]
-fn req_web_009_report_logic_all_combinations() {
+fn report_logic_all_combinations() {
     for sim in checks() {
         for glam in checks() {
             for cstack in checks() {
@@ -381,7 +381,7 @@ fn run_with_jump(jump: f64) -> (SelfTestReport, u32) {
 /// gives 5.0 us per tick, a JIT, all three checks passing and a PASS
 /// summary.
 #[test]
-fn req_web_009_run_fast_clock_passes() {
+fn run_fast_clock_passes() {
     let (r, reads) = run_with_jump(50.0);
     assert!(reads >= 2, "{reads} clock reads");
     assert_eq!(r.sim, Check::Pass);
@@ -399,7 +399,7 @@ fn req_web_009_run_fast_clock_passes() {
 /// gives 500 us per tick: NoJit, unsupported, the checks still all ran
 /// and passed, and the summary carries the no-JIT message.
 #[test]
-fn req_web_009_run_slow_clock_reports_no_jit() {
+fn run_slow_clock_reports_no_jit() {
     let (r, reads) = run_with_jump(5_000.0);
     assert!(reads >= 2, "{reads} clock reads");
     assert_eq!(r.us_per_tick, 500.0);

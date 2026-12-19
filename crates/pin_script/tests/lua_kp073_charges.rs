@@ -142,7 +142,7 @@ fn n_max(body: &str) -> u64 {
 /// KHZ patches 5 and 15: the budget edge of each number <-> text
 /// and math operation equals the value measured before KHZ 30/32/36.
 #[test]
-fn req_web_005_kp073_charges_are_unchanged() {
+fn kp073_charges_are_unchanged() {
     let mut mismatches = Vec::new();
     for (name, body, want) in OPS {
         let got = n_max(body);

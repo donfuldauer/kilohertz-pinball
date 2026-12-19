@@ -275,7 +275,7 @@ mod tests {
     /// The error wasmtime reports for each trap
     /// kind is exactly `HostTrap::text` of the shared host.
     #[test]
-    fn wasmtime_reports_the_shared_trap_text_req_web_006() {
+    fn wasmtime_reports_the_shared_trap_text() {
         use HostTrap as T;
         let cases: &[(&str, HostTrap)] = &[
             (

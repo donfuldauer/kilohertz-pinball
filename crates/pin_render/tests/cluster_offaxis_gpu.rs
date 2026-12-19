@@ -697,25 +697,25 @@ fn run_case(c: Case) {
 
 /// Cabinet-style off-axis projection at 9:16, shift (0.5, 0).
 #[test]
-fn req_cam_004_edge_lights_portrait_shift_x() {
+fn edge_lights_portrait_shift_x() {
     run_case(CASES[0]);
 }
 
 /// Cabinet-style off-axis projection at 9:16, shift (0.4, -0.3).
 #[test]
-fn req_cam_004_edge_lights_portrait_shift_xy() {
+fn edge_lights_portrait_shift_xy() {
     run_case(CASES[1]);
 }
 
 /// Cabinet-style off-axis projection at 16:9, shift (0.5, 0).
 #[test]
-fn req_cam_004_edge_lights_landscape_shift_x() {
+fn edge_lights_landscape_shift_x() {
     run_case(CASES[2]);
 }
 
 /// Cabinet-style off-axis projection at 16:9, shift (0.4, -0.3).
 #[test]
-fn req_cam_004_edge_lights_landscape_shift_xy() {
+fn edge_lights_landscape_shift_xy() {
     run_case(CASES[3]);
 }
 
@@ -723,7 +723,7 @@ fn req_cam_004_edge_lights_landscape_shift_xy() {
 /// mirrored shift gives mirrored luminance profiles: the world is mirrored, so the whole
 /// image is the mirror image, whatever the cluster layout does.
 #[test]
-fn req_cam_004_mirrored_light_pairs_give_mirrored_images() {
+fn mirrored_light_pairs_give_mirrored_images() {
     let ctx = need_gpu!();
     for c in CASES {
         for mirror in [[true, false], [false, true], [true, true]] {

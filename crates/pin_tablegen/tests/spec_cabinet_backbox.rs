@@ -1125,7 +1125,7 @@ fn json_names(j: &Json, key: &str) -> Vec<String> {
 /// within 1 mm; the display window aspect matches the score display mode within 2 %"
 /// (contract A, C, D, E): every preset passes checks (a) to (g).
 #[test]
-fn req_cab_001_backbox_matches_every_preset() {
+fn backbox_matches_every_preset() {
     for id in PRESETS {
         let g = preset(id);
         assert_eq!(g.backbox.front_profile, BackboxFrontProfile::Flat);
@@ -1137,7 +1137,7 @@ fn req_cab_001_backbox_matches_every_preset() {
 /// preset numbers this suite derives its expectations from, and the absolute backbox top
 /// (1930 mm classic, 1911 mm modern) and the DMD / LCD display aspects.
 #[test]
-fn req_cab_001_preset_sanity_absolute_numbers() {
+fn preset_sanity_absolute_numbers() {
     for (id, top, kind, px) in [
         ("classic_standard", 1930.0, ScoreDisplayKind::Dmd, [128, 32]),
         ("classic_widebody", 1930.0, ScoreDisplayKind::Dmd, [128, 32]),
@@ -1166,7 +1166,7 @@ fn req_cab_001_preset_sanity_absolute_numbers() {
 /// Contract C, item 33: overrides with 1, 3 and 8 grilles give that
 /// many discs, each at its data position and diameter.
 #[test]
-fn req_cab_003_grille_count_is_data() {
+fn grille_count_is_data() {
     let one = "[backbox]\ngrilles = [{ u = 0.0, v = 30.0, diameter = 40.0 }]\n".to_owned();
     let three = "[backbox]\ngrilles = [{ u = -290.0, v = 100.0, diameter = 100.0 }, \
                  { u = 290.0, v = 100.0, diameter = 100.0 }, \
@@ -1195,7 +1195,7 @@ fn req_cab_003_grille_count_is_data() {
 /// Contract G, zero grilles: either Ok with the JSON `nodes` array still listing
 /// all 37 names (and the file loads), or `GenError` naming `backbox.grilles`; never a panic.
 #[test]
-fn req_cab_001_zero_grilles_ok_with_37_names_or_named_error() {
+fn zero_grilles_ok_with_37_names_or_named_error() {
     for id in PRESETS {
         let mut g = preset(id);
         g.backbox.grilles.clear();
@@ -1216,7 +1216,7 @@ fn req_cab_001_zero_grilles_ok_with_37_names_or_named_error() {
 /// reaches zb + H and spans [Y0, Y0 + D], a non-flat top dips below the apex by the contract's
 /// amount, and the display quad keeps its data size; the angled-front display tilts up 10 deg.
 #[test]
-fn req_cab_003_front_and_top_profiles() {
+fn front_and_top_profiles() {
     let fronts = [BackboxFrontProfile::Flat, BackboxFrontProfile::Angled];
     let tops = [
         BackboxTopProfile::Flat,
@@ -1328,7 +1328,7 @@ fn lower_opening_for_arch(g: &mut CabinetGeometry) {
 /// above the arched crown at +-opening width/2, so arched there is `backbox.top_profile`.
 /// (Recorded.)
 #[test]
-fn req_cab_003_modern_standard_arched_is_top_profile_error() {
+fn modern_standard_arched_is_top_profile_error() {
     let mut g = preset("modern_standard");
     let bb = &g.backbox;
     let w = f64::from(bb.width);
@@ -1358,7 +1358,7 @@ fn same_mesh(a: &MeshData, b: &MeshData) -> bool {
 /// (a) to (g) hold against the new data, and the file changes) and leaves the first 28 nodes'
 /// meshes identical.
 #[test]
-fn req_cab_003_backbox_overrides_are_data() {
+fn backbox_overrides_are_data() {
     let overrides: [(&str, &str); 19] = [
         ("width +", "[backbox]\nwidth = 760.0\n"),
         ("width -", "[backbox]\nwidth = 700.0\n"),
@@ -1435,7 +1435,7 @@ fn req_cab_003_backbox_overrides_are_data() {
 /// Contract E / surface list: the blades follow the mount
 /// data (inset, height, pitch) and the body.
 #[test]
-fn req_cab_003_blades_follow_mount_and_body() {
+fn blades_follow_mount_and_body() {
     for id in PRESETS {
         for text in [
             "[mount]\ninset = 60.0\n",

@@ -221,8 +221,8 @@ impl Scene {
 /// with MSAA ×4); and the set without them matches the untextured render
 /// within one f16 ULP (the #93 tolerance).
 #[test]
-fn req_vis_004_identity_textures_are_byte_identical_to_none() {
-    let Some(ctx) = gpu("req_vis_004_identity_textures_are_byte_identical_to_none") else {
+fn identity_textures_are_byte_identical_to_none() {
+    let Some(ctx) = gpu("identity_textures_are_byte_identical_to_none") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -308,8 +308,8 @@ fn req_vis_004_identity_textures_are_byte_identical_to_none() {
 /// `create_material_textures(base, emissive, s)` is the set with only those
 /// fields: byte-identical renders.
 #[test]
-fn req_vis_004_create_material_textures_equals_the_set() {
-    let Some(ctx) = gpu("req_vis_004_create_material_textures_equals_the_set") else {
+fn create_material_textures_equals_the_set() {
+    let Some(ctx) = gpu("create_material_textures_equals_the_set") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -368,8 +368,8 @@ fn window() -> f32 {
 /// Lambert radiance (albedo / π) · E · cos(θ − tilt) within 3 % over the
 /// quad interior, for θ in −30°..60°; the flat quad gives cos θ.
 #[test]
-fn req_vis_004_tilted_normal_map_matches_cosine_law() {
-    let Some(ctx) = gpu("req_vis_004_tilted_normal_map_matches_cosine_law") else {
+fn tilted_normal_map_matches_cosine_law() {
+    let Some(ctx) = gpu("tilted_normal_map_matches_cosine_law") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -450,8 +450,8 @@ fn req_vis_004_tilted_normal_map_matches_cosine_law() {
 /// textured draw clearly differs from the factors alone, so the texture
 /// is read).
 #[test]
-fn req_vis_004_constant_metallic_roughness_matches_uniform_draw() {
-    let Some(ctx) = gpu("req_vis_004_constant_metallic_roughness_matches_uniform_draw") else {
+fn constant_metallic_roughness_matches_uniform_draw() {
+    let Some(ctx) = gpu("constant_metallic_roughness_matches_uniform_draw") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -508,8 +508,8 @@ fn req_vis_004_constant_metallic_roughness_matches_uniform_draw() {
 /// scales an environment-only render by 1 + s (c − 1) within 1 %, and
 /// leaves a lights-only render (with emission) byte-identical.
 #[test]
-fn req_vis_004_constant_occlusion_scales_only_the_environment() {
-    let Some(ctx) = gpu("req_vis_004_constant_occlusion_scales_only_the_environment") else {
+fn constant_occlusion_scales_only_the_environment() {
+    let Some(ctx) = gpu("constant_occlusion_scales_only_the_environment") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -581,8 +581,8 @@ fn req_vis_004_constant_occlusion_scales_only_the_environment() {
 /// Deliverable 8: every invalid input is `InvalidArgument`
 /// and creates nothing (the next valid id is the next index).
 #[test]
-fn req_vis_004_invalid_sets_are_errors() {
-    let Some(ctx) = gpu("req_vis_004_invalid_sets_are_errors") else {
+fn invalid_sets_are_errors() {
+    let Some(ctx) = gpu("invalid_sets_are_errors") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, 16, 16).unwrap();
@@ -756,8 +756,8 @@ fn dome(size: u32) -> Vec<u8> {
 /// highlight peak falls monotonically with roughness, occlusion darkens
 /// only the ambient part, and no pixel is NaN.
 #[test]
-fn req_vis_004_visual_checklist_images() {
-    let Some(ctx) = gpu("req_vis_004_visual_checklist_images") else {
+fn visual_checklist_images() {
+    let Some(ctx) = gpu("visual_checklist_images") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -950,8 +950,8 @@ fn req_vis_004_visual_checklist_images() {
 /// on the −y side (B = −y for this UV layout), both for the identity model
 /// and for a model mirrored in x, by the same cos(θ − tilt) factor.
 #[test]
-fn req_vis_004_mirrored_model_keeps_bitangent_handedness() {
-    let Some(ctx) = gpu("req_vis_004_mirrored_model_keeps_bitangent_handedness") else {
+fn mirrored_model_keeps_bitangent_handedness() {
+    let Some(ctx) = gpu("mirrored_model_keeps_bitangent_handedness") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();

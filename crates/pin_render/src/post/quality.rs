@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn req_vis_005_quality_budgets() {
+    fn quality_budgets() {
         let [low, medium, high] = RenderQuality::ALL.map(RenderQuality::settings);
         let lean = crate::gpu::LeanQuality::lean();
         assert_eq!(low.render_scale, lean.render_scale);

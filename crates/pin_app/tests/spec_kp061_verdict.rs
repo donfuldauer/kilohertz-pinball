@@ -96,7 +96,7 @@ fn mentions_first_eligible(v: &Verdict) -> bool {
 /// A press first eligible in N but applied in N+1 (not
 /// buffer-deferred) fails check a with the rule named; b, c, d unchanged.
 #[test]
-fn req_lat_004_skipped_eligible_tick_fails_check_a() {
+fn skipped_eligible_tick_fails_check_a() {
     let base = eval(press(100, 100, false), &narrow());
     assert!(base.a.passed(), "baseline: {:?}", base.a.failures);
     let v = eval(press(100, 101, false), &narrow());
@@ -111,7 +111,7 @@ fn req_lat_004_skipped_eligible_tick_fails_check_a() {
 /// tick) applied in its first eligible tick passes, lateness within the
 /// existing bound.
 #[test]
-fn req_lat_004_late_arrival_in_first_eligible_tick_passes() {
+fn late_arrival_in_first_eligible_tick_passes() {
     let mut r = press(100, 100, false);
     // Stamped 0.4 ms before the end of tick 100, received after tick 99's
     // drain (and after tick 100's own start): applied in 100 = first.
@@ -128,7 +128,7 @@ fn req_lat_004_late_arrival_in_first_eligible_tick_passes() {
 /// A buffer-deferred press one tick after its first eligible
 /// tick passes, is counted and named in the info text.
 #[test]
-fn req_lat_004_buffer_deferred_one_tick_passes_and_is_counted() {
+fn buffer_deferred_one_tick_passes_and_is_counted() {
     let v = eval(press(100, 101, true), &narrow());
     assert!(v.a.passed(), "{:?}", v.a.failures);
     assert_eq!(v.summary.buffer_deferred_presses, 1);
@@ -140,7 +140,7 @@ fn req_lat_004_buffer_deferred_one_tick_passes_and_is_counted() {
 /// Buffer deferral of two and three ticks passes (counted); four
 /// ticks fails.
 #[test]
-fn req_lat_004_buffer_deferred_multi_tick_bounds() {
+fn buffer_deferred_multi_tick_bounds() {
     for d in [2u64, 3] {
         let v = eval(press(100, 100 + d, true), &wide());
         assert!(v.a.passed(), "d={d}: {:?}", v.a.failures);
@@ -154,7 +154,7 @@ fn req_lat_004_buffer_deferred_multi_tick_bounds() {
 /// Inconsistent flags fail: deferred with apply == first;
 /// first > apply with and without the flag.
 #[test]
-fn req_lat_004_inconsistent_flags_fail() {
+fn inconsistent_flags_fail() {
     let v = eval(press(100, 100, true), &wide());
     assert!(
         !v.a.passed(),
@@ -171,7 +171,7 @@ fn req_lat_004_inconsistent_flags_fail() {
 /// A stalled press follows the same rule; skip fails, equal
 /// passes (existing stall allowance still applies).
 #[test]
-fn req_lat_004_stalled_press_follows_first_eligible_rule() {
+fn stalled_press_follows_first_eligible_rule() {
     // Stall window [E0+100 ms, E0+120 ms); press stamped 104.5 ms.
     let stalled = |first: u64, apply: u64| {
         let mut r = press(first, apply, false);
@@ -242,7 +242,7 @@ fn text_with(row: &str) -> String {
 /// exposes the three values; rejects 16, 18 and 19 fields and a non-integer
 /// received stamp.
 #[test]
-fn req_lat_004_parse_20_columns() {
+fn parse_20_columns() {
     let f = fields();
     assert_eq!(f.len(), 20);
     let t = parse_trace(&text_with(&csv_row(&f))).expect("20 columns parse");
@@ -291,7 +291,7 @@ fn req_lat_004_parse_20_columns() {
 /// The text path carries the rule: a skipped press in CSV fails
 /// check a, an equal one passes.
 #[test]
-fn req_lat_004_text_path_applies_the_rule() {
+fn text_path_applies_the_rule() {
     let stderr =
         "pin_app: 60000 sim ticks (0 dropped), 0 frames, input dropped 0, 0 haptic events\n";
     let p = narrow();
@@ -315,7 +315,7 @@ proptest! {
     /// R11: the parser never panics on arbitrary text, nor on a valid trace
     /// with one field replaced by arbitrary text.
     #[test]
-    fn req_lat_004_parse_survives_random_input(
+    fn parse_survives_random_input(
         s in ".{0,200}",
         idx in 0usize..20,
         junk in ".{0,24}",
@@ -331,7 +331,7 @@ proptest! {
     /// `apply > first`, check a passes; with `apply > first` and no flag it
     /// fails naming the rule.
     #[test]
-    fn req_lat_004_first_eligible_rule_property(
+    fn first_eligible_rule_property(
         first in 1u64..50_000,
         d in 0u64..=3,
         early in 0u64..500_000,

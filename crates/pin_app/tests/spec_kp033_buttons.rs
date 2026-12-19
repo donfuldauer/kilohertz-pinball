@@ -336,7 +336,7 @@ fn check_press(side: usize) -> Vec<String> {
 /// 1/255 with the default bloom); a fresh renderer's first frame of B
 /// already shows it (no ramp).
 #[test]
-fn req_view_005_left_flipper_press_moves_button_in_same_frame() {
+fn left_flipper_press_moves_button_in_same_frame() {
     let fails = check_press(0);
     assert!(fails.is_empty(), "left press:\n{}", fails.join("\n"));
 }
@@ -344,7 +344,7 @@ fn req_view_005_left_flipper_press_moves_button_in_same_frame() {
 /// The right flipper press (flipper 1, button
 /// travel along −x), as the left one.
 #[test]
-fn req_view_005_right_flipper_press_moves_button_in_same_frame() {
+fn right_flipper_press_moves_button_in_same_frame() {
     let fails = check_press(1);
     assert!(fails.is_empty(), "right press:\n{}", fails.join("\n"));
 }
@@ -371,7 +371,7 @@ fn plunger_camera() -> PbrCamera {
 /// (the left half of the frame) is identical (bloom off; within 1/255 with
 /// the default bloom).
 #[test]
-fn req_view_005_plunger_rod_pulls_back() {
+fn plunger_rod_pulls_back() {
     let m = manifest();
     let (i, mech) = m
         .mechs

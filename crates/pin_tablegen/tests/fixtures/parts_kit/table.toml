@@ -1,5 +1,5 @@
 # Parts kit I (issue #104, KP-024) spec-test base table. Written into a copy
-# of the pin_assets Appendix A example bundle (its rules, backglass, audio
+# of the pin_assets example bundle (its rules, backglass, audio
 # and display files), so it keeps that bundle's file references. Adds a
 # hand-authored guide spline, a rollover switch with a position, a straight
 # and a curved flipper, and binds a 35 mm height to walls[3] and posts[2] of

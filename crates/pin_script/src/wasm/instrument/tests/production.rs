@@ -51,7 +51,7 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// is the fuel-only size plus 40 bytes per function and 128; one weight per
 /// defined function; the same input gives the same bytes (R3).
 #[test]
-fn production_modules_instrument_req_web_006() {
+fn production_modules_instrument() {
     for table in TABLES {
         let bin = production(table);
         let out = instrument(&bin, &Config::engine(100_000)).expect(table);

@@ -36,7 +36,7 @@ fn cabinet(aspect: f32, shift: [f32; 2]) -> PbrCamera {
 /// `from_projection(DEFAULT_CLUSTER_DIMS, &cam.proj, near, far)` gives the
 /// same grid (every `cluster_box`) as `for_camera(&cam)`.
 #[test]
-fn req_cam_004_from_projection_equals_for_camera() {
+fn from_projection_equals_for_camera() {
     for aspect in [9.0f32 / 16.0, 16.0 / 9.0, 1.0] {
         for shift in SHIFTS {
             let cam = cabinet(aspect, shift);
@@ -74,7 +74,7 @@ fn req_cam_004_from_projection_equals_for_camera() {
 /// ignoring the shift): the boxes of a shifted grid differ from the symmetric one by the
 /// shift, `x -> x + d * sx / a`, `y -> y + d * sy / b`, at the near face of slice 0.
 #[test]
-fn req_cam_004_from_projection_boxes_are_displaced_by_the_shift() {
+fn from_projection_boxes_are_displaced_by_the_shift() {
     let sym = cabinet(16.0 / 9.0, [0.0, 0.0]);
     let off = cabinet(16.0 / 9.0, [0.4, -0.3]);
     let g0 = ClusterGrid::from_projection(DEFAULT_CLUSTER_DIMS, &sym.proj, sym.near, sym.far);
@@ -108,7 +108,7 @@ fn req_cam_004_from_projection_boxes_are_displaced_by_the_shift() {
 /// Degenerate projection entries give a finite grid from `from_projection`
 /// and never panic, also through `assign_lights`.
 #[test]
-fn req_cam_004_from_projection_degenerate_input_does_not_panic() {
+fn from_projection_degenerate_input_does_not_panic() {
     let base = cabinet(16.0 / 9.0, [0.4, -0.3]);
     type Edit = (usize, usize, f32);
     let cases: [(&str, [Edit; 2]); 8] = [

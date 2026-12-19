@@ -118,7 +118,7 @@ fn mesh_bbox_centre(shape: InsertShape, p: [f32; 2], size: f32) -> [f64; 2] {
 /// the insert's mesh at column `x * s`, row `(length - y) * s` within
 /// 0.75 px, for every shape, at 1 px/mm and scaled down.
 #[test]
-fn req_vis_003_insert_stroke_frame_all_shapes() {
+fn insert_stroke_frame_all_shapes() {
     for (w, l) in [(514.0f32, 1070.0f32), (4096.0, 2600.0), (300.0, 260.0)] {
         for shape in [
             InsertShape::Circle,
@@ -673,7 +673,7 @@ proptest! {
 }
 
 #[test]
-fn req_vis_003_supersampled_print_keeps_mm_registration_and_bounds() {
+fn supersampled_print_keeps_mm_registration_and_bounds() {
     let style = table_with_motif("dots");
     for (w, width) in [(514., 984), (584., 1118)] {
         let mut lay = layout(w, 1070.);

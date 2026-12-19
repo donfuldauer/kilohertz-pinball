@@ -66,7 +66,7 @@ fn mock_bundle_loads() {
     assert_eq!(t.dispensers.len(), 1);
     assert!(
         !t.warnings.iter().any(|w| w.path.starts_with("splines")),
-        "evenly spaced Appendix A wireform must not warn: {:?}",
+        "evenly spaced example table wireform must not warn: {:?}",
         t.warnings
     );
 }
@@ -371,7 +371,7 @@ fn flipper_stage_hints() {
         .join("\n");
     let t = load(&plus(&extra), BACKGLASS_TOML);
     assert_eq!(t.flipper_stages.len(), t.flippers.len());
-    assert_eq!(t.flipper_stages[0], Lower, "Appendix A lower_left");
+    assert_eq!(t.flipper_stages[0], Lower, "example table lower_left");
     for c in cases {
         if let Some(id) = t.ids.flipper(c.0) {
             assert_eq!(

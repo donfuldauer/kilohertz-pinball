@@ -35,7 +35,7 @@ fn ok(o: &Output, what: &str) {
 /// neither; with the flag the glb equals `generate_with_art`'s, without it
 /// `generate`'s.
 #[test]
-fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
+fn playfield_art_flag_selects_generate_with_art() {
     for name in SHIPPED {
         let (layout, table, src) = shipped(name);
         let with = tmp(&format!("cli_with_{name}"));
@@ -84,7 +84,7 @@ fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
 /// flags) yields a bundle whose glb loads with `pin_assets::load_gltf`, the
 /// floor textured with the decoded playfield art.
 #[test]
-fn req_vis_003_full_cli_build_of_apex_circuit_loads() {
+fn full_cli_build_of_apex_circuit_loads() {
     let (layout, table, src) = shipped("apex_circuit");
     let out = tmp("cli_full_apex");
     let (l, t) = (src.join("layout.toml"), src.join("table.toml"));

@@ -85,7 +85,7 @@ fn nested_target_dir() -> PathBuf {
 /// build runs): the loop ends as `BudgetExceeded`, and the production run
 /// does not fault.
 #[test]
-fn example_runs_natively_req_web_006() {
+fn example_runs_natively() {
     assert_eq!(example::khz_run_loop(100_000), example::BUDGET_EXCEEDED);
     assert_eq!(example::khz_run_loop(1), example::BUDGET_EXCEEDED);
     let d = example::khz_run_prod(PROD_TICKS);
@@ -98,7 +98,7 @@ fn example_runs_natively_req_web_006() {
 /// `RangeError` (which would show a lost `auto-dispatch`), and its
 /// production-module digest over 2 000 ticks equals the host's.
 #[test]
-fn wasm32_under_node_ends_fuel_loop_as_budget_exceeded_req_web_006() {
+fn wasm32_under_node_ends_fuel_loop_as_budget_exceeded() {
     let Some(node) = node() else {
         missing("node not found (/opt/node22/bin/node or PATH)");
         return;

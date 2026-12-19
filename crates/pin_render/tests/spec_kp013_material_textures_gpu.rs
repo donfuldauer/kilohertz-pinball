@@ -389,7 +389,7 @@ fn lit_checker_sweep(zone: Zone, centre: bool, blocks: bool, sample: &str) {
 /// quadrant borders) equals the analytic Lambert integral of the decoded
 /// albedo within 3 %, over four light heights / intensities.
 #[test]
-fn req_vis_003_srgb_checker_quadrant_means() {
+fn srgb_checker_quadrant_means() {
     lit_checker_sweep(full_quadrant, false, true, "checker_lit");
 }
 
@@ -397,7 +397,7 @@ fn req_vis_003_srgb_checker_quadrant_means() {
 /// centre of each quadrant (it samples the texel centre exactly) equals
 /// decoded albedo x I/(pi d^2) x (d/r)^3 within 3 %.
 #[test]
-fn req_vis_003_srgb_checker_quadrant_centres() {
+fn srgb_checker_quadrant_centres() {
     lit_checker_sweep(full_quadrant, true, false, "checker_lit_centres");
 }
 
@@ -405,7 +405,7 @@ fn req_vis_003_srgb_checker_quadrant_centres() {
 /// comparison on the outer part of each quadrant (quad edge to texel
 /// centre), where nearest and bilinear magnification agree.
 #[test]
-fn req_vis_003_srgb_checker_outer_zone_means() {
+fn srgb_checker_outer_zone_means() {
     lit_checker_sweep(flat_zone, false, false, "checker_lit_outer");
 }
 
@@ -413,7 +413,7 @@ fn req_vis_003_srgb_checker_outer_zone_means() {
 /// top-right, (0,1) bottom-left, (1,1) bottom-right (row 0 of the data is
 /// the top row, v down).
 #[test]
-fn req_vis_003_texel_orientation() {
+fn texel_orientation() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let bytes = texels(CHECKER_2X2);
@@ -469,7 +469,7 @@ fn emissive_material() -> MaterialParams {
     MaterialParams::lambert([1.0; 3])
 }
 
-/// Emissive sweep over `zone` (see `req_vis_003_emissive_texture_adds_decoded_value_times_scale`).
+/// Emissive sweep over `zone` (see `emissive_texture_adds_decoded_value_times_scale`).
 fn emissive_sweep(zone: Zone, blocks: bool) {
     let ctx = need_gpu!();
     let cam = Cam::standard();
@@ -523,14 +523,14 @@ fn emissive_sweep(zone: Zone, blocks: bool) {
 /// lights: every pixel of each quadrant interior renders decoded value x scale
 /// (1 % + 2e-3), scale sweep {0.5, 1, 3}; scale 0 is exactly black.
 #[test]
-fn req_vis_003_emissive_texture_adds_decoded_value_times_scale() {
+fn emissive_texture_adds_decoded_value_times_scale() {
     emissive_sweep(full_quadrant, true);
 }
 
 /// Acceptance 2, filter-agnostic variant on the outer zone of each
 /// quadrant (quad edge to texel centre).
 #[test]
-fn req_vis_003_emissive_texture_outer_zone() {
+fn emissive_texture_outer_zone() {
     emissive_sweep(flat_zone, false);
 }
 
@@ -632,14 +632,14 @@ fn additive_sweep(zone: Zone, blocks: bool) {
 /// The draw's own emissive adds to texture x scale; with a base
 /// texture under a light the result is base-lit term + emissive term (3 %).
 #[test]
-fn req_vis_003_emissive_is_additive() {
+fn emissive_is_additive() {
     additive_sweep(full_quadrant, true);
 }
 
 /// The additivity check on the outer zone of each quadrant
 /// (filter-agnostic).
 #[test]
-fn req_vis_003_emissive_is_additive_outer_zone() {
+fn emissive_is_additive_outer_zone() {
     additive_sweep(flat_zone, false);
 }
 
@@ -660,7 +660,7 @@ fn big_checker() -> Vec<u8> {
 /// per pixel, region mean), 6 px, 20 px and 48 px (5.3 texels per pixel; every
 /// 4x4 sub-block mean within 2 %).
 #[test]
-fn req_vis_003_minified_checker_averages_half() {
+fn minified_checker_averages_half() {
     let ctx = need_gpu!();
     let bytes = big_checker();
     let mut r = renderer(ctx);
@@ -727,7 +727,7 @@ fn req_vis_003_minified_checker_averages_half() {
 /// Mips are not over-selected. An 8x8 checker magnified onto a
 /// 100-pixel quad shows near-1 / near-0 at each texel centre (0.9 / 0.1).
 #[test]
-fn req_vis_003_magnified_checker_not_blurred() {
+fn magnified_checker_not_blurred() {
     let ctx = need_gpu!();
     let mut bytes = Vec::new();
     for y in 0..8u32 {
@@ -787,7 +787,7 @@ fn cell_pixel(cam: &Cam, c: u32, r: u32) -> (u32, u32) {
 /// shows four copies of the 2x2 pattern, Clamp extends the last texel over
 /// the right and bottom halves.
 #[test]
-fn req_cab_002_repeat_and_clamp_wrap() {
+fn repeat_and_clamp_wrap() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let bytes = texels(WRAP_TEXELS);
@@ -835,7 +835,7 @@ fn req_cab_002_repeat_and_clamp_wrap() {
 /// Base Repeat and emissive Clamp in one material behave
 /// independently (each keeps its own sampler).
 #[test]
-fn req_cab_002_mixed_wrap_modes_are_independent() {
+fn mixed_wrap_modes_are_independent() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let base = texels(CHECKER_2X2);
@@ -1000,9 +1000,9 @@ fn readback_f16(v: f32, image: &str, pixel: usize, c: usize) -> u16 {
     h
 }
 
-/// The f16 helpers of `req_vis_003_untextured_path_is_unchanged` (no GPU).
+/// The f16 helpers of `untextured_path_is_unchanged` (no GPU).
 #[test]
-fn req_vis_003_f16_ulp_helpers() {
+fn f16_ulp_helpers() {
     assert_eq!(f32_to_f16_bits(0.0), 0x0000);
     assert_eq!(f32_to_f16_bits(-0.0), 0x8000);
     assert_eq!(f16_ulp_distance(0x0000, 0x8000), 0);
@@ -1042,13 +1042,13 @@ fn req_vis_003_f16_ulp_helpers() {
 
 #[test]
 #[should_panic(expected = "non-finite")]
-fn req_vis_003_f16_helper_rejects_nan() {
+fn f16_helper_rejects_nan() {
     f32_to_f16_bits(f32::NAN);
 }
 
 #[test]
 #[should_panic(expected = "non-finite")]
-fn req_vis_003_f16_helper_rejects_infinity() {
+fn f16_helper_rejects_infinity() {
     f32_to_f16_bits(f32::NEG_INFINITY);
 }
 
@@ -1061,7 +1061,7 @@ fn req_vis_003_f16_helper_rejects_infinity() {
 /// fast math on), so a few f32 ULP can flip an f16 rounding even though the
 /// multiply by 1.0 and add of 0.0 are exact.
 #[test]
-fn req_vis_003_untextured_path_is_unchanged() {
+fn untextured_path_is_unchanged() {
     let ctx = need_gpu!();
     let mut r = renderer(ctx);
     let reference = identity_scene(ctx, &mut r, &[], false);
@@ -1117,7 +1117,7 @@ fn req_vis_003_untextured_path_is_unchanged() {
             }
         }
     }
-    eprintln!("req_vis_003 default-texture differing channels: {differing}/{total}");
+    eprintln!("untextured path default-texture differing channels: {differing}/{total}");
     assert!(
         differing <= budget,
         "default textures: {differing} of {total} channels differ by 1 f16 ULP, budget {budget}; first (pixel, channel, reference, default) = {first:?}"
@@ -1234,7 +1234,7 @@ fn r11_errors_and_robustness() {
 /// 50 textured materials, ids distinct, each renders its own
 /// colour.
 #[test]
-fn req_vis_003_fifty_materials_distinct() {
+fn fifty_materials_distinct() {
     let ctx = need_gpu!();
     let cam = Cam::standard();
     let mut r = renderer(ctx);

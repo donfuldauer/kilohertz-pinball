@@ -174,26 +174,26 @@ fn check(table: &str) {
 /// Every callback of `apex_circuit`'s rules
 /// module uses exactly the same fuel instrumented as on native wasmtime.
 #[test]
-fn apex_circuit_instrumented_fuel_equals_wasmtime_req_web_006() {
+fn apex_circuit_instrumented_fuel_equals_wasmtime() {
     check("apex_circuit");
 }
 
 /// As above for `sky_deck`.
 #[test]
-fn sky_deck_instrumented_fuel_equals_wasmtime_req_web_006() {
+fn sky_deck_instrumented_fuel_equals_wasmtime() {
     check("sky_deck");
 }
 
 /// As above for `feature_lab`.
 #[test]
-fn feature_lab_instrumented_fuel_equals_wasmtime_req_web_006() {
+fn feature_lab_instrumented_fuel_equals_wasmtime() {
     check("feature_lab");
 }
 
 /// The `table.toml` switch scan finds the tables' switches
 /// (the traffic's game-like half depends on it).
 #[test]
-fn switch_lists_are_read_req_web_006() {
+fn switch_lists_are_read() {
     for t in TABLES {
         let s = switch_list(t);
         assert!(s.len() >= 4, "{t}: {s:?}");

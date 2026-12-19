@@ -2919,7 +2919,7 @@ mod tests {
     }
 
     #[test]
-    fn req_view_001_room_transform_at_fixed_pitches() {
+    fn room_transform_at_fixed_pitches() {
         for deg in [0.0, 6.5, 7.0, 10.0, -3.0] {
             check_room_transform(deg, [0.0, 0.0], [0.52, 1.07]);
             check_room_transform(deg, [-0.3, 0.2], [0.4, 1.4]);
@@ -2927,7 +2927,7 @@ mod tests {
     }
 
     #[test]
-    fn req_view_001_pitch_is_sanitised() {
+    fn pitch_is_sanitised() {
         for bad in [
             f32::NAN,
             f32::INFINITY,
@@ -2992,7 +2992,7 @@ mod tests {
     /// The default room camera, mapped back into the table
     /// frame, is the top-down `table_camera`.
     #[test]
-    fn req_view_001_default_camera_is_the_table_camera() {
+    fn default_camera_is_the_table_camera() {
         for (min, max) in [
             ([0.0, 0.0], [0.52, 1.07]),
             ([-0.2, 0.1], [0.6, 1.3]),
@@ -3051,7 +3051,7 @@ mod tests {
         /// plan rectangles the transform stays rigid, the front edge is at
         /// the stated height and the back edge rises by L·sin(pitch).
         #[test]
-        fn req_view_001_room_transform_property(
+        fn room_transform_property(
             pitch in -45.0f32..=45.0,
             x0 in -1.0f32..1.0,
             y0 in -1.0f32..1.0,
@@ -3086,7 +3086,7 @@ mod rig_tests {
         /// point projects in front of the eye inside NDC ±(1 − margin),
         /// whatever the alignment.
         #[test]
-        fn req_cam_007_fit_solver_holds_every_point(
+        fn fit_solver_holds_every_point(
             pts in prop::collection::vec(prop::array::uniform3(-3.0f64..3.0), 1..24),
             yaw in -60.0f64..60.0,
             pitch in -10.0f64..85.0,
@@ -3119,7 +3119,7 @@ mod rig_tests {
         /// −45 .. 45 and aspects 0.3 .. 4: every static desktop preset
         /// keeps its keep-set inside NDC ±0.98 with w > 0.
         #[test]
-        fn req_cam_007_static_presets_on_random_machines(
+        fn static_presets_on_random_machines(
             w in 0.3f32..0.9,
             l in 0.6f32..1.8,
             x0 in -0.5f32..0.5,
@@ -3151,7 +3151,7 @@ mod rig_tests {
         /// closed-form step of `n` ms equals `n` steps of 1 ms (and any
         /// split of the interval) to 1e-9 m.
         #[test]
-        fn req_cam_005_spring_split_invariant(
+        fn spring_split_invariant(
             pos in prop::array::uniform3(-1.0f64..1.0),
             vel in prop::array::uniform3(-3.0f64..3.0),
             target in prop::array::uniform3(-1.0f64..1.0),
@@ -3176,7 +3176,7 @@ mod rig_tests {
         /// Property: critically damped from rest, the follow
         /// point never passes its target and approaches it monotonically.
         #[test]
-        fn req_cam_005_spring_no_overshoot(
+        fn spring_no_overshoot(
             pos in prop::array::uniform3(-1.0f64..1.0),
             target in prop::array::uniform3(-1.0f64..1.0),
         ) {
@@ -3197,7 +3197,7 @@ mod rig_tests {
         /// Property of the ease: monotone on 0..=1, 0 and 1 at
         /// the ends.
         #[test]
-        fn req_cam_006_ease_monotone(a in 0.0f64..=1.0, b in 0.0f64..=1.0) {
+        fn ease_monotone(a in 0.0f64..=1.0, b in 0.0f64..=1.0) {
             let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
             prop_assert!(ease(lo) <= ease(hi));
             prop_assert!((0.0..=1.0).contains(&ease(a)));
@@ -3228,7 +3228,7 @@ mod rig_tests {
     /// The ease has zero speed at both ends and is exact at
     /// 0 and 1; non-finite input is treated as the end.
     #[test]
-    fn req_cam_006_ease_ends() {
+    fn ease_ends() {
         assert_eq!(ease(0.0), 0.0);
         assert_eq!(ease(1.0), 1.0);
         assert_eq!(ease(-1.0), 0.0);
@@ -3242,7 +3242,7 @@ mod rig_tests {
     /// A pose blend is exactly the start at 0 and exactly the
     /// end at 1.
     #[test]
-    fn req_cam_006_pose_lerp_exact_ends() {
+    fn pose_lerp_exact_ends() {
         let f = frame(DEFAULT_PLAN, 6.5);
         let a = preset_pose(
             &f,
@@ -3295,7 +3295,7 @@ mod rig_tests {
         /// 300 mm keep ring and its radius across the table, its radius
         /// along it, a circle from aspect 1 up, and never NaN.
         #[test]
-        fn req_cam_005_follow_window_radii_bounded_monotone(
+        fn follow_window_radii_bounded_monotone(
             a in 0.001f64..10.0,
             b in 0.001f64..10.0,
         ) {
@@ -3321,7 +3321,7 @@ mod rig_tests {
         /// by `v/ω`) approaches a held target without passing it: from
         /// rest its error is exactly `Δ e^{−ωt}`.
         #[test]
-        fn req_cam_005_follow_aim_no_overshoot(
+        fn follow_aim_no_overshoot(
             pos in prop::array::uniform2(-1.0f64..1.0),
             target in prop::array::uniform2(-1.0f64..1.0),
         ) {
@@ -3357,7 +3357,7 @@ mod rig_tests {
         /// corner in front of the eye at or above NDC y 0.92, and the
         /// cabinet and backbox clear of the eye.
         #[test]
-        fn req_cam_001_follow_close_exclusion_invariants(
+        fn follow_close_exclusion_invariants(
             fx in 0.0f64..=1.0,
             fy in 0.0f64..=1.0,
             aspect in 0.5625f32..2.4,
@@ -3402,7 +3402,7 @@ mod rig_tests {
         /// #100 fix 1: `cap_fraction` returns the largest
         /// fraction (to its resolution) whose shift stays under the cap.
         #[test]
-        fn req_cam_005_cap_fraction_is_the_largest_under_the_cap(
+        fn cap_fraction_is_the_largest_under_the_cap(
             w in prop::array::uniform3(0.1f64..3.0),
             base in prop::array::uniform3(-0.01f64..0.01),
             dir in prop::array::uniform3(-1.0f64..1.0),
@@ -3425,7 +3425,7 @@ mod rig_tests {
     /// jumps to the top of the table (where the dolly in for the backbox
     /// is deferred behind the pan), and it ends on its fit.
     #[test]
-    fn req_cam_005_follow_close_cap_step_within_cap() {
+    fn follow_close_cap_step_within_cap() {
         let f = frame(DEFAULT_PLAN, 6.5);
         for aspect in [16.0f32 / 9.0, 9.0 / 16.0] {
             let mut rig = CameraRig::new(f, CameraPreset::FollowClose, aspect);
@@ -3476,7 +3476,7 @@ mod rig_tests {
     /// following preset and at 16:9 and 9:16, because the guarantee is
     /// applied per tick rather than once per update.
     #[test]
-    fn req_cam_005_teleport_one_vs_two_ms_updates_bit_equal() {
+    fn teleport_one_vs_two_ms_updates_bit_equal() {
         let f = frame(DEFAULT_PLAN, 6.5);
         let high = BallState {
             position_m: [0.26, 0.78, 0.0135],
@@ -3521,7 +3521,7 @@ mod rig_tests {
         /// identical (the spring, cap and in-frame guarantee all run per
         /// 1 ms tick).
         #[test]
-        fn req_cam_005_rig_split_invariant(
+        fn rig_split_invariant(
             from in prop::array::uniform2(0.0f32..1.0),
             to in prop::array::uniform2(0.0f32..1.0),
             splits in prop::collection::vec(1u64..30, 1..12),
@@ -3657,7 +3657,7 @@ mod rig_tests {
         /// `check_follow_tick` (ball inside NDC ±0.975, the allowance or the
         /// minimal correction, the potential bound).
         #[test]
-        fn req_cam_005_tick_budget_property(
+        fn tick_budget_property(
             from in prop::array::uniform2(0.05f64..0.95),
             to in prop::array::uniform2(0.05f64..0.95),
             vel in prop::array::uniform2(-1.0f64..1.0),
@@ -3700,7 +3700,7 @@ mod rig_tests {
     /// height plus the change of debt); and the budget split and the
     /// over-allowance branch are both exercised.
     #[test]
-    fn req_cam_005_drain_retarget_ticks() {
+    fn drain_retarget_ticks() {
         let f = frame(DEFAULT_PLAN, 6.5);
         let (mut extremes, mut split) = (0usize, 0usize);
         for p in [
@@ -3768,7 +3768,7 @@ mod rig_tests {
     /// A drain at the foot of the table can hand off to another ball on
     /// a raised deck. The handoff should need no emergency correction.
     #[test]
-    fn req_cam_005_wide_multiball_handoff_stays_in_budget() {
+    fn wide_multiball_handoff_stays_in_budget() {
         let f = frame(DEFAULT_PLAN, 6.5);
         let low = BallState {
             position_m: [0.30, 0.05, 0.0135],
@@ -3798,7 +3798,7 @@ mod rig_tests {
     /// `MAX_MOVE_DEBT / CAP_PER_TICK` ticks (one 60 Hz frame) with the ball
     /// held still; a preset or aspect change clears it.
     #[test]
-    fn req_cam_005_move_debt_bounded_and_repaid() {
+    fn move_debt_bounded_and_repaid() {
         let f = frame(DEFAULT_PLAN, 6.5);
         let low = BallState {
             position_m: [0.22, 0.10, 0.0135],
@@ -3839,7 +3839,7 @@ mod rig_tests {
         /// zero for a larger or non-finite move and for a move within the
         /// allowance; monotone in the move up to the frame cap.
         #[test]
-        fn req_cam_005_owed_debt_sweep(
+        fn owed_debt_sweep(
             c in 0.0f64..0.1,
             c2 in 0.0f64..0.1,
             debt in 0.0f64..=MAX_MOVE_DEBT,
@@ -3929,7 +3929,7 @@ mod rim_tests {
     /// relative to the playfield's front edge (room z 0.80), across the
     /// body width centred on `−mount.offset_x`.
     #[test]
-    fn req_cam_001_front_rim_matches_the_geometry() {
+    fn front_rim_matches_the_geometry() {
         for (id, c) in presets() {
             let f = MachineFrame::from_table(PLAN, 6.5, &c);
             let mm = 0.001;
@@ -3967,7 +3967,7 @@ mod rim_tests {
         /// R11: hostile cabinet values never give a NaN rim
         /// or a non-finite preset camera.
         #[test]
-        fn req_cam_001_front_rim_never_nan(
+        fn front_rim_never_nan(
             depth in prop::num::f32::ANY,
             bar_h in prop::num::f32::ANY,
             front_h in prop::num::f32::ANY,
@@ -4013,7 +4013,7 @@ mod rim_tests {
     /// never lowers a row's pitch, leaves Full Machine, Backbox Showcase
     /// and Top-Down alone and never exceeds the cap.
     #[test]
-    fn req_cam_001_pitch_floor() {
+    fn pitch_floor() {
         let f = MachineFrame::from_table(PLAN, 6.5, &CabinetGeometry::default_preset().unwrap());
         let theta = f.rim_angle_deg().expect("the bar is above the rule point");
         assert!((theta - 68.9).abs() < 0.5, "rim angle {theta}");
@@ -4067,7 +4067,7 @@ mod rim_tests {
     /// keep-set leaves room (Standard's keep-set at 9:16, 50° pitch), is
     /// idempotent, and keeps every keep point inside the margin.
     #[test]
-    fn req_cam_001_rim_raise_clears_and_is_idempotent() {
+    fn rim_raise_clears_and_is_idempotent() {
         let f = MachineFrame::from_table(PLAN, 6.5, &CabinetGeometry::default_preset().unwrap());
         let def = &PRESET_DEFS[0];
         let b = Basis::of(
@@ -4122,7 +4122,7 @@ mod rim_tests {
         /// inside the margin, and a following centre stays at NDC y ≥
         /// −RIM_FOLLOW_MAX_LOWER_NDC when it started centred.
         #[test]
-        fn req_cam_001_rim_raise_property(
+        fn rim_raise_property(
             w in 0.2f32..1.0,
             l in 0.4f32..2.0,
             pitch in -10.0f32..15.0,

@@ -1530,7 +1530,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_clear_lift_keeps_its_opening_without_hiding_the_ball() {
+    fn clear_lift_keeps_its_opening_without_hiding_the_ball() {
         let mut d = mech("vuk");
         d.position = Some([246., 790., -132.4]);
         d.radius = Some(23.);
@@ -1549,7 +1549,7 @@ mod tests {
 
     /// The kind → slot meaning table.
     #[test]
-    fn req_vis_002_slot_motion_per_kind() {
+    fn slot_motion_per_kind() {
         assert_eq!(SlotMotion::of(&mech("drop_target")), SlotMotion::Drop);
         assert_eq!(SlotMotion::of(&mech("bumper")), SlotMotion::Offset);
         for k in ["spinner", "gate", "diverter"] {
@@ -1583,7 +1583,7 @@ mod tests {
     /// A.5 drop_target: a target lowered by its depth lowers
     /// every face vertex by exactly that depth; `x`, `y` are ignored.
     #[test]
-    fn req_vis_002_drop_target_lowers_the_face_by_its_depth() {
+    fn drop_target_lowers_the_face_by_its_depth() {
         let face = [[0.25, 0.42, 0.0], [0.27, 0.43, 0.032], [0.26, 0.41, 0.016]];
         for depth in [0.0f32, 0.01, 0.032] {
             let m = slot_pose(
@@ -1610,7 +1610,7 @@ mod tests {
     /// Raised and mid-travel drop targets are drawn at their
     /// exact published pose (zero extra), equal to `slot_pose`.
     #[test]
-    fn req_vis_002_drop_bias_is_zero_raised_and_mid_travel() {
+    fn drop_bias_is_zero_raised_and_mid_travel() {
         let h = 0.032f32;
         let drop = PartMotion::Mech {
             slot: 0,
@@ -1628,7 +1628,7 @@ mod tests {
     /// At (and past) full depth the face is drawn sunk by the
     /// full bias, below the deck plane; `slot_pose` itself stays exact.
     #[test]
-    fn req_vis_002_drop_bias_reaches_the_bias_at_full_depth() {
+    fn drop_bias_reaches_the_bias_at_full_depth() {
         let h = 0.032f32;
         const { assert!(DROP_DEPTH_BIAS_M > 0.0 && DROP_DEPTH_BIAS_M <= 1.0e-3) };
         assert_eq!(drop_depth_bias_m(h, -h), DROP_DEPTH_BIAS_M);
@@ -1657,7 +1657,7 @@ mod tests {
 
     /// The rest height is the mesh's table-frame `z` extent.
     #[test]
-    fn req_vis_002_rest_height_is_the_z_extent() {
+    fn rest_height_is_the_z_extent() {
         let mut m = VisualMesh {
             name: "mech:d.face".into(),
             positions: vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.032], [0.0, 0.01, f32::NAN]],
@@ -1680,7 +1680,7 @@ mod tests {
     /// A.5 sling / kickback: the arm moves along its
     /// `angle_deg` axis by the slot's offset along it.
     #[test]
-    fn req_vis_002_slider_moves_along_its_axis() {
+    fn slider_moves_along_its_axis() {
         let a = 30f32.to_radians();
         let axis = [a.cos(), a.sin(), 0.0];
         for x in [-0.05f32, 0.0, 0.004, 0.012] {
@@ -1708,7 +1708,7 @@ mod tests {
     /// A.5 plunger: a pull (negative) moves the rod back
     /// along the launch axis.
     #[test]
-    fn req_vis_002_plunger_pulls_back_along_the_launch_axis() {
+    fn plunger_pulls_back_along_the_launch_axis() {
         let m = slot_pose(
             SlotMotion::Slide {
                 axis: [0.0, 1.0, 0.0],
@@ -1725,7 +1725,7 @@ mod tests {
 
     /// A.5 bumper: the ring is offset by the translation.
     #[test]
-    fn req_vis_002_bumper_ring_offset() {
+    fn bumper_ring_offset() {
         let m = slot_pose(
             SlotMotion::Offset,
             0,
@@ -1745,7 +1745,7 @@ mod tests {
     /// A.5 spinner: the flap turns about its pivot; the pivot
     /// stays; the angle round-trips from the quaternion within 1e-5.
     #[test]
-    fn req_vis_002_spinner_turns_about_its_pivot() {
+    fn spinner_turns_about_its_pivot() {
         let pivot = [0.2, 0.7, 0.025];
         let axis = [1.0, 0.0, 0.0];
         for a in [0.0f32, 0.3, 1.2, -2.0, 3.0] {
@@ -1764,7 +1764,7 @@ mod tests {
 
     /// A.5 gate / diverter: rotation about the hinge.
     #[test]
-    fn req_vis_002_gate_and_diverter_turn_about_the_hinge() {
+    fn gate_and_diverter_turn_about_the_hinge() {
         let hinge = [0.4, 0.9, 0.0];
         let m = slot_pose(
             SlotMotion::Hinge,
@@ -1784,7 +1784,7 @@ mod tests {
     /// transform about its rest position; a toy whose slot moved also
     /// translates.
     #[test]
-    fn req_vis_002_newton_cradle_and_toy_full_transform() {
+    fn newton_cradle_and_toy_full_transform() {
         let rest = [0.3, 0.5, 0.0];
         let a = 0.7f32;
         let q = axis_quat([0.0, 1.0, 0.0], a);
@@ -1806,7 +1806,7 @@ mod tests {
     /// An identity slot is the rest pose; an unpublished
     /// index (`>= dynamic_mesh_count`, `>= 64`) is the rest pose.
     #[test]
-    fn req_vis_002_identity_and_unpublished_slots_are_at_rest() {
+    fn identity_and_unpublished_slots_are_at_rest() {
         for m in [
             SlotMotion::Drop,
             SlotMotion::Slide {
@@ -1833,7 +1833,7 @@ mod tests {
     /// Non-finite or non-unit quaternions and translations
     /// give a defined pose, never NaN.
     #[test]
-    fn req_vis_002_bad_slots_never_give_nan() {
+    fn bad_slots_never_give_nan() {
         for q in [
             [0.0; 4],
             [f32::NAN, 0.0, 0.0, 1.0],
@@ -1878,7 +1878,7 @@ mod tests {
     /// `base + length·d(rest + angle)` in the mounting plane, horizontal,
     /// pitched and on a 90° (backbox) plane.
     #[test]
-    fn req_vis_002_bat_tip_follows_the_published_angle() {
+    fn bat_tip_follows_the_published_angle() {
         let p = 6.5f32.to_radians();
         for n in [[0.0, 0.0, 1.0], [0.0, -p.cos(), p.sin()], [0.0, -1.0, 0.0]] {
             for rest in [-0.5f32, 0.4, 3.6] {
@@ -1910,7 +1910,7 @@ mod tests {
     /// The zipper offset translates along the unit slide
     /// axis; no axis gives no offset.
     #[test]
-    fn req_vis_002_zipper_offset_slides_along_the_unit_axis() {
+    fn zipper_offset_slides_along_the_unit_axis() {
         let mut f = outline([0.1, 0.1, 0.0], [0.0, 0.0, 1.0], 0.0);
         f.slide_axis = unit3([3.0, 4.0, 0.0]).unwrap();
         let m = bat_pose(&f, 0.0, 0.01);
@@ -1928,7 +1928,7 @@ mod tests {
     /// A ball's model with a unit quaternion is orthonormal
     /// times the radius, and a marker on `+x` maps as the rotation says.
     #[test]
-    fn req_vis_002_ball_model_rotates_and_scales() {
+    fn ball_model_rotates_and_scales() {
         let q = axis_quat([0.0, 0.0, 1.0], core::f32::consts::FRAC_PI_2);
         let m = ball_model([0.1, 0.2, 0.3], 0.5, q);
         for i in 0..3 {
@@ -1987,7 +1987,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_witnessed_capture_rolls_around_lip_then_hides() {
+    fn witnessed_capture_rolls_around_lip_then_hides() {
         let mut t = HoleTracker::new(1);
         let approach = ball([0.2428, 0.6, R], [0.25, 0., 0.]);
         let pin = ball(HOLD, [0.; 3]);
@@ -2012,7 +2012,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_no_lip_history_on_missing_or_ambiguous_ball() {
+    fn no_lip_history_on_missing_or_ambiguous_ball() {
         let mut t = HoleTracker::new(1);
         let approach = ball([0.234, 0.6, R], [1., 0., 0.]);
         let pin = ball(HOLD, [0.; 3]);
@@ -2040,7 +2040,7 @@ mod tests {
     /// held, and is drawn at the exit at once on eject; a ball rolling
     /// over the hole is drawn where it is.
     #[test]
-    fn req_vis_007_held_ball_sinks_hides_and_reappears_on_eject() {
+    fn held_ball_sinks_hides_and_reappears_on_eject() {
         let mut t = HoleTracker::new(1);
         let o = drawn(&mut t, 0, &[ball(HOLD, [0.4, 0.0, 0.0])]);
         assert_eq!(o[0], Some(HOLD));
@@ -2077,7 +2077,7 @@ mod tests {
     /// The held ball is followed by position, so another
     /// ball's index shift does not re-sink it.
     #[test]
-    fn req_vis_007_held_ball_survives_an_index_shift() {
+    fn held_ball_survives_an_index_shift() {
         let mut t = HoleTracker::new(1);
         let other = ball([0.1, 0.1, R], [0.5, 0.0, 0.0]);
         let _ = drawn(&mut t, 0, &[other, ball(HOLD, [0.0; 3])]);
@@ -2091,7 +2091,7 @@ mod tests {
         /// and normal are rigid, keep the pivot (plus the offset) and the
         /// component along the normal.
         #[test]
-        fn req_vis_002_bat_pose_is_rigid(
+        fn bat_pose_is_rigid(
             angle in -4.0f32..4.0,
             off in -0.05f32..0.05,
             n in prop::array::uniform3(-1.0f32..1.0),
@@ -2118,7 +2118,7 @@ mod tests {
         /// the bias above the base plane, the full bias at full depth or
         /// deeper, non-increasing in slot `z` and 1-Lipschitz (continuous).
         #[test]
-        fn req_vis_002_drop_bias_is_bounded_and_continuous(
+        fn drop_bias_is_bounded_and_continuous(
             h in 0.0f32..0.08,
             z in -0.1f32..0.01,
             dz in 0.0f32..0.005,
@@ -2140,7 +2140,7 @@ mod tests {
 
         /// Any quaternion gives a finite rotation, orthonormal.
         #[test]
-        fn req_vis_002_quat_rotation_is_finite_and_orthonormal(
+        fn quat_rotation_is_finite_and_orthonormal(
             q in prop::array::uniform4(-2.0f32..2.0),
         ) {
             let r = quat_rotation(q);
@@ -2157,7 +2157,7 @@ mod tests {
         /// Every slot motion gives a finite rigid pose for any
         /// slot data; an unpublished index is the rest pose.
         #[test]
-        fn req_vis_002_slot_poses_are_finite(
+        fn slot_poses_are_finite(
             t in prop::array::uniform3(-1.0f32..1.0),
             q in prop::array::uniform4(-1.0f32..1.0),
             kind in 0usize..6,
@@ -2190,7 +2190,7 @@ mod tests {
         /// while held; at its published position at once otherwise; and its
         /// drawn height never rises while it stays held.
         #[test]
-        fn req_vis_007_hidden_ball_rule_over_random_sequences(
+        fn hidden_ball_rule_over_random_sequences(
             steps in prop::collection::vec((0u8..4, 1u64..40, -0.01f32..0.01), 1..60),
         ) {
             let mut t = HoleTracker::new(1);

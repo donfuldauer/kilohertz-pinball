@@ -56,14 +56,14 @@ fn visuals_of(dir: PathBuf) -> TableVisuals {
 }
 
 #[test]
-fn req_view_001_greybox_visuals_carry_the_manifest_pitch() {
+fn greybox_visuals_carry_the_manifest_pitch() {
     let v = visuals_of(greybox_bundle().to_path_buf());
     assert!(v.pitch_deg.is_finite(), "pitch_deg = {}", v.pitch_deg);
     assert_eq!(v.pitch_deg, 6.5, "the grey box is pitched 6.5 degrees");
 }
 
 #[test]
-fn req_view_001_visuals_pitch_follows_the_manifest() {
+fn visuals_pitch_follows_the_manifest() {
     for (tag, text, want) in [
         ("kp019_pitch10", "10.0", 10.0f32),
         ("kp019_pitch3", "3.0", 3.0),
@@ -84,7 +84,7 @@ fn req_view_001_visuals_pitch_follows_the_manifest() {
 }
 
 #[test]
-fn req_view_001_pitch_does_not_change_the_table_frame_geometry() {
+fn pitch_does_not_change_the_table_frame_geometry() {
     // The pitch is applied by the renderer (table frame -> room frame); the
     // table-frame bounds and meshes do not depend on it.
     let a = visuals_of(greybox_bundle().to_path_buf());

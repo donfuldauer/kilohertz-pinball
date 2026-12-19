@@ -40,7 +40,7 @@ fn count<R>(f: impl FnOnce() -> R) -> (R, u64) {
 
 /// Zero allocations in render, trigger and submit.
 #[test]
-fn req_web_022_zero_alloc_render_trigger_submit() {
+fn zero_alloc_render_trigger_submit() {
     let e = pwa_new(48_000, 128, 8, 4);
     assert!(!e.is_null());
     let mono: Vec<f32> = (0..6_000).map(|i| (i % 50) as f32 / 100.0).collect();

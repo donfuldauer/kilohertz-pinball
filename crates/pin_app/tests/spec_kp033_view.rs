@@ -97,7 +97,7 @@ fn checked_frame() -> MachineFrame {
 /// there are at least `MIN_REGION_PX` of them (the rails; the bar is framed
 /// by cabinet parts).
 #[test]
-fn req_view_001_req_cab_001_player_view_lockdown_bar_and_side_rails() {
+fn player_view_lockdown_bar_and_side_rails() {
     let ctx = gpu();
     let t = greybox();
     let f = checked_frame();
@@ -256,7 +256,7 @@ fn floor_beside(
 /// clear colour's and above the floor's right beside it, each by the margin
 /// [`LEG_MARGIN`].
 #[test]
-fn req_view_001_far_view_legs_lit() {
+fn far_view_legs_lit() {
     let ctx = gpu();
     let t = greybox();
     let f = checked_frame();
@@ -444,7 +444,7 @@ fn check_preset(
 /// 12, and at most 1 % pure black pixels wherever the floor is in frame.
 /// Writes `<NN>_<preset>.png` for the visual checklist after the checks.
 #[test]
-fn req_view_004_req_cam_001_every_preset_draws_the_machine() {
+fn every_preset_draws_the_machine() {
     let ctx = gpu();
     let t = greybox();
     let f = checked_frame();
@@ -536,7 +536,7 @@ fn from_pgm(bytes: &[u8]) -> Vec<u8> {
 /// Regenerate on lavapipe with `KP033_BLESS=1` (see
 /// `spec_kp033_support/snapshots/README.md`).
 #[test]
-fn req_view_001_req_cam_001_preset_luma_snapshots() {
+fn preset_luma_snapshots() {
     let ctx = gpu();
     let t = greybox();
     let f = checked_frame();

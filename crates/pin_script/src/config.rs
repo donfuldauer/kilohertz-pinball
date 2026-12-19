@@ -76,7 +76,7 @@ mod tests {
     /// Built with every feature set: the
     /// engine limits are 2 MiB / 100 000 for both backends.
     #[test]
-    fn engine_limits_req_web_001() {
+    fn engine_limits() {
         const LUA: LuaConfig = LuaConfig::engine();
         const WASM: WasmConfig = WasmConfig::engine();
         assert_eq!(LUA.memory_limit_bytes, 2_097_152);
@@ -102,7 +102,7 @@ mod tests {
     /// `lua::LuaConfig` and `wasm::WasmConfig` are these types
     /// under the features this test binary was built with.
     #[test]
-    fn backend_paths_are_the_same_types_req_web_001() {
+    fn backend_paths_are_the_same_types() {
         assert_eq!(
             TypeId::of::<crate::lua::LuaConfig>(),
             TypeId::of::<LuaConfig>()

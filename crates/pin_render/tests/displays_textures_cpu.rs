@@ -15,12 +15,12 @@ fn halvings_plus_one(mut n: u32) -> u32 {
 }
 
 #[test]
-fn req_view_002_display_texture_format_is_rgba8_unorm() {
+fn display_texture_format_is_rgba8_unorm() {
     assert_eq!(DISPLAY_TEXTURE_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
 }
 
 #[test]
-fn req_view_002_mip_level_count_fixed_values() {
+fn mip_level_count_fixed_values() {
     for ((w, h), want) in [
         ((1, 1), 1),
         ((2, 1), 2),
@@ -44,13 +44,13 @@ proptest! {
 
     /// The count is symmetric in the two sides.
     #[test]
-    fn req_view_002_mip_count_symmetric(w in 0u32..=u32::MAX, h in 0u32..=u32::MAX) {
+    fn mip_count_symmetric(w in 0u32..=u32::MAX, h in 0u32..=u32::MAX) {
         prop_assert_eq!(mip_level_count(w, h), mip_level_count(h, w));
     }
 
     /// Monotonic in the larger side (non-zero sides).
     #[test]
-    fn req_view_002_mip_count_monotonic(
+    fn mip_count_monotonic(
         w1 in 1u32..=u32::MAX, h1 in 1u32..=u32::MAX,
         w2 in 1u32..=u32::MAX, h2 in 1u32..=u32::MAX,
     ) {
@@ -62,19 +62,19 @@ proptest! {
 
     /// Equals one plus the halvings of the larger side to 1.
     #[test]
-    fn req_view_002_mip_count_is_halvings(w in 1u32..=u32::MAX, h in 1u32..=u32::MAX) {
+    fn mip_count_is_halvings(w in 1u32..=u32::MAX, h in 1u32..=u32::MAX) {
         prop_assert_eq!(mip_level_count(w, h), halvings_plus_one(w.max(h)));
     }
 
     /// A texture whose larger side is 1 has a single level.
     #[test]
-    fn req_view_002_mip_count_one_for_unit_side(other in 1u32..=1) {
+    fn mip_count_one_for_unit_side(other in 1u32..=1) {
         prop_assert_eq!(mip_level_count(1, other), 1);
     }
 
     /// A zero side gives zero levels.
     #[test]
-    fn req_view_002_mip_count_zero_side(n in 0u32..=u32::MAX) {
+    fn mip_count_zero_side(n in 0u32..=u32::MAX) {
         prop_assert_eq!(mip_level_count(0, n), 0);
         prop_assert_eq!(mip_level_count(n, 0), 0);
     }
@@ -84,9 +84,9 @@ proptest! {
 /// display renderer and the score texture both register LCD images with
 /// `set_image(ctx, file, image) -> Result<(), GpuError>`. Behaviour (an
 /// LCD draws the image, a DMD refuses with `InvalidArgument`) is covered by
-/// the `req_view_002_lcd_*image*` tests in `displays_textures_gpu.rs`.
+/// the `lcd_*image*` tests in `displays_textures_gpu.rs`.
 #[test]
-fn req_view_002_score_set_image_api_shape() {
+fn score_set_image_api_shape() {
     use pin_render::displays::{RgbaImage, ScoreRenderer, ScoreTexture};
     use pin_render::gpu::{GpuContext, GpuError};
     type SetImage<T> = fn(&mut T, &GpuContext, &str, &RgbaImage) -> Result<(), GpuError>;

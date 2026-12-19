@@ -30,7 +30,7 @@ mod tests {
 
     /// The extension picks the backend, case-insensitively.
     #[test]
-    fn extension_picks_the_backend_req_web_001() {
+    fn extension_picks_the_backend() {
         assert_eq!(RulesKind::of_entry("rules.lua"), Some(RulesKind::Lua));
         assert_eq!(RulesKind::of_entry("x/RULES.LUA"), Some(RulesKind::Lua));
         assert_eq!(RulesKind::of_entry("rules.wasm"), Some(RulesKind::Wasm));
@@ -44,7 +44,7 @@ mod tests {
     /// An unknown extension is `UnsupportedBackend` naming the
     /// entry.
     #[test]
-    fn unknown_extension_is_refused_req_web_001() {
+    fn unknown_extension_is_refused() {
         let e = rules_backend(
             "rules.py",
             b"",
@@ -62,7 +62,7 @@ mod tests {
     /// wasmi does not; every query forwards to the backend.
     #[test]
     #[cfg(all(feature = "lua", feature = "wasmi"))]
-    fn backend_forwards_and_exemption_req_web_001() {
+    fn backend_forwards_and_exemption() {
         use pin_core::{HostCtx, SwitchEdge, SwitchId, TableScriptBackend};
         use pin_sim::ExternalScript;
         let names = NameTables::default();

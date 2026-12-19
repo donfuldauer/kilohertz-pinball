@@ -753,7 +753,7 @@ fn fixed_programs(n: u64) -> Vec<Program> {
 /// (≤ 5 % of callbacks); ≥ 80 % of programs are accepted and run, and the
 /// run covers completion, fuel exhaustion and traps.
 #[test]
-fn structured_programs_equal_native_req_web_006() {
+fn structured_programs_equal_native() {
     let mut st = Stats::default();
     for (i, p) in fixed_programs(400).iter().enumerate() {
         let s = run_program(p, 0x172 + i as u64);
@@ -781,7 +781,7 @@ fn structured_programs_equal_native_req_web_006() {
 /// beyond the native stack is killed on both; those callbacks are the only
 /// exclusions and everything around them compares equal.
 #[test]
-fn stack_kill_point_is_the_only_exclusion_req_web_006() {
+fn stack_kill_point_is_the_only_exclusion() {
     let bin = wat(&m(
         "(func $rec (param $n i32) (param $v i32) (result i32) (local $p i32) (local $q i32)
            (local.set $p (i32.load (i32.const 4)))
@@ -852,7 +852,7 @@ proptest! {
     /// Any structured program behaves identically
     /// on both sides except at the stack kill point.
     #[test]
-    fn structured_program_property_req_web_006(p in program_strategy(), seed in any::<u64>()) {
+    fn structured_program_property(p in program_strategy(), seed in any::<u64>()) {
         let st = run_program(&p, seed);
         prop_assert_eq!(st.accepted, 1, "instrument rejected a structured program:\n{}", p.wat());
     }
@@ -1193,7 +1193,7 @@ fn seeded_bytes(seed: u64, len: usize) -> Vec<u8> {
 /// digests), except at the stack kill point; ≥ 50 % of generated modules are
 /// accepted and run.
 #[test]
-fn wasm_smith_modules_equal_native_req_web_006() {
+fn wasm_smith_modules_equal_native() {
     let mut st = Stats::default();
     let mut filtered = 0u64;
     for seed in 0..600u64 {
@@ -1226,7 +1226,7 @@ proptest! {
     /// bytes behave identically on both sides except at the stack kill
     /// point.
     #[test]
-    fn wasm_smith_property_req_web_006(
+    fn wasm_smith_property(
         bytes in prop::collection::vec(any::<u8>(), 1_024..12_000),
         seed in any::<u64>(),
     ) {

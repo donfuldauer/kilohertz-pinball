@@ -863,7 +863,7 @@ mod debug_frame_gpu {
 /// A device with fewer than two fragment storage bindings
 /// cannot address the clustered tables. Keep the actual display resolution.
 #[test]
-fn req_web_013_downlevel_limits_preserve_resolution() {
+fn downlevel_limits_preserve_resolution() {
     for (storage, fragment, vertex, expected) in [
         (0, 0, 0, 0),
         (1, 1, 1, 0),

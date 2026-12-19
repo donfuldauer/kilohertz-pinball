@@ -410,7 +410,7 @@ fn r1_f8_lane_width_carried_and_wins() {
 /// Tables without the new sections resolve exactly as before: the A.1 table
 /// with the A.3 layout gives the generator's values.
 #[test]
-fn r1_req_build_005_plain_table_unchanged() {
+fn r1_plain_table_unchanged() {
     let t = TableManifest::from_toml_str(include_str!("../fixtures/table.toml")).unwrap();
     let parts = t.all_parts(&layout()).unwrap();
     assert_eq!(parts.len(), 6);

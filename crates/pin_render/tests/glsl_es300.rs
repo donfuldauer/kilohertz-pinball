@@ -4,7 +4,7 @@ use naga::back::glsl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 #[test]
-fn req_web_013_all_webgl_stages_translate_to_es300() {
+fn all_webgl_stages_translate_to_es300() {
     let options = glsl::Options {
         version: glsl::Version::Embedded {
             version: 300,

@@ -163,7 +163,7 @@ impl Pair {
 /// committed file (byte for byte), whose `table.toml` names it, and which
 /// has no `rules.lua` at all, so it can only run the Wasm port.
 #[test]
-fn req_tbl_003_changed_apex_paths_match_under_lua_and_wasm() {
+fn changed_apex_paths_match_under_lua_and_wasm() {
     let lua = apex_bundle().to_path_buf();
     let wasm_dir = TempDir::new("apex_wasm_parity");
     wasm_bundle(&lua, TABLE, wasm_dir.path());

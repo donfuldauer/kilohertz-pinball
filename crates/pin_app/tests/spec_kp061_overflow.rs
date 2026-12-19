@@ -124,7 +124,7 @@ fn first_eligible_failures(v: &verdict::Verdict) -> Vec<&String> {
 
 /// An in-ring event is delivered in its first eligible tick.
 #[test]
-fn req_lat_004_in_ring_event_applies_in_first_eligible_tick() {
+fn in_ring_event_applies_in_first_eligible_tick() {
     let mut r = Rig::new(true);
     r.push(end(1) - 500_000, end(1) - 700_000, true);
     r.tick(end(1) - 250_000);
@@ -142,7 +142,7 @@ fn req_lat_004_in_ring_event_applies_in_first_eligible_tick() {
 /// An event that reaches the ring after tick 2 drained is
 /// applied in tick 3 and was not eligible at tick 2 (a late arrival).
 #[test]
-fn req_lat_004_late_arrival_is_first_eligible_in_next_tick() {
+fn late_arrival_is_first_eligible_in_next_tick() {
     let mut r = Rig::new(true);
     r.tick(end(1) - 100_000);
     r.tick(end(2) - 100_000); // drain_2 = end(2) - 100 us
@@ -168,7 +168,7 @@ fn req_lat_004_late_arrival_is_first_eligible_in_next_tick() {
 /// A future event (stamped in tick 5) is not applied earlier;
 /// the end-of-tick condition keeps ticks 1 to 4 ineligible.
 #[test]
-fn req_lat_004_future_event_is_eligible_only_in_its_own_tick() {
+fn future_event_is_eligible_only_in_its_own_tick() {
     let mut r = Rig::new(true);
     let ts = end(4) + 500_000; // inside tick 5
     r.push(ts, EPOCH + 10_000, true);
@@ -202,7 +202,7 @@ fn push_backlog(r: &mut Rig, n: u64) -> Vec<u64> {
 /// One tick of overflow (256 + 10 events, all
 /// eligible in tick 1): 256 rows in tick 1, 10 deferred rows in tick 2.
 #[test]
-fn req_lat_004_one_tick_of_buffer_overflow() {
+fn one_tick_of_buffer_overflow() {
     let mut r = Rig::new(true);
     let stamps = push_backlog(&mut r, 266);
     r.tick(end(1) - 100_000);
@@ -242,7 +242,7 @@ fn req_lat_004_one_tick_of_buffer_overflow() {
 /// 88 over ticks 1 to 3) and a 1,024-event one (256 per tick over ticks 1 to
 /// 4, the last deferred three ticks).
 #[test]
-fn req_lat_004_multi_tick_backlog() {
+fn multi_tick_backlog() {
     for (n, per_tick) in [(600u64, vec![256usize, 256, 88]), (1024, vec![256; 4])] {
         let mut r = Rig::new(true);
         push_backlog(&mut r, n);
@@ -282,7 +282,7 @@ fn req_lat_004_multi_tick_backlog() {
 /// An event stamped inside a stall uses the true per-tick
 /// drain for its first eligible tick, not the stall window.
 #[test]
-fn req_lat_004_stall_uses_the_true_per_tick_drain() {
+fn stall_uses_the_true_per_tick_drain() {
     let mut r = Rig::new(true);
     r.tick(EPOCH + 1_000_000);
     r.tick(EPOCH + 2_000_000);
@@ -308,7 +308,7 @@ fn req_lat_004_stall_uses_the_true_per_tick_drain() {
 /// Without a stamp source `received_sdl_ns == sdl_ts_ns`, and
 /// the CSV has 20 fields per row (19 before `coil_tick`, #148).
 #[test]
-fn req_lat_003_no_stamp_source_defaults_received_to_timestamp() {
+fn no_stamp_source_defaults_received_to_timestamp() {
     let mut r = Rig::new(false);
     for i in 0..20u64 {
         r.push(EPOCH + 10_000 + i * 20_000, 0, i % 2 == 0);
@@ -332,7 +332,7 @@ fn event_lines(csv: &str) -> Vec<&str> {
 
 /// The CSV header, row width, round trip and trailer.
 #[test]
-fn req_lat_003_csv_header_rows_round_trip_and_trailer() {
+fn csv_header_rows_round_trip_and_trailer() {
     let mut r = Rig::new(true);
     push_backlog(&mut r, 300);
     r.tick(end(1) - 100_000);
@@ -377,7 +377,7 @@ proptest! {
     /// R11: `CollectedTrace::parse` never panics on arbitrary text or on a
     /// real trace with a byte-range replaced.
     #[test]
-    fn req_lat_003_collected_parse_survives_random_input(
+    fn collected_parse_survives_random_input(
         s in ".{0,200}",
         cut in 0usize..400,
         junk in ".{0,12}",
@@ -398,7 +398,7 @@ proptest! {
 /// `EventForwarder` stamps each pushed event with the clock, in
 /// order, one stamp per event; a forwarder without stamps returns `None`.
 #[test]
-fn req_lat_003_forwarder_stamps_each_event_in_order() {
+fn forwarder_stamps_each_event_in_order() {
     use pin_app::platform::EventForwarder;
     use sdl3::event::Event;
     use sdl3::keyboard::{Mod, Scancode};

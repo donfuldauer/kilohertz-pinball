@@ -79,7 +79,7 @@ fn report(t: Shipped, m: &Metrics) {
 /// The grey-box scoop exits on the upper deck. The same
 /// transition to an arbitrary point or the wrong layer must fail.
 #[test]
-fn req_vis_007_held_departure_controls() {
+fn held_departure_controls() {
     use pin_core::snapshot::BallState;
     use pin_sim::{SimConfig, Simulation};
     on_big_stack(|| {
@@ -208,25 +208,25 @@ fn bot_games(t: Shipped) {
 
 /// On the grey box.
 #[test]
-fn req_vis_001_002_007_greybox_bot_games() {
+fn greybox_bot_games() {
     bot_games(Shipped::Greybox);
 }
 
 /// On Apex Circuit.
 #[test]
-fn req_vis_001_002_007_apex_circuit_bot_games() {
+fn apex_circuit_bot_games() {
     bot_games(Shipped::Apex);
 }
 
 /// On Sky Deck.
 #[test]
-fn req_vis_001_002_007_sky_deck_bot_games() {
+fn sky_deck_bot_games() {
     bot_games(Shipped::SkyDeck);
 }
 
 /// On Feature Lab.
 #[test]
-fn req_vis_001_002_007_feature_lab_bot_games() {
+fn feature_lab_bot_games() {
     bot_games(Shipped::FeatureLab);
 }
 
@@ -235,7 +235,7 @@ fn req_vis_001_002_007_feature_lab_bot_games() {
 /// than 1 mm off; with the wall visuals hidden, many bounces are undrawn.
 /// One game of Apex Circuit and of Sky Deck.
 #[test]
-fn req_vis_001_002_detectors_see_a_wrong_drawing() {
+fn detectors_see_a_wrong_drawing() {
     for t in [Shipped::Apex, Shipped::SkyDeck] {
         let base = play(t, 1, Perturb::default());
         println!("[kp027] {} base: {}", t.dir_name(), base.line(t));

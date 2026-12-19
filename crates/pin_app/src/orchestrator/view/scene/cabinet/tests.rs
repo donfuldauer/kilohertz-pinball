@@ -63,7 +63,7 @@ fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
 /// table gets the generated `classic_standard` cabinet, every node of
 /// `NODE_NAMES` that has a mesh.
 #[test]
-fn req_cab_001_source_none_is_the_generated_default_preset() {
+fn source_none_is_the_generated_default_preset() {
     let mut w = Vec::new();
     let CabinetSource { geometry, scene } = load_cabinet(&vfs(&[("x.txt", b"x")]), &mut w);
     assert!(w.is_empty(), "{w:?}");
@@ -80,7 +80,7 @@ fn req_cab_001_source_none_is_the_generated_default_preset() {
 /// A `cabinet.toml` is resolved against its preset and the
 /// model generated from it.
 #[test]
-fn req_cab_003_source_toml_generates_its_geometry() {
+fn source_toml_generates_its_geometry() {
     let toml = b"schema_version = 1\npreset = \"classic_widebody\"\n[mount]\ninset = 40.0\n";
     let mut w = Vec::new();
     let src = load_cabinet(&vfs(&[("cabinet.toml", toml)]), &mut w);
@@ -97,7 +97,7 @@ fn req_cab_003_source_toml_generates_its_geometry() {
 
 /// A bundle's own `cabinet.glb` wins over the generated one.
 #[test]
-fn req_cab_001_source_bundle_glb_wins() {
+fn source_bundle_glb_wins() {
     let wide = generate_cabinet(&preset("classic_widebody")).unwrap().glb;
     let mut w = Vec::new();
     let src = load_cabinet(&vfs(&[("cabinet.glb", &wide)]), &mut w);
@@ -115,7 +115,7 @@ fn req_cab_001_source_bundle_glb_wins() {
 /// An invalid `cabinet.toml` or `cabinet.glb` is a warning,
 /// never a panic: no cabinet is drawn.
 #[test]
-fn req_cab_001_source_invalid_is_a_warning() {
+fn source_invalid_is_a_warning() {
     for bad in [
         &b"schema_version = 1\npreset = \"nope\"\n"[..],
         b"\xff\xfe",
@@ -151,7 +151,7 @@ fn within(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3]), axes: &[usize], tol:
 /// `room_from_cabinet`) coincides with `MachineFrame::from_table` within
 /// 1 mm on every face of the body box, the backbox box and the side panels.
 #[test]
-fn req_view_001_cabinet_transform_matches_the_machine_frame() {
+fn cabinet_transform_matches_the_machine_frame() {
     assert_eq!(preset_ids().len(), 3);
     for id in preset_ids() {
         let g = preset(id);
@@ -237,7 +237,7 @@ fn req_view_001_cabinet_transform_matches_the_machine_frame() {
 /// The room contains every preset's cabinet: on the floor,
 /// inside the floor square and in front of the back wall.
 #[test]
-fn req_view_004_room_contains_the_cabinet() {
+fn room_contains_the_cabinet() {
     for id in preset_ids() {
         let g = preset(id);
         let plan = glass_plan(&g);
@@ -276,7 +276,7 @@ fn req_view_004_room_contains_the_cabinet() {
 
 /// The material → kit-ID mapping and the `[art]` override.
 #[test]
-fn req_cab_002_art_mapping_and_override() {
+fn art_mapping_and_override() {
     let mut g = preset("classic_standard");
     assert_eq!(
         art_file("cabinet.side_left", &g),
@@ -306,7 +306,7 @@ fn req_cab_002_art_mapping_and_override() {
 /// base colour: the art is the albedo); an `[art]` override's file is read
 /// instead; each file is decoded once.
 #[test]
-fn req_cab_002_art_binds_to_its_material() {
+fn art_binds_to_its_material() {
     let mut g = preset("classic_standard");
     g.art
         .insert("img_cabinet_front".into(), "custom/front.png".into());
@@ -356,7 +356,7 @@ fn req_cab_002_art_binds_to_its_material() {
 /// R11: a missing, undecodable or oversize image is one
 /// warning and an untextured surface.
 #[test]
-fn req_cab_002_bad_art_is_a_warning() {
+fn bad_art_is_a_warning() {
     let g = preset("classic_standard");
     let huge = png(
         MAX_ART_SIDE + 1,
@@ -399,7 +399,7 @@ fn req_cab_002_bad_art_is_a_warning() {
 /// The glass is blended, every other node opaque; materials
 /// come from the glTF factors (rail tint, near-black speaker panel).
 #[test]
-fn req_cab_001_cabinet_materials() {
+fn cabinet_materials() {
     let g = preset("classic_standard");
     let meshes = cabinet_meshes(
         &generated(&g),
@@ -428,7 +428,7 @@ fn req_cab_001_cabinet_materials() {
 
 /// The flipper → button mapping from `staging`.
 #[test]
-fn req_view_005_flipper_button_from_staging() {
+fn flipper_button_from_staging() {
     use FlipperStagingMode as S;
     assert_eq!(
         flipper_button(&S::DedicatedButton(CabinetInput::LeftFlipper)),
@@ -496,7 +496,7 @@ fn snap_with(flippers: &[(u16, bool)], plunger: Option<(usize, [f32; 3])>) -> Fr
 /// full 4 mm (no easing), the other button rests; the rod follows the
 /// plunger slot, clamped to 80 mm; start / action as set.
 #[test]
-fn req_view_005_motion_of_a_snapshot() {
+fn motion_of_a_snapshot() {
     let buttons = [
         Some(CabinetInput::LeftFlipper),
         Some(CabinetInput::RightFlipper),
@@ -548,7 +548,7 @@ fn req_view_005_motion_of_a_snapshot() {
 /// The moving nodes' model matrices: at rest the node's
 /// transform, pressed moved along the documented axis by the travel.
 #[test]
-fn req_view_005_part_models_move_along_their_axes() {
+fn part_models_move_along_their_axes() {
     let g = preset("classic_standard");
     let m = room_from_cabinet(&g);
     let meshes = cabinet_meshes(
@@ -578,7 +578,7 @@ fn req_view_005_part_models_move_along_their_axes() {
 /// The plunger slot is the first plunger mech's, with its
 /// launch direction.
 #[test]
-fn req_view_005_plunger_slot_of_the_mechs() {
+fn plunger_slot_of_the_mechs() {
     let mech = |id: &str, kind: MechKind, angle: Option<f32>| {
         let mut m: MechDef = toml::from_str(&format!("id = \"{id}\"\nkind = \"bumper\"")).unwrap();
         m.kind = kind;
@@ -611,7 +611,7 @@ proptest! {
 
     /// The button travel is 0 or the full travel.
     #[test]
-    fn req_view_005_button_offset_in_range(pressed in any::<bool>()) {
+    fn button_offset_in_range(pressed in any::<bool>()) {
         let d = button_offset_m(pressed);
         prop_assert!((0.0..=BUTTON_TRAVEL_M).contains(&d));
         prop_assert_eq!(d == BUTTON_TRAVEL_M, pressed);
@@ -620,7 +620,7 @@ proptest! {
     /// The rod pull is finite and within 0..=80 mm for any
     /// input, finite or not.
     #[test]
-    fn req_view_005_plunger_pull_is_bounded(
+    fn plunger_pull_is_bounded(
         o in prop::array::uniform3(any::<f32>()),
         d in prop::array::uniform3(any::<f32>()),
     ) {
@@ -631,7 +631,7 @@ proptest! {
     /// The rod pull is monotone in the pull along the launch
     /// direction.
     #[test]
-    fn req_view_005_plunger_pull_is_monotone(
+    fn plunger_pull_is_monotone(
         a in -0.2f32..0.2,
         b in -0.2f32..0.2,
         angle in 0.0f32..std::f32::consts::TAU,
@@ -1050,7 +1050,7 @@ fn action_cap_led_follows_named_lamp_independent_of_motion() {
 /// Normals must be radial at every sample, including the closing edge.
 /// The ledge normal is separate and parallel to the axis at the same point.
 #[test]
-fn req_view_005_stock_plunger_is_smooth_and_seated_at_full_pull() {
+fn stock_plunger_is_smooth_and_seated_at_full_pull() {
     for id in preset_ids() {
         let g = preset(id);
         let meshes = cabinet_meshes(
@@ -1098,7 +1098,7 @@ fn req_view_005_stock_plunger_is_smooth_and_seated_at_full_pull() {
 }
 
 #[test]
-fn req_view_005_polished_caps_clear_the_stationary_bezels() {
+fn polished_caps_clear_the_stationary_bezels() {
     for id in preset_ids() {
         let mut g = preset(id);
         let meshes = cabinet_meshes(

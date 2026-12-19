@@ -262,7 +262,7 @@ fn prepare(dir: &Path) -> PathBuf {
 /// for line, `zip_check` on the hostile set, and a corrupt recording giving
 /// an `ERR` string with the module still usable.
 #[test]
-fn req_web_002_node_parity_20_of_20_and_module_corpora() {
+fn node_parity_20_of_20_and_module_corpora() {
     let require = std::env::var("PIN_REQUIRE_NODE").is_ok_and(|v| v == "1");
     let pkg = match pkg_dir() {
         Ok(p) => p,
@@ -271,7 +271,7 @@ fn req_web_002_node_parity_20_of_20_and_module_corpora() {
                 !require,
                 "PIN_REQUIRE_NODE=1 but the Node check cannot run: {why}"
             );
-            eprintln!("SKIP req_web_002_node_parity (Node parity NOT run): {why}");
+            eprintln!("SKIP node_parity (Node parity NOT run): {why}");
             return;
         }
     };

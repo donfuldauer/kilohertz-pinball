@@ -101,7 +101,7 @@ fn tick(app: Box<LoadedApp>, n: u64) -> (u64, u64) {
 /// one gives a simulation that ticks from 0 and is a different table than
 /// the first; the swapped-in table starts like a fresh `--table` run (R3).
 #[test]
-fn req_view_006_scan_lists_both_and_load_runs_the_chosen_one() {
+fn scan_lists_both_and_load_runs_the_chosen_one() {
     let (exe, tables_dir) = exe_layout();
     let dir = browser_dir(&[], None, exe).expect("no --table: browser on");
     assert_eq!(&dir, tables_dir);
@@ -136,7 +136,7 @@ fn req_view_006_scan_lists_both_and_load_runs_the_chosen_one() {
 /// A broken bundle and a missing path fail with an error
 /// text; the worker keeps serving the following scan and load.
 #[test]
-fn req_view_006_failed_loads_keep_the_worker_serving() {
+fn failed_loads_keep_the_worker_serving() {
     let (_, tables_dir) = exe_layout();
     let root = fixtures::temp_dir("kp005_broken");
     let bad = root.join("broken");
@@ -159,7 +159,7 @@ fn req_view_006_failed_loads_keep_the_worker_serving() {
 /// Replies come back in request order; dropping the worker
 /// with requests still queued joins it (no hang).
 #[test]
-fn req_view_006_replies_in_order_and_drop_joins() {
+fn replies_in_order_and_drop_joins() {
     let (_, tables_dir) = exe_layout();
     let root = fixtures::temp_dir("kp005_order");
     let w = IoWorker::spawn(MixerConfig::default());
@@ -190,7 +190,7 @@ fn req_view_006_replies_in_order_and_drop_joins() {
 /// folder is `<exe dir>/tables`, a configured `tables_dir` wins, and a bare
 /// executable name gives `./tables`.
 #[test]
-fn req_view_006_browser_dir_resolution() {
+fn browser_dir_resolution() {
     let exe = Path::new("/srv/kp/pin_app");
     assert_eq!(browser_dir(&args(&["--table", "x"]), None, exe), None);
     assert_eq!(browser_dir(&args(&["--table=x"]), None, exe), None);
@@ -222,7 +222,7 @@ fn controller(dir: &Path, tables: Vec<TableEntry>, browser: bool) -> MenuControl
 /// `Loaded` records `last_table` and closes, `Failed` keeps the error. With
 /// the browser disabled the #84 answer (`LOAD_NOT_WIRED`) is unchanged.
 #[test]
-fn req_view_006_menu_hand_off() {
+fn menu_hand_off() {
     let (_, tables_dir) = exe_layout();
     let w = IoWorker::spawn(MixerConfig::default());
     let tables = scan(&w, tables_dir);
@@ -283,7 +283,7 @@ fn req_view_006_menu_hand_off() {
 /// -> worker load -> `finish_load(Ok)`; `last_table` is the chosen bundle
 /// and `config.toml` round-trips it.
 #[test]
-fn req_view_006_full_flow_saves_last_table() {
+fn full_flow_saves_last_table() {
     let (exe, _) = exe_layout();
     let d = fixtures::temp_dir("kp005_flow");
     let cfg = d.join("config.toml");
@@ -320,7 +320,7 @@ fn req_view_006_full_flow_saves_last_table() {
 /// R11: bounded random names and contents through the worker's scan and
 /// load: no panic, no hang, one reply per request.
 #[test]
-fn req_view_006_worker_survives_random_bundles() {
+fn worker_survives_random_bundles() {
     let root = fixtures::temp_dir("kp005_fuzz");
     // A small deterministic LCG (test data only).
     let mut s: u64 = 0x5eed_0085;

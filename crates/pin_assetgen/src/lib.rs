@@ -882,7 +882,7 @@ mod tests {
     /// are unchanged (ids, paths, order, file bytes); the cabinet art is
     /// appended after them in [`art::CABINET_ART`] order.
     #[test]
-    fn req_cab_002_pre_kp031_entries_unchanged() {
+    fn pre_kp031_entries_unchanged() {
         let (meta, _, _) = apex();
         let dir = scratch("pre031");
         let k = generate_kit(&meta, &dir).unwrap();
@@ -911,7 +911,7 @@ mod tests {
     /// `generate_kit`'s (meta's title and palette, the default motif); every
     /// other file is `generate_kit`'s.
     #[test]
-    fn req_cab_002_kit_for_layout() {
+    fn kit_for_layout() {
         let (meta, layout, table) = apex();
         let (a, b, plain) = (scratch("a"), scratch("b"), scratch("plain"));
         let ka = generate_kit_for_layout(&meta, &layout, &table, &a).unwrap();

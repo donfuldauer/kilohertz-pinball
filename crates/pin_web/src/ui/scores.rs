@@ -30,7 +30,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn req_web_015_quality_change_restores_only_reported_players_in_order() {
+    fn quality_change_restores_only_reported_players_in_order() {
         let mut scores = Scores::default();
         assert_eq!(scores.reports().next(), None);
         scores.record(255, 520, 1);

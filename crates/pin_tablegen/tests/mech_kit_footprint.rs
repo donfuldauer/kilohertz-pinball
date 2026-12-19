@@ -98,7 +98,7 @@ fn generated_scene(tag: &str, mechs: &[MechDef], sweep: bool) -> pin_assets::Glt
 /// The brief's default sizes are pin_core's built-in `[mechs.*]` defaults
 /// (so the analytic oracle uses the physics' numbers).
 #[test]
-fn req_vis_001_brief_defaults_are_the_physics_defaults() {
+fn brief_defaults_are_the_physics_defaults() {
     let m = PhysicsDefaults::builtin().mechs;
     let mm = |v: f32| (f64::from(v) * 1000.0 * 1000.0).round() / 1000.0;
     let n = f64::NAN;
@@ -172,7 +172,7 @@ fn req_vis_001_brief_defaults_are_the_physics_defaults() {
 /// overrides, every angle and layer; kinds without a mech collider (VUK,
 /// gate, diverter, Newton ball) have no surface in either.
 #[test]
-fn req_vis_001_analytic_oracle_agrees_with_mechset() {
+fn analytic_oracle_agrees_with_mechset() {
     let mut all = Vec::new();
     for (_, mechs, _) in sweep_tables() {
         all.extend(mechs);
@@ -210,7 +210,7 @@ fn req_vis_001_analytic_oracle_agrees_with_mechset() {
 /// contact nodes at rest equal its collider's bounds within 0.1 mm on every
 /// face (the moving pieces are drawn at the collider's rest pose).
 #[test]
-fn req_vis_001_contact_bounds_match_the_collider_within_0_1_mm() {
+fn contact_bounds_match_the_collider_within_0_1_mm() {
     let mut bad = Vec::new();
     let mut n = 0;
     for (tag, mechs, sweep) in sweep_tables() {
@@ -245,7 +245,7 @@ fn req_vis_001_contact_bounds_match_the_collider_within_0_1_mm() {
 /// 0.5 mm (analytic and `MechSet` signed distance), except flush decals
 /// (nodes whose vertices are all at most 0.5 mm above the mech's playfield).
 #[test]
-fn req_vis_006_mech_drawings_stay_inside_their_collider() {
+fn mech_drawings_stay_inside_their_collider() {
     let mut bad = Vec::new();
     let mut nodes_checked = 0;
     let mut collider_mechs = 0;

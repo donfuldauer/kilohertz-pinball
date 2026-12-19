@@ -159,8 +159,8 @@ fn furnace_pixels(
 /// sphere, and rubber, painted wood and plastic reflect at least 0.5 L on
 /// average (not black).
 #[test]
-fn req_vis_004_kp015_furnace_energy_conservation() {
-    let Some(ctx) = gpu("req_vis_004_kp015_furnace_energy_conservation") else {
+fn kp015_furnace_energy_conservation() {
+    let Some(ctx) = gpu("kp015_furnace_energy_conservation") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, FURNACE_SIZE, FURNACE_SIZE).unwrap();
@@ -264,8 +264,8 @@ fn half_peak_area(img: &HdrImage) -> usize {
 /// surface is at most 1.5 × that of a pure Lambert surface of the same
 /// albedo, and strictly below lacquered playfield wood's peak.
 #[test]
-fn req_vis_004_kp015_rubber_has_no_clear_coat_peak() {
-    let Some(ctx) = gpu("req_vis_004_kp015_rubber_has_no_clear_coat_peak") else {
+fn kp015_rubber_has_no_clear_coat_peak() {
+    let Some(ctx) = gpu("kp015_rubber_has_no_clear_coat_peak") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, HL_SIZE, HL_SIZE).unwrap();
@@ -343,8 +343,8 @@ fn req_vis_004_kp015_rubber_has_no_clear_coat_peak() {
 /// #95 KP-015: brushed steel's highlight is lower and broader
 /// than chrome's under the same light and view.
 #[test]
-fn req_vis_004_kp015_brushed_steel_broader_lower_than_chrome() {
-    let Some(ctx) = gpu("req_vis_004_kp015_brushed_steel_broader_lower_than_chrome") else {
+fn kp015_brushed_steel_broader_lower_than_chrome() {
+    let Some(ctx) = gpu("kp015_brushed_steel_broader_lower_than_chrome") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, HL_SIZE, HL_SIZE).unwrap();
@@ -457,8 +457,8 @@ fn centre(img: &HdrImage) -> [f32; 4] {
 /// minus glass alone) is still >= 90 % of the card, and its green and blue
 /// are the glass's own reflection only.
 #[test]
-fn req_vis_004_kp015_glass_passes_red_card() {
-    let Some(ctx) = gpu("req_vis_004_kp015_glass_passes_red_card") else {
+fn kp015_glass_passes_red_card() {
+    let Some(ctx) = gpu("kp015_glass_passes_red_card") else {
         return;
     };
     let mut r = PbrRenderer::new(ctx, GLASS_SIZE, GLASS_SIZE).unwrap();
@@ -526,8 +526,8 @@ fn key_light() -> PointLight {
 /// highlights side by side. Each image is also checked: no NaN, nothing
 /// black where a sphere is.
 #[test]
-fn req_vis_004_kp015_visual_checklist_images() {
-    let Some(ctx) = gpu("req_vis_004_kp015_visual_checklist_images") else {
+fn kp015_visual_checklist_images() {
+    let Some(ctx) = gpu("kp015_visual_checklist_images") else {
         return;
     };
     // (1) The 13 kinds.

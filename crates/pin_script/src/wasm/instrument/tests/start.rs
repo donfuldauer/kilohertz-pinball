@@ -64,7 +64,7 @@ fn instrumented_start(bin: &[u8], budget: u64) -> Result<i32, i32> {
 /// `prescan::Usage::init_fuel`): it completes at exactly the smallest such
 /// budget and runs out of fuel (why = 1, readable) one below.
 #[test]
-fn start_export_kill_point_matches_native_req_web_006() {
+fn start_export_kill_point_matches_native() {
     for n in [1, 10, 300] {
         let bin = counting(n);
         let init_fuel = super::super::super::check_limits(&bin)
@@ -82,7 +82,7 @@ fn start_export_kill_point_matches_native_req_web_006() {
 
 /// S4-4: a depth trap in the start function leaves why = 2 readable.
 #[test]
-fn start_depth_trap_leaves_why_req_web_006() {
+fn start_depth_trap_leaves_why() {
     let bin = wat(r#"(module
       (global $g (export "g") (mut i32) (i32.const 0))
       (func $r (global.set $g (i32.add (global.get $g) (i32.const 1))) (call $r))

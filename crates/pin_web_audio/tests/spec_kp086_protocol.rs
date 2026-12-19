@@ -109,7 +109,7 @@ proptest! {
     /// and submitted with any length (multiples of 16 or not, above 4096)
     /// never panic, and accept at most one record per 16 bytes.
     #[test]
-    fn req_web_022_random_command_bytes_never_panic(
+    fn random_command_bytes_never_panic(
         bytes in prop::collection::vec(any::<u8>(), 0..4097),
         len_kind in 0u8..4,
         extra in any::<u32>(),
@@ -143,7 +143,7 @@ proptest! {
     /// A small trigger ring (1..=4) and up to 40 records per submit make
     /// both the ring and the 256-entry pending list overflow.
     #[test]
-    fn req_web_022_protocol_differential_against_native_model(
+    fn protocol_differential_against_native_model(
         cap in 1u32..=4,
         rate in prop_oneof![Just(48_000u32), Just(44_100u32), Just(8_000u32)],
         steps in prop::collection::vec(step(), 1..60),
@@ -192,7 +192,7 @@ proptest! {
 /// trailing partial record counts as one rejected record, n_bytes clamped
 /// to 4096 = 256 records).
 #[test]
-fn req_web_022_hand_built_record_encoding_and_accept_count() {
+fn hand_built_record_encoding_and_accept_count() {
     let mut e = Eng::new(48_000, 128, 64, 64).unwrap();
     let mut b = Vec::new();
     b.extend_from_slice(&record(1, 1, 1.0f32.to_bits(), NEXT)); // ok
@@ -239,7 +239,7 @@ fn req_web_022_hand_built_record_encoding_and_accept_count() {
 /// at the current quantum; a future `at` applies exactly at that quantum;
 /// `at = 0xFFFF_FFFF` is "next quantum", not "never".
 #[test]
-fn req_web_022_at_scheduling_past_next_future() {
+fn at_scheduling_past_next_future() {
     let mut e = Eng::new(48_000, 128, 64, 64).unwrap();
     assert_eq!(e.register(1, 2, 1, &vec![0.5; 128]), 0);
     for _ in 0..5 {
@@ -270,7 +270,7 @@ fn req_web_022_at_scheduling_past_next_future() {
 /// voices in arrival order (observable through voice stealing: with the
 /// callout bus limited to 4 voices, the earliest arrivals are stolen).
 #[test]
-fn req_web_022_same_quantum_triggers_start_in_arrival_order() {
+fn same_quantum_triggers_start_in_arrival_order() {
     let mut e = Eng::new(48_000, 128, 64, 64).unwrap();
     let mut m = Model::new(48_000, 128, 64);
     let pcm = noise(4000, 77);
@@ -320,7 +320,7 @@ fn req_web_022_same_quantum_triggers_start_in_arrival_order() {
 /// counts the extra triggers in stat 0 and plays the first two in arrival
 /// order.
 #[test]
-fn req_web_022_ring_overflow_counts_dropped() {
+fn ring_overflow_counts_dropped() {
     let mut e = Eng::new(48_000, 128, 2, 64).unwrap();
     let mut m = Model::new(48_000, 128, 2);
     let pcm = noise(1000, 4);

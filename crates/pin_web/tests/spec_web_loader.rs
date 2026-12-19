@@ -54,7 +54,7 @@ fn assert_valid_loads(after: &str) {
 
 /// The web zip limits and the file size cap.
 #[test]
-fn req_web_007_web_zip_limits_and_file_size_cap() {
+fn web_zip_limits_and_file_size_cap() {
     let l: ZipLimits = WEB_ZIP_LIMITS;
     assert_eq!(l.max_total_uncompressed, 67_108_864);
     assert_eq!(l.max_file, 33_554_432);
@@ -76,7 +76,7 @@ fn req_web_007_web_zip_limits_and_file_size_cap() {
 /// alone (the pages of the zeroed buffer are never touched by a copy), and
 /// exactly 32 MiB is not refused for its size.
 #[test]
-fn req_web_007_load_bundle_checks_the_size_first() {
+fn load_bundle_checks_the_size_first() {
     let over = vec![0u8; (MAX_FILE_SIZE + 1) as usize];
     match load_bundle(over) {
         Err(LoadError::FileTooLarge { size }) => assert_eq!(size, MAX_FILE_SIZE + 1),
@@ -96,7 +96,7 @@ fn req_web_007_load_bundle_checks_the_size_first() {
 /// `Vfs::from_zip_bytes(.., WEB_ZIP_LIMITS)` text; each case hits the
 /// limit it is built for; the engine loads a valid bundle after each one.
 #[test]
-fn req_web_007_hostile_zips_refused_with_native_texts() {
+fn hostile_zips_refused_with_native_texts() {
     big_stack(|| {
         for (name, bytes, hits) in hostile_set() {
             assert!(bytes.len() < 4 << 20, "{name}: test data stays small");
@@ -135,7 +135,7 @@ fn req_web_007_hostile_zips_refused_with_native_texts() {
 /// The per-file and total caps are the web's, not the
 /// desktop's: the desktop default limits open the same two archives.
 #[test]
-fn req_web_007_size_cases_open_under_desktop_limits() {
+fn size_cases_open_under_desktop_limits() {
     for (name, bytes, _) in hostile_set() {
         if name == "file_over_32mib" || name == "total_over_64mib" {
             assert!(
@@ -150,7 +150,7 @@ fn req_web_007_size_cases_open_under_desktop_limits() {
 /// table; `load_bundle` refuses it with the native load text, and the
 /// engine stays usable.
 #[test]
-fn req_web_007_no_root_marker_refused_with_native_text() {
+fn no_root_marker_refused_with_native_text() {
     big_stack(|| {
         let mut z = ZipBuilder::new();
         z.stored("readme.txt", b"no table here")
@@ -170,7 +170,7 @@ fn req_web_007_no_root_marker_refused_with_native_text() {
 /// Every included table loads through `load_bundle` with
 /// both backends, and `zip_check` lists it as `ok <files>`.
 #[test]
-fn req_web_007_included_bundles_load_and_zip_check_ok() {
+fn included_bundles_load_and_zip_check_ok() {
     big_stack(|| {
         for table in TABLES {
             for rules in Rules::BOTH {
@@ -187,12 +187,12 @@ fn req_web_007_included_bundles_load_and_zip_check_ok() {
 /// with the native text, the valid (deflated, and wrapped in one folder)
 /// bundles load. Skipped with a message when python3 is not installed.
 #[test]
-fn req_web_007_python_written_hostile_zips() {
+fn python_written_hostile_zips() {
     let probe = std::process::Command::new("python3")
         .arg("--version")
         .output();
     if !probe.is_ok_and(|o| o.status.success()) {
-        eprintln!("SKIP req_web_007_python_written_hostile_zips: python3 is not installed");
+        eprintln!("SKIP python_written_hostile_zips: python3 is not installed");
         return;
     }
     big_stack(|| {
@@ -235,7 +235,7 @@ proptest::proptest! {
 
     /// R11: bounded random bytes never panic `load_bundle` or `zip_check`.
     #[test]
-    fn req_web_007_r11_random_bytes_never_panic(
+    fn r11_random_bytes_never_panic(
         bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..4096),
         pk in proptest::prelude::any::<bool>(),
     ) {
@@ -259,7 +259,7 @@ proptest::proptest! {
     /// R11: flipping or truncating bytes of a small valid archive never
     /// panics; the outcome equals the native one.
     #[test]
-    fn req_web_007_r11_mutated_zip_never_panics(
+    fn r11_mutated_zip_never_panics(
         flips in proptest::collection::vec(
             (proptest::prelude::any::<proptest::sample::Index>(), 1u8..=255), 1..6),
         cut in proptest::prelude::any::<proptest::sample::Index>(),

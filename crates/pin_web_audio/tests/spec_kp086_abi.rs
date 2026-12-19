@@ -18,7 +18,7 @@ const MIB: f64 = 1024.0 * 1024.0;
 
 /// Every `pwa_new` null case, and accepting cases at the edges.
 #[test]
-fn req_web_022_pwa_new_null_cases_and_accepting_edges() {
+fn pwa_new_null_cases_and_accepting_edges() {
     for (rate, frames, cap) in [
         (7999, 128, 64),
         (384_001, 128, 64),
@@ -49,7 +49,7 @@ fn req_web_022_pwa_new_null_cases_and_accepting_edges() {
 /// `pwa_free(null)` is a no-op; `pwa_stat` is NaN for an
 /// unknown selector.
 #[test]
-fn req_web_022_free_null_and_unknown_stat_selector() {
+fn free_null_and_unknown_stat_selector() {
     // SAFETY: the brief makes pwa_free null-safe.
     unsafe { pwa_free(std::ptr::null_mut()) };
     let e = Eng::new(48_000, 128, 64, 64).unwrap();
@@ -72,7 +72,7 @@ fn req_web_022_free_null_and_unknown_stat_selector() {
 /// `pwa_stat(7) == budget_mib << 20`, and `pwa_stage` is
 /// null exactly when `n_values * 4` exceeds the budget limit.
 #[test]
-fn req_web_022_d25_budget_limit_and_stage_bound() {
+fn d25_budget_limit_and_stage_bound() {
     for mib in [0u32, 1, 2, 64, 4096, 5000] {
         let e = Eng::new(48_000, 128, 64, mib).unwrap();
         assert_eq!(e.stat(7), f64::from(mib) * MIB, "stat 7 for {mib} MiB");
@@ -95,7 +95,7 @@ fn req_web_022_d25_budget_limit_and_stage_bound() {
 /// `pwa_register` codes -1, -2, -3, -4 and 0, with nothing
 /// charged on a rejection.
 #[test]
-fn req_web_022_register_return_codes() {
+fn register_return_codes() {
     let mut e = Eng::new(48_000, 128, 64, 64).unwrap();
     let pcm = noise(64, 3);
     assert!(e.stage(64, &pcm));
@@ -121,7 +121,7 @@ fn req_web_022_register_return_codes() {
 /// per mono frame, 8 per stereo frame); replacing an id returns the old
 /// bytes first.
 #[test]
-fn req_web_022_d25_budget_accounting_and_replace() {
+fn d25_budget_accounting_and_replace() {
     let mut e = Eng::new(48_000, 128, 64, 64).unwrap();
     let mono = noise(1000, 1);
     let stereo = noise(2000, 2);
@@ -145,7 +145,7 @@ fn req_web_022_d25_budget_accounting_and_replace() {
 /// registered, and an existing sound with that id keeps playing (output
 /// equals a native mixer holding the old sample).
 #[test]
-fn req_web_022_d25_register_budget_exhausted_keeps_existing() {
+fn d25_register_budget_exhausted_keeps_existing() {
     // 2 MiB budget.
     let mut e = Eng::new(48_000, 128, 64, 2).unwrap();
     let a: Vec<f32> = noise(131_072, 5); // 0.5 MiB mono
@@ -184,7 +184,7 @@ fn req_web_022_d25_register_budget_exhausted_keeps_existing() {
 /// `pwa_render` is null for 0 frames and for more than
 /// `buffer_frames`, and a null render does not advance the quantum index.
 #[test]
-fn req_web_022_render_null_cases() {
+fn render_null_cases() {
     let mut e = Eng::new(48_000, 64, 64, 64).unwrap();
     assert!(e.render(0).is_none());
     assert!(e.render(65).is_none());
@@ -201,7 +201,7 @@ fn req_web_022_render_null_cases() {
 /// renders bit for bit like `Sample::from_mono_vec` / `from_interleaved`
 /// registered natively, on every bus, at 48 000 and 44 100 Hz.
 #[test]
-fn req_web_022_mono_and_stereo_pcm_render_like_native() {
+fn mono_and_stereo_pcm_render_like_native() {
     for rate in [48_000, 44_100] {
         let mut e = Eng::new(rate, 128, 64, 64).unwrap();
         let mut m = Model::new(rate, 128, 64);
@@ -241,7 +241,7 @@ fn req_web_022_mono_and_stereo_pcm_render_like_native() {
 /// The S6 script through the ABI (records built by hand)
 /// equals native `Mixer::render` bit for bit, and its FNV-1a digest matches.
 #[test]
-fn req_web_022_s6_script_through_abi_equals_native_digest() {
+fn s6_script_through_abi_equals_native_digest() {
     for rate in [48_000, 44_100] {
         let want = native_script(rate, &s6_sounds(), &s6_triggers(), 600);
         let mut e = Eng::new(rate, 128, 64, 64).unwrap();

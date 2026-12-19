@@ -73,7 +73,7 @@ const ENG: &str = "after receipt";
 
 /// Late arrival, prompt engine (total 3.1 ms) passes.
 #[test]
-fn req_lat_004_late_arrival_prompt_engine_passes() {
+fn late_arrival_prompt_engine_passes() {
     let ts = TS0;
     let rcv = ts + 2_500 * US;
     let v = eval(row(ts, rcv, rcv + 600 * US), &params(10 * MS));
@@ -83,7 +83,7 @@ fn req_lat_004_late_arrival_prompt_engine_passes() {
 /// Engine boundary is 3 ms after max(ts, rcv), with and without
 /// a forwarding delay in front.
 #[test]
-fn req_lat_004_engine_boundary() {
+fn engine_boundary() {
     for fwd in [0, 4 * MS] {
         let ts = TS0;
         let rcv = ts + fwd;
@@ -99,7 +99,7 @@ fn req_lat_004_engine_boundary() {
 /// Forwarding boundary: equal to the cap passes, one ns more
 /// fails; the field is honoured for several caps.
 #[test]
-fn req_lat_004_forwarding_boundary() {
+fn forwarding_boundary() {
     for cap in [5 * MS, 10 * MS, 20 * MS] {
         let ts = TS0;
         let ok_rcv = ts + cap;
@@ -120,7 +120,7 @@ fn req_lat_004_forwarding_boundary() {
 /// A starved main thread (25 ms forwarding) fails under default
 /// params although the engine part is 0.5 ms.
 #[test]
-fn req_lat_004_starved_main_thread_fails() {
+fn starved_main_thread_fails() {
     let p = Params {
         min_presses: 1,
         ..Params::default()
@@ -135,7 +135,7 @@ fn req_lat_004_starved_main_thread_fails() {
 /// A sim-side overrun fails with `after receipt`, whether the
 /// stamp is before the timestamp, equal to it, or the overrun is pre-#81 size.
 #[test]
-fn req_lat_004_sim_side_overrun_fails() {
+fn sim_side_overrun_fails() {
     let ts = TS0;
     for (rcv, end) in [
         (ts - 100 * US, ts + 4_500 * US),
@@ -150,7 +150,7 @@ fn req_lat_004_sim_side_overrun_fails() {
 
 /// An unstamped row (rcv == ts) follows the old 3 ms rule.
 #[test]
-fn req_lat_004_unstamped_row_old_rule() {
+fn unstamped_row_old_rule() {
     let ts = TS0;
     assert!(eval(row(ts, ts, ts + 3 * MS), &params(10 * MS)).a.passed());
     let v = eval(row(ts, ts, ts + 3 * MS + 1), &params(10 * MS));
@@ -161,7 +161,7 @@ fn req_lat_004_unstamped_row_old_rule() {
 /// Stall allowance applies only to a press whose timestamp lies
 /// in the observed stall window.
 #[test]
-fn req_lat_004_stall_allowance() {
+fn stall_allowance() {
     let ts = TS0 + 5 * MS;
     let build = |end: u64, prev_drain: u64, drain: u64| {
         let mut r = row(ts, ts, end);
@@ -186,7 +186,7 @@ fn req_lat_004_stall_allowance() {
 
 /// `end < ts` still fails check a whatever rcv is.
 #[test]
-fn req_lat_004_end_before_ts_fails() {
+fn end_before_ts_fails() {
     let ts = TS0 + 10 * MS;
     for rcv in [ts - MS, ts, ts + MS, ts + 5 * MS] {
         let v = eval(row(ts, rcv, ts - 1), &params(10 * MS));
@@ -197,7 +197,7 @@ fn req_lat_004_end_before_ts_fails() {
 /// `rcv > end` does not panic, is deterministic, and does not
 /// wrongly pass a press that fails on forwarding delay.
 #[test]
-fn req_lat_004_receipt_after_end_is_safe() {
+fn receipt_after_end_is_safe() {
     let ts = TS0;
     let p = params(10 * MS);
     // Within the cap: no panic, deterministic.
@@ -218,7 +218,7 @@ fn req_lat_004_receipt_after_end_is_safe() {
 /// The default forwarding cap is 5..=16 ms and a 3.6 ms
 /// forwarding delay with a 1 ms engine part passes under default params.
 #[test]
-fn req_lat_004_default_params() {
+fn default_params() {
     let d = Params::default().forwarding_bound_ns;
     assert!((5 * MS..=16 * MS).contains(&d), "default cap {d}");
     let rcv = TS0 + 3_600 * US;
@@ -233,7 +233,7 @@ fn req_lat_004_default_params() {
 /// Check a's info reports the forwarding and engine
 /// distributions with their maxima.
 #[test]
-fn req_lat_004_info_reports_distributions() {
+fn info_reports_distributions() {
     let rcv = TS0 + 3_600_000;
     let v = eval(row(TS0, rcv, rcv + 1_700_000), &params(10 * MS));
     assert!(v.a.passed(), "{:?}", v.a.failures);
@@ -256,7 +256,7 @@ proptest! {
     /// With no stall, check a passes iff fwd <= cap and the engine
     /// part <= 3 ms; failure messages name exactly the violated parts.
     #[test]
-    fn req_lat_004_attribution_property(
+    fn attribution_property(
         ts in 1_000_000_000u64..2_000_000_000_000,
         fwd in 0u64..30 * MS,
         engine in 0u64..6 * MS,

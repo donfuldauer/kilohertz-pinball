@@ -32,7 +32,7 @@ fn faults_after(setup: &str, body: &str, n: u64) -> bool {
 /// `table.concat` of a 700-byte string runs 2091 iterations and
 /// faults (budget exceeded) at 2092.
 #[test]
-fn req_web_005_table_concat_700_faults_between_2091_and_2092() {
+fn table_concat_700_faults_between_2091_and_2092() {
     let setup = "local s=string.rep('x',700) local t={s}";
     let body = "local r=table.concat(t)";
     assert!(!faults_after(setup, body, 2091), "2091 iterations must fit");
@@ -44,7 +44,7 @@ fn req_web_005_table_concat_700_faults_between_2091_and_2092() {
 
 /// `string.rep('y', 900)` runs 1483 iterations and faults at 1484.
 #[test]
-fn req_web_005_string_rep_900_faults_between_1483_and_1484() {
+fn string_rep_900_faults_between_1483_and_1484() {
     let body = "local r=string.rep('y', 900)";
     assert!(!faults_after("", body, 1483), "1483 iterations must fit");
     assert!(faults_after("", body, 1484), "1484 iterations must fault");

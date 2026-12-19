@@ -36,7 +36,7 @@ use proptest::prelude::*;
 
 /// Full mip chain length, `1 + floor(log2(max side))`.
 #[test]
-fn req_view_002_mip_level_count_known_sizes() {
+fn mip_level_count_known_sizes() {
     assert_eq!(mip_level_count(1, 1), 1);
     assert_eq!(mip_level_count(2, 1), 2);
     assert_eq!(mip_level_count(1, 2), 2);
@@ -52,7 +52,7 @@ fn req_view_002_mip_level_count_known_sizes() {
 
 /// No mip chain for a zero side.
 #[test]
-fn req_view_002_mip_level_count_zero_side() {
+fn mip_level_count_zero_side() {
     assert_eq!(mip_level_count(0, 0), 0);
     assert_eq!(mip_level_count(0, 512), 0);
     assert_eq!(mip_level_count(512, 0), 0);
@@ -72,19 +72,19 @@ fn levels_by_halving(width: u32, height: u32) -> u32 {
 proptest! {
     /// Equals the number of halvings to 1×1 plus one.
     #[test]
-    fn req_view_002_mip_level_count_is_halvings_plus_one(w in 1u32.., h in 1u32..) {
+    fn mip_level_count_is_halvings_plus_one(w in 1u32.., h in 1u32..) {
         prop_assert_eq!(mip_level_count(w, h), levels_by_halving(w, h));
     }
 
     /// Symmetric in width and height.
     #[test]
-    fn req_view_002_mip_level_count_symmetric(w in any::<u32>(), h in any::<u32>()) {
+    fn mip_level_count_symmetric(w in any::<u32>(), h in any::<u32>()) {
         prop_assert_eq!(mip_level_count(w, h), mip_level_count(h, w));
     }
 
     /// Monotonic in the larger side and a function of it only.
     #[test]
-    fn req_view_002_mip_level_count_monotonic(a in 1u32.., b in 1u32.., s in 1u32..) {
+    fn mip_level_count_monotonic(a in 1u32.., b in 1u32.., s in 1u32..) {
         let (lo, hi) = (a.min(b), a.max(b));
         prop_assert!(mip_level_count(lo, 1) <= mip_level_count(hi, 1));
         let m = a.max(b);
@@ -94,7 +94,7 @@ proptest! {
 
     /// 0 whenever a side is 0.
     #[test]
-    fn req_view_002_mip_level_count_zero(n in any::<u32>()) {
+    fn mip_level_count_zero(n in any::<u32>()) {
         prop_assert_eq!(mip_level_count(0, n), 0);
         prop_assert_eq!(mip_level_count(n, 0), 0);
     }
@@ -106,7 +106,7 @@ proptest! {
     /// arbitrary `u32` pairs (accepted iff both sides are in `1..=max`, never
     /// a panic).
     #[test]
-    fn req_view_002_texture_size_check(
+    fn texture_size_check(
         (w, h, max, class) in (1u32..=16384).prop_flat_map(texture_size_case)
     ) {
         let ok = w >= 1 && h >= 1 && w <= max && h <= max;
@@ -152,7 +152,7 @@ fn texture_size_case(max: u32) -> impl Strategy<Value = (u32, u32, u32, SizeClas
 /// draws every class, and the valid class is accepted (a fixed-seed run of
 /// the strategy, not a sample of the property above).
 #[test]
-fn req_view_002_texture_size_strategy_covers_every_class() {
+fn texture_size_strategy_covers_every_class() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
     let mut runner = TestRunner::new_with_rng(
@@ -190,7 +190,7 @@ fn req_view_002_texture_size_strategy_covers_every_class() {
 
 /// Size validation edges.
 #[test]
-fn req_view_002_texture_size_check_edges() {
+fn texture_size_check_edges() {
     assert!(check_texture_size(1, 1, 8192).is_ok());
     assert!(check_texture_size(8192, 8192, 8192).is_ok());
     for (w, h) in [(0, 1), (1, 0), (0, 0), (8193, 1), (1, 8193)] {
@@ -203,14 +203,14 @@ fn req_view_002_texture_size_check_edges() {
 
 /// The format stores display-encoded bytes unchanged.
 #[test]
-fn req_view_002_display_texture_format_is_non_srgb_rgba8() {
+fn display_texture_format_is_non_srgb_rgba8() {
     assert_eq!(DISPLAY_TEXTURE_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
     assert!(!DISPLAY_TEXTURE_FORMAT.has_srgb_suffix());
 }
 
 /// The mip generator WGSL validates and translates.
 #[test]
-fn req_view_002_mip_shader_validates() {
+fn mip_shader_validates() {
     let module = naga::front::wgsl::parse_str(mip_shader_source()).expect("mip WGSL parses");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -254,7 +254,7 @@ fn four_texel_average(src: &[[u8; 4]], w: u32, x: u32, y: u32, c: usize) -> u8 {
 /// Review 6070807835: a 3 × 1 red `[0, 0, 255]` image has
 /// the whole-image average 85 as its 1 × 1 mip (the old taps gave 0).
 #[test]
-fn req_view_002_mip_reference_3x1_is_whole_average() {
+fn mip_reference_3x1_is_whole_average() {
     let src = [[0, 0, 0, 255], [0, 0, 0, 255], [255, 0, 0, 255]];
     let (out, w, h) = mip_reference(&src, 3, 1);
     assert_eq!((w, h), (1, 1));
@@ -265,7 +265,7 @@ fn req_view_002_mip_reference_3x1_is_whole_average() {
 /// the last column and the last row) has a non-zero 1 × 1 mip equal to the
 /// whole-image average 7 × 255 / 15 = 119.
 #[test]
-fn req_view_002_mip_reference_edge_only_npot() {
+fn mip_reference_edge_only_npot() {
     let src: Vec<[u8; 4]> = (0..15u32)
         .map(|i| {
             let v = if i % 5 == 4 || i / 5 == 2 { 255 } else { 0 };
@@ -282,7 +282,7 @@ fn req_view_002_mip_reference_edge_only_npot() {
 /// Sides of 1, 2 and 3 each reduce to one texel covering the
 /// whole axis.
 #[test]
-fn req_view_002_mip_axis_weights_cover_small_sides() {
+fn mip_axis_weights_cover_small_sides() {
     assert_eq!(mip_axis_weights(1, 0), [1, 0, 0, 1]);
     assert_eq!(mip_axis_weights(2, 0), [1, 1, 0, 2]);
     assert_eq!(mip_axis_weights(3, 0), [1, 1, 1, 3]);
@@ -291,7 +291,7 @@ fn req_view_002_mip_axis_weights_cover_small_sides() {
 /// The 32-bit split division of the shader is exact at the
 /// largest odd sides it supports.
 #[test]
-fn req_view_002_mip_split_divide_extremes() {
+fn mip_split_divide_extremes() {
     for s in [32_767u32, 16_383, 3] {
         let t = s / 2;
         let w = mip_axis_weights(s, t - 1);
@@ -307,7 +307,7 @@ proptest! {
     /// source texel carries the same total weight over the destination
     /// texels (no texel of an odd side is dropped).
     #[test]
-    fn req_view_002_mip_axis_weights_cover_every_texel(s in 1u32..=4097) {
+    fn mip_axis_weights_cover_every_texel(s in 1u32..=4097) {
         let t = (s / 2).max(1);
         let mut total = vec![0u64; s as usize];
         let mut den = 0;
@@ -332,7 +332,7 @@ proptest! {
     /// Exact 2:1 reductions keep the four-texel average
     /// `(sum + 2) / 4` byte for byte.
     #[test]
-    fn req_view_002_mip_reference_exact_2to1_is_four_texel_average(
+    fn mip_reference_exact_2to1_is_four_texel_average(
         hw in 1u32..=8,
         hh in 1u32..=8,
         bytes in proptest::collection::vec(any::<u8>(), 4 * 16 * 16),
@@ -362,7 +362,7 @@ proptest! {
     /// rounding allows; exact 2:1 chains such as 16 × 1 already reach 1.44,
     /// so "within 1" holds only up to two reductions).
     #[test]
-    fn req_view_002_mip_reference_last_level_is_whole_average(
+    fn mip_reference_last_level_is_whole_average(
         w in 1u32..=65,
         h in 1u32..=65,
         bytes in proptest::collection::vec(any::<u8>(), 4 * 65 * 65),
@@ -400,7 +400,7 @@ proptest! {
     /// The shader's 32-bit split division equals the exact
     /// 64-bit `(S + D / 2) / D` for odd sides up to 32 767 and any bytes.
     #[test]
-    fn req_view_002_mip_split_divide_is_exact(
+    fn mip_split_divide_is_exact(
         sx in 1u32..=32_767,
         sy in 1u32..=32_767,
         fx in 0.0f64..1.0,

@@ -1244,7 +1244,7 @@ mod validation_tests {
     /// validates, and it shares the encoded generator's `axis_weights`
     /// (same footprints and weights, odd-side rule included).
     #[test]
-    fn kp115_impl_req_view_002_linear_mip_shader_validates() {
+    fn kp115_impl_linear_mip_shader_validates() {
         let module =
             naga::front::wgsl::parse_str(mip_linear_shader_source()).expect("linear mip WGSL");
         naga::valid::Validator::new(
@@ -1391,9 +1391,8 @@ mod gpu_tests {
     /// DMD texture redraws only on change, keeps its texture,
     /// level 0 matches `render_dmd_to_image`, mips preserve region means.
     #[test]
-    fn req_view_002_dmd_score_texture_smoke() {
-        let Some(ctx) = crate::gpu::shared_context_for_tests("req_view_002_dmd_score_texture")
-        else {
+    fn dmd_score_texture_smoke() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("dmd_score_texture") else {
             return;
         };
         let (w, h) = (128, 32);
@@ -1450,9 +1449,8 @@ mod gpu_tests {
     /// Lamp toggle changes level 0 only inside the mask; the
     /// result matches `render_backglass_to_image`; refused sizes error.
     #[test]
-    fn req_view_002_backglass_texture_smoke() {
-        let Some(ctx) = crate::gpu::shared_context_for_tests("req_view_002_backglass_texture")
-        else {
+    fn backglass_texture_smoke() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("backglass_texture") else {
             return;
         };
         let (w, h) = (32, 16);
@@ -1585,9 +1583,8 @@ mod gpu_tests {
     /// redraws without validation errors; the last level is 1×1 and opaque
     /// (the LCD letterbox is opaque black).
     #[test]
-    fn req_view_002_npot_lcd_score_texture_smoke() {
-        let Some(ctx) = crate::gpu::shared_context_for_tests("req_view_002_npot_lcd_texture")
-        else {
+    fn npot_lcd_score_texture_smoke() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("npot_lcd_texture") else {
             return;
         };
         let spec = crate::displays::LcdSpec::new(32, 18).unwrap();
@@ -1768,7 +1765,7 @@ mod gpu_tests {
     /// of the even 50 % checkerboard decodes to 0.5 linear (encoded 187 or
     /// 188: 0.5 encodes to 187.5), not the encoded-space 128.
     #[test]
-    fn kp115_impl_req_view_002_linear_mips_preserve_linear_means() {
+    fn kp115_impl_linear_mips_preserve_linear_means() {
         let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_linear_mips") else {
             return;
         };
@@ -1825,7 +1822,7 @@ mod gpu_tests {
     /// encoded average, about 128 at 1 × 1 (127.5 rounded half up), and
     /// `linear_mips()` is false.
     #[test]
-    fn kp115_impl_req_view_002_default_mips_stay_encoded() {
+    fn kp115_impl_default_mips_stay_encoded() {
         let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_encoded_mips") else {
             return;
         };
@@ -1843,7 +1840,7 @@ mod gpu_tests {
     /// (both displays); both constructors refuse the same invalid sizes and
     /// configurations as `new`.
     #[test]
-    fn kp115_impl_req_view_002_linear_mips_constructors() {
+    fn kp115_impl_linear_mips_constructors() {
         let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_linear_ctors") else {
             return;
         };
@@ -1955,7 +1952,7 @@ mod gpu_tests {
         /// previous level's, and alpha's stored mean within 1/255: the
         /// linear-light analogue of the #97 mean-preservation property.
         #[test]
-        fn kp115_impl_req_view_002_linear_mips_preserve_means_prop(
+        fn kp115_impl_linear_mips_preserve_means_prop(
             w in 1u32..=65,
             h in 1u32..=65,
             seed in proptest::prelude::any::<u64>(),

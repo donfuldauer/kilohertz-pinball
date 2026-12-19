@@ -51,14 +51,14 @@ mod tests {
     use super::*;
     use std::task::Poll;
     #[test]
-    fn req_web_001_scope_reports_immediate_success_and_failure() {
+    fn scope_reports_immediate_success_and_failure() {
         for result in [None, Some("bad binding")] {
             let mut f = std::future::ready(result);
             assert_eq!(poll_once(std::pin::Pin::new(&mut f)), Poll::Ready(result));
         }
     }
     #[test]
-    fn req_web_001_scope_can_resume_after_the_browser_yields() {
+    fn scope_can_resume_after_the_browser_yields() {
         let mut polls = [Poll::Pending, Poll::Ready(Some("bad format"))].into_iter();
         let mut f = std::pin::pin!(std::future::poll_fn(|_| polls.next().unwrap()));
         assert_eq!(poll_once(f.as_mut()), Poll::Pending);

@@ -336,7 +336,7 @@ proptest! {
 /// SDL now − raw stamp and an event stamped within the delivering tick is
 /// never clamped; one sample per event (no double recording).
 #[test]
-fn req_lat_005_loop_measures_now_minus_raw_stamp() {
+fn loop_measures_now_minus_raw_stamp() {
     use crate::orchestrator::SimLoop;
     use pin_core::TripleBuffer;
     for epoch in [0u64, 1_000_000_000, 10_000_000_000, u64::MAX / 2] {
@@ -426,7 +426,7 @@ fn loop_profiler_records_input_latency() {
 /// The rate lines, exact text, with and without data; the
 /// four profiler lines stay first and unchanged.
 #[test]
-fn req_lat_003_hud_shows_presented_fps_and_dropped_ticks() {
+fn hud_shows_presented_fps_and_dropped_ticks() {
     assert_eq!(
         hud_rate_lines(&HudRates::default()),
         ["presented fps --", "dropped ticks 0"]

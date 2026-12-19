@@ -149,7 +149,7 @@ mod tests {
     /// Web additions: the limits are exactly 64 MiB / 32 MiB /
     /// 100 / 10 000.
     #[test]
-    fn web_zip_limits_values_spec_3_5_req_web_007() {
+    fn web_zip_limits_values_spec_3_5() {
         assert_eq!(WEB_ZIP_LIMITS.max_total_uncompressed, 67_108_864);
         assert_eq!(WEB_ZIP_LIMITS.max_file, 33_554_432);
         assert_eq!(WEB_ZIP_LIMITS.max_ratio, 100);
@@ -160,7 +160,7 @@ mod tests {
     /// Exactly 32 MiB is accepted, one byte more and
     /// `u64::MAX` are refused with the size in the text.
     #[test]
-    fn check_file_size_edges_req_web_007() {
+    fn check_file_size_edges() {
         assert_eq!(check_file_size(0), Ok(()));
         assert_eq!(check_file_size(32 << 20), Ok(()));
         let e = check_file_size((32 << 20) + 1).unwrap_err();
@@ -171,7 +171,7 @@ mod tests {
 
     /// The zip text is the native `AssetError` Display.
     #[test]
-    fn zip_errors_carry_the_native_text_req_web_007() {
+    fn zip_errors_carry_the_native_text() {
         let native = Vfs::from_zip_bytes(b"not a zip".to_vec(), WEB_ZIP_LIMITS).unwrap_err();
         let e = open_zip(b"not a zip".to_vec()).unwrap_err();
         assert_eq!(e.to_string(), native.to_string());

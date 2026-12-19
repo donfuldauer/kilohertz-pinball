@@ -107,7 +107,7 @@ fn verts(scene: &GltfScene, id: &str) -> Vec<V3> {
 /// Brief requirement 4: bulbs and domes, bound and default,
 /// at and below the playfield, with `lamp_lens` and the contract extras.
 #[test]
-fn req_vis_004_gi_bulbs_and_flasher_domes_follow_part_and_position() {
+fn gi_bulbs_and_flasher_domes_follow_part_and_position() {
     let g = generated();
     let scene = scene_of(&g.glb, "bulbs");
     let raw = raw_nodes(&g.glb);
@@ -144,7 +144,7 @@ fn req_vis_004_gi_bulbs_and_flasher_domes_follow_part_and_position() {
 /// parts (round 18 mm with lift 0.5; rectangle 20 mm with the default lift
 /// 0.1), `insert_lens`; an insert lamp without a part has no node.
 #[test]
-fn req_vis_004_insert_lenses_follow_size_lift_and_position() {
+fn insert_lenses_follow_size_lift_and_position() {
     let g = generated();
     let scene = scene_of(&g.glb, "inserts");
     let raw = raw_nodes(&g.glb);
@@ -178,7 +178,7 @@ fn req_vis_004_insert_lenses_follow_size_lift_and_position() {
 /// Brief requirement 4, "several values": the bound bulb's
 /// and dome's `diameter` and `height` swept; the drawing follows each.
 #[test]
-fn req_vis_004_bulb_and_dome_sizes_sweep() {
+fn bulb_and_dome_sizes_sweep() {
     let l = layout();
     let mut bad = Vec::new();
     for (d, h) in [(5.0f32, 8.0f32), (12.0, 18.0), (30.0, 40.0), (0.5, 0.5)] {
@@ -222,7 +222,7 @@ fn req_vis_004_bulb_and_dome_sizes_sweep() {
 /// `tablegen:backbox.` lamp with a position gets none either; no other
 /// `visual:lamp:` node exists than those of lamps with a position.
 #[test]
-fn req_vis_004_lamps_without_position_and_backbox_lamps_are_skipped() {
+fn lamps_without_position_and_backbox_lamps_are_skipped() {
     let mut t = base_table();
     t.lamps.push(LampDef {
         id: "tablegen:backbox.flash_1".into(),
@@ -259,7 +259,7 @@ fn req_vis_004_lamps_without_position_and_backbox_lamps_are_skipped() {
 /// The oracle can fail (brief "TESTS REQUIRED"): `gi_a`'s bulb moved 1 mm
 /// along x, or along z, and an insert lens lifted 1 mm, fail.
 #[test]
-fn req_vis_004_lamp_oracle_rejects_a_1mm_move() {
+fn lamp_oracle_rejects_a_1mm_move() {
     let g = generated();
     let scene = scene_of(&g.glb, "negative");
     let v = verts(&scene, "gi_a");

@@ -201,7 +201,7 @@ fn unit_for(op: &OpInfo) -> Option<Vec<u8>> {
 /// operator (cost 0 and cost 1 classes alike), at a large budget and at the
 /// kill point.
 #[test]
-fn operator_sweep_req_web_006() {
+fn operator_sweep() {
     let mut missing = Vec::new();
     let mut tested = 0;
     for op in all_ops() {

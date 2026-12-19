@@ -11,7 +11,14 @@ scans every file `git ls-files` lists under the root (the repository root by def
 * the file names `docs/SPEC.md`, `SPEC.md`, `PLAN.md`, `HUMAN_QUEUE.md`, `HUMAN_ACCEPTANCE.md`,
   `DECISIONS.md`, `RUN_LOG.md`;
 * section citations `SPEC §`, `SPEC Appendix`, `PLAN §` (and `PLAN Appendix`);
+* bare appendix names `Appendix <X>` and `Appendix <X>.<n>` (a capital letter: `Appendix A`,
+  `Appendix A.1`, `Appendix C`; lower-case "appendix" prose and "Appendix" without a letter are
+  not flagged);
 * requirement ids `REQ-<AREA>-<NNN>`;
+* requirement ids in identifiers and text, in any case and position: `req_<area>_<nnn>`, as in a
+  test function name `fn req_web_009_x()`, `fn x_req_web_025()` or `fn a_req_cab_005_b()`;
+* the requirement-id wording `REQ ID`, `REQ IDs`, `REQ-ID` and an area without a number such as
+  `REQ-LAT`;
 * the per-unit folders of the old record layout, `docs/decisions/` and `docs/queue/`.
 
 Exit status: 0 when nothing is cited, 1 when at least one citation is found, 2 on a usage error.
@@ -47,7 +54,11 @@ PATTERNS = [
     re.compile(r"\bSPEC Appendix"),
     re.compile(r"\bPLAN §"),
     re.compile(r"\bPLAN Appendix"),
+    re.compile(r"\bAppendix [A-Z](?:\.[0-9]+)?\b"),
     re.compile(r"\bREQ-[A-Z]+-[0-9]+"),
+    re.compile(r"req_[a-z]+_[0-9]{3}", re.IGNORECASE),
+    re.compile(r"\bREQ[ -]IDs?\b"),
+    re.compile(r"\bREQ-[A-Z]+\b"),
     re.compile(r"\bdocs/(?:decisions|queue)/"),
 ]
 

@@ -45,7 +45,7 @@ const KINDS: [(MechKind, &str); 11] = [
 /// CR-017: `kind = "standup_target"` parses to
 /// `MechKind::StandupTarget` and the table round-trips through TOML.
 #[test]
-fn req_vis_001_standup_target_parses_and_round_trips() {
+fn standup_target_parses_and_round_trips() {
     let t = with(STANDUP).unwrap_or_else(|e| panic!("{e}"));
     let m: &MechDef = t.mechs.iter().find(|m| m.id == "su").unwrap();
     assert_eq!(m.kind, MechKind::StandupTarget);
@@ -59,7 +59,7 @@ fn req_vis_001_standup_target_parses_and_round_trips() {
 /// CR-017: every kind keeps its TOML name and its
 /// discriminant order; an unknown kind is still an error.
 #[test]
-fn req_vis_001_every_kind_unchanged_and_unknown_refused() {
+fn every_kind_unchanged_and_unknown_refused() {
     for (i, (kind, name)) in KINDS.iter().enumerate() {
         let src =
             format!("[[mechs]]\nid = \"k{i}\"\nkind = \"{name}\"\nposition = [10.0, 20.0, 0.0]\n");
@@ -78,7 +78,7 @@ fn req_vis_001_every_kind_unchanged_and_unknown_refused() {
 /// `target` switch; it cannot bind another mech kind, and a stand-up mech
 /// takes no other part kind.
 #[test]
-fn req_vis_001_standup_part_binds_the_mech() {
+fn standup_part_binds_the_mech() {
     for bind in ["mechs:su", "su"] {
         let t = with(&format!(
             "{STANDUP}\n[[parts]]\nid = \"face\"\nkind = \"standup_target\"\nbind = \"{bind}\"\nmaterial = \"plastic_black\"\n"

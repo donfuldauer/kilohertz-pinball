@@ -1970,7 +1970,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_004_shadows_opt_out_round_trips() {
+    fn shadows_opt_out_round_trips() {
         assert!(AppConfig::from_toml_str("").config.shadows);
         let disabled = AppConfig::from_toml_str("shadows = false");
         assert!(disabled.warnings.is_empty());

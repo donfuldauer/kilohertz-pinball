@@ -52,7 +52,7 @@ fn node_tops(keep: impl Fn(&str) -> bool) -> Vec<(String, f32)> {
 /// are clean on the built bundle (no clearance error or warning, no
 /// undrawn collider, collider/visual mismatch or drawn pass-through).
 #[test]
-fn req_vis_001_006_validator_clean() {
+fn both_validators_are_clean_on_the_built_bundle() {
     let vfs = Vfs::open(sky_deck_bundle()).unwrap();
     let clearance = pin_tablegen::clearance::validate_bundle(&vfs).unwrap();
     assert!(clearance.errors.is_empty(), "{:?}", clearance.errors);
@@ -71,7 +71,7 @@ fn req_vis_001_006_validator_clean() {
 /// nothing overridden, the derived pitch equal to `meta.pitch_deg`, the
 /// playfield size of the body style, and the table inside the cabinet.
 #[test]
-fn req_cab_006_modern_standard_cabinet() {
+fn modern_standard_cabinet() {
     let text = std::fs::read_to_string(sky_deck_bundle().join("cabinet.toml")).expect("in bundle");
     assert_eq!(
         text,
@@ -127,7 +127,7 @@ fn table_has_a_theme() {
 /// keep airborne balls out of the closed corners without touching the
 /// glass. Only the outer wall reaches the glass.
 #[test]
-fn req_vis_006_real_wall_heights() {
+fn real_wall_heights() {
     let l = layout();
     assert_eq!(l.playfield.wall_height, 35.0);
     let glass = glass_mm();
@@ -294,7 +294,7 @@ fn f1_arrow_insert_in_front_of_every_shot() {
 }
 
 #[test]
-fn req_cab_006_lcd_score_display() {
+fn lcd_score_display() {
     use pin_core::schema::backglass::{BackglassManifest, ScoreDisplayMode};
     let source = std::fs::read_to_string(sky_deck_bundle().join("backglass.toml")).unwrap();
     let display = BackglassManifest::from_toml_str(&source)

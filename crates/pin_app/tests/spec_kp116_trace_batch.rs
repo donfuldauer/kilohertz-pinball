@@ -234,7 +234,7 @@ fn stalled_batch(r: &mut Rig) {
 /// previous batch's record across it, so this row was flagged with the old
 /// window `[8.9 ms, 40 ms)` and an allowance of ~31 ms.
 #[test]
-fn req_lat_004_new_batch_on_time_first_tick_gets_normal_allowance() {
+fn new_batch_on_time_first_tick_gets_normal_allowance() {
     let mut r = Rig::new();
     stalled_batch(&mut r);
     // Tick 40: a new batch, woken at 40 ms.
@@ -265,7 +265,7 @@ fn req_lat_004_new_batch_on_time_first_tick_gets_normal_allowance() {
 /// gets none. Pre-fix the old record was extended to 45 ms, so both rows
 /// carried the ~36 ms window starting at 8.9 ms.
 #[test]
-fn req_lat_004_new_batch_late_first_tick_opens_its_own_window() {
+fn new_batch_late_first_tick_opens_its_own_window() {
     let mut r = Rig::new();
     stalled_batch(&mut r);
     r.tick(at(45, 0), true, &[(at(35, 0), true), (at(40, 0), false)]);
@@ -312,7 +312,7 @@ fn req_lat_004_new_batch_late_first_tick_opens_its_own_window() {
 /// 38) both keep the window that starts at the batch's original start (tick
 /// 9's drain, 8.9 ms); tick 39's window ends at its own drain (39.9 ms).
 #[test]
-fn req_lat_004_delay_inside_one_batch_keeps_the_stall_window() {
+fn delay_inside_one_batch_keeps_the_stall_window() {
     let mut r = Rig::new();
     stalled_batch(&mut r);
     let (rows, csv, allocs) = r.finish(at(40, 0));
@@ -346,7 +346,7 @@ fn req_lat_004_delay_inside_one_batch_keeps_the_stall_window() {
 /// A press stamped at 20 ms (inside the stall) keeps the stall; a release
 /// stamped at 39.8 ms applied in tick 40 gets the normal 3 ms bound.
 #[test]
-fn req_lat_004_run_ticks_call_is_the_batch_boundary() {
+fn run_ticks_call_is_the_batch_boundary() {
     set_step(0);
     set_now(EPOCH);
     let (mut input, rx): (SpscProducer<InputEvent>, _) = channel::<InputEvent>(64);
@@ -403,7 +403,7 @@ fn req_lat_004_run_ticks_call_is_the_batch_boundary() {
 /// The run-start marker the windowed harness
 /// waits for is the documented line.
 #[test]
-fn req_lat_003_run_start_marker_text() {
+fn run_start_marker_text() {
     assert_eq!(RUN_START_MARKER, "pin_app: latency trace: run started");
 }
 
@@ -473,7 +473,7 @@ proptest! {
     /// previous drain) has none. `begin_tick` (and the whole tick) never
     /// allocates.
     #[test]
-    fn req_lat_004_first_tick_of_a_batch_never_inherits(
+    fn first_tick_of_a_batch_never_inherits(
         batches in prop::collection::vec(batch(), 1..24),
         first_drain_us in 0u64..=900,
     ) {

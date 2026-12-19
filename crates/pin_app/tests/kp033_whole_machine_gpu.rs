@@ -258,7 +258,7 @@ fn not_clear(img: &RgbaImage, px: &[(u32, u32)], clear: [f64; 3], what: &str) {
 /// bar's rows and both side rails' columns are drawn: their regions are
 /// not the clear colour and not uniform.
 #[test]
-fn req_view_001_req_cab_001_standard_view_shows_bar_and_rails() {
+fn standard_view_shows_bar_and_rails() {
     let (v, snap) = greybox();
     let m = v.room_from_cabinet().expect("cabinet");
     let cam = CameraRig::static_camera(&frame_of(v), CameraPreset::Standard, W as f32 / H as f32);
@@ -296,7 +296,7 @@ fn req_view_001_req_cab_001_standard_view_shows_bar_and_rails() {
 /// map the leg's mean luma must exceed the floor's by at least 4 (of 255)
 /// and the clear colour's by at least 8.
 #[test]
-fn req_view_004_full_machine_legs_are_lit() {
+fn full_machine_legs_are_lit() {
     let (v, snap) = greybox();
     let m = v.room_from_cabinet().expect("cabinet");
     let cam =
@@ -394,7 +394,7 @@ fn region_differs(a: &RgbaImage, b: &RgbaImage, r: (u32, u32, u32, u32)) -> u32 
 /// right bat and right button regions are unchanged; the drawn button node
 /// moved 4 mm along +x.
 #[test]
-fn req_view_005_left_button_and_bat_move_in_the_same_frame() {
+fn left_button_and_bat_move_in_the_same_frame() {
     let (v, snap) = greybox();
     assert_eq!(
         v.flipper_buttons.first(),
@@ -503,7 +503,7 @@ fn req_view_005_left_button_and_bat_move_in_the_same_frame() {
 /// rod's knob moved on screen by the projected displacement (the best
 /// match of the rest region in the pulled image lies within 2 px of it).
 #[test]
-fn req_view_005_plunger_rod_pulls_back() {
+fn plunger_rod_pulls_back() {
     let (v, snap) = greybox();
     let (slot, dir) = v.plunger_slot.expect("grey box plunger");
     let m = v.room_from_cabinet().unwrap();
@@ -642,7 +642,7 @@ fn panel_table(mesh: VisualMesh, images: Vec<ImageData>) -> TableVisuals {
 /// albedo, within 3 % (linear radiance); the same material without the
 /// image renders exactly as a mesh without UVs (the pre-texture path).
 #[test]
-fn req_vis_003_req_cab_002_material_image_is_drawn() {
+fn material_image_is_drawn() {
     let texels: [[u8; 4]; 4] = [
         [230, 40, 40, 255],
         [40, 200, 60, 255],
@@ -717,7 +717,7 @@ fn req_vis_003_req_cab_002_material_image_is_drawn() {
 /// The grey box's cabinet carries its kit art (the side art
 /// surfaces are textured and not flat in Left Three-Quarter).
 #[test]
-fn req_cab_002_greybox_side_art_is_textured() {
+fn greybox_side_art_is_textured() {
     let (v, snap) = greybox();
     assert!(
         v.warnings.iter().all(|w| !w.contains("cabinet")),
@@ -760,7 +760,7 @@ fn req_cab_002_greybox_side_art_is_textured() {
 /// is in the image its region is not the clear colour. Images:
 /// `<target>/images/kp033/<NN>_<preset>.png`.
 #[test]
-fn req_view_001_every_preset_renders_the_machine() {
+fn every_preset_renders_the_machine() {
     let (v, snap) = greybox();
     let frame = frame_of(v);
     let clear = clear_rgb(v);

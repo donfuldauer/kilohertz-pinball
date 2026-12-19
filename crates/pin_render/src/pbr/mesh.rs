@@ -364,7 +364,7 @@ mod tests {
     /// A quad facing +z with u along +x and v
     /// along +y has t = +x and w = +1 at every vertex (orthonormal frame).
     #[test]
-    fn req_vis_003_004_quad_tangent_is_plus_x_right_handed() {
+    fn quad_tangent_is_plus_x_right_handed() {
         let size = 2.0;
         let q = MeshGeometry::quad(size);
         let uvs = quad_uvs(&q, size, |u, v| [u, v]);
@@ -380,7 +380,7 @@ mod tests {
     /// and flips the handedness (w = −1, since cross(+z, −x) = −y while v
     /// still grows along +y); reversing v keeps t = +x with w = −1.
     #[test]
-    fn req_vis_003_004_mirrored_uv_quad_flips_handedness() {
+    fn mirrored_uv_quad_flips_handedness() {
         let size = 1.0;
         let q = MeshGeometry::quad(size);
         let mirrored_u = quad_uvs(&q, size, |u, v| [1.0 - u, v]);
@@ -414,7 +414,7 @@ mod tests {
     /// |t·∂P/∂u|/|∂P/∂u| > 0.999, and w = −1 (cross(n, t) points to +z,
     /// against increasing v). Pole vertices are finite, unit and orthogonal.
     #[test]
-    fn req_vis_003_004_uv_sphere_tangents_follow_dp_du() {
+    fn uv_sphere_tangents_follow_dp_du() {
         let (segments, rings) = (128, 64);
         let m = MeshGeometry::uv_sphere(0.5, segments, rings);
         let uvs = sphere_uvs(segments, rings);
@@ -441,7 +441,7 @@ mod tests {
     /// (non-seam, non-pole) vertex still meets the 0.999 bound, and the
     /// default sphere's poles stay finite and orthogonal.
     #[test]
-    fn req_vis_003_004_coarse_sphere_interior_and_poles() {
+    fn coarse_sphere_interior_and_poles() {
         let (segments, rings) = (12, 8);
         let m = MeshGeometry::uv_sphere(1.0, segments, rings);
         let uvs = sphere_uvs(segments, rings);
@@ -464,7 +464,7 @@ mod tests {
     /// perpendicular to the (valid) normal, using the fallback (`+x` for a
     /// `+z` normal) with w = +1 where no UV tangent exists.
     #[test]
-    fn req_vis_003_004_degenerate_input_falls_back() {
+    fn degenerate_input_falls_back() {
         let positions = [
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -544,7 +544,7 @@ mod tests {
     /// panics: length mismatches, empty input, out-of-range indices and
     /// non-triangle index counts.
     #[test]
-    fn req_vis_003_004_bad_shapes_are_errors() {
+    fn bad_shapes_are_errors() {
         let q = MeshGeometry::quad(1.0);
         let uvs = vec![[0.0f32; 2]; 4];
         let bad = |p: &[[f32; 3]], n: &[[f32; 3]], uv: &[[f32; 2]], i: &[u32]| {
@@ -567,7 +567,7 @@ mod tests {
 
     /// Same input, same bits (R3).
     #[test]
-    fn req_vis_003_004_tangents_are_bit_deterministic() {
+    fn tangents_are_bit_deterministic() {
         let m = MeshGeometry::uv_sphere(0.3, 17, 9);
         let uvs = sphere_uvs(17, 9);
         let a = generate_tangents(&m.positions, &m.normals, &uvs, &m.indices).unwrap();
@@ -620,7 +620,7 @@ mod tests {
             /// UVs every tangent is finite and unit, orthogonal to its (unit)
             /// normal, |w| = 1, and two calls give the same bits.
             #[test]
-            fn req_vis_003_004_random_meshes_give_orthonormal_tangents(
+            fn random_meshes_give_orthonormal_tangents(
                 (p, n, uv, idx) in mesh(-1.0f32..1.0)
             ) {
                 let a = generate_tangents(&p, &n, &uv, &idx).unwrap();
@@ -634,7 +634,7 @@ mod tests {
             /// subnormal values) never panic and never produce a
             /// non-finite or non-unit tangent.
             #[test]
-            fn req_vis_003_004_arbitrary_floats_stay_finite(
+            fn arbitrary_floats_stay_finite(
                 (p, n, mut uv, idx) in mesh(any::<f32>()),
                 raw_uv in prop::collection::vec(any::<[f32; 2]>(), 12),
             ) {

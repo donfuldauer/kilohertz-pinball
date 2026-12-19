@@ -17,7 +17,7 @@ fn report(sim: Check, glam_ops: Check, lua_cstack: Check, jit: JitVerdict) -> Se
 /// The operation digests equal the embedded constants, in
 /// name order, deterministically.
 #[test]
-fn glam_ops_digests_equal_expected_req_web_009() {
+fn glam_ops_digests_equal_expected() {
     let a = glam_ops_digests();
     assert_eq!(a, EXPECTED_GLAM_OPS);
     assert_eq!(glam_ops_digests(), a, "deterministic");
@@ -28,7 +28,7 @@ fn glam_ops_digests_equal_expected_req_web_009() {
 
 /// A changed digest names the operation.
 #[test]
-fn glam_ops_mismatch_names_req_web_009() {
+fn glam_ops_mismatch_names() {
     let mut a = EXPECTED_GLAM_OPS;
     a[3].1 ^= 1;
     a[12].1 ^= 1;
@@ -46,7 +46,7 @@ fn glam_ops_mismatch_names_req_web_009() {
 
 /// The probe's input count changes the digests (the inputs are hashed).
 #[test]
-fn glam_ops_depend_on_inputs_req_web_009() {
+fn glam_ops_depend_on_inputs() {
     let few = glam_ops::digests(10);
     let more = glam_ops::digests(11);
     for i in 0..15 {
@@ -56,7 +56,7 @@ fn glam_ops_depend_on_inputs_req_web_009() {
 
 /// `judge_speed` boundaries.
 #[test]
-fn judge_speed_boundaries_req_web_009() {
+fn judge_speed_boundaries() {
     assert_eq!(NO_JIT_US_PER_TICK, 100.0);
     assert!(NO_JIT_MESSAGE.contains("this browser runs WebAssembly without a JIT"));
     // 100 us per tick exactly is Jit; above is NoJit.
@@ -73,7 +73,7 @@ fn judge_speed_boundaries_req_web_009() {
 
 /// The `selftest_speed` text.
 #[test]
-fn speed_text_req_web_009() {
+fn speed_text_reports_jit_or_nojit() {
     assert_eq!(speed_text(10_000.0, 80.0), "jit");
     assert_eq!(
         speed_text(10_000.0, 3_000.0),
@@ -87,7 +87,7 @@ fn speed_text_req_web_009() {
 /// The cstack comparison helper: equal, a `mem=` suffix
 /// ignored, a wrong expected line fails.
 #[test]
-fn cstack_comparison_req_web_009() {
+fn cstack_comparison() {
     assert_eq!(
         compare_cstack_line(EXPECTED_CSTACK_LINE, EXPECTED_CSTACK_LINE),
         Check::Pass
@@ -116,7 +116,7 @@ fn cstack_comparison_req_web_009() {
 /// corpus line (feature `lua`; the native Lua C stack needs a big stack).
 #[cfg(feature = "lua")]
 #[test]
-fn lua_cstack_passes_req_web_009() {
+fn lua_cstack_passes() {
     let (check, line, text) = std::thread::Builder::new()
         .stack_size(64 << 20)
         .spawn(|| (lua_cstack_check(), cstack::run_case_line(), cstack_text()))
@@ -130,7 +130,7 @@ fn lua_cstack_passes_req_web_009() {
 
 /// The sim check and its text.
 #[test]
-fn sim_check_and_text_req_web_009() {
+fn sim_check_and_text() {
     let ok = Ok((EXPECTED_STATE_HASH, EXPECTED_EXT_HASH));
     assert_eq!(sim_check(&ok), Check::Pass);
     assert_eq!(
@@ -153,7 +153,7 @@ fn sim_check_and_text_req_web_009() {
 /// `passed`, `player_bundles_allowed`, `supported` and
 /// `summary` over every combination of outcomes.
 #[test]
-fn report_combinations_req_web_009() {
+fn report_combinations() {
     let sims = [Check::Pass, Check::Fail("state_hash=1".into())];
     let ops = [Check::Pass, Check::Fail("vec4_dot".into())];
     let lua = [
@@ -221,7 +221,7 @@ proptest! {
     /// `judge_speed` never panics and follows its rule for
     /// any input.
     #[test]
-    fn judge_speed_total_req_web_009(ticks in any::<u64>(), bits in any::<u64>()) {
+    fn judge_speed_total(ticks in any::<u64>(), bits in any::<u64>()) {
         let e = f64::from_bits(bits);
         let v = judge_speed(ticks, e);
         let want = if ticks == 0 || e.is_nan() || e < 0.0 {

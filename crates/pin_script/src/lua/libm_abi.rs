@@ -147,7 +147,7 @@ mod tests {
     /// KHZ 32: every one-argument `khz_*` equals the same
     /// `libm::` function bit for bit on the edge sweep (raw bits, NaNs too).
     #[test]
-    fn req_web_005_unary_khz_equals_libm_bit_for_bit() {
+    fn unary_khz_equals_libm_bit_for_bit() {
         let (unary, _) = &KHZ_MATH_ABI;
         for ((name, f), r) in unary.iter().zip(UNARY_REF) {
             for &x in &sweep() {
@@ -159,7 +159,7 @@ mod tests {
     /// KHZ 32: `khz_atan2` and `khz_pow` equal libm on the
     /// cross product of the edge sweep.
     #[test]
-    fn req_web_005_binary_khz_equals_libm_bit_for_bit() {
+    fn binary_khz_equals_libm_bit_for_bit() {
         let (_, binary) = &KHZ_MATH_ABI;
         let s = sweep();
         for ((name, f), r) in binary.iter().zip(BINARY_REF) {
@@ -173,7 +173,7 @@ mod tests {
 
     /// The table names the 14 C symbols of `luaconf.h`, each once.
     #[test]
-    fn req_web_005_abi_table_names_every_symbol_once() {
+    fn abi_table_names_every_symbol_once() {
         let (unary, binary) = &KHZ_MATH_ABI;
         let mut names: Vec<&str> = unary.iter().map(|(n, _)| *n).collect();
         names.extend(binary.iter().map(|(n, _)| *n));
@@ -205,7 +205,7 @@ mod tests {
         /// On random bit patterns (every exponent, subnormals,
         /// infinities, NaNs) each `khz_*` equals libm bit for bit.
         #[test]
-        fn req_web_005_khz_equals_libm_on_random_bits(a in any::<u64>(), b in any::<u64>()) {
+        fn khz_equals_libm_on_random_bits(a in any::<u64>(), b in any::<u64>()) {
             let (x, y) = (f64::from_bits(a), f64::from_bits(b));
             let (unary, binary) = &KHZ_MATH_ABI;
             for ((name, f), r) in unary.iter().zip(UNARY_REF) {

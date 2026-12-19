@@ -2953,7 +2953,7 @@ mod tests {
     use super::super::math::{IDENTITY, perspective, translation};
 
     #[test]
-    fn req_vis_005_only_macos_metal_probe_faces_are_culled() {
+    fn only_macos_metal_probe_faces_are_culled() {
         use wgpu::Backend::{Metal, Vulkan};
         for (macos, backend, expected) in [
             (true, Metal, true),
@@ -2973,7 +2973,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_006_probe_sides_and_uncertain_boxes() {
+    fn probe_sides_and_uncertain_boxes() {
         let small = ([-0.25; 3], [0.25; 3]);
         let reject = |bounds, model| outside_probe_face(&bounds, &model, &IDENTITY, &IDENTITY);
         for offset in [[2., 0., 0.], [-2., 0., 0.], [0., 2., 0.], [0., -2., 0.]] {
@@ -3002,7 +3002,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn req_vis_006_probe_rejection_has_common_plane(
+        fn probe_rejection_has_common_plane(
             face in 0usize..6, position in proptest::array::uniform3(-5f32..5.),
             extent in proptest::array::uniform3(0f32..2.), shear in -2f32..2.,
         ) {

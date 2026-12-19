@@ -110,7 +110,7 @@ fn assert_runtime_fault(b: &LuaScriptBackend, what: &str) {
 /// `rawget(_G, ...)`, `_G.`, `_ENV.`, `type`), `pcall(collectgarbage)` fails
 /// with a "nil value" message, and no reachable table holds it.
 #[test]
-fn req_web_005_spec_3_4_collectgarbage_is_nil() {
+fn spec_3_4_collectgarbage_is_nil() {
     let mut b = backend(ABSENT);
     tick(&mut b);
     assert_clean(&b, "engine state");
@@ -120,7 +120,7 @@ fn req_web_005_spec_3_4_collectgarbage_is_nil() {
 /// faults with a runtime error (not a hang, not BudgetExceeded), and the
 /// backend reports it.
 #[test]
-fn req_web_005_spec_3_4_calling_collectgarbage_faults_with_runtime_error() {
+fn spec_3_4_calling_collectgarbage_faults_with_runtime_error() {
     let mut b = backend(CALLS);
     tick(&mut b);
     assert_runtime_fault(&b, "engine state");
@@ -133,7 +133,7 @@ fn req_web_005_spec_3_4_calling_collectgarbage_faults_with_runtime_error() {
 /// A call made at load time (top level of the chunk)
 /// fails the load.
 #[test]
-fn req_web_005_spec_3_4_collectgarbage_at_load_time_fails_the_load() {
+fn spec_3_4_collectgarbage_at_load_time_fails_the_load() {
     let r = LuaScriptBackend::new(
         b"local x = collectgarbage('count')",
         &NameTables::default(),
@@ -149,7 +149,7 @@ fn req_web_005_spec_3_4_collectgarbage_at_load_time_fails_the_load() {
 /// `collectgarbage` back; a reloaded script that calls it faults again.
 #[cfg(feature = "wasmtime")]
 #[test]
-fn req_web_005_spec_3_4_collectgarbage_stays_nil_after_reload() {
+fn spec_3_4_collectgarbage_stays_nil_after_reload() {
     let mut b = backend(ABSENT);
     tick(&mut b);
     assert_clean(&b, "before reload");
@@ -181,7 +181,7 @@ fn req_web_005_spec_3_4_collectgarbage_stays_nil_after_reload() {
 /// loadfile, require, loadstring; no string.dump; base, string, table, math
 /// and utf8 are usable; `print` is a no-op; `math.randomseed` is a no-op.
 #[test]
-fn req_web_005_spec_3_4_sandbox_surface_is_unchanged() {
+fn spec_3_4_sandbox_surface_is_unchanged() {
     let src = r#"
 local function check(c, what) if not c then error('check failed: ' .. what, 2) end end
 function on_tick()
@@ -207,7 +207,7 @@ end
 /// which draws from the host generator: with the same host seed, a script
 /// that reseeds draws the same values as one that does not.
 #[test]
-fn req_web_005_spec_3_4_randomseed_is_a_no_op() {
+fn spec_3_4_randomseed_is_a_no_op() {
     let body = "pinball.set_score(1, math.random(1, 1000000000)) \
                 pinball.set_score(2, math.random(1, 1000000000)) \
                 pinball.set_score(3, math.floor(math.random() * 1000000000))";

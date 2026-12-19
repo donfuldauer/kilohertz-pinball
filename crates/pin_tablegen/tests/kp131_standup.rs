@@ -69,7 +69,7 @@ fn solver(pitch_deg: f32) -> BallSolver {
 /// the collider footprint (the generator's and the solver's `MechSet`)
 /// within 0.1 mm, and the bundle validates clean.
 #[test]
-fn req_vis_001_fixture_face_matches_the_collider_footprint() {
+fn fixture_face_matches_the_collider_footprint() {
     let (_b, t, scene) = kp131_bundle("kp131_face");
     let i = t.manifest.mechs.iter().position(|m| m.id == ID).unwrap();
     let def = &t.manifest.mechs[i];
@@ -126,7 +126,7 @@ fn req_vis_001_fixture_face_matches_the_collider_footprint() {
 /// face and a ball dropped onto the footprint each close the switch, and
 /// neither ends inside the box.
 #[test]
-fn req_vis_001_fixture_strike_closes_the_switch() {
+fn fixture_strike_closes_the_switch() {
     let (_b, t, _) = kp131_bundle("kp131_strike");
     let specs: Vec<MechSpec> = t
         .manifest
@@ -176,7 +176,7 @@ fn req_vis_001_fixture_strike_closes_the_switch() {
 /// UndrawnCollider naming `mech:<id>`; a sensor `target` switch with a
 /// position (no collider) gets no finding.
 #[test]
-fn req_vis_001_undrawn_standup_and_sensor_switch() {
+fn undrawn_standup_and_sensor_switch() {
     let (_b, t, scene) = kp131_bundle("kp131_undrawn");
     let mut s = scene.clone();
     s.meshes.retain(|m| !m.name.contains(ID));

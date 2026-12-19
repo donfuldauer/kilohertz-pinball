@@ -687,7 +687,7 @@ const MAX_EXEMPT_FEATURE_LAB: u32 = 0;
 
 /// (d) on the grey box.
 #[test]
-fn req_cam_005_replay_follow_greybox() {
+fn replay_follow_greybox() {
     check_table(
         "greybox",
         support::greybox_bundle().to_path_buf(),
@@ -697,7 +697,7 @@ fn req_cam_005_replay_follow_greybox() {
 
 /// (d) on Apex Circuit.
 #[test]
-fn req_cam_005_replay_follow_apex_circuit() {
+fn replay_follow_apex_circuit() {
     check_table(
         "apex_circuit",
         profiler_support::Table::Apex.bundle().to_path_buf(),
@@ -707,7 +707,7 @@ fn req_cam_005_replay_follow_apex_circuit() {
 
 /// (d) on Sky Deck.
 #[test]
-fn req_cam_005_replay_follow_sky_deck() {
+fn replay_follow_sky_deck() {
     check_table(
         "sky_deck",
         profiler_support::Table::SkyDeck.bundle().to_path_buf(),
@@ -717,7 +717,7 @@ fn req_cam_005_replay_follow_sky_deck() {
 
 /// (d) on Feature Lab.
 #[test]
-fn req_cam_005_replay_follow_feature_lab() {
+fn replay_follow_feature_lab() {
     check_table(
         "feature_lab",
         profiler_support::Table::FeatureLab.bundle().to_path_buf(),
@@ -744,7 +744,7 @@ fn moving_ball(p: [f32; 3], v: [f32; 3]) -> BallState {
 /// is not captive (the old both-ways rule dropped it); the captive ball at
 /// (330, 498.9) mm moving along the path is.
 #[test]
-fn req_cam_005_is_captive_apex_newton_path() {
+fn is_captive_apex_newton_path() {
     let dir = profiler_support::Table::Apex.bundle().to_path_buf();
     let paths = captive_paths(&dir);
     assert_eq!(paths.len(), 1, "one newton_ball mech: {paths:?}");
@@ -807,7 +807,7 @@ fn ball_at(x: f32, y: f32) -> BallState {
 /// be visible in portrait before the spring starts to pan. Mirror the
 /// handoff so neither side gets special treatment.
 #[test]
-fn req_cam_005_portrait_outlane_to_opposite_serve() {
+fn portrait_outlane_to_opposite_serve() {
     let f = MachineFrame::from_table(
         ([0.0, 0.0], [0.584, 1.07]),
         6.5,
@@ -836,7 +836,7 @@ fn req_cam_005_portrait_outlane_to_opposite_serve() {
 /// the top and outside the previous Flipper Zone camera's kept area,
 /// becomes the lowest. Exempt, reason Identity.
 #[test]
-fn req_cam_005_classifier_drain_is_identity() {
+fn classifier_drain_is_identity() {
     let f = test_frame();
     let cam = settled_camera(&f, CameraPreset::FlipperZone, 16.0 / 9.0, [0.255, 0.20]);
     let prev = [ball_at(0.255, 0.20), ball_at(0.30, 1.00)];
@@ -859,7 +859,7 @@ fn req_cam_005_classifier_drain_is_identity() {
 /// previous camera's kept area and travels on screen more than the cap
 /// allows in the interval. Exempt, reason Fast.
 #[test]
-fn req_cam_005_classifier_fast_ball_is_fast() {
+fn classifier_fast_ball_is_fast() {
     let f = test_frame();
     let cam = settled_camera(&f, CameraPreset::FollowClose, 16.0 / 9.0, [0.255, 0.20]);
     let edge = kept_edge_y(&f, &cam, 0.255, 0.20);
@@ -885,7 +885,7 @@ fn req_cam_005_classifier_fast_ball_is_fast() {
 /// An ordinary frame (one ball rolling 10 mm in 17 ms, well
 /// inside the kept area) is never exempt; nor is a frame with no ball.
 #[test]
-fn req_cam_005_classifier_normal_frame_not_exempt() {
+fn classifier_normal_frame_not_exempt() {
     let f = test_frame();
     for (preset, aspect) in [
         (CameraPreset::FlipperZone, 16.0f32 / 9.0),
@@ -911,7 +911,7 @@ fn req_cam_005_classifier_normal_frame_not_exempt() {
 /// that is still inside the previous camera's kept area is not exempt (the
 /// in-frame guarantee does not have to move the eye).
 #[test]
-fn req_cam_005_classifier_far_jump_inside_kept_area_not_exempt() {
+fn classifier_far_jump_inside_kept_area_not_exempt() {
     let f = test_frame();
     let cam = settled_camera(&f, CameraPreset::FollowWide, 16.0 / 9.0, [0.255, 0.20]);
     let (a, b) = ([0.10, 0.20, 0.0135], [0.40, 0.30, 0.0135]);
@@ -929,7 +929,7 @@ fn req_cam_005_classifier_far_jump_inside_kept_area_not_exempt() {
 /// answer) and copes with empty feeds, a zero or backward interval and
 /// non-finite values without panicking.
 #[test]
-fn req_cam_005_classifier_deterministic_and_total() {
+fn classifier_deterministic_and_total() {
     let f = test_frame();
     let cam = settled_camera(&f, CameraPreset::FlipperZone, 16.0 / 9.0, [0.255, 0.20]);
     let prev = [ball_at(0.255, 0.20), ball_at(0.30, 1.00)];
@@ -974,7 +974,7 @@ proptest::proptest! {
     /// ball diameter, grows with the interval and the speed bound, and
     /// treats non-finite or negative inputs as 0.
     #[test]
-    fn req_cam_005_track_reach_sweep(
+    fn track_reach_sweep(
         dt in -1.0f64..1.0,
         v in -10.0f64..100.0,
         extra in 0.0f64..1.0,
@@ -996,7 +996,7 @@ proptest::proptest! {
     /// itself is 0; it is symmetric, non-negative (or infinite) and grows
     /// along a straight line away from the start.
     #[test]
-    fn req_cam_005_screen_travel_sweep(
+    fn screen_travel_sweep(
         x in 0.0f64..0.51,
         y in 0.0f64..1.07,
         dx in -0.2f64..0.2,

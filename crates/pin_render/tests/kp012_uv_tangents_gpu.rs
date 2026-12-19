@@ -240,7 +240,7 @@ fn assert_mixed_analytic(img: &HdrImage, what: &str) {
 /// mesh uploaded with `upload_mesh` (lit sphere; two-sided, mirrored and
 /// transparent quads and spheres), without and with 4× MSAA.
 #[test]
-fn req_vis_003_004_uv_path_renders_byte_identical_to_old_path() {
+fn uv_path_renders_byte_identical_to_old_path() {
     let Some(ctx) = gpu() else { return };
     for samples in [1, 4] {
         let (old_sphere, old_mixed) = render_scenes(ctx, false, samples);
@@ -264,7 +264,7 @@ fn req_vis_003_004_uv_path_renders_byte_identical_to_old_path() {
 /// interleaved in one frame (pipeline switches between the families), and
 /// the result equals the all-old-layout frame bit for bit.
 #[test]
-fn req_vis_003_004_mixed_layouts_in_one_frame() {
+fn mixed_layouts_in_one_frame() {
     let Some(ctx) = gpu() else { return };
     let cam = camera();
     let lights = lights();
@@ -299,7 +299,7 @@ fn req_vis_003_004_mixed_layouts_in_one_frame() {
 /// an external target (the probe-capture path), without a wgpu validation
 /// error; MSAA enabled before and after the first UV upload both work.
 #[test]
-fn req_vis_003_004_uv_mesh_flags_raise_no_validation_error() {
+fn uv_mesh_flags_raise_no_validation_error() {
     let Some(ctx) = gpu() else { return };
     let device = ctx.device();
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -376,7 +376,7 @@ fn req_vis_003_004_uv_mesh_flags_raise_no_validation_error() {
 /// meshes with `InvalidArgument` (like `generate_tangents`) and an unknown
 /// mesh id is still skipped and counted.
 #[test]
-fn req_vis_003_004_upload_uv_rejects_bad_meshes() {
+fn upload_uv_rejects_bad_meshes() {
     let Some(ctx) = gpu() else { return };
     let mut r = PbrRenderer::new(ctx, 16, 16).expect("renderer");
     let q = MeshGeometry::quad(1.0);

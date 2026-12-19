@@ -71,7 +71,7 @@ fn temp_config(tag: &str) -> PathBuf {
 /// names, ids round trip, the default is Standard, `DESKTOP` is
 /// the first twelve and the view mapping is a bijection with equal names.
 #[test]
-fn req_cam_002_presets_ids_labels_and_view_mapping() {
+fn presets_ids_labels_and_view_mapping() {
     assert_eq!(CameraPreset::default(), CameraPreset::Standard);
     assert_eq!(AppConfig::default().camera_preset, CameraPreset::Standard);
     assert_eq!(CameraPreset::DESKTOP[..], CameraPreset::ALL[..12]);
@@ -98,7 +98,7 @@ fn req_cam_002_presets_ids_labels_and_view_mapping() {
 /// Migration: `desktop` loads as Standard with no warning and
 /// is saved as `standard`; an unknown id warns and takes the default.
 #[test]
-fn req_cam_002_desktop_migrates_and_unknown_ids_warn() {
+fn desktop_migrates_and_unknown_ids_warn() {
     let path = temp_config("migrate");
     std::fs::write(&path, "camera_preset = \"desktop\"\nwireframe = true\n").unwrap();
     let l = AppConfig::load(&path);
@@ -118,7 +118,7 @@ fn req_cam_002_desktop_migrates_and_unknown_ids_warn() {
 /// Per-table overrides: round trip through a file, left out
 /// when empty, bad entries dropped alone with a warning each, `camera_for`.
 #[test]
-fn req_cam_002_overrides_round_trip_and_warn() {
+fn overrides_round_trip_and_warn() {
     let d = AppConfig::default();
     assert!(!d.to_toml_string().unwrap().contains("camera_overrides"));
     let text = "camera_preset = \"top_down\"\n\
@@ -176,7 +176,7 @@ fn req_cam_002_overrides_round_trip_and_warn() {
 /// R11: at most `MAX_CAMERA_OVERRIDES` entries are kept, the
 /// rest dropped with a warning each; unknown keys are still preserved.
 #[test]
-fn req_cam_002_overrides_are_bounded() {
+fn overrides_are_bounded() {
     let mut text = String::from("future_key = 1\n[camera_overrides]\n");
     let n = MAX_CAMERA_OVERRIDES + 10;
     for i in 0..n {
@@ -221,7 +221,7 @@ proptest! {
     /// `prev(next(x)) == x` inside `DESKTOP`, and Custom / Cabinet restart
     /// at Standard (next) or Backbox Showcase (previous).
     #[test]
-    fn req_cam_002_desktop_cycle_wraps(i in 0usize..14, steps in 0usize..40) {
+    fn desktop_cycle_wraps(i in 0usize..14, steps in 0usize..40) {
         let p = CameraPreset::ALL[i];
         if i < 12 {
             let mut q = p;
@@ -247,7 +247,7 @@ proptest! {
     /// random bytes, also behind a `[camera_overrides]` header; the result
     /// keeps the override bounds.
     #[test]
-    fn req_cam_002_config_parser_survives_random_bytes(
+    fn config_parser_survives_random_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..512),
         prefix in 0usize..3,
     ) {
@@ -264,7 +264,7 @@ proptest! {
     /// R11: random entry names and values in `[camera_overrides]` never
     /// panic; kept entries are valid and round trip.
     #[test]
-    fn req_cam_002_override_entries_fuzz(
+    fn override_entries_fuzz(
         entries in proptest::collection::vec(("[a-z \\-_.]{0,12}", 0usize..16), 0..20),
     ) {
         let mut text = String::from("[camera_overrides]\n");
@@ -301,7 +301,7 @@ fn focus(m: &mut MenuState, row: SettingRow) {
 /// The Display panel's Camera row cycles all fourteen presets
 /// by name in the order (Right / Select), Left goes back.
 #[test]
-fn req_cam_002_display_panel_lists_the_presets_in_order() {
+fn display_panel_lists_the_presets_in_order() {
     let mut m = display_menu();
     focus(&mut m, SettingRow::CameraPreset);
     assert_eq!(SettingRow::CameraPreset.label(), "Camera");
@@ -325,7 +325,7 @@ fn req_cam_002_display_panel_lists_the_presets_in_order() {
 /// or the override's name, cycles Global + fourteen presets, sets and
 /// clears the current table's override, and is a no-op without a table.
 #[test]
-fn req_cam_002_per_table_row_sets_and_clears_the_override() {
+fn per_table_row_sets_and_clears_the_override() {
     assert_eq!(
         SettingRow::DISPLAY.last(),
         Some(&SettingRow::TableCameraPreset)
@@ -370,7 +370,7 @@ fn req_cam_002_per_table_row_sets_and_clears_the_override() {
 /// R11: the menu refuses a new table's override at the cap
 /// (never evicting another), and ignores an over-long table id.
 #[test]
-fn req_cam_002_menu_override_bounds() {
+fn menu_override_bounds() {
     let mut c = AppConfig::default();
     for i in 0..MAX_CAMERA_OVERRIDES {
         c.camera_overrides
@@ -404,7 +404,7 @@ fn req_cam_002_menu_override_bounds() {
 /// `config.toml` (round trip through a temp file), appears in
 /// `take_config_change`, and the per-table row saves an override.
 #[test]
-fn req_cam_002_menu_change_is_saved() {
+fn menu_change_is_saved() {
     let path = temp_config("menu");
     let (mut c, warnings) = MenuController::load(path.clone());
     assert!(warnings.is_empty());

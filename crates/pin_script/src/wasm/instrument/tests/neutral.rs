@@ -158,7 +158,7 @@ fn simple_body() -> Vec<I<'static>> {
 
 /// The engine config charges the start-up call (1).
 #[test]
-fn config_engine_req_web_006() {
+fn config_engine() {
     assert_eq!(Config::engine(100_000).start_fuel, 99_999);
     assert_eq!(Config::engine(1).start_fuel, 0);
     assert_eq!(Config::engine(0).start_fuel, -1);
@@ -170,7 +170,7 @@ fn config_engine_req_web_006() {
 /// Every section survives, the helpers and globals are added
 /// under the documented names, and the output validates.
 #[test]
-fn sections_preserved_req_web_006() {
+fn sections_preserved() {
     let bin = sample(&simple_body(), &[]);
     validate(&bin);
     let out = instrument(&bin, &Config::engine(100_000)).expect("instrument");
@@ -258,7 +258,7 @@ fn sections_preserved_req_web_006() {
 
 /// R3: the same module and config always give the same bytes.
 #[test]
-fn deterministic_req_web_006() {
+fn instrumentation_is_deterministic() {
     let bin = sample(&simple_body(), &[]);
     let a = instrument(&bin, &Config::engine(100_000)).expect("a");
     let b = instrument(&bin, &Config::engine(100_000)).expect("b");
@@ -292,7 +292,7 @@ fn names_avoid_collisions() {
 /// module already uses the name; the module's own exports are all kept with
 /// their kinds and indices, and every export name is unique.
 #[test]
-fn renaming_keeps_module_exports_req_web_006() {
+fn renaming_keeps_module_exports() {
     let own = [
         "__khz_depth",
         "__khz_depth_1",

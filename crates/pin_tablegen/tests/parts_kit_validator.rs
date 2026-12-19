@@ -271,7 +271,7 @@ fn wall_top(i: usize, scene: &GltfScene) -> f32 {
 /// The clean generated fixture passes, in memory and as a
 /// bundle (`parts::validate_bundle`).
 #[test]
-fn req_vis_001_clean_generated_bundle_passes() {
+fn clean_generated_bundle_passes() {
     let (b, table, scene) = fixture_bundle("clean");
     assert_clean("validate_visuals", &validate_visuals(&table, &scene));
     let r = validate_bundle(&Vfs::open(&b.0).unwrap()).unwrap_or_else(|e| panic!("{e}"));
@@ -284,7 +284,7 @@ fn req_vis_001_clean_generated_bundle_passes() {
 /// UndrawnCollider naming that part: a post, a wall, the hand-authored guide,
 /// a generated lane rail, a flipper and a rollover, each on its own.
 #[test]
-fn req_vis_001_undrawn_collider_is_rejected_naming_the_part() {
+fn undrawn_collider_is_rejected_naming_the_part() {
     let (_b, table, scene) = fixture_bundle("undrawn");
     for (node, part, named) in [
         ("visual:posts[0]", "posts[0]", "posts[0]"),
@@ -321,7 +321,7 @@ fn req_vis_001_undrawn_collider_is_rejected_naming_the_part() {
 /// A visual vertex moved 1.0 mm off its collider is a
 /// ColliderVisualMismatch naming the part; moved 0.3 mm it is still clean.
 #[test]
-fn req_vis_001_visual_off_its_collider_by_more_than_half_a_millimetre_is_rejected() {
+fn visual_off_its_collider_by_more_than_half_a_millimetre_is_rejected() {
     let (_b, table, scene) = fixture_bundle("mismatch");
     let lay = layout();
 
@@ -435,7 +435,7 @@ fn req_vis_001_visual_off_its_collider_by_more_than_half_a_millimetre_is_rejecte
 /// DrawnPassThrough naming the ramp and the wall; above it, or not crossing
 /// any wall, it is clean.
 #[test]
-fn req_vis_006_ramp_through_a_drawn_wall_is_rejected_naming_ramp_and_wall() {
+fn ramp_through_a_drawn_wall_is_rejected_naming_ramp_and_wall() {
     let (b, table, scene) = fixture_bundle("ramp");
     let top = wall_top(0, &scene);
     assert!((top - layout().playfield.wall_height).abs() < 0.01);
@@ -484,7 +484,7 @@ fn req_vis_006_ramp_through_a_drawn_wall_is_rejected_naming_ramp_and_wall() {
 /// A layer-0 wireform is a ramp too, the wall top is the wall's
 /// own (bound 35 mm) height, and d is the largest declared ball.
 #[test]
-fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
+fn clearance_uses_wall_height_kind_and_largest_ball() {
     let (b, table, scene) = fixture_bundle("ramp_rules");
     let d = ball_diameter_mm(&table.manifest) as f32;
     // A layer-0 wireform under the clearance.
@@ -548,7 +548,7 @@ fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
 /// over a layer-0 wall is a DrawnPassThrough naming the deck and the wall; a
 /// deck high enough is clean (and needs no visual of its own yet).
 #[test]
-fn req_vis_006_deck_too_low_over_a_wall_is_rejected_naming_the_deck() {
+fn deck_too_low_over_a_wall_is_rejected_naming_the_deck() {
     let (_b, table, scene) = fixture_bundle("deck");
     let top = wall_top(0, &scene);
     let d = ball_diameter_mm(&table.manifest) as f32;
@@ -581,7 +581,7 @@ fn req_vis_006_deck_too_low_over_a_wall_is_rejected_naming_the_deck() {
 /// wireforms out: the added wireform is drawn here, and without its
 /// `visual:ramp_a` it is an UndrawnCollider naming it.)
 #[test]
-fn req_vis_001_pending_kinds_give_no_finding() {
+fn pending_kinds_give_no_finding() {
     let (b, table, scene) = fixture_bundle("pending");
     assert!(table.manifest.mechs.iter().any(|m| m.id == "bumper_1"));
     assert!(has(&scene, "floor") && !has(&scene, "visual:floor"));
@@ -611,7 +611,7 @@ fn req_vis_001_pending_kinds_give_no_finding() {
 /// A flipper whose id starts `tablegen:backbox.` needs no
 /// visual; any other undrawn flipper is an UndrawnCollider naming it.
 #[test]
-fn req_vis_001_backbox_flippers_need_no_visual() {
+fn backbox_flippers_need_no_visual() {
     let (b, table, scene) = fixture_bundle("backbox");
     let mut extra = table.manifest.flippers[0].clone();
     extra.id = "tablegen:backbox.left".into();
@@ -634,7 +634,7 @@ fn req_vis_001_backbox_flippers_need_no_visual() {
 /// without indices or with indices out of range, no walls, no flippers; and
 /// `parts::validate_bundle` on a missing or garbage bundle is an error.
 #[test]
-fn req_vis_001_validator_never_panics_on_hostile_input() {
+fn validator_never_panics_on_hostile_input() {
     let (b, table, scene) = fixture_bundle("hostile");
     // Empty scene: the table's guides, flippers and rollover are undrawn.
     let r = validate_visuals(&table, &GltfScene::default());

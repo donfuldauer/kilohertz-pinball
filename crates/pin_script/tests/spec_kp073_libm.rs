@@ -162,7 +162,7 @@ const N: usize = 20_000;
 
 /// KHZ 32: the one-argument functions equal the libm crate.
 #[test]
-fn req_web_005_one_argument_math_equals_libm_crate() {
+fn one_argument_math_equals_libm_crate() {
     let l = lua();
     type F = fn(f64) -> f64;
     let cases: [(&str, F, u64, f64, f64); 9] = [
@@ -245,7 +245,7 @@ fn pairs(
 /// `math.log(x, b)` for another base is `log(x) / log(b)`; `x ^ y` is libm
 /// `pow(x, y)`, except `x ^ 2`, which is `x * x` exactly.
 #[test]
-fn req_web_005_two_argument_math_equals_libm_crate() {
+fn two_argument_math_equals_libm_crate() {
     let l = lua();
     let mut bad = Vec::new();
     let mut total = 0;
@@ -296,7 +296,7 @@ fn req_web_005_two_argument_math_equals_libm_crate() {
 /// ldexp frexp`) exist only in a compat build; where present, the
 /// transcendental ones equal libm. The test reports which are present.
 #[test]
-fn req_web_005_compat_math_functions_equal_libm_where_present() {
+fn compat_math_functions_equal_libm_where_present() {
     let l = lua();
     let present: Vec<String> = ["sinh", "cosh", "tanh", "pow", "ldexp", "frexp", "log10"]
         .iter()
@@ -360,7 +360,7 @@ fn req_web_005_compat_math_functions_equal_libm_where_present() {
 /// `%` and `//` on floats equal the plain Rust std results; `math.ldexp` and
 /// `math.frexp` (compat build) equal the libm crate's exact results.
 #[test]
-fn req_web_005_exact_math_functions_equal_rust_std() {
+fn exact_math_functions_equal_rust_std() {
     let l = lua();
     let mut bad = Vec::new();
     let mut total = 0;

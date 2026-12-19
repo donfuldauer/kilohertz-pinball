@@ -52,7 +52,7 @@ fn failed_text(r: Result<(String, Vec<String>), CliError>) -> String {
 /// `visual:posts[0]` node fails `pin_tablegen validate` with a
 /// `file: path: message` line naming `posts[0]`.
 #[test]
-fn req_vis_001_validate_cli_rejects_an_undrawn_collider_naming_the_part() {
+fn validate_cli_rejects_an_undrawn_collider_naming_the_part() {
     let b = Bundle::with(&generated(), "cli_undrawn");
     let renamed = rename_in_glb(
         &b.0.join("playfield.glb"),
@@ -91,7 +91,7 @@ fn req_vis_001_validate_cli_rejects_an_undrawn_collider_naming_the_part() {
 /// The clean generated fixture still validates:
 /// `<bundle>: clearance ok (0 warnings)`.
 #[test]
-fn req_vis_001_validate_cli_accepts_the_clean_fixture() {
+fn validate_cli_accepts_the_clean_fixture() {
     let b = Bundle::with(&generated(), "cli_clean");
     let (out, warnings) = validate_cli_output(&b.arg())
         .unwrap_or_else(|e| panic!("clean fixture must validate: {e:?}"));
@@ -123,7 +123,7 @@ fn ramp_bundle(z: f32, tag: &str) -> Bundle {
 /// top of walls[0] fails `pin_tablegen validate` naming the ramp and the wall,
 /// and `parts::validate_bundle` still reports a DrawnPassThrough for it.
 #[test]
-fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_cli() {
+fn ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_cli() {
     let z = layout().playfield.wall_height - 5.0;
     let b = ramp_bundle(z, "cli_ramp");
     let text = failed_text(validate_cli_output(&b.arg()));
@@ -145,7 +145,7 @@ fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_cli() {
 /// diameter (27 mm) + tube radius (1.5 mm) + 1 mm margin passes
 /// `pin_tablegen validate`.
 #[test]
-fn req_vis_006_ramp_clearing_the_drawn_wall_passes_validate_cli() {
+fn ramp_clearing_the_drawn_wall_passes_validate_cli() {
     let z = layout().playfield.wall_height + 27.0 + 1.5 + 1.0;
     let b = ramp_bundle(z, "cli_ramp_clear");
     if let Err(e) = validate_cli_output(&b.arg()) {
@@ -222,7 +222,7 @@ fn shipped_findings(
 /// node and with no static visual, #281), with no visual finding
 /// of any rule (errors or warnings).
 #[test]
-fn req_vis_001_shipped_tables_draw_every_collider() {
+fn shipped_tables_draw_every_collider() {
     let mut failures = Vec::new();
     for name in SHIPPED {
         let (_b, table, scene) = shipped(name);
@@ -266,7 +266,7 @@ fn req_vis_001_shipped_tables_draw_every_collider() {
 /// Every shipped table has no visual finding at
 /// all (no error, no warning, of any rule), and every collider node exists.
 #[test]
-fn req_vis_001_shipped_tables_have_no_undrawn_or_mismatched_visual() {
+fn shipped_tables_have_no_undrawn_or_mismatched_visual() {
     let mut failures = Vec::new();
     for name in SHIPPED {
         let (_b, table, scene) = shipped(name);
@@ -289,7 +289,7 @@ fn req_vis_001_shipped_tables_have_no_undrawn_or_mismatched_visual() {
 /// Every shipped table's built bundle passes
 /// `pin_tablegen validate` with the pass-through rule enforced.
 #[test]
-fn req_vis_006_shipped_tables_validate_through_the_cli() {
+fn shipped_tables_validate_through_the_cli() {
     let mut failures = Vec::new();
     for name in SHIPPED {
         let (b, _table, _scene) = shipped(name);
