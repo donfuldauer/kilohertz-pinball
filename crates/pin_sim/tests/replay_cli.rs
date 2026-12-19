@@ -3,6 +3,9 @@
 //! `state_hash=` line; argument errors exit with code 2.
 
 mod sim_support;
+#[cfg(windows)]
+#[path = "../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
 
 use pin_sim::cli::{CliError, Command, hash_line, main_with_args, parse_args, run};
 use sim_support::*;
@@ -175,6 +178,51 @@ fn recording_inside_the_folder_bundle_is_refused() {
             .unwrap(),
     );
     assert_eq!(replayed, recorded);
+}
+
+/// The same on Windows: a junction to the bundle folder (any user can make
+/// one), and file symlinks to a bundle file and dangling into the bundle
+/// where the privilege allows.
+#[cfg(windows)]
+#[test]
+fn recording_through_a_symlink_into_the_bundle_is_refused_on_windows() {
+    let bundle = fixture_variant("rec_symlink", &[]);
+    let victim = std::fs::read_dir(&*bundle)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_file())
+        .expect("the bundle has a file");
+    let before = std::fs::read(&victim).unwrap();
+    let outside = scratch_dir("rec_symlink_out");
+    let to_dir = outside.join("bundle_link");
+    win_links::junction(&bundle, &to_dir);
+    let mut recs = vec![to_dir.join("run.khzrec")];
+    let to_file = outside.join("to_file.khzrec");
+    if win_links::symlink_file(&victim, &to_file) {
+        recs.push(to_file);
+    }
+    let dangling = outside.join("dangling.khzrec");
+    if win_links::symlink_file(bundle.join("new.khzrec"), &dangling) {
+        recs.push(dangling);
+    }
+    let sym_dir = outside.join("bundle_symlink");
+    if win_links::symlink_dir(&*bundle, &sym_dir) {
+        recs.push(sym_dir.join("run.khzrec"));
+    }
+    for rec in recs {
+        let err = run(&Command::Run {
+            bundle: bundle.to_path_buf(),
+            ticks: 10,
+            seed: 1,
+            record: Some(rec.clone()),
+            idle: false,
+        })
+        .unwrap_err();
+        assert!(matches!(err, CliError::Usage(_)), "{rec:?}: {err:?}");
+    }
+    assert_eq!(std::fs::read(&victim).unwrap(), before);
+    assert!(!bundle.join("new.khzrec").exists());
+    assert!(!bundle.join("run.khzrec").exists());
 }
 
 #[cfg(unix)]

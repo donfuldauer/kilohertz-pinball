@@ -517,3 +517,177 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// The stand-in bridge executable of the integration tests.
+#[cfg(all(test, windows))]
+#[path = "../../tests/fake_dof_bridge/mod.rs"]
+mod fake_dof_bridge;
+
+/// The tests of `tests` on Windows, against a stand-in bridge executable
+/// (`tests/fake_dof_bridge`) instead of `/bin/sh` scripts.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::fake_dof_bridge as fake;
+    use super::*;
+
+    /// A fresh private directory in the temp dir.
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "khz-dof-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        // `create_dir`: never reuse a pre-existing path.
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    /// A fresh empty map file in `dir`.
+    fn scratch_map(dir: &Path, tag: &str) -> PathBuf {
+        let map_file = dir.join(format!("{tag}.json"));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&map_file)
+            .unwrap();
+        map_file
+    }
+
+    /// The launcher's command for the stand-in at `exe` (as `spawn` builds it).
+    fn command(exe: &Path) -> Command {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new(exe);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000);
+        cmd
+    }
+
+    /// A bridge that ignores stdin EOF (Windows has no SIGTERM to ignore:
+    /// the only stop besides EOF is `TerminateProcess`).
+    fn stubborn(dir: &Path) -> Command {
+        command(&fake::install(dir, "stubborn", "sleep 600\n"))
+    }
+
+    fn real_spawner(f: ReaperJob) -> std::io::Result<JoinHandle<Option<ExitStatus>>> {
+        std::thread::Builder::new().spawn(f)
+    }
+
+    /// Thread creation fails at launch: the launch fails, no bridge is
+    /// started (so none can be left running) and the map file is deleted.
+    #[test]
+    fn launch_without_a_reaper_thread_fails_and_starts_nothing() {
+        let dir = scratch_dir("reaper-fail");
+        let map_file = scratch_map(&dir, "reaper-fail");
+        let marker = map_file.with_extension("started");
+        let exe = fake::install(
+            &dir,
+            "marker",
+            &format!("touch {}\nsleep 600\n", marker.display()),
+        );
+        let r = DofBridge::launch_with(
+            command(&exe),
+            map_file.clone(),
+            Duration::from_secs(8),
+            |_job| Err(std::io::Error::other("no threads")),
+        );
+        assert!(matches!(r, Err(DofError::Spawn(_))), "{r:?}");
+        assert!(!map_file.exists());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!marker.exists(), "the bridge was started");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// stop() and drop() return at once even for a bridge that ignores stdin
+    /// EOF (the whole grace period runs on the parked reaper thread), and
+    /// the bridge is still killed, reaped and its map file deleted.
+    #[test]
+    fn stop_and_drop_never_block_the_caller() {
+        let grace = Duration::from_secs(2);
+        let dir = scratch_dir("stop-prompt");
+        let map_file = scratch_map(&dir, "stop-prompt");
+        let bridge = DofBridge::launch_with(stubborn(&dir), map_file.clone(), grace, real_spawner)
+            .expect("launch");
+        let pid = bridge.id();
+        let t = Instant::now();
+        let handle = bridge.stop();
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(500), "stop() blocked {took:?}");
+        assert!(
+            !handle.is_finished(),
+            "stop finished before the grace period"
+        );
+        let status = handle.wait().expect("child reaped");
+        assert!(t.elapsed() >= grace);
+        assert!(!status.success());
+        assert!(!map_file.exists());
+        assert!(!fake::alive(pid));
+
+        let map_file = scratch_map(&dir, "drop-prompt");
+        let bridge = DofBridge::launch_with(stubborn(&dir), map_file.clone(), grace, real_spawner)
+            .expect("launch");
+        let pid = bridge.id();
+        let t = Instant::now();
+        drop(bridge);
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(500), "drop blocked {took:?}");
+        let deadline = Instant::now() + grace + Duration::from_secs(10);
+        while (map_file.exists() || fake::alive(pid)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!map_file.exists());
+        assert!(!fake::alive(pid));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const TABLE_TOML: &str = include_str!("../../../../tools/dof_bridge/tests/fixtures/table.toml");
+
+    /// `start_for_table_on` spawns nothing when the platform is not
+    /// supported or the table has no `[dof]`, and starts (then stops) the
+    /// bridge when it is.
+    #[test]
+    fn kp006_start_for_table_on_follows_support_and_dof() {
+        let table = TableManifest::from_toml_str(TABLE_TOML).unwrap();
+        let mut no_dof = table.clone();
+        no_dof.dof = None;
+        let dir = scratch_dir("on");
+        let marker = dir.join("started");
+        let exe = fake::install(&dir, "bridge", "touch {dir}/started\nwait-eof\n");
+        let mut cfg = DofLaunchConfig::new(&exe, 35120);
+        cfg.map_dir = dir.clone();
+        assert!(
+            DofBridge::start_for_table_on(false, &table, &cfg)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            DofBridge::start_for_table_on(true, &no_dof, &cfg)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!marker.exists());
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            2,
+            "no map file (only the stand-in and its plan)"
+        );
+        let bridge = DofBridge::start_for_table_on(true, &table, &cfg)
+            .unwrap()
+            .expect("started");
+        assert!(fake::alive(bridge.id()));
+        fake::wait_for(&marker);
+        let status = bridge.stop().wait().expect("exit status");
+        assert!(status.success(), "{status:?}");
+        assert!(marker.exists());
+        let missing = DofLaunchConfig::new(dir.join("missing"), 1);
+        assert!(matches!(
+            DofBridge::start_for_table_on(true, &table, &missing),
+            Err(DofError::Spawn(_))
+        ));
+        assert_eq!(DofLaunchConfig::for_app(1), None, "no bridge next to tests");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

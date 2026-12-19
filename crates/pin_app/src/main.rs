@@ -899,6 +899,31 @@ fn open_direct(path: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+/// The opened Windows device behind the metadata error `e` of `path`: std
+/// cannot read a device's metadata (`NUL`, `CONOUT$`: `ERROR_INVALID_FUNCTION`),
+/// so only for that error is `path` opened for writing (never created or
+/// truncated), and the handle is kept only if it is a character device.
+#[cfg(windows)]
+fn windows_device(path: &Path, e: &std::io::Error) -> Option<std::fs::File> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, GetFileType};
+    /// `ERROR_INVALID_FUNCTION`.
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    if e.raw_os_error() != Some(ERROR_INVALID_FUNCTION) {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+    // SAFETY: the handle is `file`'s, open for the duration of the call.
+    let kind = unsafe { GetFileType(file.as_raw_handle()) };
+    (kind == FILE_TYPE_CHAR).then_some(file)
+}
+
+/// Every metadata error is an error off Windows.
+#[cfg(not(windows))]
+fn windows_device(_: &Path, _: &std::io::Error) -> Option<std::fs::File> {
+    None
+}
+
 /// Opens an existing non-regular `--latency-trace` destination (a device)
 /// for direct writing: off Unix there are no FIFOs to guard against.
 #[cfg(not(unix))]
@@ -946,11 +971,20 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
         return Err("--latency-trace needs a path".to_owned());
     }
     let io = |e: std::io::Error| format!("--latency-trace: {}: {e}", path.display());
+    // A Windows device (`NUL`, `CONOUT$`) has no metadata std can read: it
+    // is opened now and written directly, like a device elsewhere.
+    let mut device = None;
     let dest_meta = match std::fs::metadata(&path) {
         Ok(m) => Some(m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        // E.g. `trace.csv/` under a regular file (ENOTDIR): not "missing".
-        Err(e) => return Err(io(e)),
+        Err(e) => match windows_device(&path, &e) {
+            Some(file) => {
+                device = Some(file);
+                None
+            }
+            // E.g. `trace.csv/` under a regular file (ENOTDIR): not "missing".
+            None => return Err(io(e)),
+        },
     };
     let config = config_path(args)?;
     if let Some(e) = config_alias(&path, dest_meta.as_ref(), &config) {
@@ -979,6 +1013,15 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
             "--latency-trace: {} {verb} the --table bundle",
             path.display()
         ));
+    }
+    if let Some(file) = device {
+        return Ok(Some(TraceSink {
+            dest: path,
+            tmp: None,
+            file: Some(file),
+            config: Some(config),
+            loaded: table,
+        }));
     }
     if let Some(m) = &dest_meta
         && !m.is_file()
@@ -2130,11 +2173,19 @@ fn run_app(args: &[String]) -> Result<(), String> {
     failure.map_or(Ok(()), Err)
 }
 
+/// Windows symlink and junction helpers of the tests.
+#[cfg(all(test, windows))]
+#[path = "../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
+
 #[cfg(test)]
 mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[cfg(windows)]
+    use super::win_links;
 
     #[test]
     fn fresh_score_tracks_lcd_aspect_without_changing_dmd_or_saved_layouts() {
@@ -2399,6 +2450,70 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The same on Windows: the bundle itself and (where the privilege
+    /// allows) a file symlink to it are refused, and the bundle is left
+    /// byte-for-byte unchanged. Windows file identity is the canonical path
+    /// (a hard link is not recognised as the bundle: a documented limit), so
+    /// a hard link is accepted, and its commit replaces only the link's own
+    /// entry: the bundle is still never overwritten.
+    #[test]
+    #[cfg(windows)]
+    fn latency_trace_never_overwrites_the_table_bundle_on_windows() {
+        let dir = fresh_dir("alias");
+        let bundle = dir.join("table.zip");
+        let bytes = b"PK\x03\x04 bundle bytes".to_vec();
+        std::fs::write(&bundle, &bytes).unwrap();
+        let mut aliases = vec![bundle.clone()];
+        let sym = dir.join("sym.csv");
+        if win_links::symlink_file(&bundle, &sym) {
+            aliases.push(sym);
+        }
+        let b = bundle.to_str().unwrap();
+        for alias in &aliases {
+            let a = alias.to_str().unwrap();
+            let e = open_latency_trace(&args(&["--table", b, "--latency-trace", a])).unwrap_err();
+            assert_eq!(e, format!("--latency-trace: {a} is the --table bundle"));
+            assert_eq!(std::fs::read(&bundle).unwrap(), bytes, "bundle unchanged");
+        }
+        let hard = dir.join("hard.csv");
+        std::fs::hard_link(&bundle, &hard).unwrap();
+        let h = hard.to_str().unwrap();
+        let sink = open_latency_trace(&args(&["--table", b, "--latency-trace", h]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&bundle).unwrap(), bytes, "open left it");
+        sink.commit(b"trace csv\n").unwrap();
+        assert_eq!(std::fs::read(&bundle).unwrap(), bytes, "bundle unchanged");
+        assert_eq!(std::fs::read(&hard).unwrap(), b"trace csv\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same on Windows (a file symlink needs the privilege): the link
+    /// path is replaced by the trace, its target is left unchanged.
+    #[test]
+    #[cfg(windows)]
+    fn symlinked_trace_path_leaves_the_target_unchanged_on_windows() {
+        let dir = fresh_dir("sym");
+        let target = dir.join("target.bin");
+        std::fs::write(&target, b"target bytes").unwrap();
+        let link = dir.join("link.csv");
+        if win_links::symlink_file(&target, &link) {
+            let sink = open_latency_trace(&args(&["--latency-trace", link.to_str().unwrap()]))
+                .unwrap()
+                .unwrap();
+            sink.commit(b"csv").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"target bytes");
+            assert_eq!(std::fs::read(&link).unwrap(), b"csv");
+            assert!(
+                !std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// REQ-LAT-003 (B1): a symlinked trace path (not the `--table`) is
     /// replaced by the trace; the link's target is left unchanged.
     #[test]
@@ -2510,11 +2625,22 @@ mod tests {
         sink.commit(b"csv").unwrap();
     }
 
+    /// The same on Windows: the `NUL` device is written directly, without a
+    /// temp file.
+    #[test]
+    #[cfg(windows)]
+    fn device_destination_is_written_directly_on_windows() {
+        let sink = open_latency_trace(&args(&["--latency-trace", "NUL"]))
+            .unwrap()
+            .unwrap();
+        assert!(sink.tmp.is_none());
+        sink.commit(b"csv").unwrap();
+    }
+
     /// REQ-LAT-003 (C1): a destination whose metadata fails for a reason
     /// other than "not found" (`trace.csv/` under a regular file: ENOTDIR)
     /// is refused before anything is created.
     #[test]
-    #[cfg(unix)]
     fn req_lat_003_trace_path_under_a_regular_file_is_refused() {
         let dir = fresh_dir("notdir");
         let file = dir.join("trace.csv");
@@ -3826,6 +3952,81 @@ mod tests {
             "csv"
         );
         assert!(!cfg.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same on Windows, where Win32 folds `..` lexically before the
+    /// filesystem sees the path: `links\current\..\session.toml` names
+    /// `links\session.toml` whatever `current` (a junction) points to. So it
+    /// is that file, not `profiles\session.toml`, the trace must never
+    /// replace: with `--config links\session.toml` it is refused before
+    /// anything is created; with `--config profiles\session.toml` it opens,
+    /// and the trace lands in `links`, never in the configuration.
+    #[test]
+    #[cfg(windows)]
+    fn first_save_junction_then_dotdot_names_the_lexical_parent_on_windows() {
+        let dir = fresh_dir("r12_junction_dotdot");
+        let profiles = dir.join("profiles");
+        std::fs::create_dir_all(profiles.join("player")).unwrap();
+        let links = dir.join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        win_links::junction(&profiles.join("player"), &links.join("current"));
+        let trace = links.join("current\\..\\session.toml");
+        let t = trace.to_str().unwrap();
+        // The configuration the path really names: refused.
+        let lexical = links.join("session.toml");
+        let c = lexical.to_str().unwrap();
+        assert_eq!(
+            super::config_alias(&trace, None, &lexical),
+            Some(format!("--latency-trace: {t} is the configuration file"))
+        );
+        let e =
+            open_latency_trace(&args(&["--config", c, "--latency-trace", t])).expect_err("refused");
+        assert_eq!(e, format!("--latency-trace: {t} is the configuration file"));
+        assert_eq!(names(&links), ["current"], "nothing created");
+        // The junction target's sibling is another file: no alias.
+        let cfg = profiles.join("session.toml");
+        assert_eq!(super::config_alias(&trace, None, &cfg), None);
+        let sink = open_latency_trace(&args(&[
+            "--config",
+            cfg.to_str().unwrap(),
+            "--latency-trace",
+            t,
+        ]))
+        .unwrap()
+        .unwrap();
+        sink.commit(b"csv").unwrap();
+        assert_eq!(std::fs::read_to_string(&lexical).unwrap(), "csv");
+        assert!(!cfg.exists());
+        assert_eq!(names(&profiles), ["player"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `normalised_path` on Windows: an existing ancestor is canonicalised
+    /// the way Win32 opens it (`..` folded lexically first, then a junction
+    /// resolved), the missing tail folds lexically and never above the root,
+    /// and the final file name is not resolved.
+    #[test]
+    #[cfg(windows)]
+    fn normalised_path_resolves_existing_ancestors_first_on_windows() {
+        use super::normalised_path;
+        let dir = fresh_dir("r12_normalise");
+        let root = std::fs::canonicalize(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("a\\b")).unwrap();
+        win_links::junction(&dir.join("a\\b"), &dir.join("l"));
+        assert_eq!(
+            normalised_path(&dir.join("l\\..\\x.toml")),
+            root.join("x.toml")
+        );
+        assert_eq!(
+            normalised_path(&dir.join("l\\new\\.\\deeper\\..\\..\\x.toml")),
+            root.join("a\\b\\x.toml")
+        );
+        assert_eq!(normalised_path(&dir.join("l")), root.join("l"));
+        assert_eq!(
+            normalised_path(Path::new("\\..\\..\\kp-missing-r12\\..\\y")),
+            std::fs::canonicalize("\\").unwrap().join("y")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

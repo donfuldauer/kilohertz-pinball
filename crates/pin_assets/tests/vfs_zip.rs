@@ -2,6 +2,9 @@
 
 #[path = "fixtures/support.rs"]
 mod support;
+#[cfg(windows)]
+#[path = "fixtures/win_links.rs"]
+mod win_links;
 
 use pin_assets::{AssetError, Vfs, ZipLimits};
 use support::*;
@@ -341,6 +344,39 @@ fn directory_symlinks_cannot_escape() {
     assert!(!vfs.exists("escape"));
     assert_eq!(vfs.read("inside").unwrap(), b"t");
     assert_eq!(vfs.list(), vec!["inside", "table.toml"]);
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(outside);
+}
+
+/// The same on Windows: a junction to a folder outside the bundle cannot be
+/// read through; file symlinks (out and in) where the privilege allows.
+#[cfg(windows)]
+#[test]
+fn directory_symlinks_cannot_escape_on_windows() {
+    let outside = temp_dir("outside");
+    std::fs::write(outside.join("secret"), b"s").unwrap();
+    let dir = temp_dir("dirlink");
+    write_dir(&dir, &[("table.toml".into(), b"t".to_vec())]);
+    win_links::junction(&outside, &dir.join("escape_dir"));
+    let files = win_links::symlink_file(outside.join("secret"), &dir.join("escape"))
+        && win_links::symlink_file(dir.join("table.toml"), &dir.join("inside"));
+    let vfs = Vfs::open(&dir).unwrap();
+    assert_eq!(
+        vfs.read("escape_dir/secret").err(),
+        Some(AssetError::PathTraversal("escape_dir/secret".into()))
+    );
+    assert!(!vfs.exists("escape_dir/secret"));
+    if files {
+        assert_eq!(
+            vfs.read("escape").err(),
+            Some(AssetError::PathTraversal("escape".into()))
+        );
+        assert!(!vfs.exists("escape"));
+        assert_eq!(vfs.read("inside").unwrap(), b"t");
+        assert_eq!(vfs.list(), vec!["inside", "table.toml"]);
+    } else {
+        assert_eq!(vfs.list(), vec!["table.toml"]);
+    }
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(outside);
 }

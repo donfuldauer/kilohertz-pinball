@@ -6,6 +6,9 @@
 
 #[path = "fixtures/autoplay/support.rs"]
 mod support;
+#[cfg(windows)]
+#[path = "../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
 
 use pin_core::input::CabinetInput;
 use pin_sim::alloc_guard::{CountingAlloc, count_allocs_split, is_installed};
@@ -782,6 +785,45 @@ fn t4_no_recording_means_no_recording_checks() {
     assert_eq!(run_soak_command(&lua).unwrap_err().exit_code(), 1);
     lua.record_games = vec![0];
     assert_eq!(run_soak_command(&lua).unwrap_err().exit_code(), 2);
+}
+
+/// The same on Windows, with file symlinks (they need the symlink privilege;
+/// see `win_links`).
+#[cfg(windows)]
+#[test]
+fn t4_recording_never_writes_through_a_symlink_on_windows() {
+    let bundle = fixture("clean");
+    let root = Scratch::new("record_symlink");
+    for name in [record_file_name(0), RECORDED_GAMES_TSV.to_owned()] {
+        let case = root.join(name.replace('.', "_"));
+        let rec_dir = case.join("rec");
+        std::fs::create_dir_all(&rec_dir).unwrap();
+        let victim = case.join("victim.txt");
+        std::fs::write(&victim, "precious").unwrap();
+        if !win_links::symlink_file(&victim, &rec_dir.join(&name)) {
+            return;
+        }
+        let a = soak_args(
+            &bundle,
+            &case.join("out"),
+            &[
+                "--games",
+                "1",
+                "--max-ticks",
+                "300",
+                "--record-games",
+                "0",
+                "--record-dir",
+                rec_dir.to_str().unwrap(),
+            ],
+        );
+        let res = main_with_args(&a);
+        let Err(CliError::Failed(m)) = res else {
+            panic!("{name}: {res:?}")
+        };
+        assert!(m.contains("symbolic link"), "{m}");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+    }
 }
 
 #[cfg(unix)]

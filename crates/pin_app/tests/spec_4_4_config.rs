@@ -535,6 +535,93 @@ fn save_replaces_the_file_by_rename() {
     assert_eq!(AppConfig::load(&path).config, custom());
 }
 
+/// The same on Windows, where the read-only directory is a deny-write ACL
+/// entry (no new files or folders in it) set with `icacls` and removed
+/// afterwards.
+#[cfg(windows)]
+#[test]
+fn failed_save_in_a_read_only_directory_keeps_the_previous_config_on_windows() {
+    let icacls = |args: &[&std::ffi::OsStr]| {
+        let out = std::process::Command::new("icacls")
+            .args(args)
+            .output()
+            .expect("run icacls");
+        assert!(
+            out.status.success(),
+            "icacls {args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    };
+    let tmp = TempDir::new("cfg_ro");
+    let dir = tmp.join("ro");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(CONFIG_FILE);
+    let old = AppConfig::default();
+    old.save(&path).unwrap();
+    let old_bytes = std::fs::read(&path).unwrap();
+    // Everyone (S-1-1-0) may not add files (WD) or folders (AD); the entry is
+    // not inherited by the existing config file.
+    icacls(&[
+        dir.as_os_str(),
+        "/deny".as_ref(),
+        "*S-1-1-0:(WD,AD)".as_ref(),
+    ]);
+    // An account that bypasses the ACL (backup privilege) can still write;
+    // the check only means something when the directory really is
+    // read-only for this process.
+    let enforced = std::fs::write(dir.join("probe"), b"x").is_err();
+    let result = custom().save(&path);
+    icacls(&[dir.as_os_str(), "/remove:d".as_ref(), "*S-1-1-0".as_ref()]);
+    if enforced {
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), old_bytes);
+        assert_eq!(dir_names(&dir), vec![CONFIG_FILE.to_owned()]);
+    } else {
+        assert!(result.is_ok());
+    }
+}
+
+/// The volume serial number and file index of an open file (the Windows
+/// counterpart of device and inode).
+#[cfg(windows)]
+fn file_id(f: &std::fs::File) -> (u32, u32, u32) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value; the
+    // handle is the open file's, alive for the call.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) };
+    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+    (
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    )
+}
+
+/// The same on Windows: a reader that opened the old file keeps seeing the
+/// old, complete contents, and the path names a new file (another file
+/// index) after the save.
+#[cfg(windows)]
+#[test]
+fn save_replaces_the_file_by_rename_on_windows() {
+    let tmp = TempDir::new("cfg_rename");
+    let path = tmp.join(CONFIG_FILE);
+    AppConfig::default().save(&path).unwrap();
+    let old_bytes = std::fs::read(&path).unwrap();
+    let mut held = std::fs::File::open(&path).unwrap();
+    let old_id = file_id(&held);
+    custom().save(&path).unwrap();
+    let new_id = file_id(&std::fs::File::open(&path).unwrap());
+    assert_ne!(old_id, new_id, "save rewrote the file in place");
+    let mut seen = Vec::new();
+    std::io::Read::read_to_end(&mut held, &mut seen).unwrap();
+    assert_eq!(seen, old_bytes);
+    assert_eq!(AppConfig::load(&path).config, custom());
+}
+
 #[test]
 fn topology_mode_follows_the_display_mode() {
     let mut c = AppConfig::default();

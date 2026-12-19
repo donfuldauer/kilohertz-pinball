@@ -9,7 +9,7 @@
 //! receiving exactly the datagrams the reference model predicts.
 #![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use pin_app::dof::{DofBridge, DofLaunchConfig, ResolvedDofMap};
 use pin_app::orchestrator::{
     TelemetryFeed, TelemetryMap, TelemetryReport, TelemetrySources, open_telemetry,
@@ -23,7 +23,7 @@ use pin_audio::telemetry::{
 };
 use pin_core::haptics::{HapticEvent, HapticKind};
 use pin_core::input::HapticsTelemetryEvent;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use pin_core::schema::table::TableManifest;
 use pin_core::{CoilId, FrameStateSnapshot};
 use pin_input::haptics::{RumbleEffect, RumbleSettings, haptics_ring};
@@ -34,7 +34,9 @@ use std::net::UdpSocket;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-#[cfg(unix)]
+#[cfg(windows)]
+mod fake_dof_bridge;
+#[cfg(any(unix, windows))]
 mod private_tmp;
 
 // ---------------------------------------------------------------------------
@@ -1069,10 +1071,10 @@ fn kp006_rumble_poll_semantics() {
 // 8. DOF lifecycle (acceptance 4).
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const TABLE_TOML: &str = include_str!("../../../tools/dof_bridge/tests/fixtures/table.toml");
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod dof {
     use super::*;
     use std::path::{Path, PathBuf};
@@ -1089,6 +1091,7 @@ mod dof {
 
     /// A stand-in bridge: leaves a marker, then runs until stdin closes
     /// (what `--exit-on-stdin-eof` asks for) and exits 0.
+    #[cfg(unix)]
     fn stand_in(dir: &Path) -> PathBuf {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
@@ -1105,6 +1108,25 @@ mod dof {
         drop(f);
         p
     }
+
+    /// Files the stand-in occupies in its directory.
+    #[cfg(unix)]
+    const STAND_IN_FILES: usize = 1;
+
+    /// The stand-in on Windows: a compiled executable (scripts are not
+    /// process images there) with its plan file next to it.
+    #[cfg(windows)]
+    fn stand_in(dir: &Path) -> PathBuf {
+        super::fake_dof_bridge::install(
+            dir,
+            "stand-in-bridge",
+            "touch {dir}/ran.marker\nwait-eof\nexit 0\n",
+        )
+    }
+
+    /// Files the stand-in occupies in its directory (executable and plan).
+    #[cfg(windows)]
+    const STAND_IN_FILES: usize = 2;
 
     fn config(script: &Path, dir: &Path) -> DofLaunchConfig {
         let mut c = DofLaunchConfig::new(script, 35120);
@@ -1123,6 +1145,12 @@ mod dof {
     #[cfg(target_os = "linux")]
     fn process_gone(pid: u32) -> bool {
         !Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    /// Windows has no zombies: the process is gone once it no longer runs.
+    #[cfg(windows)]
+    fn process_gone(pid: u32) -> bool {
+        !super::fake_dof_bridge::alive(pid)
     }
 
     /// KP-006 acceptance 4 (a), (b): started on load, stopped on exit.
@@ -1146,11 +1174,13 @@ mod dof {
         assert_eq!(std::fs::read_to_string(&map_file).unwrap(), want);
         let pid = bridge.id();
         assert!(pid > 0);
+        #[cfg(windows)]
+        super::fake_dof_bridge::wait_for(&dir.join("ran.marker"));
         let status = bridge.stop().wait().expect("exit status");
         assert!(status.success(), "{status:?}");
         assert!(!map_file.exists(), "map file removed on stop");
         assert!(dir.join("ran.marker").exists(), "the stand-in really ran");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         assert!(process_gone(pid), "process {pid} still exists");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1170,7 +1200,7 @@ mod dof {
         assert!(map_file.exists());
         drop(bridge);
         wait_until("the map file to be removed", || !map_file.exists());
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         wait_until("the process to be reaped", || process_gone(pid));
         let _ = pid;
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1209,11 +1239,16 @@ mod dof {
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names.len(), 1, "nothing written but the script: {names:?}");
+        assert_eq!(
+            names.len(),
+            STAND_IN_FILES,
+            "nothing written but the script: {names:?}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// KP-006 acceptance 4 (f): off Windows `start_for_table` is a no-op.
+    #[cfg(not(windows))]
     #[test]
     fn kp006_dof_start_for_table_is_a_no_op_off_windows() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1226,6 +1261,38 @@ mod dof {
                 .is_none()
         );
         assert!(!dir.join("ran.marker").exists());
+        // `for_app` may or may not find a bridge next to the test binary; it
+        // must not panic.
+        let _ = DofLaunchConfig::for_app(35120);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// On Windows `start_for_table` starts the bridge for a table with
+    /// `[dof]` (the platform is supported) and stopping it ends the process.
+    #[cfg(windows)]
+    #[test]
+    fn kp006_dof_start_for_table_starts_the_bridge_on_windows() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = private_tmp::create("kp006-dof-f");
+        let script = stand_in(&dir);
+        let cfg = config(&script, &dir);
+        let mut bridge = DofBridge::start_for_table(&table(), &cfg)
+            .expect("starts")
+            .expect("a bridge for a table with [dof] on Windows");
+        assert!(bridge.try_wait().unwrap().is_none(), "alive after load");
+        let pid = bridge.id();
+        let map_file = bridge.map_file().to_path_buf();
+        assert!(map_file.starts_with(&dir));
+        super::fake_dof_bridge::wait_for(&dir.join("ran.marker"));
+        let status = bridge.stop().wait().expect("exit status");
+        assert!(status.success(), "{status:?}");
+        assert!(dir.join("ran.marker").exists(), "the stand-in really ran");
+        assert!(!map_file.exists(), "map file removed on stop");
+        assert!(process_gone(pid), "process {pid} still exists");
+        // Without [dof] nothing is started, on Windows too.
+        let mut no_dof = table();
+        no_dof.dof = None;
+        assert!(DofBridge::start_for_table(&no_dof, &cfg).unwrap().is_none());
         // `for_app` may or may not find a bridge next to the test binary; it
         // must not panic.
         let _ = DofLaunchConfig::for_app(35120);

@@ -7,6 +7,9 @@
 
 #[path = "fixtures/spec_4_4/support.rs"]
 mod support;
+#[cfg(windows)]
+#[path = "../../pin_assets/tests/fixtures/win_links.rs"]
+mod win_links;
 
 use pin_app::ui::{TableEntry, TableFeature, TableStatus, inspect_bundle, scan_tables};
 use proptest::prelude::*;
@@ -352,6 +355,60 @@ fn hostile_directory_contents_do_not_panic() {
             .all(|e| !e.is_ready()),
         "a manifest symlinked from outside the bundle was accepted"
     );
+    assert_eq!(scan_tables(tmp.path()), entries);
+}
+
+/// The same on Windows: junctions (a loop, a dangling one, one to the root
+/// itself and one to a bundle outside the root), a name that is ill-formed
+/// UTF-16, and, where the privilege allows, a dangling file symlink named
+/// `.zip` and a manifest symlinked from outside its bundle.
+#[cfg(windows)]
+#[test]
+fn hostile_directory_contents_do_not_panic_on_windows() {
+    use std::os::windows::ffi::OsStringExt;
+    let tmp = TempDir::new("hostile");
+    write_valid_bundle(&tmp.join("good"), "good", "Good", "G");
+    win_links::junction(&tmp.join("loop_b"), &tmp.join("loop_a"));
+    win_links::junction(&tmp.join("loop_a"), &tmp.join("loop_b"));
+    win_links::junction(&tmp.join("gone"), &tmp.join("dangling"));
+    win_links::junction(tmp.path(), &tmp.join("self"));
+    win_links::junction(&base_bundle(), &tmp.join("outside"));
+    let _ = win_links::symlink_file(tmp.join("gone.zip"), &tmp.join("dangling.zip"));
+    // A name that is not valid UTF-16 (a lone surrogate).
+    let mut wide: Vec<u16> = "bad_".encode_utf16().collect();
+    wide.extend([0xD800, 0x005F]);
+    let bad = std::ffi::OsString::from_wide(&wide);
+    std::fs::create_dir(tmp.path().join(&bad)).unwrap();
+    write_valid_bundle(&tmp.join("escape"), "escape", "Escape", "E");
+    assert!(
+        find(&scan_tables(tmp.path()), "escape").is_ready(),
+        "the escape bundle must be valid before its manifest is swapped"
+    );
+    std::fs::rename(tmp.join("escape/table.toml"), tmp.join("escape_table.toml")).unwrap();
+    let swapped = win_links::symlink_file(
+        base_bundle().join("table.toml"),
+        &tmp.join("escape/table.toml"),
+    );
+    if !swapped {
+        std::fs::rename(tmp.join("escape_table.toml"), tmp.join("escape/table.toml")).unwrap();
+    }
+
+    let entries = scan_tables(tmp.path());
+    assert!(find(&entries, "good").is_ready());
+    for e in &entries {
+        if let TableStatus::Broken(err) = &e.status {
+            assert!(!err.trim().is_empty());
+        }
+    }
+    if swapped {
+        assert!(
+            entries
+                .iter()
+                .filter(|e| e.file_name == "escape")
+                .all(|e| !e.is_ready()),
+            "a manifest symlinked from outside the bundle was accepted"
+        );
+    }
     assert_eq!(scan_tables(tmp.path()), entries);
 }
 
