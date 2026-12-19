@@ -7,7 +7,10 @@
 //!   `windowed_latency_60s` is `#[ignore]`d: it needs Xvfb, a release
 //!   binary and a minute of wall time, and is run by the `windowed`
 //!   workflow with `cargo test --release -p pin_app --test windowed --
-//!   --ignored` (`scripts/windowed/run.sh`).
+//!   --ignored` (`scripts/windowed/run.sh`). On Windows the same test runs
+//!   `driver::win` on the real desktop (Direct3D 12, `SendInput`, GDI
+//!   capture) at the render quality `KP_WINDOWED_QUALITY` names
+//!   (`scripts/windowed/run.ps1`).
 //! * Property, allocation and CLI tests of the trace on the public API.
 
 mod driver;
@@ -4152,7 +4155,14 @@ fn req_lat_003_check_d_frame_rows_match_the_shutdown_count() {
 /// line. Artifacts (trace, stderr, screenshots, summary) go to
 /// `KP_WINDOWED_OUT` (default `<target>/windowed`).
 #[test]
-#[ignore = "60 s windowed run: needs Xvfb, lavapipe and a release build (windowed.yml, scripts/windowed/run.sh)"]
+#[cfg_attr(
+    not(windows),
+    ignore = "60 s windowed run: needs Xvfb, lavapipe and a release build (windowed.yml, scripts/windowed/run.sh)"
+)]
+#[cfg_attr(
+    windows,
+    ignore = "60 s windowed run: needs the Windows desktop and a release build (scripts/windowed/run.ps1)"
+)]
 fn windowed_latency_60s() {
     // `driver::run` starts with `driver::prepare`: the preflight clears the
     // previous run's artifacts, then the bounded runner's real-process
@@ -4160,7 +4170,12 @@ fn windowed_latency_60s() {
     // never in the headless suite, R6); a failed self-check leaves a fresh
     // failure summary.
     let cfg = driver::DriverConfig::from_env();
+    #[cfg(not(windows))]
     let out = driver::run(&cfg).unwrap_or_else(|e| panic!("windowed driver failed: {e}"));
+    // Windows: the real desktop on Direct3D 12 at `KP_WINDOWED_QUALITY`
+    // (`driver::win`); no Xvfb, xdotool or lavapipe.
+    #[cfg(windows)]
+    let out = driver::win::run(&cfg).unwrap_or_else(|e| panic!("windowed driver failed: {e}"));
     let p = Params {
         expected_ticks: cfg.run_ms,
         injected_presses: Some(out.injected_presses),
@@ -4186,6 +4201,11 @@ fn windowed_latency_60s() {
         out.exit,
         out.screenshots
     );
+    #[cfg(windows)]
+    let summary = format!(
+        "{}{summary}",
+        driver::win::summary_header(driver::win::quality_from_env().unwrap_or("?"))
+    );
     println!("{summary}");
     write_summary(&cfg.out_dir, &summary).unwrap_or_else(|e| panic!("summary not saved: {e}"));
     assert!(
@@ -4197,6 +4217,104 @@ fn windowed_latency_60s() {
     assert!(
         verdict.as_ref().is_ok_and(verdict::Verdict::passed),
         "windowed latency checks failed:\n{report}"
+    );
+}
+
+/// Windows key timestamps (the platform's Raw Input keyboard hint): a real
+/// SDL window in the foreground receives 40 scan-code Left Shift presses
+/// and releases sent with `SendInput`; every key event's SDL timestamp is
+/// at most 1 ms before the moment the pump returned it and never after it.
+/// Without the hint SDL stamps keys with the 15.6 ms message tick, so most
+/// events would be several milliseconds early. Each event is waited for
+/// with the platform's 1 ms pump timeout, as the app's main thread does.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs the Windows desktop and the foreground (scripts/windowed/run.ps1)"]
+fn windows_key_timestamps_are_within_1ms_of_receipt() {
+    use driver::win::{dpi_aware, focus, send_key, windows_of};
+    use pin_app::platform::{PUMP_TIMEOUT, PlatformConfig, apply_hints};
+    use sdl3::event::Event;
+    use sdl3::keyboard::Scancode;
+    use std::time::{Duration, Instant};
+
+    dpi_aware();
+    apply_hints(&PlatformConfig { headless: false });
+    let sdl = sdl3::init().expect("SDL init");
+    let video = sdl.video().expect("SDL video");
+    let _window = video
+        .window("kp key timestamps", 320, 240)
+        .position_centered()
+        .build()
+        .expect("window");
+    let mut pump = sdl.event_pump().expect("event pump");
+    let pid = std::process::id();
+    let shown = Instant::now() + Duration::from_secs(10);
+    let hwnd = loop {
+        for _ in pump.poll_iter() {}
+        if let Some(&h) = windows_of(pid).first() {
+            break h;
+        }
+        assert!(Instant::now() < shown, "the test window never appeared");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    focus(hwnd, pid).expect("focus");
+    // Let focus events settle, then drop everything queued.
+    let settle = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < settle {
+        for _ in pump.poll_iter() {}
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut rng = driver::Schedule::new(0x6b65_7973);
+    let mut early_ns = Vec::new();
+    for i in 0..40 {
+        let up = i % 2 == 1;
+        send_key(driver::Key::Left, up).expect("SendInput");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stamp = loop {
+            assert!(
+                Instant::now() < deadline,
+                "event {i} (up {up}) never arrived"
+            );
+            let Some(ev) = pump.wait_event_timeout(PUMP_TIMEOUT) else {
+                continue;
+            };
+            match ev {
+                Event::KeyDown {
+                    timestamp,
+                    scancode: Some(Scancode::LShift),
+                    repeat: false,
+                    ..
+                } if !up => break timestamp,
+                Event::KeyUp {
+                    timestamp,
+                    scancode: Some(Scancode::LShift),
+                    ..
+                } if up => break timestamp,
+                _ => {}
+            }
+        };
+        // SAFETY: SDL_GetTicksNS has no preconditions.
+        let received = unsafe { sdl3::sys::timer::SDL_GetTicksNS() };
+        assert!(
+            stamp <= received,
+            "event {i}: timestamp {stamp} after receipt {received}"
+        );
+        early_ns.push(received - stamp);
+        // 20 to 60 ms between events, never on a whole millisecond.
+        std::thread::sleep(rng.duration(20, 60));
+    }
+    let max = early_ns.iter().copied().max().unwrap_or(0);
+    let mut sorted = early_ns.clone();
+    sorted.sort_unstable();
+    println!(
+        "key timestamp to receipt over {} events: p50 {} ns, max {} ns",
+        sorted.len(),
+        sorted[sorted.len() / 2],
+        max
+    );
+    assert!(
+        max <= 1_000_000,
+        "a key timestamp was {max} ns before its receipt (at most 1 ms): {early_ns:?}"
     );
 }
 

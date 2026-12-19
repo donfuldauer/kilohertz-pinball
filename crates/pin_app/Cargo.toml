@@ -58,6 +58,20 @@ pin_testmain.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc.workspace = true
 
+# Windows tests only: the native windowed driver (tests/windowed/driver/win.rs)
+# finds and focuses the app's window, injects scan-code key presses through
+# SendInput and captures the window with GDI. windows-sys 0.61.2 is already
+# in Cargo.lock through other crates; pinned to that exact version.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 # SDL must run on the main thread (Cocoa on macOS) and may only be initialised
 # once per process, so SDL tests are plain `main` binaries instead of libtest.
 [[test]]
