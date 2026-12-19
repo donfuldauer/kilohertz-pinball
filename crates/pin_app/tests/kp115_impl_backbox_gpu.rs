@@ -104,6 +104,32 @@ fn render(r: &mut TableRenderer, s: &FrameStateSnapshot) -> RgbaImage {
     r.render_to_image(gpu(), &[], s).expect("render")
 }
 
+/// Failure evidence for image identity: the number of differing pixels and
+/// their bounding box (`x0,y0..x1,y1`, inclusive).
+fn diff_report(a: &RgbaImage, b: &RgbaImage) -> String {
+    if (a.width, a.height) != (b.width, b.height) {
+        return format!("size {}x{} vs {}x{}", a.width, a.height, b.width, b.height);
+    }
+    let (mut n, mut x0, mut y0, mut x1, mut y1) = (0usize, u32::MAX, u32::MAX, 0u32, 0u32);
+    for (i, (pa, pb)) in a
+        .pixels
+        .chunks_exact(4)
+        .zip(b.pixels.chunks_exact(4))
+        .enumerate()
+    {
+        if pa != pb {
+            let (x, y) = (i as u32 % a.width, i as u32 / a.width);
+            n += 1;
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if n == 0 {
+        "0 differing pixels".to_string()
+    } else {
+        format!("{n} differing pixels, bounding box {x0},{y0}..{x1},{y1}")
+    }
+}
+
 fn out_dir() -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .parent()
@@ -675,8 +701,33 @@ fn kp115_impl_req_view_003_multi_mode_frame_is_unchanged() {
     no_displays.displays = None;
     let mut b = renderer(&no_displays, (480, 270), TableRenderOptions::default());
     b.set_camera(cam);
+    // On Metal the first renders on a fresh context are not stable for
+    // identical input (frames two and three differ, then stabilise): use a
+    // fixed warm-up, then require a repeat of `a` to match `fa` exactly.
+    let metal = cfg!(target_os = "macos") && gpu().adapter_info().backend == wgpu::Backend::Metal;
+    if metal {
+        let mut warm = renderer(v, (480, 270), multi);
+        warm.set_camera(cam);
+        for _ in 0..4 {
+            let _ = render(&mut warm, snap);
+        }
+    }
     let (fa, fb) = (render(&mut a, snap), render(&mut b, snap));
-    assert!(fa.pixels == fb.pixels, "multi-mode frame differs");
+    if metal {
+        let mut repeat = renderer(v, (480, 270), multi);
+        repeat.set_camera(cam);
+        let fr = render(&mut repeat, snap);
+        assert!(
+            fa.pixels == fr.pixels,
+            "Metal multi-mode frame changed with identical input after warm-up: {}",
+            diff_report(&fa, &fr)
+        );
+    }
+    assert!(
+        fa.pixels == fb.pixels,
+        "multi-mode frame differs: {}",
+        diff_report(&fa, &fb)
+    );
     let mut c = renderer(v, (480, 270), TableRenderOptions::default());
     c.set_camera(cam);
     let fc = render(&mut c, snap);
@@ -689,7 +740,12 @@ fn kp115_impl_req_view_003_multi_mode_frame_is_unchanged() {
     bare.cabinet_geometry = None;
     let mut on = renderer(&bare, (160, 90), TableRenderOptions::default());
     let mut offr = renderer(&bare, (160, 90), multi);
-    assert!(render(&mut on, snap).pixels == render(&mut offr, snap).pixels);
+    let (bon, boff) = (render(&mut on, snap), render(&mut offr, snap));
+    assert!(
+        bon.pixels == boff.pixels,
+        "bare table differs with the option on/off: {}",
+        diff_report(&bon, &boff)
+    );
     save(&fa, "multi_mode_full_machine");
     save(&fc, "single_full_machine");
 }
