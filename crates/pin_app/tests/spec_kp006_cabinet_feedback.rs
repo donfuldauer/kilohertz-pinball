@@ -1174,6 +1174,8 @@ mod dof {
         assert_eq!(std::fs::read_to_string(&map_file).unwrap(), want);
         let pid = bridge.id();
         assert!(pid > 0);
+        #[cfg(windows)]
+        super::fake_dof_bridge::wait_for(&dir.join("ran.marker"));
         let status = bridge.stop().wait().expect("exit status");
         assert!(status.success(), "{status:?}");
         assert!(!map_file.exists(), "map file removed on stop");
@@ -1281,6 +1283,7 @@ mod dof {
         let pid = bridge.id();
         let map_file = bridge.map_file().to_path_buf();
         assert!(map_file.starts_with(&dir));
+        super::fake_dof_bridge::wait_for(&dir.join("ran.marker"));
         let status = bridge.stop().wait().expect("exit status");
         assert!(status.success(), "{status:?}");
         assert!(dir.join("ran.marker").exists(), "the stand-in really ran");

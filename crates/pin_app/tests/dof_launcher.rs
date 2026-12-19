@@ -268,6 +268,7 @@ mod windows {
         assert!(map_file.starts_with(&d));
         assert!(map_file.exists());
         assert!(bridge.try_wait().unwrap().is_none());
+        super::fake_dof_bridge::wait_for(&map_file.with_extension("json.copy"));
         let handle = bridge.stop();
         let status = handle.wait().expect("exit status");
         assert!(status.success(), "{status:?}");

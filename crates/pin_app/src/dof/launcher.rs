@@ -678,6 +678,7 @@ mod windows_tests {
             .unwrap()
             .expect("started");
         assert!(fake::alive(bridge.id()));
+        fake::wait_for(&marker);
         let status = bridge.stop().wait().expect("exit status");
         assert!(status.success(), "{status:?}");
         assert!(marker.exists());

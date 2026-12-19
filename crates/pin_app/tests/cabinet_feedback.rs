@@ -513,6 +513,7 @@ fn spec_3_5_kp006_dof_bridge_started_on_load_and_stopped_on_exit() {
     assert!(map_file.exists());
     assert!(alive(pid));
     assert!(bridge.try_wait().unwrap().is_none(), "running while loaded");
+    fake_dof_bridge::wait_for(&starts);
     // Exit.
     let status = bridge.stop().wait().expect("exit status");
     assert!(status.success(), "{status:?}");

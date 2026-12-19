@@ -92,6 +92,24 @@ pub fn install(dir: &Path, name: &str, plan: &str) -> PathBuf {
     exe
 }
 
+/// Waits (bounded, 60 s) until the stand-in has created `path`, its sign of
+/// having started. A fresh copy of an executable can take seconds to start
+/// on a loaded machine (it is scanned first); a test that asserts a clean
+/// stop waits for this first, so that the stop is not a kill of a process
+/// still starting after the launcher's grace period. A liveness wait, not a
+/// timing assertion.
+pub fn wait_for(path: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !path.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stand-in bridge never created {}",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// Whether process `pid` is still running (Windows has no zombies: a process
 /// that exited reports an exit code, one that is gone cannot be opened).
 pub fn alive(pid: u32) -> bool {
