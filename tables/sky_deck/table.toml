@@ -6,7 +6,7 @@
 # Bridge (a diverter that sends the ball onto the upper deck), a captive
 # Newton ball ("Reactor Core" guard) and an upper-left wrap-around loop.
 # Lengths mm, angles degrees. Build: tables/sky_deck/build.sh <out_dir>
-# (README.md). Design notes: docs/decisions/2026-11-18-6.2.md.
+# (README.md). Design notes: Subphase 6.2.
 schema_version = 1
 
 [meta]
@@ -324,7 +324,7 @@ points = [[175.0, 560.0, -6.0], [175.0, 615.0, 0.0], [175.0, 670.0, 8.0], [175.0
 
 # Side rails of the wire (layer 1, wall_height walls whose bottom edge runs
 # 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 155.5 and
-# 194.5; #279, REQ-VIS-006: on the walls' line they passed over them in
+# 194.5; #279: on the walls' line they passed over them in
 # plan). Just above the entry, bring the left rail in by 2 mm at y 655
 # and 680 to centre descending shots before they reach the left sling.
 [[splines]]
@@ -391,7 +391,7 @@ kind = "guide"
 layer = 1
 points = [[250.0, 880.0, 65.0], [250.0, 897.5, 65.0], [250.0, 915.0, 65.0]]
 
-# #279 (REQ-VIS-006): the upper one slants from (250, 1002) to (268, 1040)
+# #279: the upper one slants from (250, 1002) to (268, 1040)
 # along the deck's cut upper-left corner, which kept the deck and its rails
 # off the orbit-top ramp wall (layout walls[16], to (262, 1034)).
 [[splines]]
@@ -605,8 +605,8 @@ auto_pull = 0.9
 # "Reactor Core" guard: the captive Newton ball above the right sling,
 # moving 50 mm up the table. At y 415 it stands across the line from the
 # left sling to the right outlane's mouth, which every plunge followed
-# (loop, left sling, right outlane: 5..9 s balls; docs/decisions/
-# 2026-11-18-6.2.md "6.2-mechs"); flipper shots and sling kicks hit it.
+# (loop, left sling, right outlane: 5..9 s balls;
+# the 6.2-mechs change); flipper shots and sling kicks hit it.
 [[mechs]]
 id = "newton"
 kind = "newton_ball"
@@ -679,7 +679,7 @@ points = [[374.0, 1002.3, 65.0], [364.0, 1021.15, 65.0], [354.0, 1040.0, 65.0]]
 # diverter's colliders by glTF node name (`bridge_diverter` /
 # `bridge_diverter.on` / `.off`), which pin_tablegen cannot name; the
 # physical blade is the kickback `bridge_blade` on the same coil
-# (docs/decisions/2026-11-18-6.2.md "6.2-diverter"). No switch: a diverter
+# (the 6.2-diverter change). No switch: a diverter
 # has none, and a declared one would be held open by the mech set.
 [[mechs]]
 id = "bridge_diverter"

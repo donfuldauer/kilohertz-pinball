@@ -1,4 +1,4 @@
-;; #178 KP-084 AC6(b) (REQ-WEB-011): legacy try mixed with try_table (JavaScriptCore rejects
+;; #178 KP-084 AC6(b): legacy try mixed with try_table (JavaScriptCore rejects
 ;; mixed modules); check_module.sh must FAIL (exceptions).
 (module
   (import "./pin_web_bg.js" "__wbg_log_0123456789abcdef" (func $log (param i32)))

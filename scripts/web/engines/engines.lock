@@ -1,4 +1,4 @@
-# JavaScript engine shell pins of the web-engines CI job (#184 KP-090; D43, REQ-WEB-024). Read by
+# JavaScript engine shell pins of the web-engines CI job (#184 KP-090; D43). Read by
 # scripts/web/run_engines.sh with POSIX awk; the cache key of web.yml's web-engines job is this
 # file's hash, so a pin change refetches.
 #

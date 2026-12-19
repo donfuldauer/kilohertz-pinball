@@ -1281,7 +1281,7 @@ fn req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall() {
                 text.lines().any(|line| line.starts_with(&prefix)
                     && line.contains("`kit_ramp`")
                     && line.contains("`walls[0]`")
-                    && line.contains("REQ-VIS-006")),
+                    && line.contains("the drawn pass-through rule requires")),
                 "{text}"
             );
         }

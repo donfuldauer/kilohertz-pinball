@@ -878,8 +878,8 @@ impl<'a> Ctx<'a> {
             path,
             format!(
                 "`{part}` passes over the drawn wall `{}` with its lowest point {:.2} mm above \
-                 the playfield, below the {:.2} mm REQ-VIS-006 requires (wall top {:.2} mm + \
-                 ball diameter {:.2} mm)",
+                 the playfield, below the {:.2} mm the drawn pass-through rule requires \
+                 (wall top {:.2} mm + ball diameter {:.2} mm)",
                 w.name,
                 lowest * 1.0e3,
                 required * 1.0e3,

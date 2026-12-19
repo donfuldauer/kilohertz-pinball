@@ -1,8 +1,8 @@
 # Apex Circuit v2 (#118 KP-037): base table.toml for pin_tablegen.
 # classic_standard playfield (514 x 1070 mm, cabinet.toml). Lengths mm,
 # angles degrees. Build: tables/apex_circuit/build.sh <out_dir> (README.md).
-# Rules: rules.lua (README.md "Rules"). Layout: layout.toml (SPEC Appendix
-# F.1); looks: [theme], [[part_styles]] and [[parts]] at the end.
+# Rules: rules.lua (README.md "Rules"). Layout: layout.toml;
+# looks: [theme], [[part_styles]] and [[parts]] at the end.
 schema_version = 1
 
 [meta]
@@ -16,7 +16,7 @@ pitch_deg = 6.5
 players_max = 1
 palette = ["#0b132b", "#1c2541", "#ff6b35"]
 
-# The art theme (SPEC A.5, Appendix F.3): playfield, cabinet, backbox and
+# The art theme: playfield, cabinet, backbox and
 # translite art share it (pin_assetgen via build.sh).
 [theme]
 title = "Apex Circuit"
@@ -143,7 +143,7 @@ kind = "leaf"
 # left orbit, above the ramp enclosure), so every plunge and every right-orbit shot passes it: the
 # eddy sensor sees only conductive balls (steel), the opto sees every ball.
 # Opto without eddy = the ceramic Powerball. No magnet here (v2: the magnet
-# is in front of the lock scoop, off the plunge path; REQ-TBL-002).
+# is in front of the lock scoop, off the plunge path).
 [[switches]]
 id = "magnet_eddy"
 number = 25
@@ -377,7 +377,7 @@ kind = "insert"
 color = "#40ff80"
 response = "led"
 
-# Shot arrows (layout.toml inserts[4..8], Appendix F.1 item 5): the rules
+# Shot arrows (layout.toml inserts[4..8]): the rules
 # light the arrow of every shot that scores a feature now.
 [[lamps]]
 id = "arrow_left_orbit"
@@ -415,7 +415,7 @@ color = "#40ff80"
 response = "led"
 
 # The Apex Magnet's insert (layout.toml inserts[9]): lit exactly while the
-# rules have the magnet armed (REQ-TBL-002).
+# rules have the magnet armed.
 [[lamps]]
 id = "magnet_lamp"
 number = 52
@@ -423,7 +423,7 @@ kind = "insert"
 color = "#d040ff"
 response = "led"
 
-# General illumination framing the playfield (Appendix F.1 item 5); the
+# General illumination framing the playfield; the
 # rules switch it on at init. Bulbs in the dead space below the outlane
 # floors and outside the orbit are whole; the others are flush lenses.
 [[lamps]]
@@ -485,7 +485,7 @@ position = [22.0, 1046.0, 0.0]
 
 # --- Magnet ------------------------------------------------------------------
 
-# The Apex Magnet (REQ-TBL-002): under its visible cap in front of the lock
+# The Apex Magnet: under its visible cap in front of the lock
 # scoop, beside its insert `magnet_lamp`, far off the plunge path (the
 # shooter lane x 470..514 and the top). The rules arm it only while
 # Overdrive Ready is lit (`overdrive_lamp`, `magnet_lamp`): then a ball
@@ -505,7 +505,7 @@ tau_ms = 60.0
 # Lower flippers: the grey box's 76 mm bats, pivots 3.68 mm further in so
 # the open tip gap is 48 mm. Zipper mode ("Firewall Save", rules.lua): each
 # pivot slides 12 mm inward along x (in 50 ms), closing the gap to 24 mm,
-# under the 27 mm ball (the PLAN 2.3 Zipper criterion).
+# under the 27 mm ball (the Zipper criterion).
 [[flippers]]
 id = "left_flipper"
 coil = "left_flipper_coil"
@@ -680,8 +680,8 @@ to_layer = 0
 zone = { min = [423.0, 575.0, -50.0], max = [467.0, 890.0, -6.0000005] }
 
 # Over the deck's lower edge back onto the wire (layer 2): the ball rolls
-# back down the ramp and out of its mouth into the right inlane (Appendix
-# F.1 item 2: the ramp returns the ball to an inlane). The zone lies below
+# back down the ramp and out of its mouth into the right inlane
+# (the ramp returns the ball to an inlane). The zone lies below
 # ramp_exit (y 875) and over the wire's rails.
 [[layer_transitions]]
 id = "deck_exit"
@@ -838,9 +838,9 @@ auto_pull = 0.9
 # `right_orbit_entry` until GATE_AFTER ms after the detector opto closes
 # (the ball is then above it), at most GATE_OPEN ms, so a ball that falls
 # back from the top lands on it and rolls on, over the enclosure's top, into
-# the shooter lane, where it is relaunched round the left orbit (docs/
-# DECISIONS.md "#118 KP-037 — Upper-playfield redesign for 100 % exits (fix
-# round 2)").
+# the shooter lane, where it is relaunched round the left orbit (#118
+# KP-037, the upper-playfield redesign for 100 % exits, fix
+# round 2).
 [[mechs]]
 id = "walls[24]"
 kind = "gate"
@@ -872,7 +872,7 @@ window_ms = 3000
 # Known limitation: the pin_sim monitor currently keeps sequence progress
 # across a ball drain, so a bank split over two balls inside the window can
 # be credited. Clearing progress on drain/reset is deferred to the Gate A2
-# harness work (queue: docs/queue/6.1.md).
+# harness work.
 [[shots]]
 id = "drop_bank"
 sequence = ["drop_1_sw", "drop_2_sw", "drop_3_sw"]
@@ -1021,7 +1021,7 @@ file = "display/scene_ball_saved.toml"
 [persist]
 keys = ["ball", "game_state", "high_score", "games_played", "firewall_save_count", "apex_jackpot_count", "skill_shot_count", "mode:powerball_mania", "mode:combo_chain", "combo_level", "overdrive_ready", "match_digit", "replays", "last_bonus", "last_jackpot"]
 
-# --- Looks: part styles and parts (SPEC A.5, REQ-VIS-001) ---------------------
+# --- Looks: part styles and parts -------------------------------------------
 # Every collider is drawn by the generator from the same parameters as its
 # collider (pin_tablegen parts kits I-III); these entries give the parts the
 # theme's looks and add the visual-only plastics, GI bulbs and flasher domes.
@@ -1112,7 +1112,7 @@ kind = "deck"
 material = "acrylic_clear"
 
 # The cabinet's outer wall rises to the glass (glass.toml, 90 mm); every
-# other wall and guide is 35 mm (REQ-VIS-006).
+# other wall and guide is 35 mm.
 [[parts]]
 id = "cabinet_wall"
 kind = "wall"
@@ -1224,7 +1224,7 @@ bind = "lamps:flash_orbit"
 
 # Plastics (visual only), 36 mm up: above the 35 mm walls and the 28 mm
 # slingshots, and above the top of any ball on the playfield (27 mm), so no
-# ball is ever drawn through one (REQ-VIS-006).
+# ball is ever drawn through one.
 [[parts]]
 id = "plastic_sling_left"
 kind = "plastic"

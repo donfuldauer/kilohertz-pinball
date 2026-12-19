@@ -1516,7 +1516,7 @@ fn req_lat_002_check_c_counters_never_overflow() {
     let (tc, ..) = latency_trace(bindings(), now);
     let v = verdict::evaluate_text(&tc.collect(T0).to_csv(), line, &params()).unwrap();
     assert!(!v.c.passed() && dropped_msg(&v.c), "{:?}", v.c);
-    assert!(v.report().contains("check c real time (REQ-LAT-002): FAIL"));
+    assert!(v.report().contains("check c real time: FAIL"));
     let m = c(u64::MAX, u64::MAX, u64::MAX);
     assert!(!m.passed() && dropped_msg(&m), "{m:?}");
     let m = c(u64::MAX, 0, 1);
@@ -1647,7 +1647,7 @@ fn req_lat_003_text_round_trip_and_report() {
     let v = verdict::evaluate_text(&text, stderr, &Params::default()).unwrap();
     let report = v.report();
     assert!(
-        report.contains("check b key to photon in frames (REQ-LAT-001): FAIL"),
+        report.contains("check b key to photon in frames: FAIL"),
         "{report}"
     );
     // The press never moved its bat, 1 s before the run's end: checks a

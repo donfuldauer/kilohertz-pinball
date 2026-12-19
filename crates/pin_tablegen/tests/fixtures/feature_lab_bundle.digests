@@ -48,7 +48,7 @@ backglass/base.png 52915 a3ea959a2545d494
 backglass/logo.png 3549 463cd079eb3eddc6
 backglass/logo_mask.png 1934 3b8c69bf632b9f10
 backglass.toml 943 6752c7cf4b58632b
-cabinet.toml 116 449dff488ad206d0
+cabinet.toml 107 156f258abeb6c584
 display/scene_attract.toml 646 6ac8b5e4241a45be
 display/scene_backbox_play.toml 580 470adb922882eb2d
 display/scene_banana_shots.toml 578 0a3b4ed22d47e004
@@ -65,7 +65,7 @@ display/scene_xl_ball.toml 581 841ffdd024a83771
 fonts/dmd_5x7.png 735 15fcb68e4c707b60
 fonts/dmd_8x16.png 987 1e77f76ecfae6f2b
 glass.toml 170 1c56c107e7e92d5c
-layout.toml 9492 970bcbb0d2188273
+layout.toml 9459 af15f7aa7e58cf92
 media/feature_lab/award.kpv 6060 34590b1fad25a0c0
 media/feature_lab/intro.kpv 24154 1b34c8ebb68cd7f6
 media/feature_lab/mode.kpv 18128 5de122024e794174

@@ -306,7 +306,7 @@ staging = { type = "DedicatedButton", input = "left_flipper" }
 # The Banana: a curved bat of 76 mm chord bent on a 120 mm radius
 # (2 * asin(38 / 120) = 36.92 degrees, the sweep lint's arc), concave face
 # leading the swing, so its tip curls up the table
-# (docs/decisions/2026-11-18-w7pre-banana-pose.md).
+# (the W7 banana flipper pose).
 [[flippers]]
 id = "lower_right"
 coil = "right_flipper_coil"
@@ -327,8 +327,8 @@ staging = { type = "DedicatedButton", input = "right_flipper" }
 # zone, with its velocity, so no such zone may reach into the closed pocket:
 # from y 744 up, the strip between the cabinet wall and the orbit's outer
 # rail (<= 15.7 mm from the wall) is closed, and a ball returned there stays
-# stuck (docs/DECISIONS.md "PR #142 — Feature Lab bb_catch no longer returns
-# a ball into the closed pocket"). Under the backbox that strip reaches x 52
+# stuck (PR #142: Feature Lab bb_catch no longer returns
+# a ball into the closed pocket). Under the backbox that strip reaches x 52
 # from y 955.75 and x 64.75 at y 990, so the zones at y >= 955 start at x 66.
 # None of them affects a layer-0 ball.
 #
@@ -338,8 +338,8 @@ staging = { type = "DedicatedButton", input = "right_flipper" }
 # falls below the shelf outside the drain (back through the entry hole,
 # also when it moves towards the player or towards the back as it falls, up
 # to 0.6 m/s either way) returns to the playfield layer just above the
-# floor instead of falling out of the table (docs/DECISIONS.md "6.4-cr1 —
-# bb_catch covers a +y drift"). Both lie below the generated entry
+# floor instead of falling out of the table (6.4-cr1:
+# bb_catch covers a +y drift). Both lie below the generated entry
 # (0 -> 4) and drain (4 -> 0) zones and touch neither.
 [[layer_transitions]]
 id = "bb_catch"
@@ -399,7 +399,7 @@ zone = { min = [48.0, 870.0, 25.0], max = [150.0, 944.0, 46.0] }
 # clear band. It stays out of the entry zone (x >= 67, z 46..90) and the
 # drain zone, and spans only y 895..935: at y >= 744 the orbit's outer rail
 # is <= 15.7 mm from the cabinet wall, a closed pocket a ball must never be
-# returned into (docs/decisions/2026-11-19-6.4-a2fix.md "6.4-a2-catch").
+# returned into (the 6.4-a2-catch fix).
 [[layer_transitions]]
 id = "bb_catch_left"
 from_layer = 4
@@ -462,7 +462,7 @@ contents = ["uv_globall"]
 # the right inlane is open playfield instead.
 # Moved 30 mm out from (100, 290) along the left inlane wall's normal with
 # its guard (layout.toml walls[12]) to widen the left inlane mouth
-# (docs/decisions/2026-11-19-6.4-a2fix.md "6.4-a2-inlane").
+# (the 6.4-a2-inlane fix).
 [[mechs]]
 id = "sling_left"
 kind = "sling"
@@ -507,8 +507,8 @@ auto_pull = 0.9
 # coil for 1.5 s with each plunger pulse, so the plunged ball passes (it
 # crosses y 964..981 within 1.5 s); a ball kicked up the right side by the
 # bumpers cannot re-enter the lane from the top and be relaunched (Gate A2
-# run 1 EndlessBall, docs/decisions/2026-11-19-6.4-a2fix.md
-# "6.4-a2-gate").
+# run 1 EndlessBall, the
+# 6.4-a2-gate fix).
 [[mechs]]
 id = "walls[16]"
 kind = "gate"

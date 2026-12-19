@@ -172,7 +172,7 @@ jobs:
       - name: check_module (WebGL2)
         run: sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl
 
-      - name: Size report (REQ-WEB-012 brotli budgets)
+      - name: Size report (brotli budgets)
         run: |
           sh scripts/web/size_report.sh target/web/dist > "$RUNNER_TEMP/size_report.md"
           cat "$RUNNER_TEMP/size_report.md"
@@ -271,7 +271,7 @@ jobs:
             echo "parity $a: 20/20 equal to the committed goldens" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - name: Size report (REQ-WEB-012 brotli budgets)
+      - name: Size report (brotli budgets)
         run: /bin/sh scripts/web/size_report.sh target/web/dist
 
       - name: Download the Linux SHA256SUMS

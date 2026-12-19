@@ -1,4 +1,4 @@
-# Browser build tool pins (#178 KP-084; D43, REQ-WEB-026, design W20). Read by fetch_tools.sh
+# Browser build tool pins (#178 KP-084; D43, design W20). Read by fetch_tools.sh
 # with POSIX awk; checked by scripts/web/tests/test_tools_lock.sh (AC8).
 #
 # One line per tool and build-host platform; whitespace-separated columns; '#' starts a comment

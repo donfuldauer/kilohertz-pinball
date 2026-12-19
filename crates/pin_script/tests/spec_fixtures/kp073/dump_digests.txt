@@ -1,4 +1,4 @@
-# KP-073 (#167) REQ-WEB-005, D9, KHZ 30/32/36: golden digests of the S2 format, parse and
+# KP-073 (#167) D9, KHZ 30/32/36: golden digests of the S2 format, parse and
 # libm dumps of crates/pin_script/tests/spec_kp073_dumps.rs (FNV-1a 64 over the dump bytes:
 # lines joined with '\n' and a final '\n'). Platform: x86_64-linux native (glibc 2.39,
 # rustc 1.97.0), measured on the #167 branch (base 8c26080 plus the KP-073 product changes).

@@ -20,7 +20,7 @@ VALUES=(0000000000000000 8000000000000000 3ff0000000000000 3fe0000000000000 3ff8
   406ff80000000000 0000000000000001 000fffffffffffff 0010000000000000 7fefffffffffffff
   7ff0000000000000 fff0000000000000)
 {
-  echo "# KP-073 (#167) REQ-WEB-005, D10 KHZ 30: expected string.format text, from glibc snprintf"
+  echo "# KP-073 (#167) D10 KHZ 30: expected string.format text, from glibc snprintf"
   echo "# (x86_64-linux, $(ldd --version | head -1 | sed 's/.*) //')) via fmt_oracle.c; regenerate with"
   echo "# third_party/lua-src/khz-wasm/spec/kp073/gen_format_fixture.sh. Columns (tab-separated):"
   echo "# format, the double's bits, expected text."

@@ -1,4 +1,4 @@
-;; #365 KP-157 (D45, REQ-WEB-003, REQ-WEB-024): Wasm rules per-tick budget mix "nop" (S8's
+;; #365 KP-157 (D45): Wasm rules per-tick budget mix "nop" (S8's
 ;; s8adv mix of the same name): $burn is a counted loop with no host call. The callbacks follow
 ;; scripts/web/engines/adv/_frame.lua: on_switch_edge of cabinet switch 3 to 6 and on_tick of a
 ;; tick that had such an edge each run $burn once and stay below the 100 000 per-callback fuel, so

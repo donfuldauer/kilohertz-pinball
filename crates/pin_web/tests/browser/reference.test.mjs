@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import reference from './reference.cjs';
 
-test('REQ-WEB-015 counts pixels by maximum absolute RGB difference as in S3', () => {
+test('counts pixels by maximum absolute RGB difference as in S3', () => {
   const a = Buffer.alloc(640 * 360 * 4);
   const b = Buffer.from(a);
   a[0] = 1;
@@ -25,7 +25,7 @@ test('REQ-WEB-015 counts pixels by maximum absolute RGB difference as in S3', ()
   assert.ok(!reference.matchesS3(reference.compare(a, b)));
 });
 
-test('REQ-WEB-015 compares every release bundle and rejects a truncated catalog', () => {
+test('compares every release bundle and rejects a truncated catalog', () => {
   const names = ['apex_circuit', 'bell_garden', 'deep_current', 'feature_lab', 'greybox',
     'night_post', 'penny_fair', 'sky_deck', 'solar_relay'];
   const files = names.map(name => name + '.pinbundle');
