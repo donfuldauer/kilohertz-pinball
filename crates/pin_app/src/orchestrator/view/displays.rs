@@ -525,7 +525,7 @@ mod kp115_impl_pip_filter_tests {
     /// on the backbox draws no PiP; `show_pip` brings both back; a display
     /// that is not on the backbox keeps its PiP.
     #[test]
-    fn kp115_impl_req_view_002_pip_routes_follow_show_pip_and_backbox() {
+    fn kp115_impl_pip_routes_follow_show_pip_and_backbox() {
         let routes = vec![
             route(SurfaceRole::Backglass, false, 1),
             route(SurfaceRole::Score, false, 2),
@@ -552,7 +552,7 @@ mod kp115_impl_pip_filter_tests {
     /// A cabinet-mode window's own (dedicated) route is never
     /// dropped, whatever `show_pip` and the backbox say.
     #[test]
-    fn kp115_impl_req_view_003_dedicated_routes_survive() {
+    fn kp115_impl_dedicated_routes_survive() {
         for role in [SurfaceRole::Backglass, SurfaceRole::Score] {
             for show in [false, true] {
                 for bb in [(false, false), (true, false), (false, true), (true, true)] {

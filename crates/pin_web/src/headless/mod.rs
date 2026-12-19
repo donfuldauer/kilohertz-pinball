@@ -807,7 +807,7 @@ mod tests {
 
     /// An empty queue hashes to the FNV offset basis.
     #[test]
-    fn empty_queue_hash_is_offset_basis_req_web_002() {
+    fn empty_queue_hash_is_offset_basis() {
         assert_eq!(queue_hash(&HostCommandQueue::default()), EMPTY_QUEUE_HASH);
         assert_eq!(EMPTY_QUEUE_HASH, 0xcbf2_9ce4_8422_2325);
     }
@@ -815,7 +815,7 @@ mod tests {
     /// The encoding has the documented byte layout and every
     /// field of every list changes the hash.
     #[test]
-    fn queue_hash_covers_every_field_req_web_002() {
+    fn queue_hash_covers_every_field() {
         let q = full_queue();
         let mut b = Vec::new();
         encode_queue(&q, &mut b);
@@ -856,7 +856,7 @@ mod tests {
 
     /// The digest text format.
     #[test]
-    fn format_digests_lines_req_web_002() {
+    fn format_digests_lines() {
         let d = [
             TickDigest {
                 tick: 0,

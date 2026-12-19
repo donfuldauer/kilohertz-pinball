@@ -164,7 +164,7 @@ fn compare_texts(
 /// both. Host-trap, depth-fault, fuel and load texts are equal verbatim;
 /// engine-trap texts may differ only within their class and are printed.
 #[test]
-fn corpus_82_lines_identical_native_vs_wasmi_req_web_006_d10() {
+fn corpus_82_lines_identical_native_vs_wasmi_d10() {
     watchdog("corpus", LONG, corpus_identical);
 }
 
@@ -237,7 +237,7 @@ fn corpus_identical() {
 /// digest, scores, host RNG and memory size on both engines, with
 /// `WasmConfig::engine()`.
 #[test]
-fn production_traffic_identical_native_vs_wasmi_req_web_006_d10() {
+fn production_traffic_identical_native_vs_wasmi_d10() {
     watchdog("production", LONG, || {
         for table in TABLES {
             let bin = table_file(table, "rules.wasm");
@@ -292,7 +292,7 @@ fn production_traffic_identical_native_vs_wasmi_req_web_006_d10() {
 /// numbers), and n + 1 faults with exactly
 /// `Runtime("call stack exhausted (depth counter)")` on both engines.
 #[test]
-fn recursion_limits_on_wasmi_are_the_depth_counter_d10_req_web_006() {
+fn recursion_limits_on_wasmi_are_the_depth_counter_d10() {
     watchdog("depth limits", LONG, || {
         let names = NameTables::default();
         for (locals, want) in DEPTH_LIMITS {
@@ -540,7 +540,7 @@ fn faulted_wasmi_backend_queues_nothing_and_releases_held_coils_d25() {
 /// web", for a good module, garbage and the running module itself, and the
 /// running module keeps running unchanged (not faulted, same scores).
 #[test]
-fn apply_reload_is_refused_on_the_web_req_web_006() {
+fn apply_reload_is_refused_on_the_web() {
     let good = module("", "", "(call $set_score (i32.const 1) (i64.const 42))", "");
     let other = module("", "", "(call $set_score (i32.const 1) (i64.const 7))", "");
     let mut b = WasmiBackend::new(&good, &corpus_names(), cfg(ENGINE_FUEL)).expect("load");
@@ -569,7 +569,7 @@ fn apply_reload_is_refused_on_the_web_req_web_006() {
 /// function and a start function out of fuel. `config()` returns the
 /// configuration it was built with.
 #[test]
-fn new_rejects_bad_input_like_native_req_web_006_d25() {
+fn new_rejects_bad_input_like_native_d25() {
     let names = corpus_names();
     let plain = |body: &str| corpus::wat(&format!("(module {body})"));
     let exports = r#"(memory (export "memory") 1)
@@ -779,7 +779,7 @@ fn exercise(engine: Engine, m: &[u8], fuel: u64) -> (String, u64) {
 /// load), with budgets 10, 1 000 and 100 000; each load result has the same
 /// class as native, and a module that loads gives the same queues.
 #[test]
-fn random_bytes_never_panic_or_hang_on_wasmi_r11_req_web_006() {
+fn random_bytes_never_panic_or_hang_on_wasmi_r11() {
     watchdog("random bytes", LONG, || {
         let mut rng = Pcg32::seed_from_u64(0x0174_b17e);
         let (mut tried, mut loaded) = (0u32, 0u32);
@@ -1135,7 +1135,7 @@ proptest! {
     /// outcome class, queue digest, memory size and scores, with the engine
     /// budget and with a per-callback fuel limit of 5 000.
     #[test]
-    fn wasm_smith_modules_identical_on_both_backends_req_web_006(
+    fn wasm_smith_modules_identical_on_both_backends(
         bytes in prop::collection::vec(any::<u8>(), 64..4_096),
         seed in any::<u64>(),
         id in 0u16..300,
@@ -1165,7 +1165,7 @@ proptest! {
 /// least half of the wasm-smith modules load on both engines, and every
 /// one of them gives the same trace on both.
 #[test]
-fn wasm_smith_wrapper_yields_loadable_modules_req_web_006() {
+fn wasm_smith_wrapper_yields_loadable_modules() {
     let (mut wrapped, mut loaded) = (0u32, 0u32);
     let mut classes = BTreeMap::new();
     for seed in 0..200u64 {

@@ -914,7 +914,7 @@ mod tests {
     /// Ids are unique, valid bundle paths and resolve to a
     /// surface; unknown ids are None.
     #[test]
-    fn req_cab_002_ids_and_paths() {
+    fn ids_and_paths() {
         let cab = CabinetGeometry::preset("classic_standard").unwrap();
         let mut ids: Vec<&str> = CABINET_ART.iter().map(|(i, _)| *i).collect();
         ids.sort_unstable();
@@ -936,7 +936,7 @@ mod tests {
 
     /// D-2: the size rule on `classic_standard`.
     #[test]
-    fn req_cab_002_sizes_classic_standard() {
+    fn sizes_classic_standard() {
         let cab = CabinetGeometry::preset("classic_standard").unwrap();
         let want = [
             (1315, 605),
@@ -958,7 +958,7 @@ mod tests {
 
     /// D-2: the 2048 cap and degenerate dimensions.
     #[test]
-    fn req_cab_002_size_cap_and_degenerate() {
+    fn size_cap_and_degenerate() {
         assert_eq!(pixel_size(4096.0, 1000.0).0, 2048);
         assert_eq!(pixel_size(4096.0, 1000.0).1, 500);
         assert_eq!(pixel_size(1000.0, 3000.0).0, 683);
@@ -991,7 +991,7 @@ mod tests {
     /// Every surface is non-uniform and contains
     /// palette entries 0, 1 and 2 exactly, also for flat palettes.
     #[test]
-    fn req_cab_002_contrast_and_palette_for_extreme_palettes() {
+    fn contrast_and_palette_for_extreme_palettes() {
         let cab = CabinetGeometry::preset("classic_standard").unwrap();
         let palettes: [Vec<[u8; 3]>; 6] = [
             vec![],
@@ -1020,7 +1020,7 @@ mod tests {
     /// The title box helpers split long titles and never fail
     /// on empty or huge text.
     #[test]
-    fn req_cab_002_title_helpers() {
+    fn title_helpers() {
         assert_eq!(display_text_cut("abc"), "ABC");
         assert_eq!(display_text_cut(&"é".repeat(100)).chars().count(), 48);
         let mut img = Image::new(64, 64, ColorType::Rgb);
@@ -1043,7 +1043,7 @@ mod tests {
 
     /// Every preset draws every surface at its size.
     #[test]
-    fn req_cab_002_presets_draw() {
+    fn presets_draw() {
         for preset in preset_ids() {
             let cab = CabinetGeometry::preset(preset).unwrap();
             for (id, _) in CABINET_ART {

@@ -144,7 +144,7 @@ fn preset(id: &str) -> CabinetGeometry {
 /// The file name constant and the stable 37-node list (the 28 of #110 plus the 9
 /// backbox and blade nodes of #111 contract section C), in order, for every preset.
 #[test]
-fn req_cab_001_node_list_is_stable_and_ordered() {
+fn node_list_is_stable_and_ordered() {
     assert_eq!(CABINET_GLB_FILE, "cabinet.glb");
     assert_eq!(NODE_NAMES.len(), 37);
     for (i, n) in NODES.iter().enumerate() {
@@ -166,7 +166,7 @@ fn req_cab_001_node_list_is_stable_and_ordered() {
 /// Every node has one triangle primitive with finite positions, normals, UVs in
 /// [0, 1], and in-range indices that form whole triangles.
 #[test]
-fn req_cab_001_meshes_have_uvs_normals_and_valid_indices() {
+fn meshes_have_uvs_normals_and_valid_indices() {
     for id in PRESETS {
         let scene = load(&gen_ok(&preset(id)));
         for m in &scene.meshes {
@@ -208,7 +208,7 @@ fn req_cab_001_meshes_have_uvs_normals_and_valid_indices() {
 /// The 24 materials (17 of #110 plus 7 of #111 contract section F),
 /// their order, and the node-to-material mapping (including section F's backbox and blade nodes).
 #[test]
-fn req_cab_001_material_list_and_assignment() {
+fn material_list_and_assignment() {
     for id in PRESETS {
         let scene = load(&gen_ok(&preset(id)));
         let names: Vec<&str> = scene.materials.iter().map(|m| m.name.as_str()).collect();
@@ -251,7 +251,7 @@ fn srgb_to_linear(c: f64) -> f64 {
 /// Each leg material's base colour is the linear form of that leg's own colour,
 /// alpha 1.
 #[test]
-fn req_cab_007_leg_material_colour_matches_leg_colour() {
+fn leg_material_colour_matches_leg_colour() {
     for id in PRESETS {
         let mut g = preset(id);
         g.legs.front_left.colour = "#ff8000".into();

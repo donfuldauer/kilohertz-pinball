@@ -38,7 +38,7 @@ fn polyline_distance(line: &[DVec3], p: DVec3) -> f64 {
 /// off the playfield, every kit-III node a non-collider after the
 /// pre-existing nodes.
 #[test]
-fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
+fn shipped_kit3_drawings_agree_with_the_physics() {
     let mut bad = Vec::new();
     for name in SHIPPED {
         let (l, t) = shipped(name);

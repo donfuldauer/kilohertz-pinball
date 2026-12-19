@@ -100,7 +100,7 @@ fn max_diff(a: &PbrCamera, b: &PbrCamera) -> f32 {
 /// (within 1e-5 m / 1e-5 rad) at the common times, for small and large
 /// steps (the speed cap binding included).
 #[test]
-fn req_cam_005_frame_rate_independent() {
+fn frame_rate_independent() {
     let f = frame();
     let total = 1360u64; // 1·1360 = 5·272 = 16·85 = 17·80
     for p in FOLLOWING {
@@ -144,7 +144,7 @@ fn req_cam_005_frame_rate_independent() {
 /// target monotonically, never overshooting it, and settles (within 2 %)
 /// in about 0.25 s.
 #[test]
-fn req_cam_005_critically_damped_no_overshoot() {
+fn critically_damped_no_overshoot() {
     let f = frame();
     for p in FOLLOWING {
         let mut rig = CameraRig::new(f, p, 16.0 / 9.0);
@@ -183,7 +183,7 @@ fn req_cam_005_critically_damped_no_overshoot() {
 /// snapshot's balls; with no balls the follow point eases to the rest
 /// point.
 #[test]
-fn req_cam_005_tracks_the_lowest_ball() {
+fn tracks_the_lowest_ball() {
     let f = frame();
     let balls = [ball(0.1, 0.8), ball(0.4, 0.2), ball(0.3, 0.5)];
     for perm in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [2, 0, 1]] {
@@ -221,7 +221,7 @@ fn req_cam_005_tracks_the_lowest_ball() {
 /// and no playfield point moves more than 3 % of the frame height between
 /// frames.
 #[test]
-fn req_cam_005_speed_cap_and_ball_in_frame() {
+fn speed_cap_and_ball_in_frame() {
     let f = frame();
     for p in FOLLOWING {
         for aspect in [16.0f32 / 9.0, 9.0 / 16.0] {
@@ -255,7 +255,7 @@ fn req_cam_005_speed_cap_and_ball_in_frame() {
 /// Hard guarantee: a ball that jumps across the table (a new
 /// lowest ball) is in frame on the very next frame.
 #[test]
-fn req_cam_005_ball_never_leaves_the_frame_on_a_jump() {
+fn ball_never_leaves_the_frame_on_a_jump() {
     let f = frame();
     for p in FOLLOWING {
         for aspect in [16.0f32 / 9.0, 4.0 / 3.0, 9.0 / 16.0] {
@@ -288,7 +288,7 @@ fn req_cam_005_ball_never_leaves_the_frame_on_a_jump() {
 /// without a jump (≤ 1e-6), progress monotonically and land exactly
 /// (bit-equal eye and fov) on the destination's settled camera.
 #[test]
-fn req_cam_006_transition_continuous_monotone_exact() {
+fn transition_continuous_monotone_exact() {
     const { assert!(CameraRig::TRANSITION_MS <= 300 && CameraRig::TRANSITION_MS > 0) };
     const { assert!(CameraRig::MARGIN >= 0.02) };
     let f = frame();
@@ -352,7 +352,7 @@ fn req_cam_006_transition_continuous_monotone_exact() {
 /// The eased blend has zero speed at both ends (the first and
 /// last 1 ms steps move much less than the middle ones).
 #[test]
-fn req_cam_006_ease_in_out() {
+fn ease_in_out() {
     let f = frame();
     let mut rig = CameraRig::new(f, CameraPreset::Standard, 16.0 / 9.0);
     rig.update(0, &[]);
@@ -376,7 +376,7 @@ fn req_cam_006_ease_in_out() {
 /// camera (no jump) and lands on the new destination; the same preset is
 /// a no-op.
 #[test]
-fn req_cam_006_switch_mid_transition() {
+fn switch_mid_transition() {
     let f = frame();
     let mut rig = CameraRig::new(f, CameraPreset::Standard, 16.0 / 9.0);
     rig.update(0, &[]);
@@ -402,7 +402,7 @@ fn req_cam_006_switch_mid_transition() {
 /// following camera (the target moves with the follow state), and the
 /// result is the same as a rig that was on that preset all along.
 #[test]
-fn req_cam_006_transition_into_following_preset() {
+fn transition_into_following_preset() {
     let f = frame();
     for p in FOLLOWING {
         let b = [ball(0.35, 0.4)];
@@ -425,7 +425,7 @@ fn req_cam_006_transition_into_following_preset() {
 /// R6: the same sequence of calls and (tick, balls) gives
 /// bit-identical cameras.
 #[test]
-fn req_cam_006_deterministic() {
+fn same_calls_give_bit_identical_cameras() {
     let f = frame();
     let run = || {
         let mut rig = CameraRig::new(f, CameraPreset::Standard, 16.0 / 9.0);

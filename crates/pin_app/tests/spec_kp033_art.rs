@@ -142,7 +142,7 @@ const ART_SD_FRACTION: f64 = 0.1;
 /// placement, shrunk by 2 px) after the quadratic lighting fit is at least
 /// `max(ART_SD_FLOOR, ART_SD_FRACTION × the kit image's)`.
 #[test]
-fn req_cab_002_left_side_art_is_not_flat() {
+fn left_side_art_is_not_flat() {
     let ctx = gpu();
     let t = greybox();
     let f = frame_of(&t.visuals);
@@ -358,7 +358,7 @@ fn floor_uv_map(t: &Table) -> (impl Fn(f64, f64) -> [f64; 2], f64) {
 /// equal the albedo while that part is present,
 /// and is printed for reference.
 #[test]
-fn req_vis_003_gltf_base_colour_texture_on_floor() {
+fn gltf_base_colour_texture_on_floor() {
     let ctx = gpu();
     let tables: Vec<(Floor, Table)> = [Floor::Checker, Floor::White, Floor::Black]
         .into_iter()

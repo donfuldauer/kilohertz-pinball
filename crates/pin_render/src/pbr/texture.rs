@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_chain_lengths_and_sizes() {
+    fn chain_lengths_and_sizes() {
         let sizes = |w: u32, h: u32| -> Vec<(u32, u32)> {
             generate_mips(&solid(w, h, [1, 2, 3, 4]), w, h, true)
                 .unwrap()
@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_level_zero_is_a_copy() {
+    fn level_zero_is_a_copy() {
         let data: Vec<u8> = (0..3 * 2 * 4).map(|i| i as u8 * 7).collect();
         let chain = generate_mips(&data, 3, 2, true).unwrap();
         assert_eq!(chain[0].rgba8, data);
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_value_space_box_average_exact() {
+    fn value_space_box_average_exact() {
         // 2x2 -> 1x1: plain mean of four texels, rounded half up.
         let data = [
             0, 10, 100, 0, //
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_odd_side_box_footprint() {
+    fn odd_side_box_footprint() {
         // 3x1 -> 1x1: the child covers all three texels equally (nothing
         // dropped).
         let data = [30, 0, 0, 255, 60, 0, 0, 255, 90, 0, 0, 0];
@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_one_wide_axis_clamps_to_edge() {
+    fn one_wide_axis_clamps_to_edge() {
         // 1x2 -> 1x1: the single column is reused (clamp to edge).
         let data = [100, 0, 0, 0, 200, 0, 0, 100];
         let chain = generate_mips(&data, 1, 2, false).unwrap();
@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_srgb_checker_averages_in_linear_light() {
+    fn srgb_checker_averages_in_linear_light() {
         // 1-pixel black / white checker: linear mean 0.5 -> byte 188, not 127.
         for size in [2u32, 4, 16, 64] {
             let mut data = Vec::new();
@@ -504,14 +504,14 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_srgb_alpha_is_value_space() {
+    fn srgb_alpha_is_value_space() {
         let data = [0, 0, 0, 0, 255, 255, 255, 255];
         let chain = generate_mips(&data, 2, 1, true).unwrap();
         assert_eq!(chain[1].rgba8, vec![188, 188, 188, 128]);
     }
 
     #[test]
-    fn req_vis_003_srgb_hand_computed_value() {
+    fn srgb_hand_computed_value() {
         // 50 and 200: mean of the decoded values, re-encoded.
         let data = [50, 50, 50, 255, 200, 200, 200, 255];
         let chain = generate_mips(&data, 2, 1, true).unwrap();
@@ -521,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_transfer_functions_round_trip() {
+    fn transfer_functions_round_trip() {
         for b in 0..=255u8 {
             assert_eq!(to_byte(linear_to_srgb(decode(b)) * 255.0), b);
         }
@@ -532,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn req_cab_002_invalid_images_are_errors() {
+    fn invalid_images_are_errors() {
         let err = |r: Result<Vec<MipLevel>, GpuError>| {
             assert!(matches!(r, Err(GpuError::InvalidArgument(_))), "{r:?}");
         };
@@ -548,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_footprint_weights_sum_to_parent_side() {
+    fn footprint_weights_sum_to_parent_side() {
         for n in 1..64u32 {
             let c = (n / 2).max(1);
             let taps = axis_taps(n, c);
@@ -570,7 +570,7 @@ mod tests {
     /// `MaterialTextureSet::default()` is the empty set with
     /// unit scales.
     #[test]
-    fn req_vis_004_material_texture_set_default() {
+    fn material_texture_set_default() {
         let d = MaterialTextureSet::default();
         assert!(d.base_color.is_none());
         assert!(d.emissive.is_none());
@@ -585,7 +585,7 @@ mod tests {
 
     /// Deliverable 8: bad scalars are `InvalidArgument`.
     #[test]
-    fn req_vis_004_set_scalars_are_validated() {
+    fn set_scalars_are_validated() {
         let bad = |set: MaterialTextureSet<'_>| {
             let r = validate_set_scalars(&set);
             assert!(matches!(r, Err(GpuError::InvalidArgument(_))), "{set:?}");
@@ -622,7 +622,7 @@ mod tests {
     /// exactly 1, 0 to −1 (clamped); the identity texel is exactly
     /// (0, 0, 1); the scale applies to x and y only.
     #[test]
-    fn req_vis_004_normal_decode_exact_points() {
+    fn normal_decode_exact_points() {
         assert_eq!(decode_normal_texel([128, 128, 255], 1.0), [0.0, 0.0, 1.0]);
         assert_eq!(decode_normal_texel([128, 128, 255], 7.0), [0.0, 0.0, 1.0]);
         assert_eq!(decode_normal_texel([255, 128, 128], 1.0), [1.0, 0.0, 0.0]);
@@ -644,7 +644,7 @@ mod tests {
     /// The WGSL `decode_normal` matches the CPU mirror's
     /// formula (the constants appear verbatim in the shader).
     #[test]
-    fn req_vis_004_shader_decode_uses_byte_128_zero() {
+    fn shader_decode_uses_byte_128_zero() {
         let src = include_str!("shaders/forward.wgsl");
         assert!(src.contains("c.xy * 255.0 - vec2<f32>(128.0)"));
         assert!(src.contains("(c.z * 255.0 - 128.0) / 127.0"));
@@ -658,7 +658,7 @@ mod tests {
         /// a well-formed chain whose 1x1 level of a constant image is that
         /// constant (untrusted art, R11).
         #[test]
-        fn req_cab_002_random_inputs_never_panic(
+        fn random_inputs_never_panic(
             w in 0u32..40,
             h in 0u32..40,
             bytes in proptest::collection::vec(any::<u8>(), 0..7000),
@@ -682,7 +682,7 @@ mod tests {
         }
 
         #[test]
-        fn req_vis_003_constant_image_stays_constant(
+        fn constant_image_stays_constant(
             w in 1u32..50,
             h in 1u32..50,
             px in any::<[u8; 4]>(),
@@ -699,7 +699,7 @@ mod tests {
         /// The decoded normal is unit length, has z >= 0, is
         /// monotonic in each of r and g, and odd about byte 128.
         #[test]
-        fn req_vis_004_normal_decode_properties(
+        fn normal_decode_properties(
             r in any::<u8>(),
             g in any::<u8>(),
             b in any::<u8>(),
@@ -913,8 +913,8 @@ mod gpu_tests {
     /// mean = decoded albedo × I / (π d²) within 3 %; texel block (0, 0)
     /// appears top-left. Repeated with MSAA ×4.
     #[test]
-    fn req_vis_003_checker_quadrants_match_analytic_lighting() {
-        let Some(ctx) = gpu("req_vis_003_checker_quadrants_match_analytic_lighting") else {
+    fn checker_quadrants_match_analytic_lighting() {
+        let Some(ctx) = gpu("checker_quadrants_match_analytic_lighting") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -967,8 +967,8 @@ mod gpu_tests {
     /// pixel = decoded value × s (1 % plus f16 rounding); with a draw
     /// emissive e as well, every interior pixel = e + decoded × s.
     #[test]
-    fn req_vis_003_emissive_texture_adds_decoded_value_times_scale() {
-        let Some(ctx) = gpu("req_vis_003_emissive_texture_adds_decoded_value_times_scale") else {
+    fn emissive_texture_adds_decoded_value_times_scale() {
+        let Some(ctx) = gpu("emissive_texture_adds_decoded_value_times_scale") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1026,8 +1026,8 @@ mod gpu_tests {
     /// and as lit base colour: region mean 0.5 ± 2 % of the decoded-white
     /// expectation and every 4×4 sub-block within 2 % of the mean.
     #[test]
-    fn req_vis_003_minified_checker_is_uniform_mid_grey() {
-        let Some(ctx) = gpu("req_vis_003_minified_checker_is_uniform_mid_grey") else {
+    fn minified_checker_is_uniform_mid_grey() {
+        let Some(ctx) = gpu("minified_checker_is_uniform_mid_grey") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1103,8 +1103,8 @@ mod gpu_tests {
     /// 7d: UVs over `[0, 2]²`: Repeat shows 2×2
     /// tiles, Clamp one tile and the edge texels past 1.
     #[test]
-    fn req_cab_002_repeat_tiles_and_clamp_extends_edges() {
-        let Some(ctx) = gpu("req_cab_002_repeat_tiles_and_clamp_extends_edges") else {
+    fn repeat_tiles_and_clamp_extends_edges() {
+        let Some(ctx) = gpu("repeat_tiles_and_clamp_extends_edges") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1155,8 +1155,8 @@ mod gpu_tests {
     /// decoded texels (filtering after the sRGB decode), and the rest of a
     /// quadrant is a ramp, not flat.
     #[test]
-    fn req_vis_003_linear_magnification_of_a_2x2_texture() {
-        let Some(ctx) = gpu("req_vis_003_linear_magnification_of_a_2x2_texture") else {
+    fn linear_magnification_of_a_2x2_texture() {
+        let Some(ctx) = gpu("linear_magnification_of_a_2x2_texture") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1210,8 +1210,8 @@ mod gpu_tests {
     /// meshes, opaque, double-sided, mirrored, transparent), also after
     /// material textures exist and with MSAA.
     #[test]
-    fn req_vis_003_untextured_output_is_byte_identical() {
-        let Some(ctx) = gpu("req_vis_003_untextured_output_is_byte_identical") else {
+    fn untextured_output_is_byte_identical() {
+        let Some(ctx) = gpu("untextured_output_is_byte_identical") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1277,8 +1277,8 @@ mod gpu_tests {
     /// pipelines families), and a default material (no images, scale 0)
     /// renders like the untextured draw within f16 rounding.
     #[test]
-    fn req_vis_003_textured_draw_variants_render() {
-        let Some(ctx) = gpu("req_vis_003_textured_draw_variants_render") else {
+    fn textured_draw_variants_render() {
+        let Some(ctx) = gpu("textured_draw_variants_render") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1341,8 +1341,8 @@ mod gpu_tests {
     /// Creation and encode errors are `InvalidArgument`, never a panic, and
     /// nothing is recorded (untrusted bundle art, R11).
     #[test]
-    fn req_cab_002_invalid_inputs_are_errors() {
-        let Some(ctx) = gpu("req_cab_002_invalid_inputs_are_errors") else {
+    fn invalid_inputs_are_errors() {
+        let Some(ctx) = gpu("invalid_inputs_are_errors") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, 16, 16).unwrap();

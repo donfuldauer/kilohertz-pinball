@@ -125,7 +125,7 @@ proptest! {
     /// deterministic, loads, is finite, has the fixed node list, legs touch the floor and
     /// shafts equal their leg length.
     #[test]
-    fn req_cab_003_generated_cabinet_invariants(
+    fn generated_cabinet_invariants(
         preset in 0usize..3,
         width in 450u32..=700,
         length in 1000u32..=1500,
@@ -144,7 +144,7 @@ proptest! {
 
 /// The property above is not vacuous: its corner values resolve and pass.
 #[test]
-fn req_cab_003_property_inputs_are_not_all_rejected() {
+fn property_inputs_are_not_all_rejected() {
     let mut accepted = 0;
     for preset in 0..3 {
         for (w, l, ll) in [(560, 1315, 724), (600, 1200, 700), (520, 1100, 650)] {

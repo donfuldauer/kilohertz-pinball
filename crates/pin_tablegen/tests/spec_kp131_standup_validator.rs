@@ -114,7 +114,7 @@ fn has_base(scene: &GltfScene) -> bool {
 /// sling, plus a plain target switch with a position) gives no finding, in
 /// memory and through `validate_bundle`.
 #[test]
-fn req_vis_001_generated_standup_fixture_is_clean() {
+fn generated_standup_fixture_is_clean() {
     let (b, t, s, _bx) = fixture("clean");
     assert_clean("validate_visuals", &validate_visuals(&t, &s));
     let r = validate_bundle(&b.vfs()).unwrap_or_else(|e| panic!("validate_bundle: {e}"));
@@ -127,7 +127,7 @@ fn req_vis_001_generated_standup_fixture_is_clean() {
 /// UndrawnCollider naming `mech:standup_1`. This is the proof that stand-ups
 /// are no longer a pending kind.
 #[test]
-fn req_vis_001_undrawn_standup_is_an_undrawn_collider_naming_it() {
+fn undrawn_standup_is_an_undrawn_collider_naming_it() {
     let (_b, t, s, _bx) = fixture("undrawn");
     let mut sc = s.clone();
     let before = sc.meshes.len();
@@ -148,7 +148,7 @@ fn req_vis_001_undrawn_standup_is_an_undrawn_collider_naming_it() {
 /// (a), through a bundle: the same table.toml beside a glb
 /// generated without the stand-up reports exactly that finding.
 #[test]
-fn req_vis_001_undrawn_standup_in_a_written_bundle() {
+fn undrawn_standup_in_a_written_bundle() {
     let with = generated();
     let mut t = base_table();
     t.mechs.retain(|m| m.id != ID);
@@ -173,7 +173,7 @@ fn req_vis_001_undrawn_standup_in_a_written_bundle() {
 /// generator draws no base, the face is the only node: removing it is the
 /// undrawn case of (a) and no mismatch can exist.
 #[test]
-fn req_vis_001_missing_face_is_a_mismatch() {
+fn missing_face_is_a_mismatch() {
     let (_b, t, s, _bx) = fixture("noface");
     if !has_base(&s) {
         // Only the face is drawn: covered by (a).
@@ -208,7 +208,7 @@ fn req_vis_001_missing_face_is_a_mismatch() {
 /// side), in either direction, is a ColliderVisualMismatch naming the mech;
 /// shifted 0.05 mm it is still clean.
 #[test]
-fn req_vis_001_face_shifted_by_0_2_mm_is_a_mismatch_and_0_05_is_clean() {
+fn face_shifted_by_0_2_mm_is_a_mismatch_and_0_05_is_clean() {
     let (_b, t, s, bx) = fixture("shift");
     let normals: [(&str, V3); 4] = [
         ("+u", bx.u),
@@ -251,7 +251,7 @@ fn req_vis_001_face_shifted_by_0_2_mm_is_a_mismatch_and_0_05_is_clean() {
 /// base when drawn, else on the face) is a ColliderVisualMismatch naming the
 /// mech.
 #[test]
-fn req_vis_006_stray_vertex_outside_the_box_is_a_mismatch() {
+fn stray_vertex_outside_the_box_is_a_mismatch() {
     let (_b, t, s, bx) = fixture("stray");
     let target = if has_base(&s) {
         format!("visual:mech:{ID}#base")
@@ -304,7 +304,7 @@ fn req_vis_006_stray_vertex_outside_the_box_is_a_mismatch() {
 /// removed from the table (and the glb regenerated) the bundle is clean, and
 /// the scene has no node for the switch.
 #[test]
-fn req_vis_001_plain_target_switch_gives_no_finding() {
+fn plain_target_switch_gives_no_finding() {
     let mut t = base_table();
     t.mechs.retain(|m| m.id != ID);
     assert!(

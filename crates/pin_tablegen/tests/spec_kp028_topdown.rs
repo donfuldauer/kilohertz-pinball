@@ -90,7 +90,7 @@ fn assert_fixture_clear_of_band(layout: &LayoutManifest) {
 /// matches the image within 5 % and is not flat; lane outlines and arrows
 /// are where the layout puts them.
 #[test]
-fn req_vis_003_fixture_topdown_inserts_title_and_lanes_line_up() {
+fn fixture_topdown_inserts_title_and_lanes_line_up() {
     let table = fixture_table(FIX_TITLE, &FIX_PALETTE, "geometric");
     let meta = meta_of(&table);
     for (v, inserts) in insert_variants().iter().enumerate() {
@@ -119,7 +119,7 @@ fn req_vis_003_fixture_topdown_inserts_title_and_lanes_line_up() {
 /// lamp colour elsewhere: the mirrored positions hold no exact lamp-colour
 /// art, so the 1 mm check above can only pass with the correct orientation.
 #[test]
-fn req_vis_003_fixture_mirrored_positions_hold_no_lamp_art() {
+fn fixture_mirrored_positions_hold_no_lamp_art() {
     let table = fixture_table(FIX_TITLE, &FIX_PALETTE, "geometric");
     let inserts = &insert_variants()[0];
     let layout = fixture_layout(inserts);
@@ -159,7 +159,7 @@ fn req_vis_003_fixture_mirrored_positions_hold_no_lamp_art() {
 /// declared; inserts whose lamp colour is also a palette colour are skipped
 /// and counted).
 #[test]
-fn req_vis_003_shipped_tables_topdown_inserts_and_title_line_up() {
+fn shipped_tables_topdown_inserts_and_title_line_up() {
     let mut total_skipped = 0;
     let mut total_checked = 0;
     for name in SHIPPED {

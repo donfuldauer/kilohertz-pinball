@@ -349,7 +349,7 @@ proptest! {
     /// bundles whose visuals agree with their colliders, and dropping any one
     /// `visual:` node is an UndrawnCollider naming exactly that part.
     #[test]
-    fn req_vis_001_random_tables_are_drawn_where_they_collide(t in table()) {
+    fn random_tables_are_drawn_where_they_collide(t in table()) {
         let base = base_for(&t);
         let Ok(generated) = generate(&t.layout, &base) else {
             return Ok(()); // a layout `generate` rejects is out of scope
@@ -395,7 +395,7 @@ proptest! {
     /// and slides: every silhouette vertex is on the physics bat (0.5 mm),
     /// it reaches as far as the bat, and no mesh vertex is outside it.
     #[test]
-    fn req_vis_001_random_flipper_visuals_stay_on_the_physics_bat(
+    fn random_flipper_visuals_stay_on_the_physics_bat(
         cfg in flipper_config(),
         k in 0.0f32..=1.0,
         f in 0.0f32..=1.0,

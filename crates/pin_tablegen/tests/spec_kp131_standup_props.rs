@@ -66,7 +66,7 @@ fn def_of(
 /// collider box within 0.1 mm and every vertex of the mech is inside the box
 /// expanded by 0.5 mm or flush.
 #[test]
-fn req_vis_001_property_face_bounds_and_vertices() {
+fn property_face_bounds_and_vertices() {
     let strat = (
         60.0f32..450.0,
         220.0f32..560.0,
@@ -119,7 +119,7 @@ fn steel_id() -> ProfileId {
 /// tick with its centre nearer than radius - 0.1 mm to the box, and the
 /// switch is closed after every tick with a gap of at most 0.1 mm.
 #[test]
-fn req_vis_006_property_no_pass_through_and_switch_closes_on_contact() {
+fn property_no_pass_through_and_switch_closes_on_contact() {
     let strat = (
         60.0f32..450.0,   // x mm
         220.0f32..560.0,  // y mm
@@ -244,7 +244,7 @@ impl Lcg {
 /// R11: 200 random byte strings (up to 2 KiB) and 50 mutated
 /// copies of a valid stand-up table never panic `TableManifest::from_toml_str`.
 #[test]
-fn req_vis_001_random_and_mutated_bytes_never_panic() {
+fn random_and_mutated_bytes_never_panic() {
     let mut rng = Lcg(0x004b_5031_3331);
     for _ in 0..200 {
         let n = rng.below(2049);

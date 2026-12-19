@@ -150,7 +150,7 @@ proptest! {
 
     /// Bit-equal to std on x86_64 (arbitrary bits and special values), f32.
     #[test]
-    fn d9_req_web_002_f32_matches_std_x86_64(a in any_f32(), b in any_f32()) {
+    fn d9_f32_matches_std_x86_64(a in any_f32(), b in any_f32()) {
         #[cfg(target_arch = "x86_64")]
         #[allow(
             clippy::disallowed_methods,
@@ -167,7 +167,7 @@ proptest! {
 
     /// Bit-equal to std on x86_64, f64.
     #[test]
-    fn d9_req_web_002_f64_matches_std_x86_64(a in any_f64(), b in any_f64()) {
+    fn d9_f64_matches_std_x86_64(a in any_f64(), b in any_f64()) {
         #[cfg(target_arch = "x86_64")]
         #[allow(
             clippy::disallowed_methods,
@@ -183,7 +183,7 @@ proptest! {
 
     /// Purely random bit patterns only (NaN payloads, subnormals), f32.
     #[test]
-    fn d9_req_web_002_f32_arbitrary_bits(x in any::<u32>(), y in any::<u32>()) {
+    fn d9_f32_arbitrary_bits(x in any::<u32>(), y in any::<u32>()) {
         let (a, b) = (f32::from_bits(x), f32::from_bits(y));
         #[cfg(target_arch = "x86_64")]
         #[allow(
@@ -200,7 +200,7 @@ proptest! {
 
     /// Purely random bit patterns only, f64.
     #[test]
-    fn d9_req_web_002_f64_arbitrary_bits(x in any::<u64>(), y in any::<u64>()) {
+    fn d9_f64_arbitrary_bits(x in any::<u64>(), y in any::<u64>()) {
         let (a, b) = (f64::from_bits(x), f64::from_bits(y));
         #[cfg(target_arch = "x86_64")]
         #[allow(
@@ -246,7 +246,7 @@ proptest! {
 
 /// Exhaustive ordered-pair table over the special values, all four functions.
 #[test]
-fn d9_req_web_002_exhaustive_special_table() {
+fn d9_exhaustive_special_table() {
     let mut pairs = 0usize;
     for &a in &all_f32() {
         for &b in &all_f32() {

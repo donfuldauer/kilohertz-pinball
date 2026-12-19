@@ -58,7 +58,7 @@ fn assert_slot_sane(i: usize, t: &pin_core::snapshot::MeshTransform, tick: u64) 
 /// only the drop targets' slots (indices 2 and 3) show a z offset after a
 /// drop.
 #[test]
-fn req_vis_002_count_and_order_all_kinds() {
+fn count_and_order_all_kinds() {
     let b = bundle("count", &all_kinds(), ALL_KINDS_RULES);
     on_sim_thread(move || {
         let mut sim = load(&b);
@@ -96,7 +96,7 @@ fn req_vis_002_count_and_order_all_kinds() {
 
 /// A table with no mechs publishes no slots.
 #[test]
-fn req_vis_002_zero_mechs_zero_slots() {
+fn zero_mechs_zero_slots() {
     let b = bundle("zero", &[], QUIET);
     on_sim_thread(move || {
         let mut sim = load(&b);
@@ -111,7 +111,7 @@ fn req_vis_002_zero_mechs_zero_slots() {
 
 /// More than 64 mechs publish only the first 64.
 #[test]
-fn req_vis_002_seventy_mechs_publish_sixty_four() {
+fn seventy_mechs_publish_sixty_four() {
     let mut mechs = String::new();
     for i in 0..70u32 {
         let (c, r) = (i % 10, i / 10);
@@ -257,14 +257,14 @@ end
 /// publishes z = -0.040 within one tick of the drop, rises monotonically and
 /// ends at exactly identity.
 #[test]
-fn req_vis_002_drop_target_explicit_height() {
+fn drop_target_explicit_height() {
     drop_target_scenario("drop40", DROP_40, "drop_sw", "drop_coil", 0.200, 0.040);
 }
 
 /// Acceptance 1 (and 12): with `height` omitted the drop depth is
 /// the 32 mm default of physics_defaults.toml.
 #[test]
-fn req_vis_002_drop_target_default_height() {
+fn drop_target_default_height() {
     drop_target_scenario(
         "dropdef",
         DROP_DEFAULT,
@@ -283,7 +283,7 @@ fn req_vis_002_drop_target_default_height() {
 /// quaternion equals `spinner_state(i).0` within 1e-5; the pivot is the mech
 /// position (x, y), at or above the playfield, constant.
 #[test]
-fn req_vis_002_spinner_quaternion_matches_state() {
+fn spinner_quaternion_matches_state() {
     let b = bundle("spinner", &[SPINNER], QUIET);
     on_sim_thread(move || {
         let mut sim = load(&b);
@@ -366,14 +366,14 @@ fn assert_slider_slot(sim: &Simulation, i: usize, u: [f64; 3], tick: u64) -> f32
 /// A sling's slot is `u * x` (u from `angle_deg`) on every tick
 /// of a kick and exactly zero at rest.
 #[test]
-fn req_vis_002_sling_offset_follows_slider() {
+fn sling_offset_follows_slider() {
     slider_kick("sling", SLING, "sling_coil", 35.0);
 }
 
 /// A kickback's slot is `u * x` on every tick of a kick and
 /// exactly zero at rest.
 #[test]
-fn req_vis_002_kickback_offset_follows_slider() {
+fn kickback_offset_follows_slider() {
     slider_kick("kickback", KICKBACK, "kick_coil", 120.0);
 }
 
@@ -408,7 +408,7 @@ fn slider_kick(tag: &str, mech: &'static str, coil: &str, angle: f64) {
 /// The plunger slot is `u * x` on every tick of a pull and
 /// release (input axis) and of an auto pull (coil), and zero at rest.
 #[test]
-fn req_vis_002_plunger_pull_and_release() {
+fn plunger_pull_and_release() {
     let rules = "function on_init() end\nfunction on_tick()\n  \
                  if pinball.tick() == 600 then pinball.pulse_coil(pinball.coil.plunger_coil, 100) end\nend\n";
     let b = bundle("plunger", &[PLUNGER], rules);
@@ -527,7 +527,7 @@ end
 /// closed, a non-zero rotation about a horizontal axis while its coil is
 /// held, and identity again once closed.
 #[test]
-fn req_vis_002_gate_rotates_when_open() {
+fn gate_rotates_when_open() {
     hinge_scenario("gate", &[GATE, DIVERTER], 0, [140.0, 760.0]);
 }
 
@@ -535,7 +535,7 @@ fn req_vis_002_gate_rotates_when_open() {
 /// a non-zero rotation about a horizontal axis while on, and identity again
 /// once off.
 #[test]
-fn req_vis_002_diverter_rotates_when_on() {
+fn diverter_rotates_when_on() {
     hinge_scenario("diverter", &[DIVERTER, GATE], 0, [374.0, 760.0]);
 }
 
@@ -546,7 +546,7 @@ fn req_vis_002_diverter_rotates_when_on() {
 /// A vuk keeps its slot (index lines up) and publishes identity
 /// at rest.
 #[test]
-fn req_vis_002_vuk_slot_is_identity() {
+fn vuk_slot_is_identity() {
     let b = bundle("vuk", &[BUMPER, VUK], QUIET);
     on_sim_thread(move || {
         let mut sim = load(&b);
@@ -563,7 +563,7 @@ fn req_vis_002_vuk_slot_is_identity() {
 /// A bumper's slot is identity at rest, and after a kick (coil
 /// pulse and a ball strike) the offset stays finite and under 5 mm.
 #[test]
-fn req_vis_002_bumper_ring_offset_small() {
+fn bumper_ring_offset_small() {
     let rules = "function on_init() end\nfunction on_tick()\n  \
                  if pinball.tick() == 10 then pinball.pulse_coil(pinball.coil.ring2_coil, 20) end\nend\n";
     let b = bundle("bumper", &[BUMPER], rules);
@@ -642,7 +642,7 @@ fn newton_run(tag: &str, strike: bool) -> (f64, f64, f64) {
 /// by more than 1e-4 rad after being struck, always within
 /// `NEWTON_SWING_RANGE_RAD`.
 #[test]
-fn req_vis_002_newton_swing() {
+fn newton_swing() {
     let (idle_max, rest_max, at_load) = newton_run("newton_idle", false);
     assert_eq!(at_load, 0.0);
     assert!(rest_max < 1e-3, "swing at rest {rest_max}");
@@ -660,7 +660,7 @@ fn req_vis_002_newton_swing() {
 /// R3 /: over a 3 200-tick soak of the all-kinds table every
 /// published component is finite and every quaternion has unit length.
 #[test]
-fn req_vis_002_soak_finite_and_unit() {
+fn soak_finite_and_unit() {
     let b = bundle("soak", &all_kinds(), ALL_KINDS_RULES);
     on_sim_thread(move || {
         let mut sim = load(&b);
@@ -686,7 +686,7 @@ fn req_vis_002_soak_finite_and_unit() {
 /// R3 (property): random launch speed and direction into the all-kinds table
 /// keeps every slot finite and unit, and the count equal to the mech count.
 #[test]
-fn req_vis_002_prop_launch_keeps_slots_valid() {
+fn prop_launch_keeps_slots_valid() {
     let b = bundle("prop", &all_kinds(), ALL_KINDS_RULES);
     let path = b.path();
     let mut runner = TestRunner::new(Config {
@@ -740,7 +740,7 @@ fn slot_bits(sim: &Simulation) -> Vec<[u32; 7]> {
 /// R3: two fresh simulations of the same table with the same inputs publish
 /// bit-identical slots and the same state hash on every tick.
 #[test]
-fn req_vis_002_slots_bit_identical_across_runs() {
+fn slots_bit_identical_across_runs() {
     let b = bundle("det", &all_kinds(), ALL_KINDS_RULES);
     let path = b.path();
     on_sim_thread(move || {
@@ -763,7 +763,7 @@ fn req_vis_002_slots_bit_identical_across_runs() {
 /// R3: publishing slots leaves the replay state hash at the committed golden
 /// (replay fixture, 10 000 ticks of the standard input pattern, default seed).
 #[test]
-fn req_vis_002_replay_hash_matches_golden() {
+fn replay_hash_matches_golden() {
     let path = fixture();
     let hash = on_sim_thread(move || {
         let sim = Simulation::load(&path, SimConfig::default()).unwrap();
@@ -781,7 +781,7 @@ fn req_vis_002_replay_hash_matches_golden() {
 /// R4: stepping the all-kinds table for 2 000 ticks with moving mechs
 /// allocates nothing in `step_1ms` (the slot publishing is part of the tick).
 #[test]
-fn req_vis_002_step_allocates_nothing() {
+fn step_allocates_nothing() {
     let b = bundle("alloc", &all_kinds(), ALL_KINDS_RULES);
     let path = b.path();
     on_sim_thread(move || {

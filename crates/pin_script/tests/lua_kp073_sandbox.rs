@@ -147,7 +147,7 @@ fn spec_3_4_collectgarbage_is_nil_after_a_checked_hot_reload() {
 /// NaN (x86 makes `0/0` negative); `-(0/0)` flips it, so both signs are
 /// covered on every CPU.
 #[test]
-fn req_web_005_nan_text_has_no_sign() {
+fn nan_text_has_no_sign() {
     for (expr, want) in [
         ("tostring(0/0)", "nan"),
         ("tostring(-(0/0))", "nan"),
@@ -189,7 +189,7 @@ fn req_web_005_nan_text_has_no_sign() {
 /// KHZ 36: only the text loses the sign; the value itself is
 /// untouched (still NaN, still unequal to itself, sign bit as computed).
 #[test]
-fn req_web_005_nan_value_is_unchanged() {
+fn nan_value_is_unchanged() {
     assert_probe(
         "local n = -(0/0) local s = tostring(n) \
          return n ~= n and s == 'nan' and math.type(n) == 'float'",

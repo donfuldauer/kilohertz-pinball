@@ -733,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_004_rail_pools_overlap_while_lenses_clear_on_short_tables() {
+    fn rail_pools_overlap_while_lenses_clear_on_short_tables() {
         let mut lamps = LampLighting::new(&[], &IDENTITY);
         for length in [0.70, 1.07, 1.20] {
             let mut lenses = Vec::new();
@@ -787,7 +787,7 @@ mod tests {
     /// The lamp light constants are the values of the #102
     /// brief, and a flasher is the strongest light, then GI, then inserts.
     #[test]
-    fn req_vis_004_lamp_constants() {
+    fn lamp_constants() {
         assert_eq!(LAMP_INSERT_LIFT_M, 0.004);
         assert_eq!(INSERT_LIGHT_RANGE_M, 0.25);
         assert_eq!(GI_LIGHT_RANGE_M, 0.6);
@@ -813,7 +813,7 @@ mod tests {
 
     /// `#rrggbb` (sRGB) to linear RGB; anything else is `None`.
     #[test]
-    fn req_vis_004_lamp_colour_parsing() {
+    fn lamp_colour_parsing() {
         assert_eq!(lamp_parse_color("#ff0000"), Some([1.0, 0.0, 0.0]));
         assert_eq!(lamp_parse_color("#FFFFFF"), Some([1.0, 1.0, 1.0]));
         let g = lamp_parse_color("#808080").unwrap();
@@ -833,7 +833,7 @@ mod tests {
     /// A flasher's reach is its valid radius, else the default;
     /// other kinds ignore the radius.
     #[test]
-    fn req_vis_004_lamp_range_selection() {
+    fn lamp_range_selection() {
         assert_eq!(lamp_range_m(LampKind::Flasher, Some(0.12)), 0.12);
         assert_eq!(
             lamp_range_m(LampKind::Flasher, Some(MAX_FLASHER_RANGE_M)),
@@ -866,7 +866,7 @@ mod tests {
     /// A source becomes a room-frame light of its kind's
     /// intensity and reach; unusable sources give none.
     #[test]
-    fn req_vis_004_lamp_light_of_a_source() {
+    fn lamp_light_of_a_source() {
         let mut m = IDENTITY;
         m[3] = [1.0, 2.0, 3.0, 1.0];
         let mut s = source(7, LampKind::Gi, [0.1, 0.2, 0.0]);
@@ -903,7 +903,7 @@ mod tests {
     /// (τ 4.5 ms); an LED is there much sooner; a backwards tick snaps to
     /// the commanded level; the same tick twice changes nothing.
     #[test]
-    fn req_vis_004_lamp_warm_up() {
+    fn lamp_warm_up() {
         let mut bulb = source(3, LampKind::Insert, [0.0; 3]);
         bulb.incandescent = true;
         let led = source(4, LampKind::Insert, [0.1, 0.0, 0.0]);
@@ -943,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_004_cabinet_rails_follow_gi_after_scripted_lamps() {
+    fn cabinet_rails_follow_gi_after_scripted_lamps() {
         let mut lights = LampLighting::new(&[source(3, LampKind::Insert, [0.; 3])], &IDENTITY);
         lights.fit_rails(([0., 0.], [0.5, 1.]), &IDENTITY, |_, _| {});
         lights.update(&snap_at(0, &[]));
@@ -971,7 +971,7 @@ mod tests {
     /// lamps in lamp order; GI is tinted by `gi` and vanishes at zero;
     /// never more than MAX_LIGHTS, the rest counted.
     #[test]
-    fn req_vis_004_lamp_light_list() {
+    fn lamp_light_list() {
         let fixed = [PointLight::new([0.0, 0.0, 2.0], [1.0; 3], 0.5, 5.0); 2];
         let mut gi = source(9, LampKind::Gi, [0.0; 3]);
         gi.color = [1.0; 3];
@@ -1052,7 +1052,7 @@ mod tests {
         /// never panics, never emits an inactive or NaN light, never
         /// exceeds MAX_LIGHTS, and orders the lamp lights by lamp index.
         #[test]
-        fn req_vis_004_lamp_light_builder_is_total(
+        fn lamp_light_builder_is_total(
             sources in proptest::collection::vec(arb_source(), 0..200),
             levels in proptest::collection::vec(
                 (0usize..MAX_LAMPS, proptest::num::f32::ANY), 0..64),
@@ -1095,7 +1095,7 @@ mod tests {
         /// Colour parsing and range selection are total and
         /// bounded for any input.
         #[test]
-        fn req_vis_004_lamp_helpers_total(
+        fn lamp_helpers_total(
             text in ".{0,12}",
             bytes in proptest::array::uniform3(proptest::num::u8::ANY),
             r in proptest::num::f32::ANY,
@@ -1144,7 +1144,7 @@ mod tests {
     /// light is warm white, 2.5 m up, in front of the table, reaching at
     /// least 8 m; the background is not black.
     #[test]
-    fn req_view_004_room_material_and_key_light() {
+    fn room_material_and_key_light() {
         let m = room_material();
         assert_eq!(m.metallic, 0.0);
         assert!((m.roughness - 0.9).abs() < 1e-6);
@@ -1179,7 +1179,7 @@ mod tests {
     /// entry maps to the kind its render parameters and physical material
     /// call for.
     #[test]
-    fn req_build_004_kp015_builtin_library_kinds() {
+    fn kp015_builtin_library_kinds() {
         use MaterialKind as K;
         let lib = pin_core::schema::PartLibrary::builtin().expect("built-in library");
         let expected = [
@@ -1222,7 +1222,7 @@ mod tests {
     /// built-in entry reaches (powder coat, glass, unknown and default
     /// shapes, non-finite numbers).
     #[test]
-    fn req_build_004_kp015_hand_built_branches() {
+    fn kp015_hand_built_branches() {
         use MaterialKind as K;
         let mut d = def(Some("steel"));
         d.metallic = 0.2;
@@ -1310,7 +1310,7 @@ mod tests {
 
     /// #95 KP-015: the library lookup is exact.
     #[test]
-    fn req_build_004_kp015_render_kind_exact_lookup() {
+    fn kp015_render_kind_exact_lookup() {
         use MaterialKind as K;
         assert_eq!(render_kind("rubber", false), K::Rubber);
         assert_eq!(render_kind("rubber_black", false), K::Rubber);
@@ -1391,7 +1391,7 @@ mod tests {
         /// `material_kind` never panics, is deterministic, and never
         /// depends on the id (no name matching).
         #[test]
-        fn req_build_004_kp015_material_kind_total_and_id_free(
+        fn kp015_material_kind_total_and_id_free(
             d in arb_def(),
             id in ".{0,24}",
         ) {
@@ -1409,7 +1409,7 @@ mod tests {
         /// R11 (#95 KP-015): an entry parsed from bounded
         /// random TOML text (untrusted table data) maps without a panic.
         #[test]
-        fn req_build_004_kp015_random_toml_never_panics(
+        fn kp015_random_toml_never_panics(
             bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..256),
             body in "(id = \"[a-z]{1,4}\"\nbase_color = \"#[0-9a-f]{6}\"\n)((metallic|roughness|alpha|clearcoat) = -?[0-9]{1,3}(\\.[0-9]{1,3})?\n|translucent = (true|false)\n|physical = \"[a-z]{0,8}\"\n|emissive = \"#[0-9a-f]{6}\"\n){0,6}",
         ) {

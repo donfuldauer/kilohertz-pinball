@@ -108,7 +108,7 @@ fn strike(angle_deg: f32, approach_deg: f32, speed: f32, ticks: u32) -> Run {
 /// rebounds the ball off the face (it never passes through) and the switch
 /// opens again once the ball has left.
 #[test]
-fn req_vis_001_strike_closes_switch_and_rebounds() {
+fn strike_closes_switch_and_rebounds() {
     for angle in [0.0f32, 45.0, 90.0, 200.0, 315.0] {
         for approach in [0.0f32, 25.0, -40.0] {
             for speed in [0.3f32, 0.8, 1.5, 3.0] {
@@ -133,7 +133,7 @@ fn req_vis_001_strike_closes_switch_and_rebounds() {
 /// A ball rolling past the face without touching it leaves
 /// the switch open (no edge at all).
 #[test]
-fn req_vis_001_ball_rolling_past_leaves_switch_open() {
+fn ball_rolling_past_leaves_switch_open() {
     for angle in [0.0f32, 90.0, 135.0] {
         let mut t = Table::new(&[standup(Vec3::ZERO, angle)], world(&[]), 0.0);
         let u = dir(angle);
@@ -151,7 +151,7 @@ fn req_vis_001_ball_rolling_past_leaves_switch_open() {
 /// The face never moves: no drop, no slider, no spinner
 /// state; a hard hit and the coil leave the collider exactly where it was.
 #[test]
-fn req_vis_002_face_never_moves() {
+fn face_never_moves() {
     let mut s = standup(v(0.01, 0.02, 0.0), 30.0).with_coil(CoilId(4));
     s.params.kick_speed_m_s = Some(5.0);
     s.params.threshold_speed_m_s = Some(0.1);
@@ -189,7 +189,7 @@ fn req_vis_002_face_never_moves() {
 /// `[mechs.drop_target]` defaults and the per-mech size overrides, for a
 /// sweep of angles, sizes and positions.
 #[test]
-fn req_vis_001_collider_box_matches_parameters() {
+fn collider_box_matches_parameters() {
     let d = PhysicsDefaults::builtin();
     assert_eq!(
         [
@@ -242,7 +242,7 @@ fn req_vis_001_collider_box_matches_parameters() {
 /// With equal parameters, a stand-up target's box is the
 /// raised drop target's box (same collider geometry, same material).
 #[test]
-fn req_vis_001_same_box_as_a_raised_drop_target() {
+fn same_box_as_a_raised_drop_target() {
     let d = PhysicsDefaults::builtin();
     let mut drop = MechSpec::new(MechKind::DropTarget, v(0.05, 0.1, 0.0));
     drop.params.angle_deg = Some(63.0);
@@ -260,7 +260,7 @@ fn req_vis_001_same_box_as_a_raised_drop_target() {
 /// layer passes through without closing the switch, one on the target's
 /// layer is stopped and closes it.
 #[test]
-fn req_vis_001_layer_selects_the_colliding_balls() {
+fn layer_selects_the_colliding_balls() {
     let floor1 = (v(0.0, 0.0, -0.05), v(0.5, 0.5, 0.05), layers::UPPER_DECK);
     for (target_layer, ball_layer) in [(0u8, 0u8), (1, 0), (0, 1), (1, 1)] {
         let mut s = standup(Vec3::ZERO, 0.0);
@@ -289,7 +289,7 @@ fn req_vis_001_layer_selects_the_colliding_balls() {
 /// `MechError::BadParameter` naming the field; a bad layer or position is
 /// refused; nothing panics.
 #[test]
-fn req_vis_001_bad_parameters_are_errors() {
+fn bad_parameters_are_errors() {
     let d = PhysicsDefaults::builtin();
     for bad in [
         f32::NAN,
@@ -352,7 +352,7 @@ fn req_vis_001_bad_parameters_are_errors() {
 /// and are shared with other mechs in switch order; a mech without a
 /// switch reports nothing.
 #[test]
-fn req_vis_001_switch_bitset_and_edges() {
+fn switch_bitset_and_edges() {
     let a = standup(Vec3::ZERO, 0.0);
     let mut b = MechSpec::new(MechKind::StandupTarget, v(0.0, 0.2, 0.0));
     b.params.angle_deg = Some(0.0);
@@ -390,7 +390,7 @@ proptest! {
     /// R7: random sizes, orientations and ball states never
     /// panic and never leave the ball inside the box.
     #[test]
-    fn req_vis_006_ball_never_inside_the_box(
+    fn ball_never_inside_the_box(
         length in 5.0f32..80.0,
         height in 28.0f32..60.0,
         thickness in 2.0f32..20.0,

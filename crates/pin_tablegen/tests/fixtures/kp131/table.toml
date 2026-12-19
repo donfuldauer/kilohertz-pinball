@@ -2,7 +2,7 @@
 # (`[[mechs]]` kind `standup_target`) with its switch (a `[[switches]]`
 # entry of kind `target` without position or radius: the mech owns the
 # collider) and a `standup_target` part bound to it. The rules, display
-# and audio files come from the pin_assets Appendix A example bundle.
+# and audio files come from the pin_assets example bundle.
 schema_version = 1
 
 [meta]

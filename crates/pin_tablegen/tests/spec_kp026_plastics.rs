@@ -143,7 +143,7 @@ fn prism_problems(
 /// thickness (within 1 µm), plan bounds width × length within 0.1 mm, the
 /// contract's name, owner, layer and extras.
 #[test]
-fn req_vis_001_plastic_heights_bottom_at_z_top_at_z_plus_thickness() {
+fn plastic_heights_bottom_at_z_top_at_z_plus_thickness() {
     let g = generated();
     let scene = scene_of(&g.glb, "heights");
     let raw = raw_nodes(&g.glb);
@@ -196,7 +196,7 @@ fn plan_size_problems(id: &str, b: &Aabb, w: f64, l: f64) -> Vec<String> {
 /// `position + Rz·Ry·Rx·(outline × [0, thickness])`; named checks: rz = 90
 /// turns local +x to playfield +y, rx = 90 turns local +y to +z.
 #[test]
-fn req_vis_001_plastic_rotation_follows_rz_ry_rx_about_fixed_axes() {
+fn plastic_rotation_follows_rz_ry_rx_about_fixed_axes() {
     let g = generated();
     let scene = scene_of(&g.glb, "rotation");
     let mut bad = Vec::new();
@@ -249,7 +249,7 @@ fn req_vis_001_plastic_rotation_follows_rz_ry_rx_about_fixed_axes() {
 /// (within 1 µm); the plastics' top at z + 3 (default thickness); a star
 /// decoration fits its `size`.
 #[test]
-fn req_vis_001_plastic_shapes_plan_bounds_equal_the_style_dimensions() {
+fn plastic_shapes_plan_bounds_equal_the_style_dimensions() {
     let g = generated();
     let scene = scene_of(&g.glb, "shapes");
     let raw = raw_nodes(&g.glb);
@@ -312,7 +312,7 @@ fn req_vis_001_plastic_shapes_plan_bounds_equal_the_style_dimensions() {
 /// `acrylic_clear`, the table's own `[[materials]]` entry `kp026_tint`); a
 /// decoration defaults to `plastic_white`.
 #[test]
-fn req_vis_004_plastic_material_selects_the_library_or_table_material() {
+fn plastic_material_selects_the_library_or_table_material() {
     let g = generated();
     let scene = scene_of(&g.glb, "materials");
     let mut bad = Vec::new();
@@ -346,7 +346,7 @@ fn req_vis_004_plastic_material_selects_the_library_or_table_material() {
 /// other way (rz = -90), fail the prism check; `pl_z30` lifted 1 mm fails
 /// the bottom-face check.
 #[test]
-fn req_vis_001_plastic_oracle_rejects_a_lift_and_a_wrong_rotation() {
+fn plastic_oracle_rejects_a_lift_and_a_wrong_rotation() {
     let g = generated();
     let scene = scene_of(&g.glb, "negative");
     let p = part(&g.table, "pl_poly_rot");
@@ -369,7 +369,7 @@ fn req_vis_001_plastic_oracle_rejects_a_lift_and_a_wrong_rotation() {
 /// drawn as standalone parts; the fixture's bound parts (wireform style,
 /// plastic ramps, lamp parts) get no `visual:part:` node.
 #[test]
-fn req_vis_001_bound_parts_get_no_standalone_node() {
+fn bound_parts_get_no_standalone_node() {
     let g = generated();
     let scene = scene_of(&g.glb, "bound");
     for p in g.table.parts.iter().filter(|p| p.bind.is_some()) {

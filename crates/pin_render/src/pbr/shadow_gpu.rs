@@ -370,7 +370,7 @@ mod tests {
     /// Everything off gives the all-zero flags the forward
     /// shader tests once (byte-identical off).
     #[test]
-    fn req_vis_004_off_uniform_has_no_flags() {
+    fn off_uniform_has_no_flags() {
         let f = build_frame(&ShadowSettings::OFF, None, &[], true, 0, None);
         assert_eq!(f.uniform.flags, [0; 4]);
         assert!(f.pass.is_none());
@@ -392,7 +392,7 @@ mod tests {
     /// light; enabled with a map adds the map; spheres add the contact
     /// term (main pass only); probe faces get the unshadowed key light.
     #[test]
-    fn req_vis_004_flags_follow_settings() {
+    fn flags_follow_settings() {
         let k = key();
         let f = build_frame(&ShadowSettings::OFF, Some(&k), &[], true, 0, None);
         assert_eq!(f.uniform.flags[0], FLAG_KEY_LIGHT);

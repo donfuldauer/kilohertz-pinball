@@ -652,7 +652,7 @@ fn capped_transcript_differences(name: &str, got: &str, golden: &str) -> Vec<Str
 /// lines before the per-tick cap are the reference's first lines and the
 /// run then ends in `BudgetExceeded`.
 #[test]
-fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
+fn s8_audit_probes_output_lines_equal_reference() {
     let mut all = Vec::new();
     let mut counts = String::new();
     for (name, probe, cfg, ticks, golden, run) in PROBES {
@@ -718,11 +718,11 @@ fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
 /// [`CAPPED`] probes (#169 KP-075) see
 /// [`capped_transcript_differences`].
 #[test]
-fn req_web_005_s8_audit_probes_run_transcripts_equal_reference() {
+fn s8_audit_probes_run_transcripts_equal_reference() {
     let mut all = Vec::new();
     for (name, probe, cfg, ticks, _, golden) in PROBES {
         if cfg == "memtrace" {
-            continue; // req_web_005_khz33_memstep_heap_trace_equals_reference
+            continue; // khz33_memstep_heap_trace_equals_reference
         }
         let got = run_transcript(&source(probe), cfg, ticks);
         dump(&format!("{name}.run"), got.as_bytes());
@@ -741,7 +741,7 @@ fn req_web_005_s8_audit_probes_run_transcripts_equal_reference() {
 /// `b_memstep_engine` after each of its 801 callbacks (the GC schedule in
 /// logical bytes) equals the reference trace line by line.
 #[test]
-fn req_web_005_khz33_memstep_heap_trace_equals_reference() {
+fn khz33_memstep_heap_trace_equals_reference() {
     let (name, probe, cfg, ticks, _, golden) = PROBES[3];
     assert_eq!(name, "b_memstep_engine");
     let got = run_transcript(&source(probe), cfg, ticks);
@@ -770,7 +770,7 @@ fn req_web_005_khz33_memstep_heap_trace_equals_reference() {
 /// without a fault), and reading the lines one per run gives the same bytes
 /// as reading them all in one run (no observer effect on earlier lines).
 #[test]
-fn req_web_005_probe_observer_is_consistent() {
+fn probe_observer_is_consistent() {
     let (name, probe, cfg, ticks, _, _) = PROBES[7];
     assert_eq!(name, "f_length");
     let src = source(probe);
@@ -925,7 +925,7 @@ fn expected_positions(i: i64, j: i64) -> [Option<i64>; 6] {
 /// `string.sub("hello", 2^32)` is `""`, and the other positions at and past
 /// 2^31, 2^32 and 2^33 behave as in 64-bit Lua 5.4.
 #[test]
-fn req_web_005_khz35_string_sub_hello_2_pow_32_is_empty() {
+fn khz35_string_sub_hello_2_pow_32_is_empty() {
     let src = r#"
 function on_tick()
   local r = {
@@ -995,7 +995,7 @@ proptest! {
     /// `string.find` on "hello" give the 64-bit Lua 5.4 results (no wrap,
     /// no read outside the string).
     #[test]
-    fn req_web_005_khz35_positions_match_64_bit_lua(i in position(), j in position()) {
+    fn khz35_positions_match_64_bit_lua(i in position(), j in position()) {
         let got = positions(&lua_int(i), &lua_int(j));
         prop_assert_eq!(got, expected_positions(i, j), "i={} j={}", i, j);
     }
@@ -1054,7 +1054,7 @@ fn tiny_heap(src: &str) -> (usize, usize, usize) {
 /// allocations made before construction, and equal to the reference's
 /// logical count.
 #[test]
-fn req_web_005_khz33_accounted_heap_is_logical_and_layout_free() {
+fn khz33_accounted_heap_is_logical_and_layout_free() {
     let mut got = String::new();
     for (name, src) in TINY {
         let (load, _, tick) = tiny_heap(src);
@@ -1142,7 +1142,7 @@ fn run_bomb(name: &str, src: &str, cfg: LuaConfig) -> (u64, ScriptError, usize) 
 /// tick, with the heap again within the cap: the engine config's `Ok`
 /// backend is a capped one.
 #[test]
-fn req_web_005_khz33_cap_faults_memory_limit_and_holds() {
+fn khz33_cap_faults_memory_limit_and_holds() {
     let cap = LuaConfig::engine().memory_limit_bytes;
     assert_eq!(cap, 2 << 20);
     let big_budget = LuaConfig {
@@ -1201,7 +1201,7 @@ fn load_class(r: &Result<LuaScriptBackend, ScriptError>) -> String {
 /// the accounted heap within the cap. A normal source with the engine config
 /// loads.
 #[test]
-fn req_web_005_tiny_heap_cap_is_a_load_error_not_a_fallback() {
+fn tiny_heap_cap_is_a_load_error_not_a_fallback() {
     let src = b"function on_tick() end";
     assert!(
         LuaScriptBackend::new(src, &NameTables::default(), LuaConfig::engine()).is_ok(),
@@ -1295,14 +1295,14 @@ proptest! {
     /// never panic: `new` returns an error, or the backend runs callbacks
     /// within its cap.
     #[test]
-    fn req_web_005_random_source_bytes_never_panic(src in proptest::collection::vec(any::<u8>(), 0..512)) {
+    fn random_source_bytes_never_panic(src in proptest::collection::vec(any::<u8>(), 0..512)) {
         run_untrusted(&src);
     }
 
     /// R11 (brief item 7): random concatenations of Lua
     /// fragments (some parse, some recurse, loop or allocate) never panic.
     #[test]
-    fn req_web_005_random_fragment_sources_never_panic(ix in proptest::collection::vec(0usize..16, 0..24)) {
+    fn random_fragment_sources_never_panic(ix in proptest::collection::vec(0usize..16, 0..24)) {
         let src: String = ix.iter().map(|&i| FRAGMENTS[i]).collect();
         run_untrusted(src.as_bytes());
     }

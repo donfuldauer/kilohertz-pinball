@@ -1879,7 +1879,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_005_quality_row_cycles_and_round_trips() {
+    fn quality_row_cycles_and_round_trips() {
         let mut m = MenuState::new(AppConfig::default());
         let row = SettingRow::RenderQuality;
         assert_eq!(m.setting_text(row), "Automatic");

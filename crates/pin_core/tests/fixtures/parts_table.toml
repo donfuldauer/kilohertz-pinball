@@ -44,7 +44,7 @@ fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
 id = "rubber_lime"
 base_color = "#9be564"
 roughness = 0.8
-physical = "rubber"            # plays as rubber (Appendix C)
+physical = "rubber"            # plays as rubber (physics defaults)
 
 [[materials]]
 id = "smoked_acrylic"

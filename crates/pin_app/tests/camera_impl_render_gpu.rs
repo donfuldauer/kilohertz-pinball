@@ -294,7 +294,7 @@ fn frame_of(v: &TableVisuals) -> MachineFrame {
 /// R12 /: the twelve desktop presets, Custom and
 /// Cabinet (16:9 and rotated 9:16) rendered on the grey box.
 #[test]
-fn req_cam_001_presets_render_on_greybox() {
+fn presets_render_on_greybox() {
     let ctx = gpu();
     let (v, snap) = load(support::greybox_bundle());
     let f = frame_of(&v);
@@ -392,7 +392,7 @@ fn req_cam_001_presets_render_on_greybox() {
 /// and every backbox corner at most 5 % of the image height below its top
 /// edge), then the PNGs for the verifier.
 #[test]
-fn req_cam_001_follow_close_renders_top_and_flippers() {
+fn follow_close_renders_top_and_flippers() {
     let ctx = gpu();
     let (v, snap) = load(support::greybox_bundle());
     let f = frame_of(&v);
@@ -448,7 +448,7 @@ fn req_cam_001_follow_close_renders_top_and_flippers() {
 /// R12 /: the default preset (Standard) on each
 /// of the four shipped tables.
 #[test]
-fn req_cam_007_standard_renders_on_every_table() {
+fn standard_renders_on_every_table() {
     let ctx = gpu();
     let tables: [(&str, PathBuf); 4] = [
         ("greybox", support::greybox_bundle().to_path_buf()),
@@ -594,7 +594,7 @@ fn live_view(table: profiler_support::Table) -> (TableVisuals, FrameStateSnapsho
 }
 
 #[test]
-fn req_cam_005_follow_close_live_balls_on_populated_tables() {
+fn follow_close_live_balls_on_populated_tables() {
     let ctx = gpu();
     for table in profiler_support::Table::ALL {
         let (v, snap) = live_view(table);

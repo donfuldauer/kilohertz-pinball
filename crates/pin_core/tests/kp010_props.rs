@@ -80,13 +80,13 @@ proptest! {
 
     /// R11: random bytes.
     #[test]
-    fn req_build_005_random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {
+    fn random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {
         exercise(&String::from_utf8_lossy(&bytes));
     }
 
     /// R11: random fragments of the new sections appended to a valid table.
     #[test]
-    fn req_build_003_random_fragments_never_panic(frags in proptest::collection::vec(fragment(), 0..8)) {
+    fn random_fragments_never_panic(frags in proptest::collection::vec(fragment(), 0..8)) {
         let mut src = minimal_table("");
         src.push_str("[[lamps]]\nid = \"gi_left\"\nnumber = 1\nkind = \"gi\"\n\n[[mechs]]\nid = \"top_bumper\"\nkind = \"bumper\"\nposition = [1.0, 1.0, 0.0]\n\n");
         for f in &frags {
@@ -98,7 +98,7 @@ proptest! {
 
     /// R11: line-level mutations of the A.5 example, the A.3 layout and the shipped tables.
     #[test]
-    fn req_build_005_mutated_examples_never_panic(
+    fn mutated_examples_never_panic(
         which in 0usize..6,
         line in any::<usize>(),
         junk in prop::sample::select(vec!["", "x = 1", "[[parts]]", "[theme]", "kind = \"post\"", "position = [1.0]", "= =", "id = \"post\""]),
@@ -121,7 +121,7 @@ proptest! {
     /// R3: the library and every resolved part are independent of the order of
     /// `[[materials]]` and `[[part_styles]]`, and resolving twice gives the same result.
     #[test]
-    fn req_build_004_resolution_order_independent(seed in any::<u64>()) {
+    fn resolution_order_independent(seed in any::<u64>()) {
         let t = TableManifest::from_toml_str(PARTS_TABLE).unwrap();
         let mut u = t.clone();
         let n = u.materials.len();
@@ -139,7 +139,7 @@ proptest! {
     /// Rotation matrices are orthonormal with determinant 1 for every angle in
     /// range, and positions translate exactly.
     #[test]
-    fn req_build_002_rotation_is_proper(
+    fn rotation_is_proper(
         rx in -360.0f32..=360.0, ry in -360.0f32..=360.0, rz in -360.0f32..=360.0,
         px in -5000.0f32..=5000.0, py in -5000.0f32..=5000.0, pz in -5000.0f32..=5000.0,
     ) {
@@ -161,7 +161,7 @@ proptest! {
 
     /// `parse_color` accepts exactly `#` plus six hex digits.
     #[test]
-    fn req_build_004_parse_color_round_trips(rgb in any::<[u8; 3]>(), s in ".{0,9}") {
+    fn parse_color_round_trips(rgb in any::<[u8; 3]>(), s in ".{0,9}") {
         let text = format!("#{:02x}{:02X}{:02x}", rgb[0], rgb[1], rgb[2]);
         prop_assert_eq!(parse_color(&text), Some(rgb));
         let ok = s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit());

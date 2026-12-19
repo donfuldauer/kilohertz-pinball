@@ -663,7 +663,7 @@ fn apex_bundle_dir() -> std::path::PathBuf {
 /// changes by fewer than 0.1 % of pixels when reversed-winding copies of every
 /// mesh are added.
 #[test]
-fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_sides() {
+fn apex_circuit_player_view_renders_single_winding_walls_from_both_sides() {
     use pin_render::pbr::{DrawItem, Environment, FrameDesc, PbrCamera, PbrRenderer, PointLight};
     use pin_render::post::{PostChain, PostConfig, PostFrame};
 

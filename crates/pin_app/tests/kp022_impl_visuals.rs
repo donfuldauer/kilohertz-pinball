@@ -63,7 +63,7 @@ fn close(a: [f32; 3], b: [f32; 3], tol: f32) -> bool {
 /// tagged mesh: no lamp sources, no warnings, and its meshes are untouched
 /// (none is lamp-tagged).
 #[test]
-fn req_vis_004_greybox_has_no_lamp_sources() {
+fn greybox_has_no_lamp_sources() {
     let v = visuals_of(greybox_bundle().to_path_buf());
     assert!(v.lamp_sources.is_empty(), "{:?}", v.lamp_sources);
     assert!(v.warnings.is_empty(), "{:?}", v.warnings);
@@ -75,7 +75,7 @@ fn req_vis_004_greybox_has_no_lamp_sources() {
 /// centroid of the insert meshes raised by `LAMP_INSERT_LIFT_M`, with the
 /// lamp's colour (sRGB to linear) or the flasher default, LED response.
 #[test]
-fn req_vis_004_greybox_inserts_become_lamp_sources() {
+fn greybox_inserts_become_lamp_sources() {
     let v = visuals_of(greybox_inserts_bundle().to_path_buf());
     assert!(v.warnings.is_empty(), "{:?}", v.warnings);
     assert_eq!(v.lamp_sources.len(), 2, "{:?}", v.lamp_sources);
@@ -113,7 +113,7 @@ fn req_vis_004_greybox_inserts_become_lamp_sources() {
 /// becomes its reach; an unusable radius or position warns; the response
 /// maps to `incandescent`.
 #[test]
-fn req_vis_004_patched_lamps_positions_colours_radius() {
+fn patched_lamps_positions_colours_radius() {
     let dir = scratch("kp022_impl_patched");
     copy_tree(greybox_inserts_bundle(), &dir);
     let path = dir.join("table.toml");
@@ -179,7 +179,7 @@ fn req_vis_004_patched_lamps_positions_colours_radius() {
 /// Apex Circuit's generated inserts become lamp sources in
 /// lamp-index order, every one at a finite position over the playfield.
 #[test]
-fn req_vis_004_apex_lamp_sources() {
+fn apex_lamp_sources() {
     let v = visuals_of(apex_support::apex_bundle().to_path_buf());
     assert!(v.warnings.is_empty(), "{:?}", v.warnings);
     assert!(!v.lamp_sources.is_empty());
@@ -199,7 +199,7 @@ fn req_vis_004_apex_lamp_sources() {
 /// The generated lenses carry their visual owner in the node name,
 /// without requiring a second explicit lamp field in the glTF.
 #[test]
-fn req_vis_004_generated_bulbs_share_their_light() {
+fn generated_bulbs_share_their_light() {
     let v = visuals_of(apex_support::apex_bundle().to_path_buf());
     for kind in [LampKind::Gi, LampKind::Flasher] {
         let mut seen = false;

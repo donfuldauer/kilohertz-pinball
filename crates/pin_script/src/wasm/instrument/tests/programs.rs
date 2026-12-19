@@ -270,7 +270,7 @@ proptest! {
     /// point instrumented as natively (budget 20 000, so loops that do not
     /// terminate exhaust it).
     #[test]
-    fn random_programs_match_native_req_web_006(
+    fn random_programs_match_native(
         bytes in proptest::collection::vec(any::<u8>(), 0..300),
         arg in prop_oneof![Just(0), Just(1), Just(128), Just(129), any::<i32>()],
     ) {

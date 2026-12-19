@@ -28,7 +28,7 @@ fn mat(id: &str, physical: Option<&str>) -> String {
 /// Every built-in material is valid; the seven physical names play as
 /// themselves; the visual-only lenses have no physical material.
 #[test]
-fn req_build_004_builtin_library_is_valid() {
+fn builtin_library_is_valid() {
     let lib = PartLibrary::builtin().unwrap();
     let ids: Vec<&str> = lib.material_ids().collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "sorted, unique");
@@ -74,7 +74,7 @@ fn req_build_004_builtin_library_is_valid() {
 /// Every ball-touchable built-in style's material has a pair with a ball
 /// material in the shipped physics defaults.
 #[test]
-fn req_build_004_touchable_builtin_styles_have_material_pairs() {
+fn touchable_builtin_styles_have_material_pairs() {
     let lib = PartLibrary::builtin().unwrap();
     let phys = physics();
     let mut checked = 0;
@@ -101,7 +101,7 @@ fn req_build_004_touchable_builtin_styles_have_material_pairs() {
 /// A table entry extends the library; an entry with a built-in id replaces it
 /// whole; the order is fixed (sorted) whatever the file order.
 #[test]
-fn req_build_004_table_materials_extend_and_replace() {
+fn table_materials_extend_and_replace() {
     let t = ok_table(&format!(
         "{}[[materials]]\nid = \"chrome\"\nbase_color = \"#010101\"\nphysical = \"steel\"\n\n",
         mat("zz_new", Some("rubber"))
@@ -132,7 +132,7 @@ fn req_build_004_table_materials_extend_and_replace() {
 /// Duplicate ids in one table, bad values and too many entries are errors
 /// naming the entry.
 #[test]
-fn req_build_004_material_errors_name_the_entry() {
+fn material_errors_name_the_entry() {
     let m = invalid_table(&format!("{}{}", mat("twin", None), mat("twin", None)));
     assert!(m.contains("duplicate") && m.contains("twin"), "{m}");
     for (field, value, want) in [
@@ -169,7 +169,7 @@ fn req_build_004_material_errors_name_the_entry() {
 /// A material whose `physical` is not a physical material, used by a part,
 /// is an error naming the part, the material and the value; the positive twin passes.
 #[test]
-fn req_build_004_unknown_physical_names_the_part() {
+fn unknown_physical_names_the_part() {
     let m = invalid_table(&format!(
         "{}{}",
         mat("gummy", Some("gumdrop")),
@@ -190,7 +190,7 @@ fn req_build_004_unknown_physical_names_the_part() {
 
 /// An id-less layout element is named by its array path.
 #[test]
-fn req_build_004_unknown_physical_names_layout_path() {
+fn unknown_physical_names_layout_path() {
     // Replace the built-in `rubber` entry with a bad physical: layout rubber posts use it.
     let t = ok_table(&mat("rubber", Some("rubbery")));
     let l = layout();
@@ -209,7 +209,7 @@ fn req_build_004_unknown_physical_names_layout_path() {
 /// A ball-touchable part whose material has no `physical` is an error
 /// naming the part; visual-only kinds accept it.
 #[test]
-fn req_build_004_touchable_without_physical_names_the_part() {
+fn touchable_without_physical_names_the_part() {
     for &k in PartKind::ALL {
         let src = format!(
             "{}{}",
@@ -228,7 +228,7 @@ fn req_build_004_touchable_without_physical_names_the_part() {
 /// Every ball-touchable part's physical material needs a pair with a ball
 /// material in the supplied physics defaults.
 #[test]
-fn req_build_004_missing_material_pair_names_the_part() {
+fn missing_material_pair_names_the_part() {
     let t = ok_table(&format!(
         "{}{}",
         mat("glassy", Some("acrylic")),
@@ -276,7 +276,7 @@ fn req_build_004_missing_material_pair_names_the_part() {
 
 /// An unknown material name is an error naming the part.
 #[test]
-fn req_build_004_unknown_material_names_the_part() {
+fn unknown_material_names_the_part() {
     let m = invalid_table(&part("mystery", "decoration", "material = \"unobtainium\""));
     assert!(m.contains("mystery") && m.contains("unobtainium"), "{m}");
     let m = invalid_table(&part(
@@ -290,7 +290,7 @@ fn req_build_004_unknown_material_names_the_part() {
 /// A layout element's material decides how it plays; a look that plays
 /// differently is an error naming the part, one that plays the same is accepted.
 #[test]
-fn req_build_004_layout_looks_and_plays_agree() {
+fn layout_looks_and_plays_agree() {
     let l = layout();
     for (bind, kind, material, ok) in [
         ("walls[0]", "wall", "wood_painted", true),
@@ -326,7 +326,7 @@ fn req_build_004_layout_looks_and_plays_agree() {
 
 /// `MaterialDef` round-trips through TOML with defaults filled.
 #[test]
-fn req_build_004_material_def_defaults() {
+fn material_def_defaults() {
     let t = ok_table(&mat("plain", None));
     let m: &MaterialDef = &t.materials[0];
     assert_eq!((m.metallic, m.roughness, m.alpha), (0.0, 0.5, 1.0));

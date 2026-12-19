@@ -269,7 +269,7 @@ fn diff_pct(
 /// opaque meshes are appended alongside the originals and when every mesh (opaque
 /// and transparent) has its winding replaced by the reverse.
 #[test]
-fn req_vis_001_apex_player_view_matches_with_reversed_winding_copies() {
+fn apex_player_view_matches_with_reversed_winding_copies() {
     let ctx = gpu();
     let (visuals, _snap) = apex_visuals();
     assert!(
@@ -644,7 +644,7 @@ fn render_synthetic_table(
 /// - with `"doubleSided": false`, the wall's back face is culled (shows dark floor/clear);
 /// - with `"doubleSided": true`, the wall's back face is drawn (bright red wall pixels appear).
 #[test]
-fn req_vis_001_table_renderer_propagates_double_sided_for_oblique_back_face() {
+fn table_renderer_propagates_double_sided_for_oblique_back_face() {
     let ctx = gpu();
 
     let (vis_false, img_false, p_bot, p_top) =

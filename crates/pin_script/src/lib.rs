@@ -174,7 +174,7 @@ mod tests {
     /// Unknown or missing extensions are refused under every
     /// feature set.
     #[test]
-    fn unknown_extension_is_unsupported_req_web_001() {
+    fn unknown_extension_is_unsupported() {
         let names = NameTables::default();
         for entry in ["rules.py", "rules", "dir.lua/rules"] {
             match load_backend(entry, b"", &names) {
@@ -189,7 +189,7 @@ mod tests {
     /// `UnsupportedBackend` naming the feature, never a panic.
     #[cfg(not(feature = "lua"))]
     #[test]
-    fn lua_off_is_unsupported_req_web_001() {
+    fn lua_off_is_unsupported() {
         let names = NameTables::default();
         for entry in ["rules.lua", "scripts/RULES.LUA"] {
             match load_backend(entry, b"function on_tick() end", &names) {
@@ -208,7 +208,7 @@ mod tests {
     /// case) is `UnsupportedBackend` naming the feature, never a panic.
     #[cfg(not(feature = "wasmtime"))]
     #[test]
-    fn wasm_off_is_unsupported_req_web_001() {
+    fn wasm_off_is_unsupported() {
         let names = NameTables::default();
         for entry in ["rules.wasm", "RULES.Wasm"] {
             let r = load_backend_with(

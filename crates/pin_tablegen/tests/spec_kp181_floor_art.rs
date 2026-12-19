@@ -40,7 +40,7 @@ fn art_index(scene: &GltfScene) -> usize {
 }
 
 #[test]
-fn req_vis_003_floor_uses_playfield_art_on_every_shipped_table() {
+fn floor_uses_playfield_art_on_every_shipped_table() {
     for (name, l, t) in sources() {
         let (_, sa, _, _) = load_pair(&format!("c1_{name}"), &l, &t);
         let i = art_index(&sa);
@@ -58,7 +58,7 @@ fn req_vis_003_floor_uses_playfield_art_on_every_shipped_table() {
 }
 
 #[test]
-fn req_vis_003_only_the_floor_references_art_and_rest_is_unchanged() {
+fn only_the_floor_references_art_and_rest_is_unchanged() {
     for (name, l, t) in sources() {
         let (sp, sa, _, _) = load_pair(&format!("c2_{name}"), &l, &t);
         let i = art_index(&sa);
@@ -97,7 +97,7 @@ fn req_vis_003_only_the_floor_references_art_and_rest_is_unchanged() {
 }
 
 #[test]
-fn req_vis_003_floor_is_physics_neutral_wood_collider() {
+fn floor_is_physics_neutral_wood_collider() {
     for (name, l, t) in sources() {
         let (sp, sa, _, _) = load_pair(&format!("c3_{name}"), &l, &t);
         let floor = sa.meshes.iter().find(|m| m.name == "floor").unwrap();
@@ -126,7 +126,7 @@ fn req_vis_003_floor_is_physics_neutral_wood_collider() {
 }
 
 #[test]
-fn req_vis_003_floor_and_deck_uvs_are_planar() {
+fn floor_and_deck_uvs_are_planar() {
     for (name, l, t) in sources() {
         let (_, sa, _, _) = load_pair(&format!("c4_{name}"), &l, &t);
         let floor = sa.meshes.iter().find(|m| m.name == "floor").unwrap();
@@ -161,7 +161,7 @@ fn req_vis_003_floor_and_deck_uvs_are_planar() {
 }
 
 #[test]
-fn req_vis_003_no_art_glb_is_unchanged_and_art_glb_is_deterministic() {
+fn no_art_glb_is_unchanged_and_art_glb_is_deterministic() {
     for (name, l, t) in sources() {
         let (sp, _, _, _) = load_pair(&format!("c5_{name}"), &l, &t);
         let floor = sp.meshes.iter().find(|m| m.name == "floor").unwrap();
@@ -179,7 +179,7 @@ fn req_vis_003_no_art_glb_is_unchanged_and_art_glb_is_deterministic() {
 }
 
 #[test]
-fn req_vis_003_glb_json_material_indices_are_valid() {
+fn glb_json_material_indices_are_valid() {
     for (name, l, t) in sources() {
         let (_, sa, _, art) = load_pair(&format!("c6_{name}"), &l, &t);
         let json = json_chunk(&art);
@@ -201,7 +201,7 @@ fn req_vis_003_glb_json_material_indices_are_valid() {
 }
 
 #[test]
-fn req_vis_003_random_and_mutated_glb_never_panic() {
+fn random_and_mutated_glb_never_panic() {
     let (l, t) = shipped_sources("greybox");
     let (_, art) = glbs(&l, &t);
     let s = Scratch::new("c7");

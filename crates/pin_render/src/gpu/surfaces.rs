@@ -1851,7 +1851,7 @@ mod present_once_tests {
     /// `SurfaceSet::render_with_present_hook` fires once, for the first
     /// presented playfield only; other roles never fire it.
     #[test]
-    fn req_lat_003_fires_once_for_the_first_playfield_only() {
+    fn fires_once_for_the_first_playfield_only() {
         let mut calls = 0u32;
         {
             let mut cb = || calls += 1;
@@ -1869,7 +1869,7 @@ mod present_once_tests {
 
     /// #198: a frame with no presented playfield never fires.
     #[test]
-    fn req_lat_003_no_playfield_present_no_call() {
+    fn no_playfield_present_no_call() {
         let mut calls = 0u32;
         {
             let mut cb = || calls += 1;
@@ -2062,7 +2062,7 @@ mod layer_target_tests {
 
     /// Playfield latency 1, secondary surfaces 2, rest unchanged.
     #[test]
-    fn req_lat_006_surface_config_frame_latency_per_role() {
+    fn surface_config_frame_latency_per_role() {
         let caps = wgpu::SurfaceCapabilities {
             formats: vec![F::Bgra8Unorm],
             present_modes: vec![wgpu::PresentMode::Fifo],

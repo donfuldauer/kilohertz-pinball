@@ -61,7 +61,7 @@ const EXPECTED: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn req_web_001_root_pins_are_exact() {
+fn root_pins_are_exact() {
     let root = read("Cargo.toml");
     let lines = additions(&root);
     for (name, want) in EXPECTED {
@@ -84,7 +84,7 @@ fn req_web_001_root_pins_are_exact() {
 }
 
 #[test]
-fn req_web_001_versions_toml_mirrors_the_pins() {
+fn versions_toml_mirrors_the_pins() {
     let root = read("Cargo.toml");
     let lines = additions(&root);
     let v = read("versions.toml");

@@ -77,7 +77,7 @@ fn texcoord_nodes(json: &Json) -> Vec<(String, bool)> {
 /// corners (0,1) (1,1) (1,0) (0,0)); `visual:` and every other node have
 /// none.
 #[test]
-fn req_vis_003_floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
+fn floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
     for (name, layout, table) in cases() {
         let g = generate_with_art(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let json = glb_json(&g.glb);
@@ -144,7 +144,7 @@ fn req_vis_003_floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
 /// physics material stays `wood`, and every other node, decks included,
 /// keeps its own flat material.
 #[test]
-fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
+fn playfield_art_material_texture_image_and_sampler() {
     for (name, layout, table) in cases() {
         let plain = generate(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let art = generate_with_art(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -275,7 +275,7 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
 /// material, the floor's glTF material index (#427 KP-181) and the
 /// floor/deck UVs differ.
 #[test]
-fn req_vis_003_generate_with_art_matches_generate_except_floor_texture() {
+fn generate_with_art_matches_generate_except_floor_texture() {
     for (name, layout, table) in cases() {
         let plain = generate(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let art = generate_with_art(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -304,7 +304,7 @@ fn req_vis_003_generate_with_art_matches_generate_except_floor_texture() {
 /// Brief 2: `generate` itself is unchanged: no TEXCOORD_0, no
 /// images, no textures, so every bundle without the kit still loads.
 #[test]
-fn req_vis_003_generate_has_no_texture_data_and_loads() {
+fn generate_has_no_texture_data_and_loads() {
     for (name, layout, table) in cases() {
         let plain = generate(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let text = glb_json_text(&plain.glb);

@@ -1125,7 +1125,7 @@ mod tests {
     /// the app once and stays `Loading` until `finish_load`; a rescan is a
     /// one-shot flag and scans nothing here; a stale id changes nothing.
     #[test]
-    fn req_view_006_browser_hand_off() {
+    fn browser_hand_off() {
         let d = dir("handoff");
         let path = d.join("config.toml");
         // A tables_dir the old executor would scan: the browser must not.
@@ -1192,7 +1192,7 @@ mod tests {
 
     /// KP-005: `set_tables` replaces the list and republishes.
     #[test]
-    fn req_view_006_set_tables_republishes() {
+    fn set_tables_republishes() {
         let d = dir("set_tables");
         let (mut c, _) = MenuController::load(d.join("config.toml"));
         let share = MenuShare::new();

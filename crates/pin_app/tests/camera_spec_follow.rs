@@ -67,7 +67,7 @@ fn ab(f: &MachineFrame) -> (BallState, BallState) {
 /// 1 vs 5 ms), at several times during and after the motion, for every
 /// following preset.
 #[test]
-fn req_cam_005_frame_rate_independent() {
+fn frame_rate_independent() {
     let f = greybox_frame();
     let (a, b) = ab(&f);
     assert!((dist(p64(a.position_m), p64(b.position_m)) - 0.4).abs() < 1e-6);
@@ -98,7 +98,7 @@ fn req_cam_005_frame_rate_independent() {
 /// screen position with no sign change of the screen-space error, and the
 /// eye is within 1 % of the step offset after 1.0 s.
 #[test]
-fn req_cam_005_critically_damped_no_overshoot() {
+fn critically_damped_no_overshoot() {
     let f = greybox_frame();
     let (a, b) = ab(&f);
     for p in FOLLOWING {
@@ -207,7 +207,7 @@ fn req_cam_005_critically_damped_no_overshoot() {
 /// the lowest; a higher ball changes nothing; when the lowest ball changes
 /// the camera moves toward the new one smoothly (no teleport).
 #[test]
-fn req_cam_005_tracks_lowest_ball() {
+fn tracks_lowest_ball() {
     let f = greybox_frame();
     let (lo, hi) = f.plan;
     let (w, l) = (hi[0] - lo[0], hi[1] - lo[1]);
@@ -257,7 +257,7 @@ fn req_cam_005_tracks_lowest_ball() {
 /// No balls. `update` with an empty slice never panics or
 /// produces NaN; the camera stays finite and comes to a stable rest.
 #[test]
-fn req_cam_005_no_balls_is_finite_and_rests() {
+fn no_balls_is_finite_and_rests() {
     let f = greybox_frame();
     for p in FOLLOWING {
         for (an, a) in ASPECTS {
@@ -571,37 +571,37 @@ fn replay_check(preset: CameraPreset, aspect: f32, an: &str) {
 /// (d) / issue acceptance criterion 2: Flipper Zone at 16:9 on
 /// the recorded game.
 #[test]
-fn req_cam_005_replay_flipper_zone_16_9() {
+fn replay_flipper_zone_16_9() {
     replay_check(CameraPreset::FlipperZone, 16.0 / 9.0, "16:9");
 }
 
 /// Flipper Zone at 9:16 on the recorded game.
 #[test]
-fn req_cam_005_replay_flipper_zone_9_16() {
+fn replay_flipper_zone_9_16() {
     replay_check(CameraPreset::FlipperZone, 9.0 / 16.0, "9:16");
 }
 
 /// Follow Close at 16:9 on the recorded game.
 #[test]
-fn req_cam_005_replay_follow_close_16_9() {
+fn replay_follow_close_16_9() {
     replay_check(CameraPreset::FollowClose, 16.0 / 9.0, "16:9");
 }
 
 /// Follow Close at 9:16 on the recorded game.
 #[test]
-fn req_cam_005_replay_follow_close_9_16() {
+fn replay_follow_close_9_16() {
     replay_check(CameraPreset::FollowClose, 9.0 / 16.0, "9:16");
 }
 
 /// Follow Wide at 16:9 on the recorded game.
 #[test]
-fn req_cam_005_replay_follow_wide_16_9() {
+fn replay_follow_wide_16_9() {
     replay_check(CameraPreset::FollowWide, 16.0 / 9.0, "16:9");
 }
 
 /// Follow Wide at 9:16 on the recorded game.
 #[test]
-fn req_cam_005_replay_follow_wide_9_16() {
+fn replay_follow_wide_9_16() {
     replay_check(CameraPreset::FollowWide, 9.0 / 16.0, "9:16");
 }
 
@@ -624,7 +624,7 @@ fn moving_ball(p: [f32; 3], v: [f32; 3]) -> BallState {
 /// replay's tick 14421, which the old both-ways rule dropped), is not
 /// captive; the captive ball at (330, 498.9) mm moving along the path is.
 #[test]
-fn req_cam_005_is_captive_newton_path() {
+fn is_captive_newton_path() {
     let paths = captive_paths();
     assert_eq!(paths.len(), 1, "one newton_ball mech: {paths:?}");
     let (p, d, l) = paths[0];
@@ -646,7 +646,7 @@ proptest! {
     /// the same ball moving across the path, or placed more than 3 mm
     /// behind the path's start (the old both-ways band), is not.
     #[test]
-    fn req_cam_005_prop_is_captive_one_way_and_moving_along(
+    fn prop_is_captive_one_way_and_moving_along(
         px in 0.05f32..0.45, py in 0.05f32..1.0, deg in 0.0f32..360.0,
         len in 0.02f32..0.08, t in 0.0f32..=1.0, off in -0.0025f32..0.0025,
         speed in -1.0f32..1.0, cross in 0.01f32..2.0, back in 0.004f32..0.05,
@@ -675,7 +675,7 @@ proptest! {
     /// give the same camera as 1 ms steps (within 1e-4), for random target
     /// pairs in the plan and every following preset.
     #[test]
-    fn req_cam_005_prop_random_step_splits(
+    fn prop_random_step_splits(
         steps in proptest::collection::vec(1u64..60, 1..40),
         fa in (0.05f32..0.95, 0.05f32..0.95),
         fb in (0.05f32..0.95, 0.05f32..0.95),
@@ -927,7 +927,7 @@ fn retarget_check(
 /// most the minimal correction plus 3 %; and some case exercises that
 /// extreme frame. Run both a single drain and a simultaneous double drain.
 #[test]
-fn req_cam_005_retarget_drain_to_far_ball() {
+fn retarget_drain_to_far_ball() {
     let mut extremes = 0;
     for name in TABLES {
         let f = table_frame(name);
@@ -963,7 +963,7 @@ fn req_cam_005_retarget_drain_to_far_ball() {
 /// exercises the guarantee on non-extreme frames (the ball outside the
 /// previous camera's kept area without being a new or a fast ball).
 #[test]
-fn req_cam_005_retarget_slow_outward_drift_at_edge() {
+fn retarget_slow_outward_drift_at_edge() {
     let mut edge = 0;
     for name in ["greybox", "apex_circuit"] {
         let f = table_frame(name);
@@ -1014,10 +1014,10 @@ fn req_cam_005_retarget_slow_outward_drift_at_edge() {
 /// held balls (both, then the far ball alone after the drain) fed at 1 ms
 /// steps and at 60 Hz (alternating 16 and 17 ms) give the same camera at
 /// every 60 Hz sample within 1e-4 (the tolerance of
-/// `req_cam_005_frame_rate_independent`), for every following preset at
+/// `frame_rate_independent`), for every following preset at
 /// 16:9 and 9:16, on the grey box and Apex Circuit.
 #[test]
-fn req_cam_005_retarget_frame_rate_independent() {
+fn retarget_frame_rate_independent() {
     for name in ["greybox", "apex_circuit"] {
         let f = table_frame(name);
         let t0 = 3000u64;

@@ -120,7 +120,7 @@ fn frame_weights(bin: &[u8]) -> Vec<u32> {
 /// bisected fuel boundaries = 82 lines, and every one of the brief's groups
 /// is present.
 #[test]
-fn corpus_has_82_lines_req_web_006() {
+fn corpus_has_82_lines() {
     let cases = the_corpus();
     assert_eq!(cases.len(), 79, "79 corpus modules");
     let mut names: Vec<&str> = cases.iter().map(|c| c.name).collect();
@@ -226,7 +226,7 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
 /// line, a load refusal naming `externref` (#171 / #173: no
 /// un-instrumented path). E = 79, C = 1, D = 1 stack + 1 refusal.
 #[test]
-fn adversarial_corpus_matches_base_golden_except_stack_lines_req_web_006() {
+fn adversarial_corpus_matches_base_golden_except_stack_lines() {
     watchdog("corpus", LONG, corpus_vs_golden);
 }
 
@@ -500,7 +500,7 @@ fn production_text(table: &str) -> String {
 /// maximum, verified with F and F - 1), and identical outcomes,
 /// queues, RNG and memory sizes for every callback.
 #[test]
-fn production_fuel_per_callback_unchanged_req_web_006() {
+fn production_fuel_per_callback_unchanged() {
     watchdog("production", LONG, || {
         for table in ["apex_circuit", "sky_deck"] {
             let file = format!("production_{table}.txt");
@@ -1420,7 +1420,7 @@ proptest! {
     /// backend's outcome class, kill point (host RNG draws), scores and
     /// per-call fuel equal raw wasmtime fuel on the original module.
     #[test]
-    fn backend_matches_raw_wasmtime_req_web_006(
+    fn backend_matches_raw_wasmtime(
         ops in prop::collection::vec(op_strategy(), 1..10),
         ns in prop::collection::vec(0u16..4_000, 1..3),
     ) {

@@ -191,7 +191,7 @@ mod tests {
 
     /// Every f32 NaN hashes as the canonical pattern `0x7fc0_0000`.
     #[test]
-    fn d9_req_web_002_f32_nan_hashes_canonically() {
+    fn d9_f32_nan_hashes_canonically() {
         let canonical = fnv1a64(&0x7fc0_0000u32.to_le_bytes());
         for v in f32_nans() {
             assert!(v.is_nan());
@@ -202,7 +202,7 @@ mod tests {
 
     /// Every f64 NaN hashes as the canonical pattern `0x7ff8_0000_0000_0000`.
     #[test]
-    fn d9_req_web_002_f64_nan_hashes_canonically() {
+    fn d9_f64_nan_hashes_canonically() {
         let canonical = fnv1a64(&0x7ff8_0000_0000_0000u64.to_le_bytes());
         for v in f64_nans() {
             assert!(v.is_nan());

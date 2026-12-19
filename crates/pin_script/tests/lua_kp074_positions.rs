@@ -198,7 +198,7 @@ fn check(p: i64) {
 
 /// KHZ 35: the acceptance example and the integer limits.
 #[test]
-fn khz35_req_web_005_sub_at_2_pow_32_is_empty() {
+fn khz35_sub_at_2_pow_32_is_empty() {
     assert_eq!(lua_eval("string.sub, 'hello', 2^32"), "");
     assert_eq!(lua_eval("string.sub, 'hello', -2^32"), "hello");
     assert_eq!(lua_eval("string.byte, 'hello', 2^32"), "");

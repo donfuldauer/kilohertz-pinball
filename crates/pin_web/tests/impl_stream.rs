@@ -24,19 +24,19 @@ fn passes(t: Table) {
 
 /// Apex Circuit's Lua stream reproduces.
 #[test]
-fn apex_circuit_stream_reproduces_req_web_005() {
+fn apex_circuit_stream_reproduces() {
     on_big_stack(|| passes(Table::ApexCircuit));
 }
 
 /// Sky Deck's Lua stream reproduces.
 #[test]
-fn sky_deck_stream_reproduces_req_web_005() {
+fn sky_deck_stream_reproduces() {
     on_big_stack(|| passes(Table::SkyDeck));
 }
 
 /// Feature Lab's Lua stream reproduces.
 #[test]
-fn feature_lab_stream_reproduces_req_web_005() {
+fn feature_lab_stream_reproduces() {
     on_big_stack(|| passes(Table::FeatureLab));
 }
 

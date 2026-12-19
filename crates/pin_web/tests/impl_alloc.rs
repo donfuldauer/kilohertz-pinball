@@ -28,19 +28,19 @@ fn check_table(t: Table) {
 
 /// R4: Apex Circuit, both backends.
 #[test]
-fn apex_circuit_step_1ms_allocates_nothing_req_web_003() {
+fn apex_circuit_step_1ms_allocates_nothing() {
     on_big_stack(|| check_table(Table::ApexCircuit));
 }
 
 /// R4: Sky Deck, both backends.
 #[test]
-fn sky_deck_step_1ms_allocates_nothing_req_web_003() {
+fn sky_deck_step_1ms_allocates_nothing() {
     on_big_stack(|| check_table(Table::SkyDeck));
 }
 
 /// R4: Feature Lab, both backends.
 #[test]
-fn feature_lab_step_1ms_allocates_nothing_req_web_003() {
+fn feature_lab_step_1ms_allocates_nothing() {
     on_big_stack(|| check_table(Table::FeatureLab));
 }
 

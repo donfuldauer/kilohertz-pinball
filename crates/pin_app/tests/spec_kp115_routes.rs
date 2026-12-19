@@ -75,7 +75,7 @@ fn runner(seed: u8, cases: u32) -> TestRunner {
 /// `show_pip || !backbox.0`; a Score PiP iff `show_pip || !backbox.1`. The
 /// function is deterministic (two calls agree).
 #[test]
-fn req_view_002_filter_pip_routes_property() {
+fn filter_pip_routes_property() {
     let strat = (
         proptest::collection::vec(route(), 0..8),
         any::<bool>(),
@@ -108,7 +108,7 @@ fn req_view_002_filter_pip_routes_property() {
 /// Deliverable 7: an empty list stays empty for every
 /// `show_pip` and backbox pair.
 #[test]
-fn req_view_002_filter_pip_routes_empty_input() {
+fn filter_pip_routes_empty_input() {
     for show_pip in [false, true] {
         for bb in [(false, false), (false, true), (true, false), (true, true)] {
             assert!(filter_pip_routes(Vec::new(), show_pip, bb).is_empty());
@@ -125,7 +125,7 @@ fn req_view_002_filter_pip_routes_empty_input() {
 /// single-window playfield window (playfield first, two PiPs) keeps no
 /// route by default and both with `show_pip`.
 #[test]
-fn req_view_002_filter_pip_routes_default_removes_the_two_pips() {
+fn filter_pip_routes_default_removes_the_two_pips() {
     let size = (1920u32, 1080u32);
     let viewports = [
         (SurfaceRole::Score, Rect::new(0, 0, 1920, 1080)),
@@ -207,7 +207,7 @@ fn cabinet_routes(backglass: Option<usize>, score: Option<usize>) -> Vec<Display
 /// and a plan giving both displays their own windows has one dedicated
 /// route per display.
 #[test]
-fn req_view_003_cabinet_mode_keeps_dedicated_routes() {
+fn cabinet_mode_keeps_dedicated_routes() {
     for (bg, sc) in [
         (Some(1), Some(2)),
         (Some(1), None),
@@ -247,7 +247,7 @@ fn req_view_003_cabinet_mode_keeps_dedicated_routes() {
 /// do not depend on `show_pip`: `topology_mode()` is equal for `show_pip`
 /// true and false.
 #[test]
-fn req_view_003_topology_mode_ignores_show_pip() {
+fn topology_mode_ignores_show_pip() {
     for mode in [DisplayMode::Single, DisplayMode::Multi] {
         for (bg, sc) in [
             (None, None),
@@ -274,6 +274,6 @@ fn req_view_003_topology_mode_ignores_show_pip() {
 /// Pinned item a: `TableRenderOptions::default()` draws the
 /// displays on the backbox.
 #[test]
-fn req_view_002_render_options_default_draws_backbox_displays() {
+fn render_options_default_draws_backbox_displays() {
     assert!(TableRenderOptions::default().backbox_displays);
 }

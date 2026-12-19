@@ -66,7 +66,7 @@ const BACKBOX_OUT: [CameraPreset; 4] = [
 /// their names; Custom and Cabinet are not in the desktop cycle; only the
 /// three ball-following presets follow.
 #[test]
-fn req_cam_001_desktop_order_names_and_following() {
+fn desktop_order_names_and_following() {
     assert_eq!(CameraPreset::DESKTOP.len(), 12);
     assert_eq!(CameraPreset::DESKTOP, ORDER);
     for (p, n) in ORDER.iter().zip(NAMES.iter()) {
@@ -92,7 +92,7 @@ fn req_cam_001_desktop_order_names_and_following() {
 /// The twelve static cameras at 16:9 are pairwise distinct
 /// views (eye, view direction or field of view differ), on every table.
 #[test]
-fn req_cam_001_twelve_static_cameras_are_distinct() {
+fn twelve_static_cameras_are_distinct() {
     for t in TABLES {
         let f = table_frame(t);
         let cams: Vec<PbrCamera> = ORDER
@@ -121,7 +121,7 @@ fn req_cam_001_twelve_static_cameras_are_distinct() {
 /// Standard shows the backbox above the playfield; Left / Right
 /// Three-Quarter eyes are left / right of the playfield centre.
 #[test]
-fn req_cam_001_view_directions() {
+fn view_directions() {
     for t in TABLES {
         let f = table_frame(t);
         let a = 16.0 / 9.0;
@@ -246,7 +246,7 @@ fn check_static(cam: &PbrCamera, f: &MachineFrame, p: CameraPreset, aspect: f32,
 /// playfield; High Overhead, Top-Down and Close Playfield keep the backbox
 /// out of frame; Close Playfield fills the frame height.
 #[test]
-fn req_cam_007_static_presets_keep_in_frame_all_tables_and_aspects() {
+fn static_presets_keep_in_frame_all_tables_and_aspects() {
     for t in TABLES {
         let f = table_frame(t);
         for p in ORDER.iter().copied().filter(|p| !p.is_following()) {
@@ -279,7 +279,7 @@ fn req_cam_007_static_presets_keep_in_frame_all_tables_and_aspects() {
 /// at the five aspects on the four tables; Follow Close keeps the backbox
 /// out of frame; the near plane never cuts geometry.
 #[test]
-fn req_cam_007_following_presets_keep_in_frame_all_tables_and_aspects() {
+fn following_presets_keep_in_frame_all_tables_and_aspects() {
     let mut failures: Vec<String> = Vec::new();
     let mut cases = 0usize;
     for t in TABLES {
@@ -370,7 +370,7 @@ fn px(cam: &PbrCamera, p: [f64; 3]) -> [f64; 2] {
 /// Deg270; a point 0.1 m above the plane is displaced away from the eye's
 /// foot (parallax); the preset is not in the desktop cycle.
 #[test]
-fn req_cam_004_cabinet_flat_monitor() {
+fn cabinet_flat_monitor() {
     assert!(!CameraPreset::DESKTOP.contains(&CameraPreset::Cabinet));
     let rots = [
         ScreenRotation::Deg0,
@@ -469,7 +469,7 @@ fn req_cam_004_cabinet_flat_monitor() {
 /// R11: a non-finite eye point or one on or below the
 /// playfield never panics and gives a finite camera.
 #[test]
-fn req_cam_004_cabinet_bad_eye_is_finite() {
+fn cabinet_bad_eye_is_finite() {
     let f = greybox_frame();
     let bad = [
         [f32::NAN, 0.3, 0.8],
@@ -515,7 +515,7 @@ proptest! {
     /// desktop preset keeps its keep-set inside with the 2 % margin and the
     /// camera is finite.
     #[test]
-    fn req_cam_007_prop_static_presets_keep_in_frame(
+    fn prop_static_presets_keep_in_frame(
         aspect in 0.3f32..4.0,
         w in 0.2f32..1.0,
         l in 0.4f32..2.0,
@@ -598,7 +598,7 @@ fn rim_clearance(eye: [f64; 3], p: [f64; 3], rim: [f64; 2]) -> Option<f64> {
 /// settled on balls from 0.10 L up the table) lie on a segment to the eye
 /// that passes above the bar's rear top edge.
 #[test]
-fn req_cam_001_playfield_not_hidden_by_lockdown_bar() {
+fn playfield_not_hidden_by_lockdown_bar() {
     use pin_core::schema::cabinet::{CabinetGeometry, preset_ids};
     let mut failures: Vec<String> = Vec::new();
     let mut cases = 0usize;

@@ -1555,7 +1555,7 @@ const GLIBC_VECTORS: &[(&str, u64, &str)] = &[
 /// normalise them), trailing-zero trimming without a precision (MSVC prints
 /// all 13 digits), and inf/NaN under the `0` flag (padded with spaces).
 #[test]
-fn req_web_005_format_a_matches_glibc_vectors() {
+fn format_a_matches_glibc_vectors() {
     let lua = lua();
     let fmt = format_fn(&lua);
     let mut bad = Vec::new();
@@ -1577,7 +1577,7 @@ fn req_web_005_format_a_matches_glibc_vectors() {
 /// NaN with its sign bit set prints without the sign (KHZ 36) while flags and
 /// width still apply.
 #[test]
-fn req_web_005_format_a_ties_carries_and_nan_sign() {
+fn format_a_ties_carries_and_nan_sign() {
     let lua = lua();
     let fmt = format_fn(&lua);
     let cases: &[(&str, u64, &str)] = &[
@@ -1611,7 +1611,7 @@ fn req_web_005_format_a_ties_carries_and_nan_sign() {
 /// KHZ 30: `%q` of a float goes through the same formatter
 /// (`%a`, no precision), so it is glibc's text too.
 #[test]
-fn req_web_005_format_q_of_floats_matches_glibc() {
+fn format_q_of_floats_matches_glibc() {
     let lua = lua();
     let fmt = format_fn(&lua);
     let cases: &[(u64, &str)] = &[
@@ -1676,7 +1676,7 @@ fn c_function<'a>(src: &'a str, signature: &str) -> &'a str {
 /// behavioural evidence); it fails if a later edit reintroduces a printf
 /// fallback on any path.
 #[test]
-fn req_web_005_format_a_path_has_no_printf() {
+fn format_a_path_has_no_printf() {
     let num = strip_c_comments(&lua_src("lkhznum.c"));
     assert!(
         !num.contains("printf"),
@@ -1741,7 +1741,7 @@ fn open_conditionals(src: &str) -> i32 {
 /// (`pin_script` has no `cc` dev-dependency to compile `lmathlib.c` with
 /// `-DLUA_USE_WINDOWS` here; that check was run by hand, see #305.)
 #[test]
-fn req_web_005_math_log_base_two_is_unconditional() {
+fn math_log_base_two_is_unconditional() {
     let math = strip_c_comments(&lua_src("lmathlib.c"));
     let body = c_function(&math, "static int math_log (lua_State *L) {");
     assert!(
@@ -1773,7 +1773,7 @@ fn req_web_005_math_log_base_two_is_unconditional() {
 /// variable holding either). The same for base 10 against `log10`. This is
 /// the behaviour the MSVC build lost.
 #[test]
-fn req_web_005_math_log_base_two_is_log2_not_a_quotient() {
+fn math_log_base_two_is_log2_not_a_quotient() {
     let lua = lua();
     let f: Function = lua
         .load(
@@ -1885,7 +1885,7 @@ proptest! {
     /// precision, so exactly) read back to the same bits with `tonumber`.
     /// Runs on every target.
     #[test]
-    fn req_web_005_format_a_random_formats_are_bounded(
+    fn format_a_random_formats_are_bounded(
         cases in prop::collection::vec((a_format(), a_bits()), 64),
     ) {
         let lua = lua();
@@ -1914,7 +1914,7 @@ proptest! {
     /// for random subnormal, negative and positive normal inputs (the
     /// classes `lua_kp073_math` samples only by chance).
     #[test]
-    fn req_web_005_log2_log10_pow_equal_libm_by_class(
+    fn log2_log10_pow_equal_libm_by_class(
         m in any::<u64>(),
         class in 0u8..4,
         y in any::<u64>(),
@@ -1945,7 +1945,7 @@ proptest! {
     /// `a` either formats or raises a Lua error (from `checkformat`); it never
     /// panics or overflows, whatever the bits.
     #[test]
-    fn req_web_005_format_a_random_spec_bytes_never_panic(
+    fn format_a_random_spec_bytes_never_panic(
         spec in prop::collection::vec(prop::sample::select(b"-+ #0123456789.aAx".to_vec()), 0..8),
         bits in any::<u64>(),
     ) {
@@ -1991,7 +1991,7 @@ mod glibc {
     /// The hard-coded vectors still equal this glibc (they were generated
     /// from it; a mismatch here means the C library changed, not Lua).
     #[test]
-    fn req_web_005_vectors_equal_this_glibc() {
+    fn vectors_equal_this_glibc() {
         for (f, bits, want) in GLIBC_VECTORS {
             assert_eq!(
                 glibc_text(f, f64::from_bits(*bits)),
@@ -2009,7 +2009,7 @@ mod glibc {
         /// ties weighted), flags, widths and precisions. Only a NaN's sign
         /// differs by design (KHZ 36), so the reference formats `|NaN|`.
         #[test]
-        fn req_web_005_format_a_equals_glibc_snprintf(
+        fn format_a_equals_glibc_snprintf(
             cases in prop::collection::vec((a_format(), a_bits()), 128),
         ) {
             let lua = lua();
@@ -2026,9 +2026,9 @@ mod glibc {
     /// (`fixtures/kp140_glibc_nonfinite.tsv`) still equal this glibc, for
     /// every row including `%F` and `%.14g` (generated from it; a mismatch
     /// here means the C library changed, not Lua). Added beside
-    /// `req_web_005_vectors_equal_this_glibc`, which is left unchanged.
+    /// `vectors_equal_this_glibc`, which is left unchanged.
     #[test]
-    fn req_web_005_nonfinite_vectors_equal_this_glibc() {
+    fn nonfinite_vectors_equal_this_glibc() {
         let rows = nonfinite_vectors();
         assert!(rows.len() >= 3750, "{} rows", rows.len());
         for (f, bits, want) in rows {
@@ -2050,7 +2050,7 @@ mod glibc {
         /// checkformat-valid flags, widths and precisions; and the Rust model
         /// of glibc's rule agrees with glibc on the same cases.
         #[test]
-        fn req_web_005_nonfinite_text_equals_glibc_snprintf(
+        fn nonfinite_text_equals_glibc_snprintf(
             cases in prop::collection::vec((float_format(), nonfinite_bits()), 64),
         ) {
             let lua = lua();
@@ -2187,7 +2187,7 @@ fn nonfinite_bits() -> impl Strategy<Value = u64> {
 /// writes a signalling NaN as `nan(snan)`. `tostring` and `..` are checked
 /// against the `%.14g` rows.
 #[test]
-fn req_web_005_nonfinite_format_matches_glibc_vectors() {
+fn nonfinite_format_matches_glibc_vectors() {
     let lua = lua();
     let fmt = format_fn(&lua);
     let tostring: Function = lua.globals().get("tostring").unwrap();
@@ -2233,7 +2233,7 @@ fn req_web_005_nonfinite_format_matches_glibc_vectors() {
 /// Lua from their bits, are `nan` (the MSVC UCRT writes `nan(snan)`), and
 /// infinities keep their sign and get no `.0`.
 #[test]
-fn req_web_005_tostring_of_signalling_nan_is_nan() {
+fn tostring_of_signalling_nan_is_nan() {
     let lua = lua();
     let f: Function = lua
         .load(
@@ -2284,7 +2284,7 @@ fn req_web_005_tostring_of_signalling_nan_is_nan() {
 /// `tostring`, `..`, `%s`), it comes before `lua_number2str(`; and
 /// `khz_number2strx` (`%a`) writes inf and NaN through the same helper.
 #[test]
-fn req_web_005_nonfinite_text_precedes_platform_printf() {
+fn nonfinite_text_precedes_platform_printf() {
     let str_lib = strip_c_comments(&lua_src("lstrlib.c"));
     let efg = {
         let start = str_lib
@@ -2328,7 +2328,7 @@ proptest! {
     /// `tostring` and `..` of the same values, equal the Rust model of
     /// glibc's rule (`nonfinite_model`), whatever the platform printf does.
     #[test]
-    fn req_web_005_nonfinite_text_equals_glibc_model(
+    fn nonfinite_text_equals_glibc_model(
         cases in prop::collection::vec((float_format(), nonfinite_bits()), 64),
     ) {
         let lua = lua();
@@ -2595,7 +2595,7 @@ return cols
     /// the column and prints the first 8 differing floats of it with the
     /// expected glibc text from the fixture (at most 40 lines in all).
     #[test]
-    fn req_web_005_format_columns_equal_glibc_golden() {
+    fn format_columns_equal_glibc_golden() {
         let xs = sample_floats(10_000, 0x5eed_f10a);
         let cols = lua_columns(&xs);
         assert_eq!(cols.len(), COLUMNS.len());
@@ -2664,7 +2664,7 @@ return cols
     /// The expected texts (fixture plus model) hash to the golden hashes, so
     /// the expected text in a mismatch report is the golden's.
     #[test]
-    fn req_web_005_format_columns_expected_text_matches_golden_hashes() {
+    fn format_columns_expected_text_matches_golden_hashes() {
         let xs = sample_floats(10_000, 0x5eed_f10a);
         let expected = glibc_columns(&xs);
         for (ci, name) in COLUMNS.iter().enumerate() {
@@ -2915,7 +2915,7 @@ mod g_strip {
     /// through `string.format`, equal glibc's text on every target; the
     /// Rust model gives the same text.
     #[test]
-    fn req_web_005_format_g_strips_trailing_zeros_vectors() {
+    fn format_g_strips_trailing_zeros_vectors() {
         let lua = lua();
         let fmt = format_fn(&lua);
         for (f, x, want) in g_vectors() {
@@ -2930,7 +2930,7 @@ mod g_strip {
     /// glibc's `%.14g` text plus `.0`, and `string.format('%.14g')` of each
     /// is glibc's text, on every target.
     #[test]
-    fn req_web_005_tostring_of_mac_failures_is_glibc_text() {
+    fn tostring_of_mac_failures_is_glibc_text() {
         let lua = lua();
         let fmt = format_fn(&lua);
         let tostring: Function = lua.globals().get("tostring").unwrap();
@@ -3023,7 +3023,7 @@ mod g_strip {
     /// `%g` on every target, and `tostring` / `..` equal `%.14g` plus the
     /// `.0` rule.
     #[test]
-    fn req_web_005_format_g_equals_glibc_model_sweep() {
+    fn format_g_equals_glibc_model_sweep() {
         let mut bad = Vec::new();
         run_sweep(&mut |f, x, got| {
             let want = g_model(f, x);
@@ -3081,7 +3081,7 @@ mod g_strip {
     /// random finite values: `string.format` stays bounded and equals the
     /// glibc model on every target.
     #[test]
-    fn req_web_005_format_g_random_specs_equal_glibc_model() {
+    fn format_g_random_specs_equal_glibc_model() {
         let lua: Lua = lua();
         let fmt = format_fn(&lua);
         let mut r = Pcg32::seed_from_u64(0x3054);
@@ -3103,7 +3103,7 @@ mod g_strip {
     /// integer check; `lkhznum.c` (code, and the comment and body of
     /// `khz_gstrip`) has no `printf`; `luaconf.h` declares the helper.
     #[test]
-    fn req_web_005_g_text_is_stripped_by_khz_code_after_platform_printf() {
+    fn g_text_is_stripped_by_khz_code_after_platform_printf() {
         let str_lib = strip_c_comments(&lua_src("lstrlib.c"));
         let efg = {
             let start = str_lib
@@ -3210,7 +3210,7 @@ mod g_strip {
         /// the other targets are checked against is glibc's rule), and
         /// `tostring` equals `snprintf("%.14g")` plus the `.0` rule.
         #[test]
-        fn req_web_005_format_g_equals_glibc_snprintf() {
+        fn format_g_equals_glibc_snprintf() {
             let lua = lua();
             let fmt = format_fn(&lua);
             let tostring: Function = lua.globals().get("tostring").unwrap();

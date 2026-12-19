@@ -34,7 +34,7 @@ fn pkg_dir() -> Result<PathBuf, String> {
 /// check and the JIT verdicts; `frame_tick_count` refuses bad counts with
 /// `ERR` text; nothing throws.
 #[test]
-fn req_web_009_selftest_passes_in_node() {
+fn selftest_passes_in_node() {
     let require = std::env::var("PIN_REQUIRE_NODE").is_ok_and(|v| v == "1");
     let pkg = match pkg_dir() {
         Ok(p) => p,
@@ -43,7 +43,7 @@ fn req_web_009_selftest_passes_in_node() {
                 !require,
                 "PIN_REQUIRE_NODE=1 but the Node self-test cannot run: {why}"
             );
-            eprintln!("SKIP req_web_009_selftest_passes_in_node (Node self-test NOT run): {why}");
+            eprintln!("SKIP selftest_passes_in_node (Node self-test NOT run): {why}");
             return;
         }
     };

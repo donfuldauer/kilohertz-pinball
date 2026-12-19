@@ -17,7 +17,7 @@ use spec_kp033_support::*;
 /// accepted placements put the levelers on the floor or the playfield's
 /// front edge at 0.80 m.
 #[test]
-fn req_cab_001_greybox_cabinet_aligns_with_machine_frame() {
+fn greybox_cabinet_aligns_with_machine_frame() {
     let t = greybox();
     let f = frame_of(&t.visuals);
     let g = default_geometry();
@@ -49,7 +49,7 @@ proptest! {
     /// generated cabinet's nodes meet the preset's `MachineFrame` boxes
     /// within 1 mm (`alignment_failures`), and the frame is finite.
     #[test]
-    fn req_cab_001_any_preset_aligns_with_machine_frame(idx in 0usize..64, pitch in 3.0f32..8.0) {
+    fn any_preset_aligns_with_machine_frame(idx in 0usize..64, pitch in 3.0f32..8.0) {
         let ids = preset_ids();
         prop_assume!(!ids.is_empty());
         let id = ids[idx % ids.len()];
@@ -79,7 +79,7 @@ proptest! {
     /// no more pure-black pixels (where a NaN or infinity lands after the
     /// post chain) than the rest frame plus 0.5 % of the image.
     #[test]
-    fn req_view_005_random_flipper_states_render_finite(
+    fn random_flipper_states_render_finite(
         angles in proptest::array::uniform3(-1.5f32..1.5),
         coils in proptest::array::uniform3(any::<bool>()),
     ) {

@@ -54,7 +54,7 @@ fn assert_gravity(g: [f64; 3], pitch: f64, roll: f64, label: &str) {
 /// g = 9.81·(0, −sin 6.5°, −cos 6.5°) within 1e-5 relative, x exactly 0,
 /// norm 9.81 within 1e-6.
 #[test]
-fn req_cab_008_default_and_preset_gravity_is_6_5_deg_level() {
+fn default_and_preset_gravity_is_6_5_deg_level() {
     on_sim_thread(|| {
         let theta = DEFAULT_PITCH_DEG * DEG;
         // (a) the fixture without cabinet.toml (unmodified, and with quiet rules).
@@ -91,7 +91,7 @@ fn req_cab_008_default_and_preset_gravity_is_6_5_deg_level() {
 /// equals the formula for that attitude, and `meta.pitch_deg = 6.5` still
 /// loads (the validator, not the sim, polices it).
 #[test]
-fn req_cab_008_rear_levelers_set_pitch_per_appendix_a4() {
+fn rear_levelers_set_pitch_per_appendix_a4() {
     on_sim_thread(|| {
         for p in PRESETS {
             check_preset_data(&p);
@@ -149,7 +149,7 @@ fn req_cab_008_rear_levelers_set_pitch_per_appendix_a4() {
 /// brief's example): θ = 6.5° + atan2(10, 1239) by hand (Sy = 1315 − 2·38),
 /// and the down-table gravity component grows.
 #[test]
-fn req_cab_008_rear_plus_10mm_example() {
+fn rear_plus_10mm_example() {
     on_sim_thread(|| {
         let p = preset_data("classic_standard");
         check_preset_data(&p);
@@ -184,7 +184,7 @@ fn req_cab_008_rear_plus_10mm_example() {
 /// Right legs +2.0 mm: φ = atan2(2.0, Sx), g.x = −9.81·sin φ < 0, pitch
 /// unchanged.
 #[test]
-fn req_cab_008_right_levelers_roll_toward_left() {
+fn right_levelers_roll_toward_left() {
     on_sim_thread(|| {
         for p in PRESETS {
             check_preset_data(&p);
@@ -301,7 +301,7 @@ fn roll(bundle: &std::path::Path) -> Roll {
 /// (`[physics] rolling_resistance = 0`): the literal 5/7·g·sin θ, θ the
 /// derived default pitch, over more than 1 m of flat open deck.
 #[test]
-fn req_cab_008_rolling_acceleration_literal_with_zero_resistance() {
+fn rolling_acceleration_literal_with_zero_resistance() {
     on_sim_thread(|| {
         let (theta, phi) = default_attitude();
         assert!((theta - 6.5 * DEG).abs() < 1e-9 && phi == 0.0);
@@ -327,7 +327,7 @@ fn req_cab_008_rolling_acceleration_literal_with_zero_resistance() {
 /// Acceptance with the builtin rolling resistance c (the table
 /// has no `[physics]`): a = 5/7·g·(sin θ − c·cos θ) within 0.1 %.
 #[test]
-fn req_cab_008_rolling_acceleration_with_default_resistance() {
+fn rolling_acceleration_with_default_resistance() {
     on_sim_thread(|| {
         let (theta, _) = default_attitude();
         let c = f64::from(PhysicsDefaults::builtin().resolve(None).rolling_resistance);
@@ -356,7 +356,7 @@ fn req_cab_008_rolling_acceleration_with_default_resistance() {
 /// c = 0; the fitted −x acceleration equals 5/7·g·sin φ within 1 % and the
 /// ball drifts toward −x. The along-table acceleration is 5/7·g·cos φ·sin θ.
 #[test]
-fn req_cab_008_lateral_drift_with_2mm_leveler_difference() {
+fn lateral_drift_with_2mm_leveler_difference() {
     on_sim_thread(|| {
         let p = preset_data("classic_standard");
         let e = Extensions {
@@ -396,7 +396,7 @@ fn req_cab_008_lateral_drift_with_2mm_leveler_difference() {
 /// "Every preset is level side to side": with the default
 /// cabinet the same run drifts sideways by less than 1e-4 m.
 #[test]
-fn req_cab_008_default_cabinet_has_no_sideways_drift() {
+fn default_cabinet_has_no_sideways_drift() {
     on_sim_thread(|| {
         for (tag, c) in [("item5_level_c0", Some(0.0)), ("item5_level_cdef", None)] {
             let b = open_deck_bundle(tag, c, None);
@@ -415,7 +415,7 @@ fn req_cab_008_default_cabinet_has_no_sideways_drift() {
 /// bit-identical gravity and equal `state_hash` after 2000 ticks with the
 /// same spawn.
 #[test]
-fn req_cab_008_gravity_and_play_are_deterministic() {
+fn gravity_and_play_are_deterministic() {
     on_sim_thread(|| {
         let p = preset_data("classic_standard");
         for (tag, cab) in [
@@ -455,7 +455,7 @@ fn req_cab_008_gravity_and_play_are_deterministic() {
 /// the down-table acceleration grows by sin θ₂ / sin θ₁ within 0.5 %
 /// (c = 0). Swept over several rear extensions (R7).
 #[test]
-fn req_cab_008_rear_levelers_change_play_and_scale_acceleration() {
+fn rear_levelers_change_play_and_scale_acceleration() {
     on_sim_thread(|| {
         let p = preset_data("classic_standard");
         let base_b = open_deck_bundle("item6_base", Some(0.0), None);
@@ -514,7 +514,7 @@ fn expect_cabinet_build_error(bytes: &[u8], tag: &str) -> Result<(), String> {
 /// extension_max`) and R11: each hostile `cabinet.toml` is a
 /// `SimError::Build` naming `cabinet.toml`, no panic.
 #[test]
-fn req_cab_008_hostile_cabinet_toml_is_a_build_error() {
+fn hostile_cabinet_toml_is_a_build_error() {
     on_sim_thread(|| {
         let cases: [(&str, &str); 8] = [
             (
@@ -574,7 +574,7 @@ fn splitmix(state: &mut u64) -> u64 {
 /// text after a valid header) never panic and each is a `SimError::Build`
 /// naming `cabinet.toml`.
 #[test]
-fn req_cab_008_random_cabinet_bytes_are_build_errors() {
+fn random_cabinet_bytes_are_build_errors() {
     on_sim_thread(|| {
         const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyz_.0123456789 =[]{}\"',\n-+#\t";
         let header = b"schema_version = 1\npreset = \"classic_standard\"\n";
@@ -618,7 +618,7 @@ fn req_cab_008_random_cabinet_bytes_are_build_errors() {
 /// when the rear pair is longer than the front (and stay when equal), and g.x is negative / positive / zero as the
 /// right pair is longer / shorter / equal to the left.
 #[test]
-fn req_cab_008_prop_leveler_quadruples() {
+fn prop_leveler_quadruples() {
     on_sim_thread(|| {
         let level = DEFAULT_PITCH_DEG * DEG;
         let mut runner = TestRunner::new(PtConfig {

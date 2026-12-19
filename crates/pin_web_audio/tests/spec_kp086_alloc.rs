@@ -60,7 +60,7 @@ fn count<R>(f: impl FnOnce() -> R) -> (R, u64) {
 /// R4: 0 allocations in `pwa_render`, `pwa_trigger` and
 /// `pwa_submit` after setup, from the very first render.
 #[test]
-fn req_web_022_r4_render_trigger_submit_allocate_nothing() {
+fn r4_render_trigger_submit_allocate_nothing() {
     let mut e = Eng::new(48_000, 128, 8, 64).unwrap();
     assert_eq!(e.register(0, 0, 2, &noise(20_000, 1)), 0);
     assert_eq!(e.register(1, 1, 1, &noise(3_000, 2)), 0);

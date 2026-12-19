@@ -9,7 +9,7 @@ use pin_core::schema::parts::{DEFAULT_MOTIF, ThemeDef};
 /// Without `[theme]` the effective theme is `meta.name`, the valid
 /// `meta.palette` entries (unvalidated as before), the default motif and no fonts.
 #[test]
-fn req_build_005_theme_falls_back_to_meta() {
+fn theme_falls_back_to_meta() {
     let t = ok_table("");
     assert!(t.theme.is_none());
     let th = t.effective_theme();
@@ -30,7 +30,7 @@ fn req_build_005_theme_falls_back_to_meta() {
 
 /// `theme.palette` replaces `meta.palette`; the other fields are taken as given.
 #[test]
-fn req_build_003_theme_fields_win() {
+fn theme_fields_win() {
     let t = table(PARTS_TABLE).unwrap();
     let th = t.effective_theme();
     assert_eq!(th.title, "Parts Demo");
@@ -55,7 +55,7 @@ fn req_build_003_theme_fields_win() {
 
 /// Bounds and errors naming the key.
 #[test]
-fn req_build_003_theme_validation_names_the_key() {
+fn theme_validation_names_the_key() {
     let sixteen: Vec<String> = (0..16).map(|i| format!("\"#0000{i:02x}\"")).collect();
     ok_table(&format!("[theme]\npalette = [{}]\n", sixteen.join(", ")));
     for (src, want) in [
@@ -112,7 +112,7 @@ fn req_build_003_theme_validation_names_the_key() {
 
 /// Unknown theme keys are parse errors.
 #[test]
-fn req_build_005_theme_unknown_key() {
+fn theme_unknown_key() {
     assert!(matches!(
         table(&kp010_common::minimal_table(
             "[theme]\ncolour = \"#000000\"\n"

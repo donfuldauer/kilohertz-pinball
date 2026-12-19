@@ -75,7 +75,7 @@ fn node_tops(keep: impl Fn(&str) -> bool) -> Vec<(String, f32)> {
 /// are clean on the built bundle (no clearance error or warning, no
 /// undrawn collider, collider/visual mismatch or drawn pass-through).
 #[test]
-fn req_vis_001_006_validator_clean() {
+fn both_validators_are_clean_on_the_built_bundle() {
     let vfs = Vfs::open(apex_bundle()).unwrap();
     let clearance = pin_tablegen::clearance::validate_bundle(&vfs).unwrap();
     assert!(clearance.errors.is_empty(), "{:?}", clearance.errors);
@@ -94,7 +94,7 @@ fn req_vis_001_006_validator_clean() {
 /// nothing overridden, the derived pitch equal to `meta.pitch_deg`, the
 /// playfield size of the body style, and the table inside the cabinet.
 #[test]
-fn req_cab_006_classic_standard_cabinet() {
+fn classic_standard_cabinet() {
     let text = std::fs::read_to_string(apex_bundle().join("cabinet.toml")).expect("in bundle");
     assert_eq!(
         text,
@@ -150,7 +150,7 @@ fn table_has_a_theme() {
 /// ball diameters) and no taller; only the cabinet's outer wall rises to
 /// the glass; the glass clears every drawn or collided part.
 #[test]
-fn req_vis_006_real_wall_heights() {
+fn real_wall_heights() {
     let l = layout();
     assert_eq!(l.playfield.wall_height, 35.0);
     let glass = glass_mm();
@@ -233,7 +233,7 @@ type Upper = (String, [f32; 2], [f32; 2], f32, f32);
 /// clearance (part bottom minus wall top). The minimum must be at least
 /// 27 mm; in v2 no such part is above any wall at all.
 #[test]
-fn req_vis_006_ramp_and_deck_clearance() {
+fn ramp_and_deck_clearance() {
     let l = layout();
     let t = table();
     // (id, plan segment, bottom z, plan half-width): a wireform rail's tube
@@ -331,7 +331,7 @@ const PLUNGE_PATH: [[f32; 2]; 5] = [
 /// a visible cap in the playfield mesh, and its insert (`magnet_lamp`, an
 /// insert lamp) is beside it.
 #[test]
-fn req_tbl_002_magnet_off_the_plunge_path_and_marked() {
+fn magnet_off_the_plunge_path_and_marked() {
     let t = table();
     assert_eq!(t.magnets.len(), 1);
     let m = &t.magnets[0];

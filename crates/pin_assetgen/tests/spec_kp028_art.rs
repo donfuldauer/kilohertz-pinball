@@ -37,7 +37,7 @@ fn diff(a: &Image, b: &Image) -> Vec<(u32, u32)> {
 /// 2048 mm, image = round(width*s) x round(length*s), RGB, no side above
 /// 2048 px.
 #[test]
-fn req_vis_003_art_frame_size_and_scale() {
+fn art_frame_size_and_scale() {
     let t = fixture_table();
     for (w, l) in [
         (514.0f32, 1070.0f32),
@@ -75,7 +75,7 @@ fn req_vis_003_art_frame_size_and_scale() {
 /// points[0] against travel) is exactly palette_color(meta, 2). Swept over
 /// two palettes and two lane sets.
 #[test]
-fn req_vis_003_lane_outlines_and_arrows() {
+fn lane_outlines_and_arrows() {
     let lane_sets: Vec<Vec<LaneSpec>> = vec![
         fixture_lanes(),
         vec![
@@ -187,7 +187,7 @@ fn req_vis_003_lane_outlines_and_arrows() {
 /// plus 3 mm a side within 1.5 mm); triangles and arrows are centred in x
 /// within 1 mm; the interior is the lamp colour mixed 50 % with black.
 #[test]
-fn req_vis_003_insert_outlines_in_lamp_colour_centred_on_the_insert() {
+fn insert_outlines_in_lamp_colour_centred_on_the_insert() {
     let t = fixture_table();
     let mut fails = Vec::new();
     for (v, inserts) in insert_variants().iter().enumerate() {
@@ -247,7 +247,7 @@ fn req_vis_003_insert_outlines_in_lamp_colour_centred_on_the_insert() {
 /// render test checks the full centre against the mesh): the stroke reaches
 /// further above the insert position than below it.
 #[test]
-fn req_vis_003_insert_shapes_are_not_flipped() {
+fn insert_shapes_are_not_flipped() {
     let t = fixture_table();
     for inserts in insert_variants() {
         let lay = fixture_layout(&inserts);
@@ -268,7 +268,7 @@ fn req_vis_003_insert_shapes_are_not_flipped() {
 /// and leaves the stroke unchanged. "lamp_x" and "LAMP X" style ids draw
 /// the same label.
 #[test]
-fn req_vis_003_insert_labels_below_the_insert_never_in_stroke_colour() {
+fn insert_labels_below_the_insert_never_in_stroke_colour() {
     let pink = [0xff, 0x00, 0xff];
     let t = TableManifest::from_toml_str(&table_toml(
         FIX_TITLE,
@@ -318,7 +318,7 @@ fn req_vis_003_insert_labels_below_the_insert_never_in_stroke_colour() {
 /// Lamp colour fallback: an insert whose lamp has no colour
 /// is outlined in (255, 255, 255).
 #[test]
-fn req_vis_003_insert_without_lamp_colour_is_white() {
+fn insert_without_lamp_colour_is_white() {
     let t = TableManifest::from_toml_str(&table_toml(
         FIX_TITLE,
         &FIX_PALETTE,
@@ -347,7 +347,7 @@ fn req_vis_003_insert_without_lamp_colour_is_white() {
 /// band; "Spec Fixture" and "SPEC FIXTURE" draw the same image; symmetric
 /// glyph swaps keep the text centred on the band.
 #[test]
-fn req_vis_003_title_band_holds_the_centred_upper_case_theme_title() {
+fn title_band_holds_the_centred_upper_case_theme_title() {
     for (w, l) in [(514.0f32, 1070.0f32), (600.0, 1300.0), (3000.0, 4000.0)] {
         let lay = layout(w, l, &fixture_lanes(), &insert_variants()[0]);
         let meta = meta_of(&fixture_table());
@@ -415,7 +415,7 @@ fn req_vis_003_title_band_holds_the_centred_upper_case_theme_title() {
 /// the same bytes; the title, palette, motif, an insert and a lane each
 /// change the image.
 #[test]
-fn req_cab_002_art_is_deterministic_and_follows_every_input() {
+fn art_is_deterministic_and_follows_every_input() {
     let ins = insert_variants()[0].clone();
     let lay = fixture_layout(&ins);
     let t = fixture_table();

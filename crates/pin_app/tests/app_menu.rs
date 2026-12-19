@@ -142,7 +142,7 @@ fn is_open(f: &EventForwarder) -> bool {
 /// controller menu (Guide) button toggles too; other keys do not; the
 /// toggle key never reaches the input ring.
 #[test]
-fn req_view_006_esc_toggles_the_menu_state() {
+fn esc_toggles_the_menu_state() {
     let d = fresh_dir("toggle");
     let (mut f, mut rx) = forwarder(&d, true);
     assert!(!is_open(&f));
@@ -192,7 +192,7 @@ fn req_view_006_esc_toggles_the_menu_state() {
 /// the sim; after it the router's `HeldInputs` and the menu's tracking
 /// agree nothing is held; after closing, a new press forwards again.
 #[test]
-fn req_view_006_opening_releases_a_held_flipper_through_held_inputs() {
+fn opening_releases_a_held_flipper_through_held_inputs() {
     let d = fresh_dir("release");
     let (mut f, mut rx) = forwarder(&d, true);
     let (a, b) = (1_000_000u64, 1_250_000u64);
@@ -246,7 +246,7 @@ fn req_view_006_opening_releases_a_held_flipper_through_held_inputs() {
 /// the left trigger drives the left flipper axis): opening sends
 /// `axis(B, LeftFlipper, 0.0)`; axis motion while open is consumed.
 #[test]
-fn req_view_006_opening_neutralises_a_held_axis() {
+fn opening_neutralises_a_held_axis() {
     let d = fresh_dir("axis");
     let (mut f, mut rx) = forwarder(&d, false);
     let which = JoystickId::new(3);
@@ -287,7 +287,7 @@ fn req_view_006_opening_neutralises_a_held_axis() {
 /// missing until a change; `take_config_change` returns the latest change
 /// once.
 #[test]
-fn req_view_006_settings_round_trip_through_config_toml() {
+fn settings_round_trip_through_config_toml() {
     let d = fresh_dir("roundtrip");
     let path = d.join("config.toml");
     let (mut c, w) = MenuController::load(&path);
@@ -344,7 +344,7 @@ fn req_view_006_settings_round_trip_through_config_toml() {
 /// A save into a read-only directory sets `last_save_error`
 /// and never panics; the change still applies to the running app.
 #[test]
-fn req_view_006_save_error_is_reported_not_fatal() {
+fn save_error_is_reported_not_fatal() {
     let d = fresh_dir("readonly");
     let ro = d.join("ro");
     std::fs::create_dir_all(&ro).unwrap();
@@ -378,7 +378,7 @@ fn req_view_006_save_error_is_reported_not_fatal() {
 /// presses navigate it as `cabinet_menu_input` says and none reaches the
 /// input ring.
 #[test]
-fn req_view_006_open_menu_consumes_cabinet_events() {
+fn open_menu_consumes_cabinet_events() {
     let d = fresh_dir("consume");
     let (mut f, mut rx) = forwarder(&d, true);
     f.forward(&key(true, Scancode::Escape, 1, false));
@@ -443,7 +443,7 @@ proptest! {
     /// the forwarded events leaves every button released and every axis
     /// at 0.0.
     #[test]
-    fn req_view_006_menu_routing_invariants(ops in proptest::collection::vec(op(), 0..64)) {
+    fn menu_routing_invariants(ops in proptest::collection::vec(op(), 0..64)) {
         let d = fresh_dir("prop");
         let (mut c, _) = MenuController::load(d.join("config.toml"));
         let mut physical = [false; CabinetInput::COUNT];
@@ -498,7 +498,7 @@ proptest! {
     /// R11: `MenuController::load` on random bytes (up to
     /// 64 KiB) never panics and always gives a usable, closed controller.
     #[test]
-    fn req_view_006_load_survives_random_bytes(
+    fn load_survives_random_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..65_536)
     ) {
         let d = fresh_dir("fuzz");
@@ -522,7 +522,7 @@ proptest! {
 /// outside it untouched; a closed menu paints nothing.
 #[cfg(feature = "gpu-tests")]
 #[test]
-fn req_view_006_menu_overlay_paints_only_the_panel() {
+fn menu_overlay_paints_only_the_panel() {
     use pin_app::ui::{MENU_PIXELS_PER_POINT, MenuFrames, MenuState};
     use pin_render::ui::{BACKDROP, OverlayPainter, menu_panel_rect_px, paint_offscreen_with};
     static GPU: std::sync::OnceLock<Option<pin_render::gpu::GpuContext>> =
@@ -621,7 +621,7 @@ fn req_view_006_menu_overlay_paints_only_the_panel() {
 /// not clearing it) while it is open.
 #[cfg(feature = "gpu-tests")]
 #[test]
-fn req_view_006_render_thread_overlay_paints_only_while_open() {
+fn render_thread_overlay_paints_only_while_open() {
     use pin_app::ui::{MenuDebugHooks, MenuOverlay, MenuState, menu_overlay_for};
     use pin_render::gpu::{SurfaceFrameHooks, wgpu};
     use pin_render::topology::SurfaceRole;

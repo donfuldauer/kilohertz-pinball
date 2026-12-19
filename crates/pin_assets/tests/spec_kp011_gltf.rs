@@ -30,7 +30,7 @@ fn load_single_glb(json: &str) -> Result<GltfScene, AssetError> {
 /// - `"doubleSided": true` -> `true`
 /// - mixed materials in a single scene preserve per-material `double_sided`.
 #[test]
-fn req_vis_001_gltf_double_sided_parsing() {
+fn gltf_double_sided_parsing() {
     let base = scene_json(BufferRef::Embedded, DECK_EXTRAS, INSERT_EXTRAS);
 
     // (a) Omitted in both materials ("wood" and "glow" in standard scene).
@@ -100,7 +100,7 @@ fn req_vis_001_gltf_double_sided_parsing() {
 /// Also via text `.gltf` + external buffer: `doubleSided` parses identically
 /// for `.gltf` text assets, not only `.glb`.
 #[test]
-fn req_vis_001_text_gltf_double_sided_parsing() {
+fn text_gltf_double_sided_parsing() {
     let base = scene_json(BufferRef::Uri("buf.bin"), DECK_EXTRAS, INSERT_EXTRAS);
     let json = fx::sub(
         &base,
@@ -119,7 +119,7 @@ fn req_vis_001_text_gltf_double_sided_parsing() {
 /// R11: non-boolean `"doubleSided"` values never panic `load_gltf`
 /// (return `Err(AssetError::Gltf(_))` or `Ok` cleanly).
 #[test]
-fn req_vis_001_hostile_non_boolean_double_sided_never_panics() {
+fn hostile_non_boolean_double_sided_never_panics() {
     let base = scene_json(BufferRef::Embedded, DECK_EXTRAS, INSERT_EXTRAS);
     for bad_value in [
         "1",
@@ -197,7 +197,7 @@ proptest! {
 
     /// R11: arbitrary JSON values in `"doubleSided"` never panic `load_gltf`.
     #[test]
-    fn req_vis_001_random_json_in_double_sided_never_panics(val in json_value_strategy(2)) {
+    fn random_json_in_double_sided_never_panics(val in json_value_strategy(2)) {
         let base = scene_json(BufferRef::Embedded, DECK_EXTRAS, INSERT_EXTRAS);
         let json = fx::sub(
             &base,
@@ -210,7 +210,7 @@ proptest! {
     /// R11: bounded random-byte mutations around a glTF JSON containing
     /// `"doubleSided"` never panic `load_gltf`, and any accepted scene keeps finite materials.
     #[test]
-    fn req_vis_001_mutated_double_sided_glb_never_panics(
+    fn mutated_double_sided_glb_never_panics(
         ds in any::<bool>(),
         edits in prop::collection::vec((any::<usize>(), any::<u8>()), 1..10),
     ) {
@@ -234,7 +234,7 @@ proptest! {
     /// R11: bounded random-byte mutations on text `.gltf` JSON containing
     /// `"doubleSided"` never panic `load_gltf`.
     #[test]
-    fn req_vis_001_mutated_double_sided_text_gltf_never_panics(
+    fn mutated_double_sided_text_gltf_never_panics(
         ds in any::<bool>(),
         edits in prop::collection::vec((any::<usize>(), any::<u8>()), 1..10),
     ) {

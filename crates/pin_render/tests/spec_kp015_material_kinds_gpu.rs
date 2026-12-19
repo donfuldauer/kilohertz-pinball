@@ -285,7 +285,7 @@ const FURNACE_L: f32 = 0.5;
 /// view angle, and on a face-on plane); the dielectrics are not black
 /// (>= 0.5 L) and brushed steel reflects something (> 0).
 #[test]
-fn req_vis_004_furnace_opaque_new_kinds_conserve_energy() {
+fn furnace_opaque_new_kinds_conserve_energy() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     let env = uniform_env(FURNACE_L);
@@ -377,7 +377,7 @@ fn mirror_peak(s: &mut Scene, material: MaterialParams, what: &str) -> f32 {
 /// Checked for the kind's own colour and for white, red and black rubber
 /// colours (rubber parameters otherwise).
 #[test]
-fn req_vis_004_rubber_has_no_clear_coat_peak() {
+fn rubber_has_no_clear_coat_peak() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     let rubber = MaterialKind::Rubber.params();
@@ -422,7 +422,7 @@ fn req_vis_004_rubber_has_no_clear_coat_peak() {
 /// the same light and view, brushed steel's specular peak is lower than
 /// chrome's (white and own base colours).
 #[test]
-fn req_vis_004_brushed_steel_peak_is_below_chrome() {
+fn brushed_steel_peak_is_below_chrome() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     for (name, chrome, brushed) in [
@@ -457,7 +457,7 @@ fn req_vis_004_brushed_steel_peak_is_below_chrome() {
 /// most 0.05 (the pane's reflection only). Swept over the environment
 /// strength (no reflection, a dim and a brighter uniform room).
 #[test]
-fn req_vis_004_glass_passes_ninety_percent_of_a_red_card() {
+fn glass_passes_ninety_percent_of_a_red_card() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     let glass = MaterialKind::Glass;
@@ -544,7 +544,7 @@ fn relative_difference(a: f64, b: f64) -> f64 {
 /// the same base colour (so the difference is the shading, not only the
 /// albedo).
 #[test]
-fn req_vis_004_rubber_and_playfield_wood_render_differently() {
+fn rubber_and_playfield_wood_render_differently() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     let px = sphere_pixels(&s.cam, 0.15);
@@ -597,7 +597,7 @@ fn req_vis_004_rubber_and_playfield_wood_render_differently() {
 /// one of the 13 kinds renders finite pixels and is not black, on a sphere
 /// and on a plane.
 #[test]
-fn req_vis_004_every_kind_is_finite_and_not_black_under_room_light() {
+fn every_kind_is_finite_and_not_black_under_room_light() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     let px = sphere_pixels(&s.cam, 0.15);
@@ -627,7 +627,7 @@ fn req_vis_004_every_kind_is_finite_and_not_black_under_room_light() {
 /// Requirement 3 (determinism on one adapter): rendering every new kind
 /// twice gives bit-identical images.
 #[test]
-fn req_vis_004_new_kinds_render_deterministically() {
+fn new_kinds_render_deterministically() {
     let ctx = need_gpu!();
     let mut s = Scene::new(ctx);
     let light = room_light();

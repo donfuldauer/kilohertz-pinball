@@ -154,7 +154,7 @@ const REAR_PLUS_20MM: &str = "schema_version = 1\npreset = \"classic_standard\"\
 // (a) -------------------------------------------------------------------
 
 #[test]
-fn req_cab_008_no_cabinet_toml_uses_classic_standard() {
+fn no_cabinet_toml_uses_classic_standard() {
     assert!(!fixture().join("cabinet.toml").exists());
     let g = gravity_of(fixture());
     let preset = CabinetGeometry::default_preset().expect("preset");
@@ -183,7 +183,7 @@ fn req_cab_008_no_cabinet_toml_uses_classic_standard() {
 /// gravity is bit-identical to the pre-KP-032 vector built from
 /// `meta.pitch_deg` in `f32` (why the replay digest did not move).
 #[test]
-fn req_cab_008_classic_standard_gravity_is_bit_identical_to_the_meta_pitch_vector() {
+fn classic_standard_gravity_is_bit_identical_to_the_meta_pitch_vector() {
     let pitch = pin_core::units::deg_to_rad(6.5);
     let old = Vec3::new(
         0.0,
@@ -201,7 +201,7 @@ fn req_cab_008_classic_standard_gravity_is_bit_identical_to_the_meta_pitch_vecto
 // (b) -------------------------------------------------------------------
 
 #[test]
-fn req_cab_008_every_preset_is_6_5_degrees_and_level() {
+fn every_preset_is_6_5_degrees_and_level() {
     for id in ["classic_widebody", "modern_standard"] {
         let text = format!("schema_version = 1\npreset = \"{id}\"\n");
         let dir = variant(&format!("kp032_{id}"), Some(&text), false, false);
@@ -227,7 +227,7 @@ fn req_cab_008_every_preset_is_6_5_degrees_and_level() {
 // (c) -------------------------------------------------------------------
 
 #[test]
-fn req_cab_008_longer_rear_levelers_steepen_the_game() {
+fn longer_rear_levelers_steepen_the_game() {
     let dir = variant("kp032_rear20", Some(REAR_PLUS_20MM), false, false);
     let g = gravity_of(dir.path().to_path_buf());
     let geom = geom_of(REAR_PLUS_20MM);
@@ -248,7 +248,7 @@ fn req_cab_008_longer_rear_levelers_steepen_the_game() {
 }
 
 #[test]
-fn req_cab_008_rolling_acceleration_matches_the_derived_pitch() {
+fn rolling_acceleration_matches_the_derived_pitch() {
     // Default levelers (the fixture has no cabinet.toml): 5/7 g (sin θ − c cos θ)
     // within 0.1 %.
     let dir = variant("kp032_roll_default", None, true, false);
@@ -287,7 +287,7 @@ fn req_cab_008_rolling_acceleration_matches_the_derived_pitch() {
 // (d) -------------------------------------------------------------------
 
 #[test]
-fn req_cab_008_uneven_side_levelers_pull_the_ball_sideways() {
+fn uneven_side_levelers_pull_the_ball_sideways() {
     let geom = geom_of(RIGHT_PLUS_2MM);
     let preset = CabinetGeometry::default_preset().unwrap();
     assert_eq!(preset.legs.front_left.leveler.extension, 0.0);
@@ -344,7 +344,7 @@ fn assert_cabinet_build_error(tag: &str, bytes: &[u8]) {
 }
 
 #[test]
-fn req_cab_008_bad_cabinet_toml_is_a_build_error_naming_the_file() {
+fn bad_cabinet_toml_is_a_build_error_naming_the_file() {
     assert_cabinet_build_error("kp032_bad_syntax", b"schema_version = = 1\n[legs\n");
     assert_cabinet_build_error(
         "kp032_bad_key",
@@ -368,7 +368,7 @@ fn req_cab_008_bad_cabinet_toml_is_a_build_error_naming_the_file() {
 /// D-2: the sim does not enforce the `meta.pitch_deg` agreement rule; a
 /// cabinet whose derived pitch is far from 6.5° still loads.
 #[test]
-fn req_cab_008_pitch_disagreeing_with_meta_still_loads() {
+fn pitch_disagreeing_with_meta_still_loads() {
     let dir = variant("kp032_disagree", Some(REAR_PLUS_20MM), false, false);
     assert!(fixture_table_toml().contains("pitch_deg = 6.5"));
     let g = gravity_of(dir.path().to_path_buf());
@@ -394,7 +394,7 @@ fn splitmix(state: &mut u64) -> u64 {
 /// R11: random bytes and mutated valid files as `cabinet.toml` never panic
 /// the loader; every failure is a build error naming the file.
 #[test]
-fn req_cab_008_cabinet_toml_survives_bounded_random_bytes() {
+fn cabinet_toml_survives_bounded_random_bytes() {
     let seed_text = RIGHT_PLUS_2MM.as_bytes();
     let dir = fixture_variant("kp032_fuzz", &[]);
     let path = dir.path().to_path_buf();
@@ -431,7 +431,7 @@ fn req_cab_008_cabinet_toml_survives_bounded_random_bytes() {
 // (g) -------------------------------------------------------------------
 
 #[test]
-fn req_cab_008_loading_twice_is_bit_identical() {
+fn loading_twice_is_bit_identical() {
     let dir = variant("kp032_determinism", Some(RIGHT_PLUS_2MM), false, false);
     let path = dir.path().to_path_buf();
     let run = move || {
@@ -454,7 +454,7 @@ fn req_cab_008_loading_twice_is_bit_identical() {
 // (h) -------------------------------------------------------------------
 
 #[test]
-fn req_cab_008_replay_fixture_hash_is_stable_over_10_runs() {
+fn replay_fixture_hash_is_stable_over_10_runs() {
     let hashes: Vec<u64> = (0..10)
         .map(|_| {
             on_sim_thread(|| {
@@ -475,7 +475,7 @@ proptest! {
     /// D-1: |g| = 9.81 for every attitude, signs follow pitch and roll, and
     /// zero roll gives exactly zero x.
     #[test]
-    fn req_cab_008_attitude_gravity_is_unit_norm_and_signed(
+    fn attitude_gravity_is_unit_norm_and_signed(
         pitch in -0.5f64..0.5,
         roll in -0.2f64..0.2,
     ) {

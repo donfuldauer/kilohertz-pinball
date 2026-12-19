@@ -81,7 +81,7 @@ proptest! {
     /// most two 99 999-fuel callbacks) runs past 8 ms of script time, and
     /// nothing runs after it; a frame with due ticks runs at least one.
     #[test]
-    fn at_most_one_step_past_8ms_req_web_018(
+    fn at_most_one_step_past_8ms(
         // Fuel rate: 99 999 fuel in 0.05 .. 12 ms per callback.
         ms_per_callback in 0.05f64..12.0,
         callbacks in prop::collection::vec(1u8..=2, 1..8),
@@ -235,7 +235,7 @@ fn on_big_stack<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R 
 /// frame, owed ticks piling up until the cap drops them) leave every
 /// executed tick's hashes equal to the headless replay's.
 #[test]
-fn guard_stops_keep_replay_hashes_req_web_018() {
+fn guard_stops_keep_replay_hashes() {
     on_big_stack(|| {
         let (digests, stops, dropped, too_slow) = drive(16.0, 3.0);
         assert!(stops > 1_000, "the guard stopped frames: {stops}");
@@ -249,7 +249,7 @@ fn guard_stops_keep_replay_hashes_req_web_018() {
 /// frame by the cap) leaves every executed tick's hashes equal to the
 /// headless replay's.
 #[test]
-fn capped_frames_keep_replay_hashes_req_web_017() {
+fn capped_frames_keep_replay_hashes() {
     on_big_stack(|| {
         let (digests, stops, dropped, _) = drive(250.0, 0.0);
         assert_eq!(stops, 0);

@@ -631,7 +631,7 @@ mod tests {
     /// `ring_t` places ring `j` of `k` at `i + j / k` and the closing
     /// ring at the next segment's start.
     #[test]
-    fn req_vis_001_ring_t_matches_rail_params() {
+    fn ring_t_matches_rail_params() {
         assert_eq!(ring_t(3, 0, 4), 3.0);
         assert_eq!(ring_t(3, 2, 4), 3.5);
         assert_eq!(ring_t(3, 4, 4), 4.0);
@@ -656,7 +656,7 @@ mod tests {
     /// `chord_sag`: zero on a straight unrolled wire, the circle sag
     /// `h (1 - cos(Δθ / 2))` or more on a rolled one.
     #[test]
-    fn req_vis_001_chord_sag_measures_both_rails() {
+    fn chord_sag_measures_both_rails() {
         let straight = wire_model(&def(vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]], None)).unwrap();
         assert!(chord_sag(&straight, 0.0, 1.0) < 1.0e-6);
         let rolled = wire_model(&def(
@@ -674,7 +674,7 @@ mod tests {
     /// `refined_count` keeps a count already within the tolerance, raises
     /// one that is not until every chord is, and gives up past `limit`.
     #[test]
-    fn req_vis_001_refined_count_raises_until_within_tol() {
+    fn refined_count_raises_until_within_tol() {
         let wf = wire_model(&def(
             vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]],
             Some(vec![0.0, 90.0]),

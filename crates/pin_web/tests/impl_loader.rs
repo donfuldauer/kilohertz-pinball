@@ -17,7 +17,7 @@ use std::path::Path;
 /// `expected.txt` classification for all 33 files: the size check before
 /// any copy, then `zip_check` under the web limits, with the native texts.
 #[test]
-fn hostile_zip_corpus_classification_req_web_007() {
+fn hostile_zip_corpus_classification() {
     on_big_stack(|| {
         let dir = pin_web::fixtures::scratch("zipcorpus").expect("scratch");
         let prod = dir.join("production.zip");
@@ -79,7 +79,7 @@ fn classify(p: &Path) -> String {
 /// `zip_check` of a good bundle lists its files; a bundle
 /// over 32 MiB is refused before it is opened.
 #[test]
-fn zip_check_good_and_oversized_req_web_007() {
+fn zip_check_good_and_oversized() {
     let z = &table(Table::SkyDeck).lua_zip;
     let n = pin_assets::Vfs::from_zip_bytes(z.clone(), WEB_ZIP_LIMITS)
         .unwrap()

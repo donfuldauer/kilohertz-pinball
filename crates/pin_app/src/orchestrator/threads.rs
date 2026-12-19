@@ -3510,7 +3510,7 @@ mod tests {
     /// The render thread samples a level, not an edge.
     /// A second device can hold Start through a keyboard release.
     #[test]
-    fn req_view_005_button_mask_tracks_holds_and_releases() {
+    fn button_mask_tracks_holds_and_releases() {
         use pin_core::input::CabinetInput::{Action, Start};
         let main = CameraShare::new();
         let renderer = main.buttons.clone();
@@ -3539,7 +3539,7 @@ mod tests {
     /// shared by its clones; `take` empties it; a poisoned mutex still
     /// works.
     #[test]
-    fn req_cam_002_camera_share_latest_wins() {
+    fn camera_share_latest_wins() {
         let s = CameraShare::new();
         assert_eq!(s.take(), None);
         s.select(CameraPreset::TopDown);
@@ -3617,7 +3617,7 @@ mod tests {
     /// remembers the last preset (for a rebuilt presenter), reports each
     /// new selection once, and builds rigs on it from tick time only.
     #[test]
-    fn req_cam_002_camera_selection_remembers_the_preset() {
+    fn camera_selection_remembers_the_preset() {
         let share = CameraShare::new();
         let mut sel = CameraSelection::new(share.clone());
         assert_eq!(sel.poll(), None);

@@ -57,13 +57,13 @@ fn roundtrip(name: &str, change: SettingChange, check: impl Fn(&AppConfig) -> bo
 
 /// Wireframe round-trips through config.toml.
 #[test]
-fn req_view_006_acc1_wireframe_roundtrip() {
+fn acc1_wireframe_roundtrip() {
     roundtrip("rt_wire", SettingChange::Wireframe(true), |c| c.wireframe);
 }
 
 /// Display mode round-trips.
 #[test]
-fn req_view_006_acc1_display_mode_roundtrip() {
+fn acc1_display_mode_roundtrip() {
     roundtrip(
         "rt_dm",
         SettingChange::DisplayMode(DisplayMode::Multi),
@@ -73,7 +73,7 @@ fn req_view_006_acc1_display_mode_roundtrip() {
 
 /// Score display kind round-trips.
 #[test]
-fn req_view_006_acc1_score_display_roundtrip() {
+fn acc1_score_display_roundtrip() {
     roundtrip(
         "rt_sd",
         SettingChange::ScoreDisplay(ScoreDisplayKind::Lcd),
@@ -83,7 +83,7 @@ fn req_view_006_acc1_score_display_roundtrip() {
 
 /// Staging mode round-trips.
 #[test]
-fn req_view_006_acc1_staging_mode_roundtrip() {
+fn acc1_staging_mode_roundtrip() {
     roundtrip(
         "rt_st",
         SettingChange::StagingMode(StagingMode::DualStage),
@@ -93,7 +93,7 @@ fn req_view_006_acc1_staging_mode_roundtrip() {
 
 /// Backglass PiP corner round-trips.
 #[test]
-fn req_view_006_acc1_backglass_pip_corner_roundtrip() {
+fn acc1_backglass_pip_corner_roundtrip() {
     roundtrip(
         "rt_pip",
         SettingChange::BackglassPipCorner(PipCorner::TopLeft),
@@ -103,7 +103,7 @@ fn req_view_006_acc1_backglass_pip_corner_roundtrip() {
 
 /// Input profile round-trips (a known id).
 #[test]
-fn req_view_006_acc1_input_profile_roundtrip() {
+fn acc1_input_profile_roundtrip() {
     let choices = default_profile_choices();
     let id = choices.last().expect("profiles").clone();
     assert_ne!(id, AppConfig::default().input_profile);
@@ -115,7 +115,7 @@ fn req_view_006_acc1_input_profile_roundtrip() {
 
 /// The file uses snake_case enum values.
 #[test]
-fn req_view_006_acc1_file_text_uses_config_keys() {
+fn acc1_file_text_uses_config_keys() {
     let dir = support::scratch("text");
     let path = dir.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -136,7 +136,7 @@ fn req_view_006_acc1_file_text_uses_config_keys() {
 
 /// Several changes accumulate; every one survives.
 #[test]
-fn req_view_006_acc1_many_changes_accumulate() {
+fn acc1_many_changes_accumulate() {
     let dir = support::scratch("many");
     let path = dir.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -161,7 +161,7 @@ fn req_view_006_acc1_many_changes_accumulate() {
 
 /// 4.4: unknown keys in a pre-existing file survive a save.
 #[test]
-fn req_view_006_unknown_keys_preserved_on_save() {
+fn unknown_keys_preserved_on_save() {
     let dir = support::scratch("unknown");
     let path = dir.join("config.toml");
     std::fs::write(
@@ -182,7 +182,7 @@ fn req_view_006_unknown_keys_preserved_on_save() {
 /// 4.4: setting a value equal to the current one writes nothing
 /// (no file is created).
 #[test]
-fn req_view_006_unchanged_value_writes_nothing_missing_file() {
+fn unchanged_value_writes_nothing_missing_file() {
     let dir = support::scratch("nochange");
     let path = dir.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -199,7 +199,7 @@ fn req_view_006_unchanged_value_writes_nothing_missing_file() {
 /// 4.4: an unchanged value leaves an existing file's content
 /// and modification time alone.
 #[test]
-fn req_view_006_unchanged_value_leaves_existing_file_untouched() {
+fn unchanged_value_leaves_existing_file_untouched() {
     let dir = support::scratch("nochange2");
     let path = dir.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -219,7 +219,7 @@ fn req_view_006_unchanged_value_leaves_existing_file_untouched() {
 /// 4.4: a missing file stays missing after load and after
 /// opening and closing the menu.
 #[test]
-fn req_view_006_missing_file_stays_missing_after_load_and_toggle() {
+fn missing_file_stays_missing_after_load_and_toggle() {
     let dir = support::scratch("missing");
     let path = dir.join("config.toml");
     let (mut c, w) = MenuController::load(&path);
@@ -241,7 +241,7 @@ fn req_view_006_missing_file_stays_missing_after_load_and_toggle() {
 /// take_config_change returns the latest config once, then None;
 /// saves() counts successful saves.
 #[test]
-fn req_view_006_take_config_change_and_saves_counter() {
+fn take_config_change_and_saves_counter() {
     let dir = support::scratch("take");
     let path = dir.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -270,7 +270,7 @@ fn req_view_006_take_config_change_and_saves_counter() {
 /// A save into an unwritable place sets last_save_error and
 /// does not panic.
 #[test]
-fn req_view_006_save_error_is_reported_not_panicked() {
+fn save_error_is_reported_not_panicked() {
     let dir = support::scratch("saveerr");
     let blocker = dir.join("blocker");
     std::fs::write(&blocker, b"i am a file").unwrap();

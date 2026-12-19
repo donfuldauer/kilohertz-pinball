@@ -123,7 +123,7 @@ fn all_pngs(meta: &TableMeta, th: &Theme, cab: &CabinetGeometry) -> Vec<Vec<u8>>
 
 /// Decision D-2: the size rule on the three presets.
 #[test]
-fn req_cab_002_sizes_for_the_three_presets() {
+fn sizes_for_the_three_presets() {
     let want: [(&str, [(u32, u32); 11]); 3] = [
         (
             "classic_standard",
@@ -192,7 +192,7 @@ fn req_cab_002_sizes_for_the_three_presets() {
 /// D-2: a side longer than 2048 mm scales the surface so its
 /// longer side is 2048 px; unknown ids are None.
 #[test]
-fn req_cab_002_size_cap() {
+fn size_cap() {
     let mut cab = preset("classic_standard");
     cab.body.length = 4096.0;
     cab.body.front_height = 400.0;
@@ -227,7 +227,7 @@ fn req_cab_002_size_cap() {
 /// D-2: non-finite, zero, negative and sub-1 mm dimensions
 /// count as 1 mm.
 #[test]
-fn req_cab_002_degenerate_geometry() {
+fn degenerate_geometry() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -10.0, 0.4] {
         let mut cab = preset("classic_standard");
         cab.body.length = bad;
@@ -267,7 +267,7 @@ fn req_cab_002_degenerate_geometry() {
 /// non-uniform (luma standard deviation >= 10) and holds palette entries 0,
 /// 1 and 2 as exact pixels, over presets, palettes and motifs.
 #[test]
-fn req_cab_002_non_uniform_and_uses_the_palette() {
+fn non_uniform_and_uses_the_palette() {
     let mut worst = f64::MAX;
     for p in PRESETS {
         let cab = preset(p);
@@ -295,7 +295,7 @@ fn req_cab_002_non_uniform_and_uses_the_palette() {
 
 /// 4c: identical inputs give byte-identical PNGs.
 #[test]
-fn req_cab_002_deterministic() {
+fn identical_inputs_give_identical_pngs() {
     for p in PRESETS {
         let cab = preset(p);
         for motif in MOTIFS {
@@ -310,7 +310,7 @@ fn req_cab_002_deterministic() {
 /// (and only those), the seed changes every one (at least the cabinet and
 /// backbox sides).
 #[test]
-fn req_cab_002_varies_with_the_theme() {
+fn varies_with_the_theme() {
     let cab = preset("classic_standard");
     let th = theme("Apex Circuit", "geometric");
     let mut meta = apex();
@@ -341,7 +341,7 @@ fn req_cab_002_varies_with_the_theme() {
 
 /// 4e: all eleven images differ pairwise, left from right too.
 #[test]
-fn req_cab_002_distinct() {
+fn all_eleven_images_differ_pairwise() {
     for p in PRESETS {
         let cab = preset(p);
         for motif in MOTIFS {
@@ -377,7 +377,7 @@ fn changed_rows(a: &Image, b: &Image, y0: u32, y1: u32) -> usize {
 /// the image (the change a title makes stays clear of the frame), and the
 /// apron cards draw their fixed text.
 #[test]
-fn req_cab_002_title_and_card_text_placement() {
+fn title_and_card_text_placement() {
     assert_eq!(APRON_SCORE_HEADING, "SCORE");
     assert_eq!(
         APRON_INSTRUCTION_LINES,
@@ -413,7 +413,7 @@ fn req_cab_002_title_and_card_text_placement() {
 /// Point 3: the speaker panel has a grille cap in palette
 /// entry 1 at both grille centres; the coin door has two black coin slots.
 #[test]
-fn req_cab_002_speaker_grilles_and_coin_door() {
+fn speaker_grilles_and_coin_door() {
     let cab = preset("classic_standard");
     let meta = apex();
     let c1 = palette_color(&meta, 1);
@@ -475,7 +475,7 @@ proptest! {
     /// palettes (0..=16 entries) never panic; every known id draws at its
     /// size, the longer side within 1..=2048.
     #[test]
-    fn req_cab_002_never_panics(
+    fn never_panics(
         dims in proptest::collection::vec(arb_dim(), 11),
         title in arb_title(),
         motif in ".{0,40}",
@@ -523,7 +523,7 @@ fn apex_layout() -> LayoutManifest {
 /// manifest's; two runs are byte-identical; the PNGs decode to the size of
 /// `classic_standard`; `assets.toml` round-trips with the new ids.
 #[test]
-fn req_cab_002_kit_entries_resolve_and_are_stable() {
+fn kit_entries_resolve_and_are_stable() {
     let ids = stable_ids();
     let n = ids.len();
     let tail: Vec<&str> = ids[n - CABINET_ART.len()..]
@@ -579,7 +579,7 @@ fn req_cab_002_kit_entries_resolve_and_are_stable() {
 /// differs from `generate_kit`'s (meta's title and palette, the default
 /// motif); a `[theme]` title and motif added to the table text likewise.
 #[test]
-fn req_cab_002_layout_kit_uses_the_table_theme() {
+fn layout_kit_uses_the_table_theme() {
     let layout = apex_layout();
     let table = TableManifest::from_toml_str(&apex_table_text()).unwrap();
     let (g, l) = (temp_dir("g"), temp_dir("l"));

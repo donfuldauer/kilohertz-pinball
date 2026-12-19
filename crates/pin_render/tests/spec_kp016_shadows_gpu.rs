@@ -382,7 +382,7 @@ fn render_ball(sc: &mut BallScene, ctx: &GpuContext, view: &View, s: ShadowSetti
 /// (key light still set) the two regions are equal within 1 %, and the
 /// reference matches the analytic E / pi of a white Lambert floor.
 #[test]
-fn req_vis_004_ball_contact_shadow_is_at_least_30_percent_darker() {
+fn ball_contact_shadow_is_at_least_30_percent_darker() {
     let ctx = need_gpu!();
     let view = ball_view();
     let mut sc = ball_scene(ctx, view.w, view.h);
@@ -435,7 +435,7 @@ fn req_vis_004_ball_contact_shadow_is_at_least_30_percent_darker() {
 /// the unshadowed luminance, and it reaches 98 % of the reference
 /// luminance within 6 ball radii.
 #[test]
-fn req_vis_004_ball_contact_shadow_falls_off_smoothly() {
+fn ball_contact_shadow_falls_off_smoothly() {
     let ctx = need_gpu!();
     let view = ball_view();
     let mut sc = ball_scene(ctx, view.w, view.h);
@@ -503,7 +503,7 @@ fn req_vis_004_ball_contact_shadow_falls_off_smoothly() {
 /// `Environment::BLACK` and under `Environment::STUDIO` (so the ambient
 /// contact-occlusion term is exercised too).
 #[test]
-fn req_vis_004_far_ball_does_not_darken() {
+fn far_ball_does_not_darken() {
     let ctx = need_gpu!();
     let view = View::new(
         [0.0, 0.0, 0.3],
@@ -715,7 +715,7 @@ fn analytic_edge(view: &View) -> (f32, f32) {
 /// projection x = 0.10 + 0.10 * 0.5 = 0.15 m, for Hard, Pcf3x3 and Pcf5x5.
 /// The shadow is dark and the lit floor matches E cos(theta) / pi.
 #[test]
-fn req_vis_004_box_shadow_edge_within_2px_of_analytic_at_1080p() {
+fn box_shadow_edge_within_2px_of_analytic_at_1080p() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -764,7 +764,7 @@ fn req_vis_004_box_shadow_edge_within_2px_of_analytic_at_1080p() {
 /// no larger than 1 px: 4096 texels over 1 m is 0.244 mm, under 1 px of
 /// about 0.28 mm).
 #[test]
-fn req_vis_004_pcf_widens_edge_without_moving_it() {
+fn pcf_widens_edge_without_moving_it() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -800,7 +800,7 @@ fn req_vis_004_pcf_widens_edge_without_moving_it() {
 /// Brief test 8: the map_size knob: with Pcf3x3 and a 0.5 m
 /// footprint radius, the edge is wider at map_size 256 than at 2048.
 #[test]
-fn req_vis_004_smaller_map_gives_wider_edge() {
+fn smaller_map_gives_wider_edge() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -841,7 +841,7 @@ fn req_vis_004_smaller_map_gives_wider_edge() {
 /// shadow position are uniform within 0.5 % and equal (within 0.5 %) the
 /// lit floor of a floor-only render, which matches E cos(theta) / pi.
 #[test]
-fn req_vis_004_off_switch_casts_no_shadow() {
+fn off_switch_casts_no_shadow() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -895,7 +895,7 @@ fn top_view(n: u32) -> View {
 /// patch has relative standard deviation below 1 %, no pixel below 90 % of
 /// the mean, and the mean within 1 % of the same render with shadows off.
 #[test]
-fn req_vis_004_flat_floor_has_no_acne() {
+fn flat_floor_has_no_acne() {
     let ctx = need_gpu!();
     let view = top_view(512);
     let mut renderer = PbrRenderer::new(ctx, view.w, view.h).expect("renderer");
@@ -1009,7 +1009,7 @@ fn assert_bit_equal(a: &HdrImage, b: &HdrImage, what: &str) {
 /// light and no spheres; and a key light whose direction is zero or
 /// non-finite (ignored), with shadows off and on.
 #[test]
-fn req_vis_004_shadows_off_is_byte_identical() {
+fn shadows_off_is_byte_identical() {
     let ctx = need_gpu!();
     let (mut base_r, draws) = byte_scene(ctx);
     let base = byte_render(ctx, &mut base_r, &draws);
@@ -1082,7 +1082,7 @@ fn req_vis_004_shadows_off_is_byte_identical() {
 /// reports `ShadowSettings::OFF`; `set_shadow_settings(s)` then
 /// `shadow_settings() == s.clamped()` for in-range and out-of-range values.
 #[test]
-fn req_vis_004_settings_round_trip_through_renderer() {
+fn settings_round_trip_through_renderer() {
     let ctx = need_gpu!();
     let mut r = PbrRenderer::new(ctx, 16, 16).expect("renderer");
     assert_eq!(r.shadow_settings(), ShadowSettings::OFF);
@@ -1128,7 +1128,7 @@ fn req_vis_004_settings_round_trip_through_renderer() {
 /// the 4 extra ones sit on the visible floor, and on their own they do
 /// darken it (so dropping them is observable).
 #[test]
-fn req_vis_004_spheres_beyond_cap_are_ignored() {
+fn spheres_beyond_cap_are_ignored() {
     let ctx = need_gpu!();
     let view = View::new(
         [0.0, 0.0, 0.3],

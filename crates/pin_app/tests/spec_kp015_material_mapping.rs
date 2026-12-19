@@ -77,7 +77,7 @@ const BUILTIN: [(&str, MaterialKind); 24] = [
 /// Every built-in entry of the contract maps to
 /// its kind.
 #[test]
-fn req_build_004_builtin_library_maps_to_the_contract_kinds() {
+fn builtin_library_maps_to_the_contract_kinds() {
     let lib = library();
     let mut failures = Vec::new();
     for (id, want) in BUILTIN {
@@ -96,7 +96,7 @@ fn req_build_004_builtin_library_maps_to_the_contract_kinds() {
 /// the same fields under any other id (another built-in's id, a `pbr_*`
 /// shader name, a prefix or suffix of a name) give the same kind.
 #[test]
-fn req_build_004_builtin_mapping_ignores_the_id() {
+fn builtin_mapping_ignores_the_id() {
     let lib = library();
     let other_ids = [
         "",
@@ -133,7 +133,7 @@ fn req_build_004_builtin_mapping_ignores_the_id() {
 /// A rubber-looking part plays like rubber: every built-in
 /// entry the app draws as Rubber names the `rubber` physical material.
 #[test]
-fn req_build_004_rubber_kind_entries_are_physically_rubber() {
+fn rubber_kind_entries_are_physically_rubber() {
     let lib = library();
     for (id, kind) in BUILTIN {
         if kind == MaterialKind::Rubber {
@@ -149,7 +149,7 @@ fn req_build_004_rubber_kind_entries_are_physically_rubber() {
 
 /// Translucent, no physical material, no emission -> Glass.
 #[test]
-fn req_build_004_translucent_visual_only_is_glass() {
+fn translucent_visual_only_is_glass() {
     for alpha in [0.05f32, 0.3, 0.8, 1.0] {
         for roughness in [0.0f32, 0.05, 0.5] {
             let m = MaterialDef {
@@ -165,7 +165,7 @@ fn req_build_004_translucent_visual_only_is_glass() {
 
 /// Physical steel painted as a non-metal -> PowderCoatMetal.
 #[test]
-fn req_build_004_painted_steel_is_powder_coat() {
+fn painted_steel_is_powder_coat() {
     for roughness in [0.2f32, 0.5, 0.9] {
         for color in ["#808080", "#c01818", "#151515"] {
             let m = MaterialDef {
@@ -182,7 +182,7 @@ fn req_build_004_painted_steel_is_powder_coat() {
 
 /// Translucent and emissive, no physical material -> Lens.
 #[test]
-fn req_build_004_translucent_emissive_is_lens() {
+fn translucent_emissive_is_lens() {
     for strength in [None, Some(1.0f32), Some(4.0)] {
         let m = MaterialDef {
             translucent: true,
@@ -198,7 +198,7 @@ fn req_build_004_translucent_emissive_is_lens() {
 /// An opaque entry with no physical material is printed
 /// playfield wood whatever its numbers (the safe default).
 #[test]
-fn req_build_004_opaque_visual_only_defaults_to_playfield_wood() {
+fn opaque_visual_only_defaults_to_playfield_wood() {
     for metallic in [0.0f32, 0.5, 1.0] {
         for roughness in [0.0f32, 0.3, 0.9, 1.0] {
             for clearcoat in [None, Some(0.0f32), Some(1.0)] {
@@ -220,7 +220,7 @@ fn req_build_004_opaque_visual_only_defaults_to_playfield_wood() {
 /// Physical rubber is drawn as rubber even when its paint
 /// numbers say metal.
 #[test]
-fn req_build_004_physical_rubber_is_rubber_even_if_metallic() {
+fn physical_rubber_is_rubber_even_if_metallic() {
     for roughness in [0.1f32, 0.9] {
         let m = MaterialDef {
             physical: Some("rubber".into()),
@@ -302,7 +302,7 @@ proptest! {
     /// strings) maps without panicking, deterministically, to one of the 13
     /// kinds.
     #[test]
-    fn req_build_004_material_kind_never_panics_and_is_deterministic(m in any_def()) {
+    fn material_kind_never_panics_and_is_deterministic(m in any_def()) {
         let a = material_kind(&m);
         let b = material_kind(&m.clone());
         prop_assert_eq!(a, b);
@@ -312,7 +312,7 @@ proptest! {
     /// No name matching: changing only the id never changes
     /// the kind.
     #[test]
-    fn req_build_004_material_kind_ignores_the_id(m in any_def(), other in any_string()) {
+    fn material_kind_ignores_the_id(m in any_def(), other in any_string()) {
         let mut renamed = m.clone();
         renamed.id = other;
         prop_assert_eq!(material_kind(&m), material_kind(&renamed));
@@ -321,7 +321,7 @@ proptest! {
     /// Renaming a built-in entry to any string (including
     /// another built-in's id) keeps its kind.
     #[test]
-    fn req_build_004_builtin_kind_survives_any_rename(
+    fn builtin_kind_survives_any_rename(
         i in 0..BUILTIN.len(),
         other in any_string(),
     ) {
@@ -339,7 +339,7 @@ proptest! {
 /// An exact `pbr_*` shader name names its kind, including the
 /// seven new ones (the glTF path gives an exact shader name precedence).
 #[test]
-fn req_vis_004_exact_pbr_names_name_the_new_kinds() {
+fn exact_pbr_names_name_the_new_kinds() {
     for (name, kind) in [
         ("pbr_painted_wood", MaterialKind::PaintedWood),
         ("pbr_powder_coat", MaterialKind::PowderCoatMetal),
@@ -425,7 +425,7 @@ fn signature(p: &MaterialParams) -> [f32; 7] {
 /// transparent and `wood` stays playfield wood. Lamp-tagged meshes are
 /// inserts and excluded.
 #[test]
-fn req_build_004_gltf_names_of_builtins_use_the_library_kind() {
+fn gltf_names_of_builtins_use_the_library_kind() {
     let lib = library();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for dir in [greybox_bundle(), greybox_inserts_bundle()] {
@@ -468,7 +468,7 @@ fn req_build_004_gltf_names_of_builtins_use_the_library_kind() {
 /// clear-acrylic transmission and `wood` meshes carry the playfield wood's
 /// clear coat (the library mapping keeps the generated tables' look).
 #[test]
-fn req_build_004_generated_acrylic_and_wood_keep_their_kinds() {
+fn generated_acrylic_and_wood_keep_their_kinds() {
     let acrylic = MaterialKind::ClearAcrylic.params();
     let wood = MaterialKind::PlayfieldWood.params();
     let (mut n_acrylic, mut n_wood) = (0, 0);

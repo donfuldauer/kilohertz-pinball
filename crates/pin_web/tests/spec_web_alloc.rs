@@ -47,7 +47,7 @@ fn r4_guard_is_installed_and_counts() {
 /// R4: 0 allocations in `step_1ms` over 60 000 ticks of a bot
 /// game, per included table, with the Lua and the wasmi backend.
 #[test]
-fn req_web_003_zero_allocations_per_step_60000_ticks_every_table_both_backends() {
+fn zero_allocations_per_step_60000_ticks_every_table_both_backends() {
     big_stack(|| {
         for table in TABLES {
             let rec = bot_recording(table, 60_000, SEED + 20);
@@ -72,7 +72,7 @@ fn req_web_003_zero_allocations_per_step_60000_ticks_every_table_both_backends()
 /// R4: the same for input recordings and the multiball
 /// recording (input ingestion and 8 more balls).
 #[test]
-fn req_web_003_zero_allocations_input_and_multiball() {
+fn zero_allocations_input_and_multiball() {
     big_stack(|| {
         for table in TABLES {
             let inp = input_recording(table, 20_000, SEED + 21);

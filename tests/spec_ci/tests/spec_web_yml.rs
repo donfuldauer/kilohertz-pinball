@@ -1179,22 +1179,22 @@ fn job_sh_text() -> String {
 // ---- the tests on the real files ----------------------------------------------------------------
 
 #[test]
-fn job_list_is_exactly_the_web_jobs_req_web_026() {
+fn job_list_is_exactly_the_web_jobs() {
     check_job_list(&text()).unwrap();
 }
 
 #[test]
-fn triggers_are_pull_request_push_main_weekly_schedule_and_dispatch_req_web_026() {
+fn triggers_are_pull_request_push_main_weekly_schedule_and_dispatch() {
     check_triggers(&text()).unwrap();
 }
 
 #[test]
-fn path_filter_is_the_web_path_list_req_web_026() {
+fn path_filter_is_the_web_path_list() {
     check_web_paths(&text()).unwrap();
 }
 
 #[test]
-fn path_filter_runs_on_web_paths_only_and_fails_closed_req_web_024() {
+fn path_filter_runs_on_web_paths_only_and_fails_closed() {
     check_changes_behaviour(&text()).unwrap();
 }
 
@@ -1202,7 +1202,7 @@ fn path_filter_runs_on_web_paths_only_and_fails_closed_req_web_024() {
 /// freshly created. Each call drops a marker naming its (thread, call); a shared directory would
 /// hold two markers or repeat a path.
 #[test]
-fn run_changes_dirs_are_unique_under_parallel_calls_req_web_024() {
+fn run_changes_dirs_are_unique_under_parallel_calls() {
     const THREADS: usize = 64;
     const CALLS: usize = 50;
     let handles: Vec<_> = (0..THREADS)
@@ -1248,7 +1248,7 @@ fn run_changes_dirs_are_unique_under_parallel_calls_req_web_024() {
 /// wall clock that has not advanced between two calls does) still yields distinct, freshly
 /// created directories, because an existing directory is never reused.
 #[test]
-fn stub_dirs_stay_unique_when_the_name_source_repeats_req_web_024() {
+fn stub_dirs_stay_unique_when_the_name_source_repeats() {
     let base = RemoveOnDrop(unique_stub_dir());
     let mut seq = (0u64..).map(|i| i / 2);
     let mut next = move || seq.next().unwrap();
@@ -1273,7 +1273,7 @@ fn stub_dirs_stay_unique_when_the_name_source_repeats_req_web_024() {
 /// #380 regression: concurrent `run_changes` calls with different file lists each
 /// get their own `web=` result.
 #[test]
-fn run_changes_is_correct_under_concurrent_calls_req_web_024() {
+fn run_changes_is_correct_under_concurrent_calls() {
     let text = std::sync::Arc::new(text());
     let handles: Vec<_> = (0..8)
         .map(|t| {
@@ -1298,64 +1298,64 @@ fn run_changes_is_correct_under_concurrent_calls_req_web_024() {
 }
 
 #[test]
-fn no_continue_on_error_anywhere_req_web_024() {
+fn no_continue_on_error_anywhere() {
     check_no_continue_on_error(&text()).unwrap();
 }
 
 #[test]
-fn every_job_has_a_timeout_of_at_most_45_minutes_req_web_024() {
+fn every_job_has_a_timeout_of_at_most_45_minutes() {
     check_timeouts(&text()).unwrap();
 }
 
 #[test]
-fn pr_checks_needs_no_web_job_req_web_024() {
+fn pr_checks_needs_no_web_job() {
     check_pr_checks(&workflow_text("ci.yml")).unwrap();
 }
 
 #[test]
-fn tool_versions_are_pinned_req_web_026() {
+fn tool_versions_are_pinned() {
     let node = tools_lock_node();
     assert_eq!(node, "22.23.5", "tools.lock node pin");
     check_pins(&text(), &pinned_toolchain(), &node).unwrap();
 }
 
 #[test]
-fn macos_legs_arm64_on_pull_requests_intel_on_push_schedule_dispatch_req_web_026() {
+fn macos_legs_arm64_on_pull_requests_intel_on_push_schedule_dispatch() {
     check_macos_legs(&text()).unwrap();
 }
 
 #[test]
-fn macos_runs_every_script_with_bin_sh_in_the_s11_order_req_web_026_req_web_002() {
+fn macos_runs_every_script_with_bin_sh_in_the_s11_order() {
     check_macos_steps(&text()).unwrap();
 }
 
 #[test]
-fn builds_start_from_a_clean_output_directory_req_web_012_issue_371() {
+fn builds_start_from_a_clean_output_directory_issue_371() {
     check_clean_before_build(&text()).unwrap();
 }
 
 #[test]
-fn every_entry_point_and_flag_exists_req_web_011_req_web_012() {
+fn every_entry_point_and_flag_exists() {
     check_entry_points(&text()).unwrap();
 }
 
 #[test]
-fn parity_and_engine_jobs_need_web_build_req_web_002_req_web_024() {
+fn parity_and_engine_jobs_need_web_build() {
     check_needs(&text()).unwrap();
 }
 
 #[test]
-fn parity_and_engine_jobs_are_hard_req_web_002_req_web_003_req_web_024() {
+fn parity_and_engine_jobs_are_hard() {
     check_parity_and_engines(&text()).unwrap();
 }
 
 #[test]
-fn browser_rules_hold_req_web_024() {
+fn browser_rules_hold() {
     check_browser_rules(&text()).unwrap();
 }
 
 #[test]
-fn engine_job_runs_the_full_plan_with_interpreter_tiers_and_tick_budget_req_web_003_req_web_024() {
+fn engine_job_runs_the_full_plan_with_interpreter_tiers_and_tick_budget() {
     check_engine_plan(&text(), &run_engines_text(), &job_sh_text()).unwrap();
 }
 
@@ -1398,7 +1398,7 @@ fn permissions_are_contents_read_only() {
 }
 
 #[test]
-fn engine_shell_pins_are_the_s10_pins_req_web_024() {
+fn engine_shell_pins_are_the_s10_pins() {
     let lock =
         std::fs::read_to_string(repo_root().join("scripts/web/engines/engines.lock")).unwrap();
     let rows: Vec<Vec<&str>> = lock
@@ -1464,7 +1464,7 @@ fn engine_shell_pins_are_the_s10_pins_req_web_024() {
 /// KP-184 (#431): the native ARM64 leg exercises all SpiderMonkey
 /// tiers on the same Linux artifact as x86_64. Each leg keeps its own results.
 #[test]
-fn engine_matrix_runs_native_linux_arm64_and_x86_64_req_web_024() {
+fn engine_matrix_runs_native_linux_arm64_and_x86_64() {
     let source = text();
     let root = root_of(&source);
     let job = &root["jobs"]["web-engines"];

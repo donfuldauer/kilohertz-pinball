@@ -432,7 +432,7 @@ fn assert_all(results: Vec<Result<(), String>>) {
 /// the silhouette is closed, CCW about the normal, on the mounting plane,
 /// reaches `length + tip radius` and covers the collider.
 #[test]
-fn req_vis_001_straight_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
+fn straight_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
     let cases = straight_cases();
     let results = poses(&cases)
         .into_iter()
@@ -444,7 +444,7 @@ fn req_vis_001_straight_silhouette_matches_physics_bat_at_nine_angles_and_both_s
 /// The same for curved bananas (reach
 /// `length + tube radius`, at least 48 silhouette vertices).
 #[test]
-fn req_vis_001_banana_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
+fn banana_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
     let cases = banana_cases();
     let results = poses(&cases)
         .into_iter()
@@ -456,7 +456,7 @@ fn req_vis_001_banana_silhouette_matches_physics_bat_at_nine_angles_and_both_sli
 /// Bat, rubber and shaft meshes are well formed and never
 /// outside the physics bat; the rubber's outer surface is the bat surface.
 #[test]
-fn req_vis_001_flipper_meshes_stay_inside_the_physics_bat_and_rubber_is_on_its_surface() {
+fn flipper_meshes_stay_inside_the_physics_bat_and_rubber_is_on_its_surface() {
     let mut cases = straight_cases();
     cases.extend(banana_cases());
     let results = poses(&cases)
@@ -470,7 +470,7 @@ fn req_vis_001_flipper_meshes_stay_inside_the_physics_bat_and_rubber_is_on_its_s
 /// angle a + Δ is the mesh at a turned by Δ about the pivot axis, and a slide
 /// moves every vertex by exactly the slide vector (1e-4 m).
 #[test]
-fn req_vis_001_flipper_mesh_is_rigid_under_rotation_and_slide() {
+fn flipper_mesh_is_rigid_under_rotation_and_slide() {
     let mut cases = straight_cases();
     cases.extend(banana_cases());
     let mut errors = Vec::new();
@@ -552,7 +552,7 @@ fn req_vis_001_flipper_mesh_is_rigid_under_rotation_and_slide() {
 /// panic or a mesh (NaN length, non-positive radius, a banana arc shorter
 /// than its chord allows).
 #[test]
-fn req_vis_001_invalid_flipper_shapes_are_errors() {
+fn invalid_flipper_shapes_are_errors() {
     for shape in [
         straight(f32::NAN, 11.0, 6.5),
         straight(76.0, -1.0, 6.5),

@@ -12,7 +12,7 @@ use proptest::prelude::*;
 
 /// The web budget is 64 MiB; native default stays 512 MiB.
 #[test]
-fn d25_req_web_022_web_bytes_is_64_mib() {
+fn d25_web_bytes_is_64_mib() {
     assert_eq!(DecodeBudget::WEB_BYTES, 64 * 1024 * 1024);
     assert_eq!(DecodeBudget::DEFAULT_BYTES, 512 * 1024 * 1024);
     let b = DecodeBudget::new(DecodeBudget::WEB_BYTES);

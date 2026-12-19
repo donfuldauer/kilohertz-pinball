@@ -915,7 +915,7 @@ fn changes_exposes_the_aarch64_filter_failing_closed() {
 
 /// #252: the real-Chromium AudioWorklet parity test runs in CI and cannot skip.
 #[test]
-fn req_web_022_web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
+fn web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
     let j = job("web-audio-browser");
     let text = job_text("web-audio-browser");
     assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
@@ -1001,7 +1001,7 @@ fn req_web_022_web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
 
 /// #252: `changes` exposes a `webaudio` output, failing closed.
 #[test]
-fn req_web_022_changes_exposes_the_webaudio_filter_failing_closed() {
+fn changes_exposes_the_webaudio_filter_failing_closed() {
     let text = job_text("changes");
     assert!(text.contains("webaudio: ${{ steps.filter.outputs.webaudio }}"));
     assert!(

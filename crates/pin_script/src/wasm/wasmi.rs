@@ -985,7 +985,7 @@ mod tests {
     /// above the cap, a module using `externref` (the fixed `abi::check_module`
     /// error), start-function faults.
     #[test]
-    fn load_errors_equal_native_req_web_006() {
+    fn load_errors_equal_native() {
         let entry = r#"(memory (export "memory") 1)
             (func (export "on_init")) (func (export "on_tick"))
             (func (export "on_switch_edge") (param i32 i32))"#;
@@ -1164,7 +1164,7 @@ mod tests {
     /// trap's text, `why` = fuel, `why` = depth, a plain trap with
     /// wasmtime's text, and success; each equal to native.
     #[test]
-    fn faults_are_classified_like_native_req_web_006() {
+    fn faults_are_classified_like_native() {
         let cases: &[(&str, Option<ScriptError>, i32)] = &[
             (
                 "(call $pulse_coil (i32.const -1) (i32.const 1))",
@@ -1214,7 +1214,7 @@ mod tests {
     /// rules module can raise (call_indirect null / mismatch / out of
     /// bounds, memory, conversions, overflow).
     #[test]
-    fn trap_texts_equal_native_req_web_006() {
+    fn trap_texts_equal_native() {
         let extra = r#"(type $v (func)) (type $i (func (param i32)))
             (table $t 2 funcref) (elem (i32.const 0) func $e)"#;
         for body in [
@@ -1315,7 +1315,7 @@ mod tests {
     /// The error of each host trap kind is exactly
     /// `HostTrap::text`, as natively.
     #[test]
-    fn host_traps_carry_the_shared_text_req_web_006() {
+    fn host_traps_carry_the_shared_text() {
         for body in [
             "(call $pulse_coil (i32.const -1) (i32.const 1))",
             "(call $hold_coil (i32.const 1) (i32.const 2))",
@@ -1955,7 +1955,7 @@ mod tests {
     /// backstop (at most half; the worst per-callback ratio is below the
     /// corpus shapes' worst).
     #[test]
-    fn production_modules_equal_native_req_web_006() {
+    fn production_modules_equal_native() {
         for table in ["apex_circuit", "feature_lab", "sky_deck"] {
             let (worst, calls) = production_parity(table, 400);
             assert!(calls > 400, "{table}: {calls}");

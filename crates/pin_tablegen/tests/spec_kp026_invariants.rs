@@ -162,7 +162,7 @@ fn reach_of(layout: &LayoutManifest, table: &TableManifest, scene: &GltfScene) -
 /// Brief requirement 5: supports, bulbs, domes, apron and
 /// trough cover of the four shipped tables keep out of the ball's way.
 #[test]
-fn req_vis_006_shipped_supports_apron_and_trough_cover_keep_out_of_the_ball_path() {
+fn shipped_supports_apron_and_trough_cover_keep_out_of_the_ball_path() {
     let mut bad = Vec::new();
     for name in SHIPPED {
         let (l, _) = shipped(name);
@@ -185,7 +185,7 @@ fn req_vis_006_shipped_supports_apron_and_trough_cover_keep_out_of_the_ball_path
 /// four wireforms, one over walls[5]; bulbs and domes hidden in posts or
 /// sunk; its apron and trough cover).
 #[test]
-fn req_vis_006_fixture_supports_bulbs_domes_apron_and_trough_cover() {
+fn fixture_supports_bulbs_domes_apron_and_trough_cover() {
     let l = layout();
     let g = generated();
     let scene = scene_of(&g.glb, "fixture");
@@ -203,7 +203,7 @@ fn req_vis_006_fixture_supports_bulbs_domes_apron_and_trough_cover() {
 /// and not the outside. A support or bulb vertex placed in the open
 /// playfield fails the footprint rule; a vertex on a post passes.
 #[test]
-fn req_vis_006_oracles_accept_hidden_and_reject_open_playfield_points() {
+fn oracles_accept_hidden_and_reject_open_playfield_points() {
     let l = layout();
     let g = generated();
     let scene = scene_of(&g.glb, "oracle");

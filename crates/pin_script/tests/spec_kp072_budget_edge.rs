@@ -102,7 +102,7 @@ fn n_max(body: &str) -> u64 {
 /// The budget edge of each operation equals the native reference
 /// (2091 / 1092 / 1436 / 47 / 1483 / 4997 / 33664 / 16832).
 #[test]
-fn req_web_005_budget_edge_equals_native_reference() {
+fn budget_edge_equals_native_reference() {
     let mut mismatches = Vec::new();
     for (name, body, want) in OPS {
         let got = n_max(body);
@@ -120,7 +120,7 @@ fn req_web_005_budget_edge_equals_native_reference() {
 /// The edge is sharp: `n_max` passes and `n_max + 1` faults, for
 /// every operation (guards the search itself against a non-monotonic budget).
 #[test]
-fn req_web_005_budget_edge_is_sharp() {
+fn budget_edge_is_sharp() {
     for (name, body, want) in OPS {
         assert!(!faults(body, want), "{name}: N={want} must not fault");
         assert!(faults(body, want + 1), "{name}: N={} must fault", want + 1);

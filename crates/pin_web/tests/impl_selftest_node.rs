@@ -22,7 +22,7 @@ fn skip(reason: &str) {
 
 /// `selftest PASS` and the tick-count lines.
 #[test]
-fn selftest_passes_in_node_req_web_009() {
+fn selftest_passes_in_node() {
     let Ok(pkg) = std::env::var("PIN_WEB_PKG") else {
         skip("PIN_WEB_PKG is not set (crates/pin_web/node/build_for_node.sh <dir>)");
         return;

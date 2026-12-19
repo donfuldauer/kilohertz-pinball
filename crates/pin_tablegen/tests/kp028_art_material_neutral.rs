@@ -45,7 +45,7 @@ fn load(glb: &[u8], tag: &str) -> GltfScene {
 /// colour factor, metallic and roughness, and is untextured; collider nodes
 /// are identical in name, positions, transform and extras.
 #[test]
-fn req_vis_003_art_glb_floor_uses_art_other_nodes_and_colliders_unchanged() {
+fn art_glb_floor_uses_art_other_nodes_and_colliders_unchanged() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     for name in TABLES {
         let dir = root.join(name);
