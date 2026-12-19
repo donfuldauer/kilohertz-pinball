@@ -8,6 +8,7 @@
 
 mod sim_support;
 
+use pin_core::fmath::{max_f32, min_f32};
 use pin_sim::{SimConfig, Simulation};
 use sim_support::*;
 
@@ -60,13 +61,13 @@ fn roll(sim: &mut Simulation, y: f32, vy: f32, ticks: u32) -> (f32, f32, u32, f3
     for _ in 0..ticks {
         sim.advance(1);
         if let Some(b) = sim.ball(h) {
-            lo = lo.min(b.position_m[1]);
-            hi = hi.max(b.position_m[1]);
+            lo = min_f32(lo, b.position_m[1]);
+            hi = max_f32(hi, b.position_m[1]);
         }
         if sim.switch_closed("gate_sw") == Some(true) {
             closed += 1;
         }
-        angle = angle.max(sim.mech_set().gate_state(gate).unwrap().0);
+        angle = max_f32(angle, sim.mech_set().gate_state(gate).unwrap().0);
     }
     (lo, hi, closed, angle)
 }
