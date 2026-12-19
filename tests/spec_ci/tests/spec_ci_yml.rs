@@ -225,8 +225,10 @@ fn macos_runner_is_apple_silicon() {
     }
 }
 
-/// Keep both exceptional budgets tied to the exact jobs that require them.
-/// Gate A1 runs three complete soaks and must remain manual.
+/// Keep every exceptional budget tied to the exact job that requires it: 60 minutes for
+/// `gpu-tests-cross`, `core-tests-cross` and `gpu-tests`, 135 for manual `gate-a1`, 45 for the
+/// rest. #565 CI timing evidence: Windows core-tests was cancelled at 46.2/46.3 min and Linux
+/// gpu-tests hit 45.2 min. Gate A1 runs three complete soaks and must remain manual.
 #[test]
 fn every_job_has_a_bounded_timeout_and_only_manual_a1_gets_135_minutes() {
     for j in ci().jobs() {
@@ -234,7 +236,7 @@ fn every_job_has_a_bounded_timeout_and_only_manual_a1_gets_135_minutes() {
             .timeout_minutes()
             .unwrap_or_else(|| panic!("job `{}` lacks integer timeout-minutes", j.id));
         let max = match j.id.as_str() {
-            "gpu-tests-cross" => 60,
+            "gpu-tests-cross" | "core-tests-cross" | "gpu-tests" => 60,
             "gate-a1" => {
                 assert_eq!(
                     j.condition().as_deref(),
