@@ -27,8 +27,9 @@ tilt = 8
 
 [theme]
 title = "Bell Garden"
-palette = ["#164e44", "#ffefbb", "#d44772"]
+palette = ["#164e44", "#ffefbb", "#d44772", "#e9b949", "#7cc66d", "#f28fb0"]
 motif = "bell_garden"
+fonts = { title = "Kilohertz Brush", label = "Kilohertz Brush", card = "Seed Packet" }
 
 [[lamps]]
 id = "backglass_logo"

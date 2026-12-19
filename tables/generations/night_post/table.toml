@@ -27,8 +27,9 @@ tilt = 8
 
 [theme]
 title = "Night Post"
-palette = ["#131634", "#ffc346", "#31cde1"]
+palette = ["#131634", "#ffc346", "#31cde1", "#ff5fa2", "#7dffb0"]
 motif = "night_post"
+fonts = { title = "Kilohertz Neon", label = "Kilohertz Typewriter", card = "Airmail Label" }
 
 [[lamps]]
 id = "backglass_logo"

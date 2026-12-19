@@ -84,16 +84,19 @@ kind = "autoplunger"
 id = "lamp01"
 number = 41
 kind = "insert"
+color = "#31cde1"
 
 [[lamps]]
 id = "lamp02"
 number = 42
 kind = "insert"
+color = "#ffc346"
 
 [[lamps]]
 id = "lamp03"
 number = 43
 kind = "insert"
+color = "#ff5fa2"
 
 [[flippers]]
 id = "lower_left"

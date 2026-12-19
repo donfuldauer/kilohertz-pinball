@@ -1748,6 +1748,9 @@ mod art_tests {
     /// digests. For the new hanging gates it generated the GLB with
     /// the bracket at deck level and the manifest with the pivot at
     /// 64 mm. Both runs used the new guide layouts.
+    // The themed tables' table.toml digests re-recorded after their
+    // `[theme] fonts` entries named each table's own lettering, label and
+    // card look (the only change to the generated manifests).
     const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
         // #118 KP-037: re-recorded for the Apex Circuit v2 sources (fix
         // round 2: the closed top, the right-orbit gate and its coil; CI
@@ -1755,12 +1758,12 @@ mod art_tests {
         (
             "apex_circuit",
             "b283875f4c3ecdefa2bda2e0a1dc62867b1a7522f2b5d5235e0ab9c6338bd5d6",
-            "00603e7109423cc2851a71e63f1ad4dd7eddf68ffc2cb2cd4a4304a3ff4ea94a",
+            "3464dd12a5984932a6b74ad7b667d7c27ddb216fea5e31fbaf44c1354c8f9dc3",
         ),
         (
             "sky_deck",
             "25ca7894e393cc84ea2d27ff045c1ddf3007fe51e66ace361916af982488932e",
-            "f65e38452174b90481113043a73027845cc78f18a5b60e7452ffcc3a0da811fe",
+            "54243d316f5c1e4a03854d4acd7cee8da7ddcc52559db356eb65bc879b9f25f7",
         ),
         (
             "greybox",
@@ -1770,7 +1773,7 @@ mod art_tests {
         (
             "feature_lab",
             "b9a38187f9600fb57ca944c82c683cc77991c3d324649953140b710a9f1a0328",
-            "eec8061dd2db4bdaf0f85b9426f224916e955c1ee64f44e019a3b51ae1fc2e22",
+            "a3158acd0272c4e02e3753ced093b9564344d56cdb65202e31b75fed3ddfea5d",
         ),
     ];
 

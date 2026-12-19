@@ -23,7 +23,7 @@ palette = ["#0b1635", "#30edd5", "#ffb703", "#a885ff", "#f3fbff"]
 title = "Feature Lab"
 palette = ["#0b1635", "#30edd5", "#ffb703", "#a885ff", "#f3fbff"]
 motif = "atomic"
-fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
+fonts = { title = "Kilohertz Instrument", label = "Kilohertz Instrument", card = "Lab Notebook" }
 
 # Every ball the table serves. The XL ball may only be in the XL area: the
 # chamber under the left inlane (layout.toml walls[3], walls[14],
