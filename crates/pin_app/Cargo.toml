@@ -35,6 +35,12 @@ pin_sim = { path = "../pin_sim" }
 pin_input = { path = "../pin_input" }
 sdl3.workspace = true
 
+# Windows thread priorities of the input, sim and audio threads. The same
+# pinned windows-sys the dependency tree already builds, so no new crate
+# enters the lock file.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [features]
 # Tests that need a GPU and a native window (the CI `gpu-tests` job):
 # compiled only with this feature, and they fail (never skip) without one.

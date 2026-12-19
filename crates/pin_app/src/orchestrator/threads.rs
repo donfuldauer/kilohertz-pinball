@@ -608,6 +608,8 @@ pub struct OrchestratorStats {
     audio_mixer_frames: AtomicU64,
     audio_mixer_voices: AtomicU64,
     audio_mixer_peak: AtomicU64,
+    /// The sim thread's wake and batch timing.
+    sim_wake: super::sched::SimWakeStats,
 }
 
 /// A copy of [`OrchestratorStats`].
@@ -695,6 +697,7 @@ impl Default for OrchestratorStats {
             audio_mixer_frames: AtomicU64::new(0),
             audio_mixer_voices: AtomicU64::new(0),
             audio_mixer_peak: AtomicU64::new(0),
+            sim_wake: super::sched::SimWakeStats::default(),
         }
     }
 }
@@ -1072,6 +1075,11 @@ impl Threads {
         self.stats.audio()
     }
 
+    /// The sim thread's wake and batch timing so far.
+    pub fn sim_wake(&self) -> super::sched::SimWakeSnapshot {
+        self.stats.sim_wake.snapshot()
+    }
+
     /// Names of the running threads (sim, render, audio, io).
     pub fn names(&self) -> Vec<&'static str> {
         self.handles.iter().map(|(n, _)| *n).collect()
@@ -1135,6 +1143,7 @@ impl Drop for Threads {
 /// the sink. Unpaced sinks get one block per `period`; a device sink is
 /// kept a few blocks ahead. Allocates its buffers once, before the loop.
 fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorStats) {
+    let _scheduling = super::sched::prepare_thread(super::sched::RealtimeThread::Audio);
     let AudioConfig {
         mut haptics,
         ssf,
@@ -1229,13 +1238,17 @@ fn sim_thread<S: SimStep>(
     shutdown: &AtomicBool,
     stats: &OrchestratorStats,
 ) {
+    let _scheduling = super::sched::prepare_thread(super::sched::RealtimeThread::Sim);
     let start = now_ns();
     let mut clock = SimClock::new(start);
     sim_loop.set_epoch_ns(start);
     let stop = || shutdown.load(Ordering::Acquire);
+    // How late the last wait woke after its deadline (0 before any).
+    let mut late = 0u64;
     while !stop() {
         let dropped_before = clock.dropped_ticks();
-        let due = clock.advance(now_ns());
+        let woke = now_ns();
+        let due = clock.advance(woke);
         let newly_dropped = clock.dropped_ticks() - dropped_before;
         if newly_dropped > 0 {
             sim_loop.skip_ticks(newly_dropped);
@@ -1253,8 +1266,13 @@ fn sim_thread<S: SimStep>(
             stats
                 .sim_ticks_due
                 .store(clock.ticks_due_total(), Ordering::Relaxed);
+            let ran = now_ns().saturating_sub(woke);
+            stats.sim_wake.record(woke.saturating_sub(start), late, ran);
         }
-        timer.wait_until(clock.next_due_ns(), now_ns, stop);
+        let deadline = clock.next_due_ns();
+        late = timer
+            .wait_until(deadline, now_ns, stop)
+            .saturating_sub(deadline);
     }
 }
 
