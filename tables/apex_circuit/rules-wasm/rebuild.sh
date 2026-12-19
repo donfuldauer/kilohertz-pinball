@@ -8,15 +8,20 @@
 #   rebuild.sh             writes ../rules.wasm
 #   rebuild.sh <out.wasm>  writes <out.wasm> instead
 set -eu
-here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-sdk=$(CDPATH='' cd -- "$here/../../../crates/pin_script/guest-sdk" && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && { pwd -W 2>/dev/null || pwd; })
+sdk=$(CDPATH='' cd -- "$here/../../../crates/pin_script/guest-sdk" && { pwd -W 2>/dev/null || pwd; })
 out="${1:-$here/../rules.wasm}"
 target="${CARGO_TARGET_DIR:-$here/target}"
+# `pwd -W` gives the D:/... form under Git Bash (plain `pwd` elsewhere), so the
+# remaps match; the file-level remaps keep the embedded panic-location paths
+# on forward slashes on every host.
 # Flags separated by 0x1f, so checkout paths with spaces stay one argument.
 unset RUSTFLAGS
-CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s' \
+CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s\037%s' \
   "--remap-path-prefix=$sdk=/pin_guest_sdk" \
-  "--remap-path-prefix=$here=/apex_circuit_rules") \
+  "--remap-path-prefix=$here=/apex_circuit_rules" \
+  "--remap-path-prefix=$sdk/src/lib.rs=/pin_guest_sdk/src/lib.rs" \
+  "--remap-path-prefix=src/lib.rs=src/lib.rs") \
   cargo build --release --offline --locked --target wasm32-unknown-unknown \
   --manifest-path "$here/Cargo.toml" --target-dir "$target"
 cp "$target/wasm32-unknown-unknown/release/apex_circuit_rules.wasm" "$out"
