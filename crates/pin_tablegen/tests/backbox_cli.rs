@@ -164,6 +164,9 @@ fn feature_lab_bundle_is_byte_identical_to_the_parent_commit() {
     gate.position = Some([540., 965., 0.]);
     gate.angle_deg = None;
     gate.length = None;
+    // The parent commit's gate had no flap either.
+    gate.radius = None;
+    gate.height = None;
     std::fs::write(manifest, table.to_toml_string().unwrap()).unwrap();
     check_bundle(
         &src,
