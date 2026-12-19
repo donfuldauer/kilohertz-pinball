@@ -144,7 +144,7 @@ and selected parsers for modules, models, images, archives and fonts use
 `opt-level="z"`. See `scripts/web/build_web.sh` for the package list.
 Simulation, the render loop, audio and rules execution keep the standard
 release settings.
-The same module checks enforce the 3 MiB WebGL2 and 2.5 MiB WebGPU Brotli
+The same module checks enforce the 3.5 MiB WebGL2 and 3.0 MiB WebGPU Brotli
 limits on every build.
 
 The player tries WebGPU first on Chrome/Edge 113+, Firefox 141+ on Windows
