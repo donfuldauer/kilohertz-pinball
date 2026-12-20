@@ -72,7 +72,9 @@ pub struct MaterialTexturesId(pub(crate) u32);
 /// `(0, 0)` = the top-left corner, v down as in glTF) and carry their own
 /// [`TextureWrap`]. Each gets a full mip chain ([`generate_mips`]) and a
 /// trilinear sampler (linear magnification, minification and mip filter,
-/// no anisotropy).
+/// anisotropy per
+/// [`PbrRenderer::set_anisotropy`](super::PbrRenderer::set_anisotropy),
+/// default none).
 ///
 /// Colour textures (`base_color`, `emissive`) are display-encoded sRGB:
 /// uploaded as `Rgba8UnormSrgb`, mips averaged in linear light. Data

@@ -38,15 +38,18 @@ fn post_source(macos: bool, backend: wgpu::Backend) -> &'static str {
 }
 
 /// `(name, WGSL source)` of every 5.2 shader module, each complete on its
-/// own (for naga validation): the post chain, the probe remap and the
-/// render-scale upscaler.
+/// own (for naga validation): the post chain, the probe remap, the
+/// render-scale upscaler and the post-process anti-aliasing (`post_aa`; not
+/// in builds with the `webgl` feature, which leave the pass out).
 pub fn shader_sources() -> &'static [(&'static str, &'static str)] {
-    static SOURCES: [(&str, &str); 3] = [
+    static SOURCES: &[(&str, &str)] = &[
         ("post_chain", POST_SOURCE),
         ("probe_remap", crate::reflections::REMAP_SOURCE),
         ("post_upscale", super::upscale::UPSCALE_SOURCE),
+        #[cfg(not(feature = "webgl"))]
+        ("post_aa", super::aa::POST_AA_SOURCE),
     ];
-    &SOURCES
+    SOURCES
 }
 
 #[repr(C)]
@@ -86,6 +89,11 @@ pub struct PostStats {
     /// 1 for edge-adaptive at sharpness 0, 2 for edge-adaptive at sharpness
     /// above 0.
     pub upscale_passes: u32,
+    /// Post-process anti-aliasing passes encoded by the last frame: 1 when
+    /// the configuration's [`AaMode`](super::AaMode) is
+    /// [`PostAa`](super::AaMode::PostAa) and the frame is tone-mapped (not
+    /// the HDR readback of `render_to_hdr`), otherwise 0.
+    pub aa_passes: u32,
 }
 
 /// An HDR image uploaded as an [`HDR_FORMAT`] texture (feed a CPU-made image
@@ -344,6 +352,9 @@ pub struct PostChain {
     coverage: bool,
     /// Render-scale resampling (KP-233).
     pub(super) upscale: super::upscale::Upscale,
+    /// Post-process anti-aliasing (KP-234).
+    #[cfg(not(feature = "webgl"))]
+    aa: super::aa::PostAaPass,
 }
 
 fn check_size(device: &wgpu::Device, w: u32, h: u32) -> Result<(), GpuError> {
@@ -535,6 +546,8 @@ impl PostChain {
             prev_camera: None,
             coverage: false,
             upscale,
+            #[cfg(not(feature = "webgl"))]
+            aa: super::aa::PostAaPass::new(output_format, is_srgb),
         };
         // Pipelines and targets are created above, inside the scope.
         if let Some(e) = crate::gpu::pop_scope(scope, "post") {
@@ -809,7 +822,33 @@ impl PostChain {
             let size = view.texture().size();
             (size.width, size.height)
         });
-        let plan = self.upscale.plan(self.size(), output_size, hdr_out);
+        let mut plan = self.upscale.plan(self.size(), output_size, hdr_out);
+        // Post-process AA (KP-234) at scene size on display-encoded values:
+        // the composite writes the AA input; the AA pass writes the output
+        // (same size), or the upscaler's input (edge-adaptive; and the area
+        // filter of a smaller output, which the bilinear upscaler shares), or
+        // its own intermediate that a bilinear pass upscales to a larger
+        // output (the bilinear upscaler's in-composite resample cannot take
+        // the AA result).
+        let aa = self.post_aa_active(hdr_out);
+        let mut aa_bilinear = false;
+        if aa {
+            let (w, h) = self.size();
+            if plan.is_none()
+                && let Some(output) = output_size.filter(|s| *s != (w, h))
+            {
+                if output.0 >= w && output.1 >= h {
+                    aa_bilinear = true;
+                } else {
+                    plan = Some(super::upscale::Plan {
+                        output,
+                        sharpen: false,
+                    });
+                }
+            }
+            uniform.flags[1] = 1.0;
+            self.prepare_aa(aa_bilinear);
+        }
         if let Some(plan) = plan {
             // Edge-adaptive: tone-map at scene size into the display-encoded
             // intermediate; the upscale passes write the output.
@@ -822,13 +861,14 @@ impl PostChain {
                 self.size(),
                 plan,
             );
-        } else if let Some((w, h)) = output_size.filter(|s| *s != self.size()) {
+        } else if let Some((w, h)) = output_size.filter(|s| !aa && *s != self.size()) {
             // Bilinear: the final pass resolves the scene directly to the
             // output. Keep every intermediate pass at scene resolution.
             uniform.image[2] = 1.0 / w as f32;
             uniform.image[3] = 1.0 / h as f32;
         }
         self.stats.upscale_passes = plan.map_or(0, |p| p.passes());
+        self.stats.aa_passes = u32::from(aa);
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.stats.frames += 1;
@@ -881,6 +921,22 @@ impl PostChain {
             output.unwrap_or(&t.ldr.view)
         };
         match (plan, output) {
+            #[cfg(not(feature = "webgl"))]
+            (plan, output) if aa => {
+                let up = &self.upscale;
+                let display = up.display_pipeline(bloom_on);
+                self.pass(encoder, "post composite", display, &g, self.aa.input_view());
+                use super::aa::AaTarget;
+                match (plan, output) {
+                    (Some(plan), Some(output)) => {
+                        self.aa
+                            .encode(encoder, AaTarget::Display, up.display_view());
+                        up.encode(encoder, plan, output);
+                    }
+                    _ if aa_bilinear => self.aa.encode(encoder, AaTarget::Bilinear, target),
+                    _ => self.aa.encode(encoder, AaTarget::Output, target),
+                }
+            }
             (Some(plan), Some(output)) => {
                 let up = &self.upscale;
                 let display = up.display_pipeline(bloom_on);
@@ -889,6 +945,27 @@ impl PostChain {
             }
             _ => self.pass(encoder, "post composite", pipeline, &g, target),
         }
+    }
+
+    /// Whether this frame runs the post-process AA pass: the configuration
+    /// asks for it, the frame is tone-mapped and the build has the pass.
+    fn post_aa_active(&self, hdr_out: bool) -> bool {
+        super::aa::POST_AA_IN_BUILD && !hdr_out && self.config.aa == super::AaMode::PostAa
+    }
+
+    /// Builds the AA pass's pipelines and scene-size targets when missing
+    /// (`bilinear`: also the intermediate of the bilinear upscale).
+    fn prepare_aa(&mut self, bilinear: bool) {
+        #[cfg(not(feature = "webgl"))]
+        self.aa.prepare(
+            &self.device,
+            &self.tex_layout,
+            &self.sampler,
+            self.size(),
+            bilinear,
+        );
+        #[cfg(feature = "webgl")]
+        let _ = bilinear;
     }
 
     /// Runs the chain on `input` into the chain's own output and reads it

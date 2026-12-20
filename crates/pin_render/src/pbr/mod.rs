@@ -116,6 +116,7 @@
 //! `min` of the PCF shadow map and the analytic sphere term; the spheres'
 //! ambient occlusion scales the same ambient term as the occlusion texture.
 
+mod anisotropy;
 mod cluster;
 mod external_texture;
 mod light;
@@ -129,6 +130,7 @@ pub mod shadows;
 mod texture;
 mod warmup;
 
+pub use anisotropy::{ANISOTROPY_LEVELS, snap_anisotropy};
 pub use cluster::{
     ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, MAX_CLUSTER_DIM, assign_lights,
 };

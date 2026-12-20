@@ -28,11 +28,19 @@
 //!    bilinear, or the edge-adaptive upscaler with contrast-adaptive
 //!    sharpening ([`Upscaler`], [`PostChain::set_upscale`], [`scene_size`]).
 //!
-//! Anti-aliasing is MSAA 4× in the PBR pass ([`AaMode`]), applied by
-//! [`FrameRenderer`], which also runs the reflection probes.
+//! Anti-aliasing ([`AaMode`], KP-234) is either MSAA 2×, 4× (default) or 8×
+//! in the PBR pass, or a post-process pass (luma-based edge-detect and
+//! edge-directed blend) on the tone-mapped image at scene size, before step 4;
+//! or off. [`AaCapabilities`] reports which modes the adapter supports and
+//! resolves an unsupported one to a fallback with a reason
+//! ([`AaResolution`]). [`FrameRenderer`] applies it (and also runs the
+//! reflection probes). Anisotropic filtering of the material textures is a
+//! [`PbrRenderer`](crate::pbr::PbrRenderer) setting
+//! ([`set_anisotropy`](crate::pbr::PbrRenderer::set_anisotropy)).
 //!
 //! # Parts
-//! * GPU-free: [`PostConfig`] and its parts, [`aces_film`],
+//! * GPU-free: [`PostConfig`] and its parts, [`AaCapabilities::from_sample_counts`]
+//!   and [`AaCapabilities::resolve`], [`aces_film`],
 //!   [`bloom_prefilter`], [`luminance`], [`screen_motion`], [`screen_motion_between`], [`LdrImage`].
 //! * GPU: [`PostChain`], [`HdrInput`], [`FrameRenderer`].
 
@@ -45,6 +53,8 @@ pub(crate) mod readback;
 
 pub use chain::{HdrInput, MAX_BLUR_BALLS, PostChain, PostStats, shader_sources};
 pub use frame::{FrameRenderer, RenderedFrame, SceneBall};
+pub(crate) mod aa;
+pub use aa::{AaCapabilities, AaResolution};
 mod upscale;
 pub use upscale::{
     MAX_RENDER_SCALE, MIN_RENDER_SCALE, RENDER_SCALE_STEP_PERCENT, UpscaleConfig, Upscaler,
@@ -128,22 +138,75 @@ impl Default for MotionBlurConfig {
     }
 }
 
-/// Anti-aliasing mode.
+/// Anti-aliasing mode (KP-234).
+///
+/// MSAA modes multisample the PBR pass and resolve it in hardware; the
+/// post-process mode runs a luma-based edge-detect and edge-directed blend on
+/// the tone-mapped image at scene size, before any render-scale resampling.
+/// Not every adapter offers every MSAA count: ask [`AaCapabilities`] and
+/// apply a mode through [`AaCapabilities::resolve`] (or
+/// [`FrameRenderer::set_config_resolved`]), which falls back to the next
+/// lower supported count with a reason.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum AaMode {
     /// None.
     Off,
-    /// MSAA 4× in the PBR pass, hardware-resolved.
+    /// Post-process anti-aliasing: a luma-based edge-detect and
+    /// edge-directed blend of the tone-mapped image (one extra pass, no
+    /// multisampling, no temporal data).
+    PostAa,
+    /// MSAA 2× in the PBR pass, hardware-resolved.
+    Msaa2,
+    /// MSAA 4× in the PBR pass, hardware-resolved (the default; every
+    /// adapter supports it).
     #[default]
     Msaa4,
+    /// MSAA 8× in the PBR pass, hardware-resolved.
+    Msaa8,
 }
 
 impl AaMode {
-    /// PBR sample count of this mode.
+    /// Every mode, in menu order: `Off`, `PostAa`, `Msaa2`, `Msaa4`, `Msaa8`.
+    pub const ALL: [AaMode; 5] = [
+        AaMode::Off,
+        AaMode::PostAa,
+        AaMode::Msaa2,
+        AaMode::Msaa4,
+        AaMode::Msaa8,
+    ];
+
+    /// PBR sample count of this mode: 1 for `Off` and `PostAa`, otherwise
+    /// the MSAA count (2, 4, 8).
     pub const fn samples(self) -> u32 {
         match self {
-            AaMode::Off => 1,
+            AaMode::Off | AaMode::PostAa => 1,
+            AaMode::Msaa2 => 2,
             AaMode::Msaa4 => 4,
+            AaMode::Msaa8 => 8,
+        }
+    }
+
+    /// The MSAA mode of a PBR sample count: 1 → `Off`, 2 / 4 / 8 → the MSAA
+    /// mode; any other count → `None`.
+    pub const fn from_samples(samples: u32) -> Option<AaMode> {
+        match samples {
+            1 => Some(AaMode::Off),
+            2 => Some(AaMode::Msaa2),
+            4 => Some(AaMode::Msaa4),
+            8 => Some(AaMode::Msaa8),
+            _ => None,
+        }
+    }
+
+    /// Short human-readable name ("Off", "post-process AA", "MSAA 2x",
+    /// "MSAA 4x", "MSAA 8x"), as used in [`AaResolution::reason`].
+    pub const fn label(self) -> &'static str {
+        match self {
+            AaMode::Off => "Off",
+            AaMode::PostAa => "post-process AA",
+            AaMode::Msaa2 => "MSAA 2x",
+            AaMode::Msaa4 => "MSAA 4x",
+            AaMode::Msaa8 => "MSAA 8x",
         }
     }
 }

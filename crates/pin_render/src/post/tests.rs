@@ -164,6 +164,12 @@ fn configs_and_ldr_helpers() {
     assert_eq!(n.aa.samples(), 1);
     assert_eq!(AaMode::Msaa4.samples(), 4);
     assert_eq!(AaMode::default(), AaMode::Msaa4);
+    // KP-234: the five modes and their PBR sample counts.
+    assert_eq!(
+        AaMode::ALL.map(AaMode::samples),
+        [1, 1, 2, 4, 8],
+        "Off, PostAa, Msaa2, Msaa4, Msaa8"
+    );
     assert_eq!(ToneMap::default(), ToneMap::AcesFilm);
     let img = LdrImage {
         width: 2,
