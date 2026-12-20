@@ -32,8 +32,8 @@ if ! t_tools; then
   t_finish
   exit $?
 fi
-# S9's module is 2.79 MiB brotli (both renderers + its test harness): within the WebGL2 budget
-# only, so it is built as the webgl artifact; --features default = S9's own feature set.
+# S9's module is 2.79 MiB brotli (both renderers + its test harness): it is built as the webgl
+# artifact (the WebGL2 budget, 3.5 MiB); --features default = S9's own feature set.
 env CARGO_TARGET_DIR="$T_WORK/target" sh "$T_WEB/build_web.sh" --repo "$tree" --no-remap --artifact webgl \
   --skip-tables --features default --out "$T_WORK/out" > "$T_WORK/s9.log" 2>&1
 rc=$?

@@ -146,11 +146,13 @@ fn check_no_continue_on_error(text: &str) -> Check {
     Ok(())
 }
 
-/// (d) Every job has a literal `timeout-minutes` in 1..=45.
+/// (d) Every job has a literal `timeout-minutes` in 1..=45, except `web-build-macos` (1..=75:
+/// #565, the Intel leg hit the 45-minute cap in 7 of 9 runs).
 fn check_timeouts(text: &str) -> Check {
     for j in wf_of(text).jobs() {
+        let max = if j.id == "web-build-macos" { 75 } else { 45 };
         match j.timeout_minutes() {
-            Some(t) if (1..=45).contains(&t) => {}
+            Some(t) if (1..=max).contains(&t) => {}
             other => return Err(format!("job {}: timeout-minutes {other:?}", j.id)),
         }
     }
@@ -1302,8 +1304,9 @@ fn no_continue_on_error_anywhere() {
     check_no_continue_on_error(&text()).unwrap();
 }
 
+/// Every job is bounded to 45 minutes, except `web-build-macos` which may use up to 75 (#565).
 #[test]
-fn every_job_has_a_timeout_of_at_most_45_minutes() {
+fn every_job_has_a_bounded_timeout_and_only_web_build_macos_gets_75_minutes() {
     check_timeouts(&text()).unwrap();
 }
 
