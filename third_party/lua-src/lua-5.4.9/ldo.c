@@ -1055,8 +1055,10 @@ int luaD_protectedparser (lua_State *L, ZIO *z, const char *name,
   status = luaD_pcall(L, f_parser, &p, savestack(L, L->top.p), L->errfunc);
   luaZ_freebuffer(L, &p.buff);
   luaM_freearray(L, p.dyd.actvar.arr, p.dyd.actvar.size);
-  luaM_freearray(L, p.dyd.gt.arr, p.dyd.gt.size);
-  luaM_freearray(L, p.dyd.label.arr, p.dyd.label.size);
+  luaM_freearrayl(L, p.dyd.gt.arr, p.dyd.gt.size,
+                  KHZL_LABELDESC);  /* KHZ 33 */
+  luaM_freearrayl(L, p.dyd.label.arr, p.dyd.label.size,
+                  KHZL_LABELDESC);  /* KHZ 33 */
   decnny(L);
   return status;
 }

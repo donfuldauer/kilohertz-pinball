@@ -251,9 +251,18 @@ typedef l_uint32 Instruction;
 ** fit in a 16-bit unsigned integer. It must also be compatible with
 ** the size of the C stack.)
 */
-#if !defined(LUAI_MAXCCALLS)
-#define LUAI_MAXCCALLS		200
+/*
+** KHZ 38: 100 on every target (stock: 200, overridable). A browser engine's
+** frames for 200 nested 'pcall's can need more than a 1 MiB thread stack;
+** 100 is the same limit everywhere, so a script that nests C calls fails at
+** the same depth natively and on the web. Not a build option: a different
+** predefined value is an error.
+*/
+#if defined(LUAI_MAXCCALLS) && (LUAI_MAXCCALLS != 100)
+#error "KHZ 38: LUAI_MAXCCALLS is 100 on every target"
 #endif
+#undef LUAI_MAXCCALLS
+#define LUAI_MAXCCALLS		100
 
 
 /*
@@ -342,7 +351,7 @@ LUAI_FUNC void luaS_khzlock (lua_State *L);
 /* exponentiation */
 #if !defined(luai_numpow)
 #define luai_numpow(L,a,b)  \
-  ((void)L, (b == 2) ? (a)*(a) : l_mathop(pow)(a,b))
+  ((void)L, (b == 2) ? (a)*(a) : KHZ_MATHOP(pow)(a,b))
 #endif
 
 /* the others are quite standard operations */

@@ -474,10 +474,10 @@ typedef struct UBox {
 
 
 static void *resizebox (lua_State *L, int idx, size_t newsize) {
-  void *ud;
-  lua_Alloc allocf = lua_getallocf(L, &ud);
   UBox *box = (UBox *)lua_touserdata(L, idx);
-  void *temp = allocf(ud, box->box, box->bsize, newsize);
+  /* KHZ 33: through the core (not the allocation function directly), so
+     the buffer's bytes are part of the accounted heap and of its cap */
+  void *temp = lua_khzrealloc(L, box->box, box->bsize, newsize);
   if (l_unlikely(temp == NULL && newsize > 0)) {  /* allocation error? */
     lua_pushliteral(L, "not enough memory");
     lua_error(L);  /* raise a memory error */

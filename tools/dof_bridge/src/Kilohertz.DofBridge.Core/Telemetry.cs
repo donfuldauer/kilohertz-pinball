@@ -19,13 +19,16 @@ public enum TelemetryKind : byte
     HapticImpulse = 5,
 }
 
-/// <summary>A parsed 16-byte datagram header.</summary>
-/// <param name="Version">Protocol version (always 1 when parsed).</param>
+/// <summary>Parsed common datagram fields.</summary>
+/// <param name="Version">Protocol version (1 or 2).</param>
 /// <param name="Flags">Flags byte; bit 0 = full state.</param>
 /// <param name="EntryCount">Number of 8-byte entries that follow.</param>
 /// <param name="Tick">The sim tick the entries describe.</param>
 public readonly record struct TelemetryHeader(byte Version, byte Flags, ushort EntryCount, ulong Tick)
 {
+    /// <summary>Ordered sender generation for version 2.</summary>
+    public ulong? SessionId { get; init; }
+
     /// <summary>Whether flags bit 0 (full state) is set.</summary>
     public bool IsFullState => (Flags & TelemetryParser.FlagFullState) != 0;
 }
@@ -45,11 +48,11 @@ public enum ParseStatus
     TooShort,
     /// <summary>Magic is not "PNTL".</summary>
     BadMagic,
-    /// <summary>Version is not 1.</summary>
+    /// <summary>Unsupported protocol version.</summary>
     BadVersion,
     /// <summary>Entry count above 180.</summary>
     TooManyEntries,
-    /// <summary>Length differs from 16 + 8 × entry count.</summary>
+    /// <summary>Length differs from header size + 8 × entry count.</summary>
     LengthMismatch,
     /// <summary>An entry has a kind above 5.</summary>
     BadKind,
@@ -63,6 +66,12 @@ public static class TelemetryParser
 {
     /// <summary>Header length in bytes.</summary>
     public const int HeaderLength = 16;
+    /// <summary>Version 2 includes an eight-byte generation after the tick.</summary>
+    public const int SessionHeaderLength = HeaderLength + sizeof(ulong);
+    /// <summary>Protocol version with session identity.</summary>
+    public const byte SessionVersion = 2;
+    /// <summary>Largest valid version 2 datagram.</summary>
+    public const int MaxSessionDatagramLength = SessionHeaderLength + (MaxEntries * EntryLength);
     /// <summary>Entry length in bytes.</summary>
     public const int EntryLength = 8;
     /// <summary>Maximum entries per datagram.</summary>
@@ -78,7 +87,14 @@ public static class TelemetryParser
     /// <param name="datagram">Raw datagram bytes.</param>
     /// <param name="header">The header when the result is <see cref="ParseStatus.Ok"/>; default otherwise.</param>
     /// <returns>The first failed check, or <see cref="ParseStatus.Ok"/>.</returns>
-    public static ParseStatus TryParse(ReadOnlySpan<byte> datagram, out TelemetryHeader header)
+    public static ParseStatus TryParse(ReadOnlySpan<byte> datagram, out TelemetryHeader header) =>
+        Parse(datagram, false, out header);
+
+    /// <summary>Validate a v1 or v2 datagram, including its exact payload size.</summary>
+    public static ParseStatus TryParseVersioned(ReadOnlySpan<byte> datagram, out TelemetryHeader header) =>
+        Parse(datagram, true, out header);
+
+    private static ParseStatus Parse(ReadOnlySpan<byte> datagram, bool allowSessions, out TelemetryHeader header)
     {
         header = default;
         if (datagram.Length < HeaderLength)
@@ -89,7 +105,8 @@ public static class TelemetryParser
         {
             return ParseStatus.BadMagic;
         }
-        if (datagram[4] != Version)
+        bool session = allowSessions && datagram[4] == SessionVersion;
+        if (!session && datagram[4] != Version)
         {
             return ParseStatus.BadVersion;
         }
@@ -98,13 +115,14 @@ public static class TelemetryParser
         {
             return ParseStatus.TooManyEntries;
         }
-        if (datagram.Length != HeaderLength + (count * EntryLength))
+        int offset = session ? SessionHeaderLength : HeaderLength;
+        if (datagram.Length != offset + (count * EntryLength))
         {
             return ParseStatus.LengthMismatch;
         }
         for (int i = 0; i < count; i++)
         {
-            if (datagram[HeaderLength + (i * EntryLength)] > (byte)TelemetryKind.HapticImpulse)
+            if (datagram[offset + (i * EntryLength)] > (byte)TelemetryKind.HapticImpulse)
             {
                 return ParseStatus.BadKind;
             }
@@ -113,7 +131,10 @@ public static class TelemetryParser
             datagram[4],
             datagram[5],
             count,
-            BinaryPrimitives.ReadUInt64LittleEndian(datagram.Slice(8, 8)));
+            BinaryPrimitives.ReadUInt64LittleEndian(datagram.Slice(8, 8)))
+        {
+            SessionId = session ? BinaryPrimitives.ReadUInt64LittleEndian(datagram.Slice(HeaderLength, 8)) : null,
+        };
         return ParseStatus.Ok;
     }
 
@@ -123,7 +144,8 @@ public static class TelemetryParser
     /// <returns>The decoded entry.</returns>
     public static TelemetryEntry ReadEntry(ReadOnlySpan<byte> datagram, int index)
     {
-        ReadOnlySpan<byte> e = datagram.Slice(HeaderLength + (index * EntryLength), EntryLength);
+        int offset = datagram[4] == SessionVersion ? SessionHeaderLength : HeaderLength;
+        ReadOnlySpan<byte> e = datagram.Slice(offset + (index * EntryLength), EntryLength);
         return new TelemetryEntry(
             (TelemetryKind)e[0],
             BinaryPrimitives.ReadUInt16LittleEndian(e.Slice(2, 2)),

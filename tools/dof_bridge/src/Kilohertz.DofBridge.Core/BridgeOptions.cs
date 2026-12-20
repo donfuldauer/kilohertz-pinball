@@ -30,7 +30,7 @@ public sealed class BridgeUsageException : Exception
     public BridgeUsageException(string message, Exception inner) : base(message, inner) { }
 }
 
-/// <summary>Parsed command line (DECISIONS.md "3.5 — DOF bridge public API").</summary>
+/// <summary>Parsed command line.</summary>
 public sealed class BridgeOptions
 {
     /// <summary>Default telemetry port (TELEMETRY_PROTOCOL.md §1).</summary>
