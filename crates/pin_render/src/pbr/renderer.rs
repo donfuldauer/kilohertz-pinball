@@ -1385,16 +1385,16 @@ fn compact_probes(native_windows: bool, backend: wgpu::Backend) -> bool {
     native_windows && matches!(backend, wgpu::Backend::Dx12 | wgpu::Backend::Vulkan)
 }
 
-fn metal_macos(macos: bool, backend: wgpu::Backend) -> bool {
-    macos && backend == wgpu::Backend::Metal
-}
-
 /// Where [`PbrRenderer::encode_impl`] draws.
 enum Dest<T> {
     Main,
     External(T),
-    // A full-grid face with conservative side-plane rejection only.
-    MetalProbe(T),
+    // A full-grid probe face (every backend without the compact path:
+    // Metal, GL, WebGL2, browser WebGPU, native fallbacks) with
+    // conservative side-plane rejection only. A draw is skipped only when
+    // its whole inflated clip-space box lies beyond one common x/y side
+    // plane, so it could not cover any sample of the face.
+    CulledProbe(T),
     Probe {
         target: T,
         first: bool,
@@ -1403,22 +1403,20 @@ enum Dest<T> {
 }
 
 impl<T> Dest<T> {
-    fn probe_face(target: T, compact: bool, metal: bool, face: usize, batch: bool) -> Self {
+    fn probe_face(target: T, compact: bool, face: usize, batch: bool) -> Self {
         if compact {
             Self::Probe {
                 target,
                 first: face == 0,
                 slot: batch.then_some(face),
             }
-        } else if metal {
-            Self::MetalProbe(target)
         } else {
-            Self::External(target)
+            Self::CulledProbe(target)
         }
     }
 
-    fn cull_metal_probe(&self) -> bool {
-        matches!(self, Self::MetalProbe(_))
+    fn cull_probe_faces(&self) -> bool {
+        matches!(self, Self::CulledProbe(_))
     }
 
     fn compact_grid(&self) -> bool {
@@ -1432,7 +1430,7 @@ impl<T> Dest<T> {
     fn probe_clip(&self, camera: &PbrCamera) -> Option<ProbeClip> {
         match self {
             Self::Probe { .. } => ProbeClip::new(camera),
-            Self::External(_) | Self::MetalProbe(_) | Self::Main => None,
+            Self::External(_) | Self::CulledProbe(_) | Self::Main => None,
         }
     }
 }
@@ -1642,7 +1640,6 @@ pub struct PbrRenderer {
     meshes: Vec<GpuMesh>,
     grids: ClusterGrids,
     compact_probes: bool,
-    metal_macos: bool,
     assignment: ClusterAssignment,
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
@@ -1922,7 +1919,6 @@ impl PbrRenderer {
             draw_bind,
             meshes: Vec::new(),
             grids: ClusterGrids::default(),
-            metal_macos: metal_macos(cfg!(target_os = "macos"), info.backend),
             compact_probes: compact_probes(
                 cfg!(all(target_os = "windows", not(target_arch = "wasm32"))),
                 info.backend,
@@ -3024,8 +3020,7 @@ impl PbrRenderer {
                 clear: [0.0; 4],
                 ..frame
             };
-            let dest =
-                Dest::probe_face(target, self.compact_probes, self.metal_macos, index, batch);
+            let dest = Dest::probe_face(target, self.compact_probes, index, batch);
             self.encode_impl(encoder, &face, None, materials, dest);
             index += 1;
         }
@@ -3081,7 +3076,7 @@ impl PbrRenderer {
         };
         let (w, h) = match dest {
             Dest::Main => self.size(),
-            Dest::External(t) | Dest::MetalProbe(t) | Dest::Probe { target: t, .. } => {
+            Dest::External(t) | Dest::CulledProbe(t) | Dest::Probe { target: t, .. } => {
                 (t.width.max(1), t.height.max(1))
             }
         };
@@ -3271,7 +3266,7 @@ impl PbrRenderer {
         // No surface at the clear colour: a trail can cross it.
         let a = if coverage { 65504.0 } else { a };
         let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
-            Dest::External(t) | Dest::MetalProbe(t) | Dest::Probe { target: t, .. } => (
+            Dest::External(t) | Dest::CulledProbe(t) | Dest::Probe { target: t, .. } => (
                 t.color,
                 None,
                 t.depth,
@@ -3322,9 +3317,9 @@ impl PbrRenderer {
         // Check only after family selection so unknown meshes and missing
         // pipelines still count as skipped. Keep original draw indices.
         let clip = dest.probe_clip(camera);
-        let metal = dest.cull_metal_probe();
+        let culled = dest.cull_probe_faces();
         let outside_probe = |d: &DrawItem| {
-            if !metal && clip.is_none() {
+            if !culled && clip.is_none() {
                 return false;
             }
             let mesh = &meshes[d.mesh.0 as usize];
@@ -3830,23 +3825,55 @@ mod tests {
         }
     }
 
+    /// Every non-compact probe face is culled, whatever the backend; a
+    /// plain external target and the main view never are.
     #[test]
-    fn only_macos_metal_probe_faces_are_culled() {
-        use wgpu::Backend::{Metal, Vulkan};
-        for (macos, backend, expected) in [
-            (true, Metal, true),
+    fn full_grid_probe_faces_are_culled_on_every_backend() {
+        for face in 0..6 {
+            for batch in [false, true] {
+                let dest = Dest::probe_face((), false, face, batch);
+                assert!(dest.cull_probe_faces());
+                assert!(matches!(dest, Dest::CulledProbe(())));
+                assert!(!dest.compact_grid());
+                assert!(!dest.reuse_probe_scene());
+                let camera = crate::reflections::face_camera([0.0; 3], face, 0.01, 10.0);
+                assert!(dest.probe_clip(&camera).is_none());
+                // The compact path has its own exact clip instead.
+                assert!(!Dest::probe_face((), true, face, batch).cull_probe_faces());
+            }
+        }
+        assert!(!Dest::External(()).cull_probe_faces());
+        assert!(!Dest::<()>::Main.cull_probe_faces());
+    }
+
+    /// The browser (WebGL2 and WebGPU) and native GL probe faces select
+    /// the culled destination, as Metal on macOS always did. Before this
+    /// rule they drew every item into all six faces (31 fps in Chrome).
+    #[test]
+    fn gl_and_browser_webgpu_probe_faces_select_the_culled_destination() {
+        use wgpu::Backend::{BrowserWebGpu, Dx12, Gl, Metal, Vulkan};
+        for (native_windows, backend, culled) in [
+            (false, Gl, true),
+            (false, BrowserWebGpu, true),
+            (true, Gl, true),
+            (false, Metal, true),
+            (false, Vulkan, true),
+            (false, Dx12, true),
             (true, Vulkan, false),
-            (false, Metal, false),
+            (true, Dx12, false),
         ] {
-            let enabled = metal_macos(macos, backend);
-            let face = Dest::probe_face((), false, enabled, 1, true);
-            assert_eq!(face.cull_metal_probe(), expected);
-            assert!(!face.compact_grid());
-            assert!(!face.reuse_probe_scene());
-            let camera = crate::reflections::face_camera([0.0; 3], 1, 0.01, 10.0);
-            assert!(face.probe_clip(&camera).is_none());
-            assert!(!Dest::External(()).cull_metal_probe());
-            assert!(!Dest::<()>::Main.cull_metal_probe());
+            let compact = compact_probes(native_windows, backend);
+            for face in 0..6 {
+                let dest = Dest::probe_face((), compact, face, true);
+                assert_eq!(
+                    dest.cull_probe_faces(),
+                    culled,
+                    "{native_windows} {backend:?} face {face}"
+                );
+                // Compact faces cull through their exact clip instead.
+                let camera = crate::reflections::face_camera([0.0; 3], face, 0.01, 10.0);
+                assert!(dest.cull_probe_faces() || dest.probe_clip(&camera).is_some());
+            }
         }
     }
 
@@ -3921,9 +3948,9 @@ mod tests {
             (false, Gl, false),
         ] {
             let compact = compact_probes(native_windows, backend);
-            let face = Dest::probe_face((), compact, false, 0, false);
+            let face = Dest::probe_face((), compact, 0, false);
             assert!(!face.reuse_probe_scene());
-            let next = Dest::probe_face((), compact, false, 1, false);
+            let next = Dest::probe_face((), compact, 1, false);
             assert_eq!(next.reuse_probe_scene(), expected);
             assert_eq!(next.compact_grid(), expected);
             let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
@@ -3933,7 +3960,8 @@ mod tests {
                 expected,
                 "{native_windows} {backend:?}"
             );
-            assert_eq!(matches!(face, Dest::External(_)), !expected);
+            assert_eq!(matches!(face, Dest::CulledProbe(_)), !expected);
+            assert!(!matches!(face, Dest::External(_)));
         }
         assert!(!Dest::External(()).compact_grid());
         assert!(!Dest::<()>::Main.compact_grid());
@@ -3955,11 +3983,11 @@ mod tests {
         limits.max_storage_buffer_binding_size -= 1;
         assert!(!cube_fits(&limits, 192));
         for i in 0..6 {
-            let dest = Dest::probe_face((), true, false, i, true);
+            let dest = Dest::probe_face((), true, i, true);
             assert!(matches!(dest, Dest::Probe { slot: Some(s), .. } if s == i));
             assert_eq!(dest.reuse_probe_scene(), i != 0);
             assert!(matches!(
-                Dest::probe_face((), true, false, i, false),
+                Dest::probe_face((), true, i, false),
                 Dest::Probe { slot: None, .. }
             ));
         }
@@ -4126,5 +4154,162 @@ mod tests {
         let d2 = d.with_double_sided(true);
         assert!(d2.double_sided);
         assert!(!d2.with_double_sided(false).double_sided);
+    }
+}
+
+/// The probe-face cull on a real adapter: every cube face of a scene with
+/// draws in front, behind, beside and straddling the face seams renders
+/// byte-identically with the cull ([`Dest::CulledProbe`], the destination
+/// every non-compact probe path selects: Metal, GL, WebGL2, browser
+/// WebGPU) and without it ([`Dest::External`]). SKIP without an adapter
+/// unless PIN_REQUIRE_GPU=1.
+#[cfg(all(test, feature = "gpu-tests"))]
+mod probe_cull_gpu_tests {
+    use super::super::math::scale_translation;
+    use super::*;
+    use crate::gpu::shared_context_for_tests;
+
+    const SIZE: u32 = 64;
+
+    fn render_face(
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        culled: bool,
+    ) -> Vec<u8> {
+        let device = ctx.device();
+        let texture = |label, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: SIZE,
+                    height: SIZE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let color = texture(
+            "probe cull color",
+            HDR_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let depth = texture(
+            "probe cull depth",
+            DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        let target = ExternalTarget {
+            color: &color_view,
+            depth: &depth_view,
+            width: SIZE,
+            height: SIZE,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let dest = if culled {
+            Dest::CulledProbe(&target)
+        } else {
+            Dest::External(&target)
+        };
+        pbr.encode_impl(&mut encoder, frame, None, None, dest);
+        ctx.queue().submit([encoder.finish()]);
+        crate::post::readback::read_layer(ctx, &color, 0, 8).unwrap()
+    }
+
+    #[test]
+    fn culled_and_unculled_probe_faces_are_byte_identical() {
+        let Some(ctx) = shared_context_for_tests("probe_cull_byte_identity") else {
+            return;
+        };
+        let mut pbr = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
+        let quad = pbr.upload_mesh(&MeshGeometry::quad(1.0)).unwrap();
+        let sphere = pbr
+            .upload_mesh(&MeshGeometry::uv_sphere(1.0, 24, 12))
+            .unwrap();
+        let eye = [0.1, -0.2, 0.3];
+        let at = |p: [f32; 3]| [eye[0] + p[0], eye[1] + p[1], eye[2] + p[2]];
+        let mut draws = Vec::new();
+        let kinds = [
+            MaterialKind::PlayfieldWood,
+            MaterialKind::ChromeSteel,
+            MaterialKind::LightInsert,
+        ];
+        // On every axis, on every seam diagonal, at cube corners and
+        // close to the eye: each face sees some, and rejects others.
+        let mut k = 0;
+        for x in [-2.0f32, -0.7, 0.0, 0.7, 2.0] {
+            for y in [-2.0f32, 0.0, 2.0] {
+                for z in [-1.5f32, 0.0, 1.5] {
+                    if x == 0.0 && y == 0.0 && z == 0.0 {
+                        continue;
+                    }
+                    let (mesh, scale) = if k % 2 == 0 {
+                        (sphere, 0.15 + 0.05 * (k % 3) as f32)
+                    } else {
+                        (quad, 0.6)
+                    };
+                    let mut item = DrawItem::new(
+                        mesh,
+                        scale_translation(scale, at([x, y, z])),
+                        kinds[k % kinds.len()],
+                    )
+                    .with_double_sided(true);
+                    item.material.base_color = [
+                        0.2 + 0.1 * (k % 7) as f32,
+                        0.3 + 0.1 * (k % 5) as f32,
+                        0.4 + 0.1 * (k % 3) as f32,
+                        1.0,
+                    ];
+                    item.transparent = k % 9 == 4;
+                    if item.transparent {
+                        item.material.base_color[3] = 0.5;
+                    }
+                    draws.push(item);
+                    k += 1;
+                }
+            }
+        }
+        // A panel spanning a whole face with all corners outside it.
+        draws.push(
+            DrawItem::new(quad, scale_translation(6.0, at([0.0, 0.0, -1.0])), kinds[0])
+                .with_double_sided(true),
+        );
+        let lights = [
+            PointLight::new(at([0.5, 0.5, 0.5]), [1.0, 0.9, 0.8], 3.0, 6.0),
+            PointLight::new(at([-1.0, 0.2, -0.4]), [0.3, 0.5, 1.0], 2.0, 6.0),
+        ];
+        let mut rejected = 0;
+        for face in 0..6 {
+            let camera = crate::reflections::face_camera(eye, face, 0.01, 10.0);
+            let mut frame = FrameDesc::new(&camera, &lights, &draws);
+            frame.clear = [0.0; 4];
+            rejected += draws
+                .iter()
+                .filter(|d| {
+                    let mesh = &pbr.meshes[d.mesh.0 as usize];
+                    outside_probe_face(&mesh.bounds, &d.model, &camera.view, &camera.proj)
+                })
+                .count();
+            let culled = render_face(ctx, &mut pbr, &frame, true);
+            let unculled = render_face(ctx, &mut pbr, &frame, false);
+            let differing = culled
+                .chunks_exact(8)
+                .zip(unculled.chunks_exact(8))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(differing, 0, "face {face}: {differing} pixels differ");
+            // The face is not empty: the comparison is not vacuous.
+            assert!(culled.chunks_exact(8).any(|p| p.iter().any(|&b| b != 0)));
+        }
+        // The cull did skip draws, so the identity covers real rejections.
+        assert!(rejected > 0, "no draw was rejected on any face");
     }
 }
