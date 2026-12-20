@@ -1,4 +1,4 @@
-//! REQ-WEB-001: exact dependency pins of the web engine, mirrored in versions.toml.
+//! Exact dependency pins of the web engine, mirrored in versions.toml.
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(format!("{}/../../{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -51,7 +51,7 @@ fn pin(line: &str) -> String {
 }
 
 const EXPECTED: &[(&str, &str)] = &[
-    ("wasmi", "=2.0.2"),
+    ("wasmi", "=2.0.3"),
     ("wasmparser", "=0.261.0"),
     ("wasm-encoder", "=0.261.0"),
     ("wasm-bindgen", "=0.2.130"),
@@ -61,7 +61,7 @@ const EXPECTED: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn req_web_001_root_pins_are_exact() {
+fn root_pins_are_exact() {
     let root = read("Cargo.toml");
     let lines = additions(&root);
     for (name, want) in EXPECTED {
@@ -84,7 +84,7 @@ fn req_web_001_root_pins_are_exact() {
 }
 
 #[test]
-fn req_web_001_versions_toml_mirrors_the_pins() {
+fn versions_toml_mirrors_the_pins() {
     let root = read("Cargo.toml");
     let lines = additions(&root);
     let v = read("versions.toml");

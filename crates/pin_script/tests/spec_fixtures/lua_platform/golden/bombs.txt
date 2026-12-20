@@ -1,0 +1,8 @@
+strings cap=2MiB budget=50M fault_tick=198 error=MemoryLimit heap_after=2096950
+strings engine fault_tick=198 error=BudgetExceeded heap_after=2097044
+tables cap=2MiB budget=50M fault_tick=150 error=MemoryLimit heap_after=2097054
+tables engine fault_tick=150 error=MemoryLimit heap_after=2097054
+closures cap=2MiB budget=50M fault_tick=193 error=MemoryLimit heap_after=2097084
+closures engine fault_tick=193 error=MemoryLimit heap_after=2097084
+gradual cap=2MiB budget=50M fault_tick=507 error=MemoryLimit heap_after=2092825
+gradual engine fault_tick=507 error=MemoryLimit heap_after=2092825

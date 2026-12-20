@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D45, R11: the shared per-tick budget does exact, bounded arithmetic.
+//! R11: the shared per-tick budget does exact, bounded arithmetic.
 //! Ungated: builds under every feature combination.
 
 use pin_script::budget::{TICK_BUDGET_UNITS, TickBudget};
@@ -13,7 +13,7 @@ fn partial(used: u64) -> TickBudget {
 }
 
 #[test]
-fn req_web_001_budget_starts_full() {
+fn budget_starts_full() {
     assert_eq!(TICK_BUDGET_UNITS, FULL);
     let b = TickBudget::new();
     assert_eq!(b.left(), FULL);
@@ -22,7 +22,7 @@ fn req_web_001_budget_starts_full() {
 }
 
 #[test]
-fn req_web_001_grant_is_min_of_request_and_left() {
+fn grant_is_min_of_request_and_left() {
     for used in [0u64, 1, 99_999, 100_000, 199_999] {
         let b = partial(used);
         let left = b.left();
@@ -44,7 +44,7 @@ fn req_web_001_grant_is_min_of_request_and_left() {
 }
 
 #[test]
-fn req_web_001_consume_subtracts_and_saturates() {
+fn consume_subtracts_and_saturates() {
     let mut b = TickBudget::new();
     b.consume(0);
     assert_eq!(b.left(), FULL);
@@ -73,7 +73,7 @@ fn req_web_001_consume_subtracts_and_saturates() {
 }
 
 #[test]
-fn req_web_001_reset_and_begin_tick_refill() {
+fn reset_and_begin_tick_refill() {
     let mut b = partial(150_000);
     b.reset();
     assert_eq!(b.left(), FULL);
@@ -99,7 +99,7 @@ fn req_web_001_reset_and_begin_tick_refill() {
 }
 
 #[test]
-fn req_web_001_first_begin_tick_refills_even_for_tick_zero() {
+fn first_begin_tick_refills_even_for_tick_zero() {
     for t in [0u64, 1, u64::MAX] {
         let mut b = partial(500);
         b.begin_tick(t);
@@ -108,7 +108,7 @@ fn req_web_001_first_begin_tick_refills_even_for_tick_zero() {
 }
 
 #[test]
-fn req_web_001_w11_scenario_512_callbacks_share_one_allowance() {
+fn w11_scenario_512_callbacks_share_one_allowance() {
     let mut b = TickBudget::new();
     b.begin_tick(1);
     let mut consumed = 0u64;
@@ -167,7 +167,7 @@ fn op() -> impl Strategy<Value = Op> {
 
 proptest! {
     #[test]
-    fn req_web_001_budget_matches_reference_model(ops in proptest::collection::vec(op(), 0..200)) {
+    fn budget_matches_reference_model(ops in proptest::collection::vec(op(), 0..200)) {
         let mut b = TickBudget::new();
         let mut model = FULL;
         let mut last_tick: Option<u64> = None;

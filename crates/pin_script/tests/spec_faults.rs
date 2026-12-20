@@ -166,7 +166,7 @@ fn memory_bomb_that_swallows_errors_still_ends_in_a_fault() {
     assert_script_is_silent(&mut b, &mut h);
 }
 
-/// DECISIONS "4.2 re-review round 2": a faulting callback's own commands are
+/// A faulting callback's own commands are
 /// dropped.
 #[test]
 fn commands_of_the_faulting_callback_are_dropped() {
@@ -440,15 +440,39 @@ fn fault_with_a_full_hold_queue_does_not_panic() {
 }
 
 // ---------------------------------------------------------------------------
-// The budget is per callback, not cumulative.
+// The per-callback budget binds each callback; the per-tick allowance is shared by the callbacks
+// of one `view.tick` and resets with
+// the next one.
 
+/// Units one `h.case(.., 15)` callback uses (its 1000-iteration loop plus the
+/// `set_score` call), measured for #169 KP-075 as the smallest
+/// `instruction_budget` under which the case runs without fault.
+const CASE_15_UNITS: u64 = 4_032;
+
+/// The first `h.case(.., 15)` call of one `view.tick` whose units make the
+/// tick's running total exceed the allowance of 200 000:
+/// `floor(200_000 / 4_032) + 1` (49 calls use 197 568 units; the 50th is
+/// granted the remaining 2 432 and faults).
+const FIRST_OVER_ALLOWANCE: i64 = 50;
+
+/// Per-callback budget and per-tick budget (#169 KP-075
+/// rewrite: reverses the old "the budget is not cumulative" for callbacks
+/// that share a tick).
 #[test]
 fn budget_is_per_callback() {
+    assert_eq!(
+        200_000 / CASE_15_UNITS + 1,
+        FIRST_OVER_ALLOWANCE.unsigned_abs()
+    );
+    // (i): the allowance is per tick and resets; the per-callback budget
+    // is not cumulative across ticks. Each call runs a 1000-iteration loop;
+    // 500 calls total far more than both the per-callback budget and one
+    // tick's allowance, but each call is in its own tick and stays well
+    // below the per-callback budget.
     let mut b = backend_with(FAULTS, cfg(16 * MIB, 50_000));
     let mut h = Host::new(1);
-    // Each call runs a 1000-iteration loop; 500 calls total far more than the
-    // budget, but every single callback stays well below it.
     for n in 1..=500i64 {
+        h.view.tick += 1;
         h.case(&mut b, 15);
         assert!(!b.is_faulted(), "faulted at call {n}");
         assert_eq!(score(&h.cmd, 0), Some(n * 500_500));
@@ -459,6 +483,72 @@ fn budget_is_per_callback() {
         assert!(!b.is_faulted());
     }
     assert_eq!(b.fault_count(), 0);
+
+    // (ii): the same calls at ONE `view.tick` share its 200 000 units:
+    // exactly the call that takes the running total past the allowance
+    // faults with `BudgetExceeded`, its commands are rolled back, and the
+    // later calls of the tick change nothing.
+    let mut b = backend_with(FAULTS, cfg(16 * MIB, 50_000));
+    let mut h = Host::new(1);
+    h.view.tick = 7;
+    for n in 1..FIRST_OVER_ALLOWANCE {
+        h.case(&mut b, 15);
+        assert!(!b.is_faulted(), "faulted at call {n}");
+        assert_eq!(score(&h.cmd, 0), Some(n * 500_500));
+    }
+    h.case(&mut b, 15);
+    assert!(b.is_faulted(), "call {FIRST_OVER_ALLOWANCE} must fault");
+    assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+    assert_eq!(b.fault_count(), 1);
+    assert!(
+        h.cmd.is_empty(),
+        "the faulting call's commands are rolled back: {:?}",
+        h.cmd
+    );
+    h.cmd.hold_coil(CoilId(100), true).unwrap();
+    let before = h.cmd.clone();
+    for _ in FIRST_OVER_ALLOWANCE + 1..=500 {
+        b.on_switch_edge(
+            pin_core::SwitchId(15),
+            pin_core::SwitchEdge::Closed,
+            &mut h.ctx(),
+        );
+        assert_eq!(h.cmd, before, "a later call of the tick changed the queue");
+    }
+    assert_eq!(b.fault_count(), 1);
+
+    // (iii) The per-callback budget (50 000) still binds on its own: one
+    // callback in a fresh tick faults although the tick's allowance is far
+    // from used, and the script stays faulted in later ticks without a
+    // reload.
+    let mut b = backend_with(FAULTS, cfg(16 * MIB, 50_000));
+    let mut h = Host::new(1);
+    h.view.tick = 1;
+    h.case(&mut b, 1);
+    assert!(b.is_faulted());
+    assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+    assert_eq!(b.fault_count(), 1);
+    h.view.tick = 2;
+    h.case(&mut b, 27);
+    assert!(h.cmd.is_empty(), "a later tick ran the faulted script");
+    assert!(b.is_faulted());
+    assert_eq!(b.fault_count(), 1);
+    // A bounded callback of about 100 000 units (more than the per-callback
+    // budget, half the tick allowance) faults under a 50 000 budget and
+    // completes under a per-callback budget above the allowance (granted
+    // the full 200 000): the fault comes from the per-callback budget.
+    let bounded = b"function on_tick() local s = 0 \
+        for i = 1, 50000 do s = s + i end pinball.set_score(1, s) end";
+    let mut b = backend_with(bounded, cfg(16 * MIB, 50_000));
+    let mut h = Host::new(1);
+    h.tick(&mut b);
+    assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+    assert!(h.cmd.is_empty());
+    let mut b = backend_with(bounded, cfg(16 * MIB, 1_000_000));
+    let mut h = Host::new(1);
+    h.tick(&mut b);
+    assert!(!b.is_faulted(), "{:?}", b.last_error());
+    assert_eq!(score(&h.cmd, 0), Some(50_000 * 50_001 / 2));
 }
 
 #[test]
@@ -562,10 +652,15 @@ fn failed_reload_leaves_a_faulted_backend_faulted() {
     assert!(h.cmd.is_empty());
 }
 
+/// Both limits still apply after a reload.
 #[test]
 fn limits_still_apply_after_reload() {
-    // A budget large enough that the memory bomb hits the 4 MiB cap first.
-    let mut b = backend_with(b"", cfg(4 * MIB, 1_000_000));
+    // A budget large enough that the memory bomb hits the cap first. The cap
+    // is 1 MiB (was 4 MiB, #169 KP-075): under the per-tick budget one callback gets at most
+    // 200 000 units, and the bomb (`cases[3]`) needs 621 398 units to fill
+    // 4 MiB but 118 254 to fill 1 MiB, so only a cap it can reach within the
+    // allowance tells the memory cap apart from the instruction budget.
+    let mut b = backend_with(b"", cfg(MIB, 1_000_000));
     b.apply_reload(FAULTS).unwrap();
     let mut h = Host::new(1);
     h.case(&mut b, 1);

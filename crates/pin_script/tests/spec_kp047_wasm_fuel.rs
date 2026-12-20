@@ -1,11 +1,10 @@
-//! KP-047 (#128) independent spec tests, Wasm side (SPEC 4.5, D9, D25, R11).
+//! KP-047 (#128) independent spec tests, Wasm side (R11).
 //!
 //! Instantiation fuel must be exact: whatever a module's element segments,
 //! data segments and global initialisers are, its start function receives
 //! exactly `fuel_per_callback` (never fewer: no under-count of the start-up
 //! code's charge; never more: no over-grant), so whether a module loads is a
-//! pure function of the module and the config on every platform (D9;
-//! DECISIONS "4.5 — fix: platform-independent instantiation fuel (macOS CI)").
+//! pure function of the module and the config on every platform.
 //!
 //! Black-box: the minimum `fuel_per_callback` under which a module with a
 //! 300-iteration start function loads is the same with and without any
@@ -40,6 +39,24 @@ fn loads(src: &str, fuel: u64) -> Result<bool, ScriptError> {
         Ok(_) => Ok(true),
         Err(ScriptError::BudgetExceeded) => Ok(false),
         Err(e) => Err(e),
+    }
+}
+
+/// Whether a fragment uses `externref` (refused at load: and "#173 KP-079 — externref modules are
+/// refused at load").
+fn is_externref(case: &str) -> bool {
+    case.contains("externref")
+}
+
+/// A module using `externref` fails to load with `ScriptError::Load`
+/// naming `externref`, under any budget (the instrumentation refuses it; the
+/// text is matched loosely because KP-143 moves the refusal into the ABI check).
+fn assert_externref_refused(src: &str, what: &str) {
+    for fuel in [1u64, 301, 1 << 20] {
+        match loads(src, fuel) {
+            Err(ScriptError::Load(m)) if m.contains("externref") => {}
+            other => panic!("{what:.80} fuel {fuel}: want Load(..externref..), got {other:?}"),
+        }
     }
 }
 
@@ -141,7 +158,7 @@ fn all_cases() -> Vec<String> {
     v
 }
 
-/// KP-047 B1/B2, SPEC 4.5, D9: for every case the minimum loading budget
+/// KP-047 B1/B2: for every case the minimum loading budget
 /// with a start function equals the baseline's (the start function gets
 /// exactly `fuel_per_callback`: no under-count, no over-grant), and without a
 /// start function every budget loads.
@@ -150,6 +167,11 @@ fn kp047_spec_4_5_start_function_gets_exactly_fuel_per_callback() {
     let base = base();
     let mut failures = Vec::new();
     for case in all_cases() {
+        if is_externref(&case) {
+            assert_externref_refused(&module("(start $s)", &case), &case);
+            assert_externref_refused(&module("", &case), &case);
+            continue;
+        }
         let with = min_load_fuel(&module("(start $s)", &case));
         let without = min_load_fuel(&module("", &case));
         if with != base || without != 1 {
@@ -161,7 +183,7 @@ fn kp047_spec_4_5_start_function_gets_exactly_fuel_per_callback() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// KP-047 B4, SPEC 4.5, D9: with `fuel_per_callback = base - 1` every case
+/// KP-047 B4: with `fuel_per_callback = base - 1` every case
 /// fails to load with `BudgetExceeded` (the start function is never given
 /// more than its budget), and with `base` every case loads.
 #[test]
@@ -170,6 +192,10 @@ fn kp047_spec_4_5_start_function_is_never_over_granted() {
     let mut failures = Vec::new();
     for case in std::iter::once(String::new()).chain(all_cases()) {
         let src = module("(start $s)", &case);
+        if is_externref(&case) {
+            assert_externref_refused(&src, &case);
+            continue;
+        }
         match (loads(&src, base - 1), loads(&src, base)) {
             (Ok(false), Ok(true)) => {}
             other => failures.push(format!(
@@ -180,19 +206,23 @@ fn kp047_spec_4_5_start_function_is_never_over_granted() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// KP-047 B2, SPEC 4.5, D9: load success does not depend on the budget for
+/// KP-047 B2: load success does not depend on the budget for
 /// modules without a start function, across a sweep of budgets.
 #[test]
 fn kp047_spec_4_5_modules_without_start_load_under_any_budget() {
     for case in all_cases() {
         let src = module("", &case);
+        if is_externref(&case) {
+            assert_externref_refused(&src, &case);
+            continue;
+        }
         for fuel in [1u64, 2, 3, 7, 100, 301, 10_000] {
             assert_eq!(loads(&src, fuel), Ok(true), "{case:.80} fuel {fuel}");
         }
     }
 }
 
-/// KP-047 (optional), SPEC 4.5: `Usage::init_fuel` of a module without a
+/// KP-047 (optional): `Usage::init_fuel` of a module without a
 /// start function is >= 1 for the cases that need start-up code and 0 for
 /// the bare template and the precomputed-only control (a free module runs no
 /// start-up code); with a start function, the precomputed-only control costs
@@ -228,7 +258,7 @@ fn kp047_spec_4_5_init_fuel_is_reported_for_start_up_code() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// KP-047 B1, SPEC 4.5: the template's table and declared segment cost the
+/// KP-047 B1: the template's table and declared segment cost the
 /// start function nothing: its minimum budget equals that of a module with
 /// only memory, exports and the start function.
 #[test]
@@ -271,7 +301,7 @@ fn fragment() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// KP-047 B3, SPEC 4.5, D9: any short list of fragments (any order,
+    /// KP-047 B3: any short list of fragments (any order,
     /// offsets inside and beyond the table) satisfies B1 when the module is
     /// valid; invalid ones are discarded, never counted as passes.
     #[test]
@@ -281,6 +311,11 @@ proptest! {
         let rest = frags.join(" ");
         let with = module("(start $s)", &rest);
         let without = module("", &rest);
+        if is_externref(&rest) {
+            assert_externref_refused(&with, &rest);
+            assert_externref_refused(&without, &rest);
+            return Ok(());
+        }
         // Valid and instantiable under a generous budget, or discarded.
         prop_assume!(loads(&with, 1 << 20).is_ok() && loads(&without, 1 << 20).is_ok());
         prop_assume!(loads(&without, 1 << 20) == Ok(true));

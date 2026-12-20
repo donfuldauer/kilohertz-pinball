@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D10, D25: the engine/default limits keep their values and
+//! The engine/default limits keep their values and
 //! the config types keep their paths under every feature combination.
 
 use pin_script::config::{LuaConfig, WasmConfig};
@@ -14,7 +14,7 @@ fn take_wasm_via_wasm_path(c: pin_script::wasm::WasmConfig) -> WasmConfig {
 fn is_copy_clone_debug_eq<T: Copy + Clone + std::fmt::Debug + PartialEq + Eq>() {}
 
 #[test]
-fn req_web_001_lua_config_values() {
+fn lua_config_values() {
     let e = LuaConfig::engine();
     assert_eq!(e.memory_limit_bytes, 2 * MIB);
     assert_eq!(e.instruction_budget, 100_000);
@@ -25,7 +25,7 @@ fn req_web_001_lua_config_values() {
 }
 
 #[test]
-fn req_web_001_wasm_config_values() {
+fn wasm_config_values() {
     let e = WasmConfig::engine();
     assert_eq!(e.memory_limit_bytes, 2 * MIB);
     assert_eq!(e.fuel_per_callback, 100_000);
@@ -36,7 +36,7 @@ fn req_web_001_wasm_config_values() {
 }
 
 #[test]
-fn req_web_001_config_paths_are_the_same_types() {
+fn config_paths_are_the_same_types() {
     let l = take_lua_via_lua_path(LuaConfig::engine());
     assert_eq!(l, LuaConfig::engine());
     let w = take_wasm_via_wasm_path(WasmConfig::engine());
@@ -46,7 +46,7 @@ fn req_web_001_config_paths_are_the_same_types() {
 }
 
 #[test]
-fn req_web_001_config_traits() {
+fn config_traits() {
     is_copy_clone_debug_eq::<LuaConfig>();
     is_copy_clone_debug_eq::<WasmConfig>();
     let a = LuaConfig::engine();
