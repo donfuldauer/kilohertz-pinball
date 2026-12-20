@@ -11,6 +11,12 @@
 //! test retries it (at most [`CONTAMINATED_RUN_ATTEMPTS`] runs) and fails
 //! as "contaminated input" when every attempt was contaminated.
 //!
+//! Input the driver sent that the trace lacks is the opposite case: no
+//! other program can take a key event away from the app, so fewer traced
+//! presses of a key than the driver sent (and the releases or re-presses
+//! that only a lost press or release explains) is the app's failure. Such a
+//! run FAILS whatever else its trace holds; it is never retried.
+//!
 //! What the plan can produce comes from the plan itself ([`plan_limits`]):
 //! the driver keeps every step at least its planned distance from the step
 //! before it (`driver::schedule_step` only ever delays), so a press is held
@@ -96,12 +102,39 @@ pub fn plan_limits(plan: &[Action]) -> PlanLimits {
 pub struct InputHygiene {
     /// One line per event (or per-key count) the plan could not produce.
     pub offending: Vec<String>,
+    /// One line per key whose traced presses fall short of the presses the
+    /// driver sent, and per event only such a loss explains (a release
+    /// while not held, a press while already held): input the app lost.
+    pub lost: Vec<String>,
 }
 
 impl InputHygiene {
     /// No foreign event.
     pub fn clean(&self) -> bool {
         self.offending.is_empty()
+    }
+
+    /// No input the driver sent is missing from the trace.
+    pub fn complete(&self) -> bool {
+        self.lost.is_empty()
+    }
+
+    /// The lost-input FAIL report (empty when complete).
+    pub fn lost_report(&self) -> String {
+        if self.complete() {
+            return String::new();
+        }
+        let mut s = format!(
+            "verdict: FAIL (lost input: {} key event(s) the driver sent are missing from the \
+             trace)\n",
+            self.lost.len()
+        );
+        for line in &self.lost {
+            s.push_str("  ");
+            s.push_str(line);
+            s.push('\n');
+        }
+        s
     }
 
     /// The INVALID report (empty when clean).
@@ -127,23 +160,37 @@ fn ms(ns: u64) -> f64 {
     ns as f64 / 1e6
 }
 
-/// Checks the key events of `rows` against the plan: per key, the traced
-/// presses must equal `injected` (the key-downs the driver sent, indexed by
-/// [`key_index`]), presses and releases must alternate starting with a
-/// press, each hold must be at least `limits.min_hold_ns` and each
-/// release-to-press gap at least `limits.min_gap_ns` (both less
-/// [`STAMP_TOLERANCE_NS`]), and no other input may appear.
+/// Checks the key events of `rows` against the plan.
+///
+/// Contamination ([`InputHygiene::offending`], the run is INVALID): per key,
+/// more traced presses than `injected` (the key-downs the driver sent,
+/// indexed by [`key_index`]), a hold shorter than `limits.min_hold_ns` or a
+/// release-to-press gap shorter than `limits.min_gap_ns` (both less
+/// [`STAMP_TOLERANCE_NS`]), any other input, and presses while held or
+/// releases while not held beyond what lost input explains.
+///
+/// Lost input ([`InputHygiene::lost`], the run FAILS): per key, fewer traced
+/// presses than `injected`; a release while not held is the release of a
+/// lost press while the key's traced presses fall short of `injected` by at
+/// least the number of such releases, and a press while held is the press
+/// after a lost release while its traced releases fall short likewise (the
+/// driver alternates every key's presses and releases).
 pub fn check_input(rows: &[Row], limits: PlanLimits, injected: [usize; 2]) -> InputHygiene {
     let mut sorted: Vec<&Row> = rows.iter().collect();
     sorted.sort_by_key(|r| r.seq);
     let mut out = InputHygiene::default();
     let hold_floor = limits.min_hold_ns.saturating_sub(STAMP_TOLERANCE_NS);
     let gap_floor = limits.min_gap_ns.saturating_sub(STAMP_TOLERANCE_NS);
-    // Per key: held, last press stamp, last release stamp, presses.
+    // Per key: held, last press stamp, last release stamp, presses,
+    // releases, and the out-of-alternation events (presses while held,
+    // releases while not held) until the counts say what explains them.
     let mut held = [false; 2];
     let mut down_at = [0u64; 2];
     let mut up_at: [Option<u64>; 2] = [None, None];
     let mut presses = [0usize; 2];
+    let mut releases = [0usize; 2];
+    let mut double_presses: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+    let mut orphan_releases: [Vec<String>; 2] = [Vec::new(), Vec::new()];
     for r in sorted {
         let key = [Key::Left, Key::Right]
             .into_iter()
@@ -163,7 +210,7 @@ pub fn check_input(rows: &[Row], limits: PlanLimits, injected: [usize; 2]) -> In
         if r.down {
             presses[k] += 1;
             if held[k] {
-                out.offending.push(format!(
+                double_presses[k].push(format!(
                     "event {}: {name} pressed at {} ns while already held",
                     r.seq, r.sdl_ts_ns
                 ));
@@ -182,8 +229,9 @@ pub fn check_input(rows: &[Row], limits: PlanLimits, injected: [usize; 2]) -> In
             held[k] = true;
             down_at[k] = r.sdl_ts_ns;
         } else {
+            releases[k] += 1;
             if !held[k] {
-                out.offending.push(format!(
+                orphan_releases[k].push(format!(
                     "event {}: {name} released at {} ns while not held",
                     r.seq, r.sdl_ts_ns
                 ));
@@ -204,13 +252,29 @@ pub fn check_input(rows: &[Row], limits: PlanLimits, injected: [usize; 2]) -> In
     }
     for key in [Key::Left, Key::Right] {
         let k = key_index(key);
-        if presses[k] != injected[k] {
-            out.offending.push(format!(
-                "{}: {} presses traced, {} sent by the driver",
-                key_input(key),
-                presses[k],
-                injected[k]
-            ));
+        let count = format!(
+            "{}: {} presses traced, {} sent by the driver",
+            key_input(key),
+            presses[k],
+            injected[k]
+        );
+        if presses[k] > injected[k] {
+            out.offending.push(count);
+        } else if presses[k] < injected[k] {
+            out.lost.push(count);
+        }
+        let lost_presses = injected[k].saturating_sub(presses[k]);
+        let lost_releases = injected[k].saturating_sub(releases[k]);
+        for (events, explained) in [
+            (&mut orphan_releases[k], lost_presses),
+            (&mut double_presses[k], lost_releases),
+        ] {
+            let target = if events.len() <= explained {
+                &mut out.lost
+            } else {
+                &mut out.offending
+            };
+            target.append(events);
         }
     }
     out
@@ -221,17 +285,22 @@ pub fn check_input(rows: &[Row], limits: PlanLimits, injected: [usize; 2]) -> In
 pub enum RunOutcome {
     /// Clean input and every check passed.
     Pass,
-    /// Clean input and a check (or the app's exit) failed.
+    /// Lost input (whatever else the trace holds), or clean input and a
+    /// check (or the app's exit) failed.
     Fail,
     /// Foreign input: no verdict; the run is retried.
     Invalid,
 }
 
-/// The outcome of a run: INVALID whenever the input is contaminated,
+/// The outcome of a run: FAIL whenever input the driver sent is missing
+/// from the trace (the app lost it; a retry would hide that), whatever else
+/// the trace holds; otherwise INVALID whenever the input is contaminated,
 /// whatever the checks said (a contaminated run never passes); otherwise
 /// the checks' verdict.
 pub fn outcome(hygiene: &InputHygiene, checks_passed: bool) -> RunOutcome {
-    if !hygiene.clean() {
+    if !hygiene.complete() {
+        RunOutcome::Fail
+    } else if !hygiene.clean() {
         RunOutcome::Invalid
     } else if checks_passed {
         RunOutcome::Pass
@@ -387,13 +456,72 @@ mod tests {
         assert!(check_input(&rows, limits(), [2, 2]).clean());
     }
 
+    /// A press the driver sent that the trace lacks is the app's loss: the
+    /// run FAILS (never INVALID, never retried), whatever the checks say.
     #[test]
-    fn fewer_traced_presses_than_sent_are_invalid_too() {
+    fn a_lost_press_fails() {
+        // The driver sent a third left press the trace never shows.
         let h = check_input(&clean_rows(), limits(), [3, 2]);
+        assert_eq!(outcome(&h, true), RunOutcome::Fail, "{h:?}");
+        assert_eq!(outcome(&h, false), RunOutcome::Fail, "{h:?}");
+        assert!(h.clean(), "a lost press is not contamination: {h:?}");
         assert_eq!(
-            h.offending,
+            h.lost,
             vec!["left_flipper: 2 presses traced, 3 sent by the driver".to_string()]
         );
+        assert!(h.lost_report().starts_with("verdict: FAIL (lost input"));
+        // The press is lost but its release is traced: the release while not
+        // held is the loss's evidence, not a foreign event.
+        let mut rows = clean_rows();
+        rows.retain(|r| r.seq != 3);
+        let h = check_input(&rows, limits(), [2, 2]);
+        assert_eq!(outcome(&h, true), RunOutcome::Fail, "{h:?}");
+        assert!(h.clean(), "{h:?}");
+        assert_eq!(h.lost.len(), 2, "{h:?}");
+        assert!(h.lost[1].contains("released at") && h.lost[1].contains("while not held"));
+        // A lost release: the next press arrives while held.
+        let mut rows = clean_rows();
+        rows.retain(|r| r.seq != 2);
+        let h = check_input(&rows, limits(), [2, 2]);
+        assert_eq!(outcome(&h, true), RunOutcome::Fail, "{h:?}");
+        assert!(h.lost[0].contains("while already held"), "{h:?}");
+        // A lost press fails even when the trace is contaminated as well.
+        let mut rows = clean_rows();
+        rows.push(row(8, "start", true, 1200));
+        let h = check_input(&rows, limits(), [3, 2]);
+        assert!(!h.clean());
+        assert_eq!(outcome(&h, true), RunOutcome::Fail, "{h:?}");
+    }
+
+    /// A foreign key (an input the driver never injects) is contamination:
+    /// the run is INVALID, however the checks came out.
+    #[test]
+    fn a_foreign_extra_key_is_invalid() {
+        let mut rows = clean_rows();
+        rows.push(row(8, "start", true, 1200));
+        rows.push(row(9, "start", false, 1300));
+        let h = check_input(&rows, limits(), [2, 2]);
+        assert_eq!(outcome(&h, true), RunOutcome::Invalid, "{h:?}");
+        assert_eq!(outcome(&h, false), RunOutcome::Invalid, "{h:?}");
+        // A foreign release in the middle of the driver's hold: a short hold,
+        // and the driver's own release then arrives while not held.
+        let mut rows = clean_rows();
+        rows.insert(1, row(10, "left_flipper", false, 100));
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.seq = i as u64;
+        }
+        let h = check_input(&rows, limits(), [2, 2]);
+        assert_eq!(outcome(&h, true), RunOutcome::Invalid, "{h:?}");
+        assert!(h.complete(), "{h:?}");
+    }
+
+    /// Clean, complete input takes the checks' verdict.
+    #[test]
+    fn a_clean_trace_passes() {
+        let h = check_input(&clean_rows(), limits(), [2, 2]);
+        assert!(h.clean() && h.complete(), "{h:?}");
+        assert_eq!(outcome(&h, true), RunOutcome::Pass);
+        assert_eq!(h.lost_report(), "");
     }
 
     #[test]

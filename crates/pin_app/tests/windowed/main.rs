@@ -4176,9 +4176,11 @@ fn windowed_latency_60s() {
     // produce (another program's input on the shared desktop) is INVALID:
     // its artifacts move to `contaminated_<n>/` and the run is repeated, at
     // most `CONTAMINATED_RUN_ATTEMPTS` runs in all. The checks and their
-    // limits are the same for every attempt.
+    // limits are the same for every attempt. A run whose trace lacks input
+    // the driver sent (the app lost a press or a release) FAILS at once,
+    // whatever else its trace holds: it is never retried.
     let mut contaminated = Vec::new();
-    let (out, verdict) = loop {
+    let (out, verdict, hygiene) = loop {
         let attempt = contaminated.len() + 1;
         #[cfg(not(windows))]
         let out = driver::run(&cfg).unwrap_or_else(|e| panic!("windowed driver failed: {e}"));
@@ -4198,7 +4200,7 @@ fn windowed_latency_60s() {
             .unwrap_or_default();
         let passed = verdict.as_ref().is_ok_and(verdict::Verdict::passed) && out.exit.success();
         if hygiene::outcome(&hygiene, passed) != hygiene::RunOutcome::Invalid {
-            break (out, verdict);
+            break (out, verdict, hygiene);
         }
         let report = format!(
             "attempt {attempt} of {}: injected {} (left {}, right {}), plan's shortest hold \
@@ -4236,6 +4238,9 @@ fn windowed_latency_60s() {
     // say, so the artifact and the job agree (gate 30, M5).
     let exit_failure = (!out.exit.success()).then(|| out.exit.to_string());
     let report = verdict::overall_report(&report, exit_failure.as_deref());
+    // Lost input fails the run even when the totals of check d balance (a
+    // lost press of one key beside a foreign press of the other).
+    let report = format!("{report}{}", hygiene.lost_report());
     let retried = if contaminated.is_empty() {
         String::new()
     } else {
@@ -4267,6 +4272,11 @@ fn windowed_latency_60s() {
         "pin_app exited with {}\n{}",
         out.exit,
         driver::tail(&out.stderr, 40)
+    );
+    assert!(
+        hygiene.complete(),
+        "the app lost input the driver sent:\n{}",
+        hygiene.lost_report()
     );
     assert!(
         verdict.as_ref().is_ok_and(verdict::Verdict::passed),
