@@ -31,7 +31,7 @@ const BRIDGE_TICKS: u64 = 8_000;
 /// a 1 s margin.
 const GLO_BOUND_TICKS: u64 = 3_000;
 /// Rule-event latency, ticks: an edge collected in tick N reaches the
-/// script in tick N+1, whose commands apply in that tick (DECISIONS 2.4);
+/// script in tick N+1, whose commands apply in that tick (2.4);
 /// a couple of ticks of slack for scripts that act on the next callback.
 const LATENCY: u64 = 5;
 

@@ -3,7 +3,7 @@
 //!
 //! The soak uses the engine's own autoplay harness (`pin_sim::autoplay`),
 //! seed 1, 2 worker threads, on simulated time only (tick timing is not
-//! measured: no wall-clock assertion, PLAN §2.3 rule 5). The bot never
+//! measured: no wall-clock assertion). The bot never
 //! presses `action`, so a Night Overdrive start in the soak proves the
 //! bot-reachable start path (the next `vuk_sw` closure once armed).
 //!
@@ -124,7 +124,7 @@ fn summary(r: &SoakReport) -> String {
 /// (novice < standard < expert) are report-only here, printed on a
 /// `REPORT:` line: at n=40 games per skill a correct bot passes a strict
 /// ascending check only about 40 % of the time. The binding check is Gate
-/// A2 A2.3b at 1,000 games per skill (PLAN.md: "scores increase with skill
+/// A2 A2.3b at 1,000 games per skill ("scores increase with skill
 /// level"); decision log 6.2-a2-score-order.
 #[test]
 #[ignore = "120-game soak: minutes of CPU; run with --ignored --nocapture"]

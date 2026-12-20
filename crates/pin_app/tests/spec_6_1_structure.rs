@@ -13,7 +13,9 @@ mod common;
 use common::*;
 use pin_assets::{FlipperStageHint, Vfs, load_table};
 use pin_core::input::CabinetInput;
-use pin_core::schema::table::{FlipperShapeDef, MechKind, SplineKind, SwitchKind};
+use pin_core::schema::table::{
+    FlipperShapeDef, FlipperStagingDef, MechKind, SplineKind, SwitchKind,
+};
 use pin_sim::load::{BOUNDS_MARGIN_M, GLASS_THICKNESS_M};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -159,6 +161,13 @@ fn three_flippers_with_the_declared_sizes() {
         u.base_position[1] > l.base_position[1].max(r.base_position[1]) + 100.0,
         "left_upper is up the table"
     );
+    assert_eq!(
+        u.staging,
+        FlipperStagingDef::ParallelLinked {
+            input: CabinetInput::LeftFlipper,
+            upper: true,
+        }
+    );
     // Lower / upper staging as the loader classifies it.
     for (i, f) in t.manifest.flippers.iter().enumerate() {
         let want = if f.id == "left_upper" {
@@ -231,6 +240,17 @@ fn slings_bumpers_drops_spinner_scoop() {
     );
 }
 
+/// One magnet, one eddy sensor and one opto pair (the Powerball detector:
+/// the eddy sensor and the opto nearest it, within 60 mm of each other).
+/// (Apex Circuit v2, #118 KP-037): the magnet is a visible
+/// feature off the plunge path and "Powerball detection uses the eddy
+/// sensor and opto pair alone", so the detector no longer sits at the
+/// magnet. Asserted instead: a plunged steel ball (the shooter lane at the
+/// autoplunger's 3.96 m/s, up to where it comes back down the left orbit
+/// after `orbit_top`) closes both detector switches, where the right orbit
+/// meets the shooter-lane top, and never comes within the magnet's range
+/// (plus a ball radius) of its pole; the detector is out of the
+/// magnet's range too, and no other opto is as close to the eddy sensor.
 #[test]
 fn magnet_with_one_eddy_and_one_opto() {
     let t = table();
@@ -243,30 +263,79 @@ fn magnet_with_one_eddy_and_one_opto() {
         .collect();
     assert_eq!(eddies.len(), 1, "one eddy switch");
     assert_eq!(t.magnets.len(), 1, "one magnet");
-    let mag = t.magnets[0].position_m;
+    let magnet = &t.magnets[0];
+    let mag = magnet.position_m;
     let (eddy, opto) = magnet_sensors();
     let pe = eddy.position_m.unwrap();
     let po = opto.position_m.unwrap();
-    let (de, dop, deo) = (plan_dist(pe, mag), plan_dist(po, mag), plan_dist(pe, po));
-    // Both sensors sit at the magnet (within 100 mm of its pole) and form
-    // one detector (the opto within 60 mm of the eddy sensor); no second
-    // opto is as close to the magnet.
+    let deo = plan_dist(pe, po);
     assert!(
-        de < 0.100 && dop < 0.100 && deo < 0.060,
-        "eddy {} {de} m and opto {} {dop} m from the magnet, {deo} m apart",
+        deo < 0.060,
+        "eddy {} and opto {} form one detector: {deo} m apart",
         eddy.name,
         opto.name
+    );
+    let r = radius_of(STEEL);
+    let reach = magnet.range_m + r;
+    assert!(
+        plan_dist(pe, mag) > reach && plan_dist(po, mag) > reach,
+        "detector within the magnet's range: eddy {} m, opto {} m (range {} m)",
+        plan_dist(pe, mag),
+        plan_dist(po, mag),
+        magnet.range_m
     );
     let rivals: Vec<&str> = t
         .switches
         .iter()
         .filter(|s| s.kind == SwitchKind::Opto && s.name != opto.name)
-        .filter(|s| s.position_m.is_some_and(|p| plan_dist(p, mag) <= dop))
+        .filter(|s| s.position_m.is_some_and(|p| plan_dist(p, pe) <= deo))
         .map(|s| s.name.as_str())
         .collect();
     assert!(
         rivals.is_empty(),
-        "other optos as close to the magnet: {rivals:?}"
+        "other optos as close to the eddy: {rivals:?}"
+    );
+    // The plunge: up the shooter lane (x 470..514 mm, centre 492 mm) at
+    // the autoplunger's speed.
+    let (eddy_name, opto_name) = (eddy.name.clone(), opto.name.clone());
+    let (closest, e_hits, o_hits) = big_stack(move || {
+        let mut sim = fresh();
+        let (e0, o0) = (hits(&sim, &eddy_name), hits(&sim, &opto_name));
+        let h = sim
+            .spawn_ball(STEEL, [0.492, 0.200, r], [0.0, 3.96, 0.0])
+            .expect("spawn a plunged ball");
+        // The plunge path ends where the ball, round the top through the
+        // left orbit (`orbit_top`), comes back down to y 0.7 m.
+        let top0 = hits(&sim, "orbit_top");
+        let mut closest = f32::INFINITY;
+        let mut done = false;
+        for _ in 0..3000 {
+            sim.advance(1);
+            let Some(b) = sim.ball(h) else { break };
+            closest = closest.min(plan_dist(b.position_m, mag));
+            if hits(&sim, "orbit_top") > top0 && b.position_m[1] < 0.7 {
+                done = true;
+                break;
+            }
+        }
+        assert!(
+            done,
+            "the plunge runs round the top and down the left orbit"
+        );
+        (
+            closest,
+            hits(&sim, &eddy_name) - e0,
+            hits(&sim, &opto_name) - o0,
+        )
+    });
+    assert!(
+        e_hits >= 1 && o_hits >= 1,
+        "the plunge closes the detector: eddy {e_hits}, opto {o_hits}"
+    );
+    assert!(
+        closest > reach,
+        "the plunge passes {closest} m from the magnet (range {} m)",
+        magnet.range_m
     );
 }
 
@@ -360,8 +429,15 @@ fn top_lane_rollovers() {
     }
 }
 
-/// Perimeter walls: `walls[i]` collider meshes with a vertex within 5 mm
-/// of the playfield rectangle's edge.
+/// The glass and the wall heights. (Apex Circuit v2, #118
+/// KP-037): only the cabinet's inner walls rise to the glass; walls and
+/// guides inside the cabinet are as tall as their part style says (35 mm
+/// default, at least 1.2 ball diameters = 32.4 mm for a guide that must
+/// contain a rolling ball). So: the cabinet's outer wall (`walls[0]`, a
+/// perimeter wall: a collider vertex within 5 mm of the playfield
+/// rectangle's edge) reaches within a ball diameter of the glass underside;
+/// every other `walls[i]` collider (perimeter or not) is at least 32.4 mm
+/// tall and below the glass; the layout's `wall_height` likewise.
 #[test]
 fn perimeter_walls_reach_within_a_ball_of_the_glass() {
     let glass = bundle().join("glass.toml");
@@ -386,32 +462,50 @@ fn perimeter_walls_reach_within_a_ball_of_the_glass() {
     let pf = &layout().playfield;
     let (w, l) = (pf.width * 1.0e-3, pf.length * 1.0e-3);
     let edge = 0.005;
-    let mut perimeter = 0;
+    // At least 1.2 ball diameters for a containing guide.
+    let min_guide = 1.2 * BALL_DIAMETER_M - 1.0e-4;
+    let mut outer = 0;
+    let mut inner = 0;
     for mesh in &validated().scene.meshes {
         if !mesh.name.starts_with("walls[") || !mesh.extras.collider {
             continue;
         }
-        let on_edge = mesh
-            .positions
-            .iter()
-            .any(|p| p[0] <= edge || p[0] >= w - edge || p[1] <= edge || p[1] >= l - edge);
-        if !on_edge {
-            continue;
-        }
-        perimeter += 1;
         let top = mesh.positions.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
         let gap = underside - top;
-        assert!(
-            (0.0..BALL_DIAMETER_M).contains(&gap),
-            "{}: wall top {top} m, glass underside {underside} m, gap {gap} m (must be < 27 mm)",
-            mesh.name
-        );
+        if mesh.name.starts_with("walls[0]") {
+            let on_edge = mesh
+                .positions
+                .iter()
+                .any(|p| p[0] <= edge || p[0] >= w - edge || p[1] <= edge || p[1] >= l - edge);
+            assert!(
+                on_edge,
+                "{}: the cabinet wall is on the perimeter",
+                mesh.name
+            );
+            outer += 1;
+            assert!(
+                (0.0..BALL_DIAMETER_M).contains(&gap),
+                "{}: cabinet wall top {top} m, glass underside {underside} m, gap {gap} m \
+                 (must be < 27 mm)",
+                mesh.name
+            );
+        } else {
+            inner += 1;
+            assert!(
+                top >= min_guide && gap > 0.0,
+                "{}: wall top {top} m (at least {min_guide} m) and below the glass \
+                 underside {underside} m",
+                mesh.name
+            );
+        }
     }
-    assert!(perimeter > 0, "no perimeter wall meshes found");
-    // Layout wall height (every wall and post rises to it).
-    let gap = underside - pf.wall_height * 1.0e-3;
+    assert!(outer > 0, "no cabinet (walls[0]) collider mesh found");
+    assert!(inner > 0, "no interior wall meshes found");
+    // Layout wall height (the default of every wall and post below the
+    // glass): a containing guide's height, below the glass.
+    let wh = pf.wall_height * 1.0e-3;
     assert!(
-        (0.0..BALL_DIAMETER_M).contains(&gap),
+        wh >= min_guide && wh < underside,
         "wall_height {} mm vs glass {height_mm} mm",
         pf.wall_height
     );

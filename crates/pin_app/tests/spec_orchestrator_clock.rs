@@ -1,7 +1,7 @@
 //! Independent spec tests for `pin_app::orchestrator::SimClock` (Subphase 1.4,
 //! verification criterion 3).
 //!
-//! `SimClock` is a pure accumulator: these tests feed it synthetic timestamps only (D8: no
+//! `SimClock` is a pure accumulator: these tests feed it synthetic timestamps only (no
 //! sleeping, no wall clock). The randomised sweeps use a local SplitMix64 so this file needs
 //! nothing beyond the crate's fixed API.
 

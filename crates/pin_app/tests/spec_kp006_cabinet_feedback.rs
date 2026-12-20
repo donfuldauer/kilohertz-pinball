@@ -1,5 +1,5 @@
 //! KP-006 (#86) spec tests (Independent Tester): rumble, UDP telemetry, the
-//! DOF bridge lifecycle (SPEC §4 3.4 and SPEC §4 3.5, `docs/TELEMETRY_PROTOCOL.md`).
+//! DOF bridge lifecycle (`docs/TELEMETRY_PROTOCOL.md`).
 //!
 //! Black-box: written from the brief's pinned API only. The telemetry tests
 //! compare the wire against an independent reference model of the protocol
@@ -434,7 +434,7 @@ fn run_loopback(last: u64, quiet_after: u64) -> (TelemetryReport, Vec<u64>, usiz
     (report, full_ticks, silent_ticks)
 }
 
-/// SPEC §4 3.4 / KP-006 acceptance 1: full state, then deltas, over 1,000 ticks.
+/// KP-006 acceptance 1: full state, then deltas, over 1,000 ticks.
 #[test]
 fn kp006_loopback_1000_ticks_full_state_then_deltas() {
     let (report, full_ticks, silent) = run_loopback(999, u64::MAX);
@@ -445,7 +445,7 @@ fn kp006_loopback_1000_ticks_full_state_then_deltas() {
     assert!(report.sent > 5, "{report:?}");
 }
 
-/// SPEC §4 3.4: a tick >= 1000 after the previous full state is a full state,
+/// A tick >= 1000 after the previous full state is a full state,
 /// even when nothing changed.
 #[test]
 fn kp006_loopback_full_state_every_1000_ticks_even_if_unchanged() {
@@ -534,7 +534,7 @@ fn want_impulses(imp: &[HapticsTelemetryEvent]) -> Vec<(u16, f32)> {
     imp.iter().map(|e| (e.source, e.strength)).collect()
 }
 
-/// SPEC §4 3.4 sender rule 2: impulses follow the states, at most 64 per tick.
+/// Sender rule 2: impulses follow the states, at most 64 per tick.
 #[test]
 fn kp006_impulses_after_states_capped_at_64() {
     let (mut feed, mut rx) = manual_feed(64);
@@ -588,7 +588,7 @@ fn kp006_impulses_after_states_capped_at_64() {
     assert!(step(&mut feed, &mut rx, 3, 50, &[]).is_empty());
 }
 
-/// SPEC §4 3.4: a full state is followed by that tick's impulses, flag on all.
+/// A full state is followed by that tick's impulses, flag on all.
 #[test]
 fn kp006_impulses_on_a_full_state_tick() {
     for n in [4usize, 70] {
@@ -616,7 +616,7 @@ fn kp006_impulses_on_a_full_state_tick() {
 // 3. Back-pressure (acceptance 2).
 // ---------------------------------------------------------------------------
 
-/// SPEC §4 3.4 sender rule 6: a full ring forces a full state and the
+/// Sender rule 6: a full ring forces a full state and the
 /// listener converges, including to elements that changed while dropping.
 #[test]
 fn kp006_back_pressure_forces_full_state_and_listener_converges() {
@@ -715,7 +715,7 @@ fn kp006_back_pressure_listener_converges_over_udp() {
 // 4. Session restart.
 // ---------------------------------------------------------------------------
 
-/// SPEC §4 3.4 sender rule 4: a tick that goes backwards is a full state and
+/// Sender rule 4: a tick that goes backwards is a full state and
 /// the mirror converges to the new session.
 #[test]
 fn kp006_session_restart_sends_full_state() {
@@ -822,7 +822,7 @@ fn any_f32() -> impl Strategy<Value = f32> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// SPEC §4 3.4 value normalisation: levels in [0,1], never NaN or -0.0;
+    /// Value normalisation: levels in [0,1], never NaN or -0.0;
     /// switches and coils exactly 0.0 / 1.0.
     #[test]
     fn kp006_wire_values_are_normalised(
@@ -903,7 +903,7 @@ fn long_settings() -> RumbleSettings {
     s
 }
 
-/// SPEC §4 3.4 (REQ rumble): a coil fire produces a non-zero command via `service`.
+/// REQ rumble: a coil fire produces a non-zero command via `service`.
 #[test]
 fn kp006_rumble_service_emits_a_command() {
     let (mut p, c) = haptics_ring::<HapticEvent>(64);
@@ -1026,7 +1026,7 @@ fn kp006_rumble_reset() {
     assert!(!off(&d.service(501, &mut out).expect("alive")));
 }
 
-/// SPEC §4 3.4: `poll()` is unchanged for monotonic ticks: a command on
+/// `poll()` is unchanged for monotonic ticks: a command on
 /// change, a resend every `RUMBLE_RESEND_TICKS` while non-zero, OFF at the end.
 #[test]
 fn kp006_rumble_poll_semantics() {

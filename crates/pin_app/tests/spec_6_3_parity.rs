@@ -17,8 +17,10 @@ mod spec_6_3_support;
 use spec_6_3_support::*;
 
 /// Ticks of every recorded parity game (long enough for ball 1 to end, a
-/// second ball and a mode start on every table).
-const GAME_TICKS: u64 = 120_000;
+/// second ball and a mode start on every table). #328: 150 000 (was
+/// 120 000) since Sky Deck's rhythm game under seed 1 reaches ball 2 at
+/// tick 120 845 with its re-angled lower flippers.
+const GAME_TICKS: u64 = 150_000;
 
 /// The command kinds every run must issue (brief requirement 2).
 const REQUIRED_KINDS: [&str; 5] = ["coil_pulses", "lamps", "scores", "sounds", "display_scenes"];
