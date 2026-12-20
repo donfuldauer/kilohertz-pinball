@@ -293,17 +293,51 @@ def rgb(x, y):
 
 # The LCD rectangle: the bounding box of the fixture background (#0c0c14).
 BG = (12, 12, 20)
-xs, ys = [], []
+# Stray background-coloured pixels elsewhere in the frame (the small in-world
+# score panel of the 3D view) must not widen the box: take the heaviest cluster of
+# rows that hold many background pixels, then the heaviest cluster of
+# columns that hold many background pixels within those rows.
+row_n = [0] * h
+col_all = []
 for y in range(h):
+    cols = []
     for x in range(w):
         p = rgb(x, y)
         if all(abs(p[c] - BG[c]) <= 2 for c in range(3)):
-            xs.append(x)
-            ys.append(y)
+            cols.append(x)
+    row_n[y] = len(cols)
+    col_all.append(cols)
+
+
+def best_cluster(counts, floor, gap):
+    """Span of the heaviest cluster of indices with count >= floor.
+
+    Indices closer than `gap` belong to one cluster (lit rows inside the LCD
+    break up its background rows); weight is the summed count.
+    """
+    best, best_wt, cur, wt, last = (0, 0), -1, None, 0, None
+    for i, n in enumerate(counts):
+        if n < floor:
+            continue
+        if cur is None or i - last > gap:
+            cur, wt = i, 0
+        wt += n
+        last = i
+        if wt > best_wt:
+            best, best_wt = (cur, last + 1), wt
+    return best
+
+
+y0, y1 = best_cluster(row_n, w // 40, 30)
+col_n = [0] * w
+for y in range(y0, y1):
+    for x in col_all[y]:
+        col_n[x] += 1
+x0, x1 = best_cluster(col_n, max(1, (y1 - y0) // 10), 30)
+xs = [x for y in range(y0, y1) for x in col_all[y] if x0 <= x < x1]
 check(len(xs) > 2000, "fixture background found (%d px)" % len(xs))
 if failed:
     sys.exit(1)
-x0, x1, y0, y1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
 lw, lh = x1 - x0, y1 - y0
 say("LCD rectangle: x %d..%d, y %d..%d (%dx%d)" % (x0, x1, y0, y1, lw, lh))
 check(abs(lw / lh - 16 / 9) <= 0.12 * 16 / 9, "LCD rectangle is about 16:9 (%.3f)" % (lw / lh))
