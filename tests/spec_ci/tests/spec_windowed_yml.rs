@@ -229,6 +229,35 @@ fn run_step_forces_the_fallback_adapter() {
     );
 }
 
+/// #534 KP-237: one step runs the ball-trail windowed evidence script, right
+/// after the grey-box bundle build and right before the verdict unit tests,
+/// on the fallback (lavapipe) adapter.
+#[test]
+fn kp237_trails_step_runs_between_the_bundle_and_the_verdict_tests() {
+    let all = steps();
+    let name_at = |i: usize| all[i]["name"].as_str().unwrap_or("").to_owned();
+    let trail: Vec<usize> = (0..all.len())
+        .filter(|&i| {
+            all[i]["run"].as_str().is_some_and(|r| {
+                r.contains("scripts/windowed/kp237_trails.sh target/kp237_windowed")
+            })
+        })
+        .collect();
+    assert_eq!(
+        trail.len(),
+        1,
+        "one step runs scripts/windowed/kp237_trails.sh"
+    );
+    let i = trail[0];
+    assert!(i > 0 && i + 1 < all.len());
+    assert_eq!(name_at(i - 1), "Build the grey-box bundle");
+    assert_eq!(name_at(i + 1), "Windowed verdict unit tests");
+    assert_eq!(
+        all[i]["env"]["PIN_FORCE_FALLBACK_ADAPTER"].as_str(),
+        Some("1")
+    );
+}
+
 #[test]
 fn artifact_windowed_latency_is_uploaded_on_every_outcome() {
     let ups: Vec<Yaml> = steps()

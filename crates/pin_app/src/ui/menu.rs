@@ -33,7 +33,8 @@ use super::config::overrides;
 use super::config::{
     AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
     MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
-    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
+    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, TRAIL_LENGTH_MAX_MS,
+    TRAIL_LENGTH_MIN_MS, TrailsColor, is_override_table_id,
 };
 use super::live::InputMonitor;
 use super::panels;
@@ -82,7 +83,7 @@ pub fn is_menu_rescan_button(button: GamepadButton) -> bool {
     button == MENU_RESCAN_BUTTON
 }
 
-/// The three menu panels.
+/// The shown menu panels (tabs).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Panel {
     /// Table browser.
@@ -92,11 +93,16 @@ pub enum Panel {
     Display,
     /// Input setup.
     Input,
+    /// Graphics options (#534 KP-237: the ball trails).
+    Graphics,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 3] = [Panel::Tables, Panel::Display, Panel::Input];
+    pub const ALL: [Panel; 4] = [Panel::Tables, Panel::Display, Panel::Input, Panel::Graphics];
+
+    /// Number of panels.
+    pub const COUNT: usize = Panel::ALL.len();
 
     /// Tab label.
     pub const fn label(self) -> &'static str {
@@ -104,6 +110,7 @@ impl Panel {
             Panel::Tables => "Tables",
             Panel::Display => "Display",
             Panel::Input => "Input",
+            Panel::Graphics => "Graphics",
         }
     }
 
@@ -112,17 +119,18 @@ impl Panel {
             Panel::Tables => 0,
             Panel::Display => 1,
             Panel::Input => 2,
+            Panel::Graphics => 3,
         }
     }
 
     /// The next panel (wraps).
     pub const fn next(self) -> Panel {
-        Panel::ALL[(self.index() + 1) % 3]
+        Panel::ALL[(self.index() + 1) % Panel::COUNT]
     }
 
     /// The previous panel (wraps).
     pub const fn prev(self) -> Panel {
-        Panel::ALL[(self.index() + 2) % 3]
+        Panel::ALL[(self.index() + Panel::COUNT - 1) % Panel::COUNT]
     }
 }
 
@@ -203,6 +211,16 @@ pub enum SettingRow {
     CameraFov,
     /// Custom camera lateral offset (m).
     CameraLateral,
+    /// Ball trails on/off (`[graphics.trails] enabled`, #534 KP-237).
+    TrailsEnabled,
+    /// Ball trail length, ms of history.
+    TrailsLength,
+    /// Ball trail opacity at the ball.
+    TrailsOpacity,
+    /// Ball trail colour: the ball's tint or a palette colour.
+    TrailsColor,
+    /// Ball trail fade towards the oldest point.
+    TrailsFade,
 }
 
 /// Numeric range and step of a slider row.
@@ -291,6 +309,11 @@ impl SettingRow {
             SettingRow::Wireframe => "Debug wireframe",
             SettingRow::DecodedAudioBudget => "Audio decode budget",
             SettingRow::TableCameraPreset => "Camera (this table)",
+            SettingRow::TrailsEnabled => "Ball trails",
+            SettingRow::TrailsLength => "Trail length (ms)",
+            SettingRow::TrailsOpacity => "Trail opacity",
+            SettingRow::TrailsColor => "Trail colour",
+            SettingRow::TrailsFade => "Trail fade",
         }
     }
 
@@ -342,6 +365,12 @@ impl SettingRow {
                 f64::from(MAX_DECODED_BUDGET_MIB),
                 64.0,
             ),
+            SettingRow::TrailsLength => r(
+                f64::from(TRAIL_LENGTH_MIN_MS),
+                f64::from(TRAIL_LENGTH_MAX_MS),
+                50.0,
+            ),
+            SettingRow::TrailsOpacity | SettingRow::TrailsFade => r(0.0, 1.0, 0.05),
             _ => None,
         }
     }
@@ -370,6 +399,9 @@ impl SettingRow {
             SettingRow::NudgeMax => cal.nudge.max.into(),
             SettingRow::UiScale => c.ui_scale.into(),
             SettingRow::DecodedAudioBudget => c.audio.decoded_budget_mib.into(),
+            SettingRow::TrailsLength => c.graphics.trails.length_ms.into(),
+            SettingRow::TrailsOpacity => c.graphics.trails.opacity.into(),
+            SettingRow::TrailsFade => c.graphics.trails.fade.into(),
             _ => return None,
         })
     }
@@ -414,6 +446,14 @@ impl SettingRow {
                 .render_quality
                 .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
             SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
+            SettingRow::TrailsEnabled => if c.graphics.trails.enabled {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            SettingRow::TrailsLength => format!("{} ms", c.graphics.trails.length_ms),
+            SettingRow::TrailsColor => trail_color_label(c.graphics.trails.color),
             SettingRow::PlungerReleaseWindow => {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
@@ -506,6 +546,49 @@ pub enum SettingChange {
     DecodedAudioBudget(u32),
     /// Menu scale factor (clamped to 0.5..=4; non-finite → the default).
     UiScale(f32),
+    /// Ball trails on/off.
+    TrailsEnabled(bool),
+    /// Ball trail length, ms (clamped to 50..=1000).
+    TrailsLength(u32),
+    /// Ball trail opacity (clamped to 0..=1; non-finite → the default).
+    TrailsOpacity(f32),
+    /// Ball trail colour.
+    TrailsColor(TrailsColor),
+    /// Ball trail fade (clamped to 0..=1; non-finite → the default).
+    TrailsFade(f32),
+}
+
+/// The colours the Trail colour row cycles through after the ball's own
+/// tint, with their names: `(name, #RRGGBB bytes)`.
+pub const TRAIL_PALETTE: [(&str, [u8; 3]); 8] = [
+    ("White", [0xFF, 0xFF, 0xFF]),
+    ("Red", [0xFF, 0x40, 0x40]),
+    ("Orange", [0xFF, 0x9A, 0x2E]),
+    ("Yellow", [0xFF, 0xE0, 0x40]),
+    ("Green", [0x40, 0xFF, 0x70]),
+    ("Cyan", [0x40, 0xE0, 0xFF]),
+    ("Blue", [0x40, 0x80, 0xFF]),
+    ("Magenta", [0xFF, 0x40, 0xD0]),
+];
+
+/// The choices of the Trail colour row, in cycle order: the ball's tint,
+/// then [`TRAIL_PALETTE`].
+pub fn trail_color_choices() -> [TrailsColor; 1 + TRAIL_PALETTE.len()] {
+    std::array::from_fn(|i| match i.checked_sub(1) {
+        None => TrailsColor::Ball,
+        Some(k) => TrailsColor::Custom(TRAIL_PALETTE[k].1),
+    })
+}
+
+/// The menu text of a trail colour: "Ball", a palette name, or `#RRGGBB`.
+pub fn trail_color_label(c: TrailsColor) -> String {
+    match c {
+        TrailsColor::Ball => "Ball".to_owned(),
+        TrailsColor::Custom(rgb) => TRAIL_PALETTE
+            .iter()
+            .find(|(_, p)| *p == rgb)
+            .map_or_else(|| c.to_config_string(), |(name, _)| (*name).to_owned()),
+    }
 }
 
 impl SettingChange {
@@ -540,6 +623,10 @@ impl SettingChange {
                 // Saturating cast; NaN → 0 (clamped to the minimum on apply).
                 SettingChange::DecodedAudioBudget(value.round() as u32)
             }
+            // Saturating cast; NaN → 0 (clamped to the minimum on apply).
+            SettingRow::TrailsLength => SettingChange::TrailsLength(value.round() as u32),
+            SettingRow::TrailsOpacity => SettingChange::TrailsOpacity(v),
+            SettingRow::TrailsFade => SettingChange::TrailsFade(v),
             _ => return None,
         })
     }
@@ -716,7 +803,7 @@ pub struct MenuState {
     pub(crate) reading_apron: bool,
     panel: Panel,
     /// Focused row per panel (0 = tab bar).
-    focus: [usize; 3],
+    focus: [usize; Panel::COUNT],
     tables: Vec<TableEntry>,
     filter: String,
     /// Indices into `tables` passing the filter.
@@ -770,7 +857,7 @@ impl MenuState {
             open: false,
             reading_apron: false,
             panel: Panel::Tables,
-            focus: [0; 3],
+            focus: [0; Panel::COUNT],
             tables: Vec::new(),
             filter: String::new(),
             visible: Vec::new(),
@@ -1278,7 +1365,7 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input => {
+            Panel::Display | Panel::Input | Panel::Graphics => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1398,6 +1485,14 @@ impl MenuState {
                         )))
                     }
                     SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
+                    SettingRow::TrailsEnabled => {
+                        Some(SettingChange::TrailsEnabled(!c.graphics.trails.enabled))
+                    }
+                    SettingRow::TrailsColor => Some(SettingChange::TrailsColor(cycle(
+                        &trail_color_choices(),
+                        c.graphics.trails.color,
+                        dir,
+                    ))),
                     _ => None,
                 }
             };
@@ -1522,6 +1617,17 @@ impl MenuState {
                     mib.clamp(MIN_DECODED_BUDGET_MIB, MAX_DECODED_BUDGET_MIB);
             }
             SettingChange::UiScale(v) => c.ui_scale = clamp(v, SettingRow::UiScale),
+            SettingChange::TrailsEnabled(on) => c.graphics.trails.enabled = on,
+            SettingChange::TrailsLength(ms) => {
+                c.graphics.trails.length_ms = ms.clamp(TRAIL_LENGTH_MIN_MS, TRAIL_LENGTH_MAX_MS);
+            }
+            SettingChange::TrailsOpacity(v) => {
+                c.graphics.trails.opacity = clamp(v, SettingRow::TrailsOpacity);
+            }
+            SettingChange::TrailsColor(k) => c.graphics.trails.color = k,
+            SettingChange::TrailsFade(v) => {
+                c.graphics.trails.fade = clamp(v, SettingRow::TrailsFade);
+            }
         }
         let extra = std::mem::take(&mut self.config.extra);
         let changed = self.config != before;

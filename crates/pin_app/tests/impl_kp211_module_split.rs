@@ -231,25 +231,31 @@ fn acc1_audio_budget_range_check_unchanged() {
 
 // ---- T4 (acceptance 2): panels -------------------------------------------
 
-/// Acceptance 2: the tab order and labels are exactly Tables, Display, Input,
-/// and the shown panels of the registry are the same three in the same order.
+/// Acceptance 2: the tab order and labels are exactly Tables, Display, Input
+/// (then Graphics, which KP-237 #534 enables), and the shown panels of the
+/// registry are the same in the same order.
 #[test]
 fn acc2_shown_panels_are_tables_display_input() {
-    assert_eq!(Panel::ALL, [Panel::Tables, Panel::Display, Panel::Input]);
+    assert_eq!(
+        Panel::ALL,
+        [Panel::Tables, Panel::Display, Panel::Input, Panel::Graphics]
+    );
     let labels: Vec<_> = Panel::ALL.iter().map(|p| p.label()).collect();
-    assert_eq!(labels, ["Tables", "Display", "Input"]);
+    assert_eq!(labels, ["Tables", "Display", "Input", "Graphics"]);
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
     for p in Panel::ALL {
         assert_eq!(panel_for(p).title(), p.label());
         assert!(panel_for(p).visible());
     }
-    assert_eq!(Panel::Input.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Input);
+    assert_eq!(Panel::Input.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Graphics);
 }
 
-/// Deliverable 3: the Game, Physics, Graphics, Audio, Controls and Cabinet
-/// panels are registered, hidden, have no rows and are in no tab bar.
+/// Deliverable 3: the Game, Physics, Audio, Controls and Cabinet panels are
+/// registered, hidden, have no rows and are in no tab bar (KP-237 #534
+/// enables the Graphics panel).
 #[test]
 fn acc2_m3_panels_are_registered_but_hidden_and_empty() {
     assert_eq!(ALL_PANELS.len(), 9);
@@ -259,24 +265,14 @@ fn acc2_m3_panels_are_registered_but_hidden_and_empty() {
         .filter(|p| !p.visible())
         .collect();
     let titles: Vec<_> = hidden.iter().map(|p| p.title()).collect();
-    assert_eq!(
-        titles,
-        [
-            "Game", "Physics", "Graphics", "Audio", "Controls", "Cabinet"
-        ]
-    );
+    assert_eq!(titles, ["Game", "Physics", "Audio", "Controls", "Cabinet"]);
     let state = MenuState::new(AppConfig::default());
     for p in hidden {
         assert!(p.nav_rows(&state).is_empty(), "{}", p.title());
         assert_eq!(p.row_count(&state), 0);
     }
     for p in Panel::ALL {
-        assert!(
-            ![
-                "Game", "Physics", "Graphics", "Audio", "Controls", "Cabinet"
-            ]
-            .contains(&p.label())
-        );
+        assert!(!["Game", "Physics", "Audio", "Controls", "Cabinet"].contains(&p.label()));
     }
 }
 
@@ -711,8 +707,9 @@ fn drawn_texts(out: &pin_render::ui::egui::FullOutput) -> Vec<String> {
 }
 
 /// Acceptance 2 (analytic): the drawn tab bar of every panel shows exactly
-/// the tabs Tables, Display and Input, in that order, and no registered
-/// hidden panel title appears anywhere in the frame; each panel's body draws
+/// the tabs Tables, Display and Input, in that order (then Graphics, which
+/// KP-237 #534 enables), and no registered hidden panel title appears
+/// anywhere in the frame; each panel's body draws
 /// through the `Panel` trait (its first row label or filter box is present).
 #[test]
 fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
@@ -739,19 +736,22 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
         last.drop_without_applying_deltas();
         let tabs: Vec<_> = texts
             .iter()
-            .filter(|t| ["Tables", "Display", "Input"].contains(&t.as_str()))
+            .filter(|t| ["Tables", "Display", "Input", "Graphics"].contains(&t.as_str()))
             .map(String::as_str)
             .collect();
-        assert_eq!(tabs, ["Tables", "Display", "Input"], "{panel:?}");
-        for hidden in [
-            "Game", "Physics", "Graphics", "Audio", "Controls", "Cabinet",
-        ] {
+        assert_eq!(
+            tabs,
+            ["Tables", "Display", "Input", "Graphics"],
+            "{panel:?}"
+        );
+        for hidden in ["Game", "Physics", "Audio", "Controls", "Cabinet"] {
             assert!(!texts.iter().any(|t| t == hidden), "{panel:?}: {hidden}");
         }
         let body = match panel {
             Panel::Tables => "Filter:",
             Panel::Display => "Monitors",
             Panel::Input => "Input profile",
+            Panel::Graphics => "Trail length (ms)",
         };
         assert!(
             texts.iter().any(|t| t == body),

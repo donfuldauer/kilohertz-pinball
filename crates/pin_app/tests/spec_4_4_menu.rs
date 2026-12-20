@@ -244,8 +244,13 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
     assert_eq!(m.panel(), Panel::Display);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Input);
+    // KP-237 (#534) enables the Graphics panel, the fourth tab.
+    m.route_cabinet(CabinetInput::RightUpper, true);
+    assert_eq!(m.panel(), Panel::Graphics);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Tables);
+    m.route_cabinet(CabinetInput::LeftUpper, true);
+    assert_eq!(m.panel(), Panel::Graphics);
     m.route_cabinet(CabinetInput::LeftUpper, true);
     assert_eq!(m.panel(), Panel::Input);
     // Rows.
@@ -275,13 +280,18 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
 
 #[test]
 fn panels_cycle_and_show_panel_jumps() {
-    assert_eq!(Panel::ALL, [Panel::Tables, Panel::Display, Panel::Input]);
+    // KP-237 (#534) enables the Graphics panel, the fourth tab.
+    assert_eq!(
+        Panel::ALL,
+        [Panel::Tables, Panel::Display, Panel::Input, Panel::Graphics]
+    );
     for p in Panel::ALL {
         assert_eq!(p.next().prev(), p);
         assert!(!p.label().is_empty());
     }
     assert_eq!(Panel::Tables.next(), Panel::Display);
-    assert_eq!(Panel::Input.next(), Panel::Tables);
+    assert_eq!(Panel::Input.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Tables);
     let mut m = opened();
     for p in [Panel::Input, Panel::Display, Panel::Tables, Panel::Display] {
         m.apply(MenuInput::ShowPanel(p));

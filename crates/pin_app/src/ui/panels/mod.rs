@@ -3,9 +3,10 @@
 //! Every panel implements [`Panel`]: its tab title, whether it is shown,
 //! the setting rows the gamepad navigates (rows `1..`; row 0 is the tab bar)
 //! and the egui widgets of its body. [`ALL_PANELS`] is the one list of
-//! panels; the Game, Physics, Graphics, Audio, Controls and Cabinet panels
-//! are registered there but hidden (`visible() == false`) until the M3 unit
-//! that owns each fills its `panels/<name>.rs`. Hidden panels appear in no
+//! panels; the Game, Physics, Audio, Controls and Cabinet panels are
+//! registered there but hidden (`visible() == false`) until the M3 unit
+//! that owns each fills its `panels/<name>.rs` (Graphics is shown since
+//! #534 KP-237). Hidden panels appear in no
 //! tab bar, no navigation order and no snapshot.
 //!
 //! [`menu::Panel`](crate::ui::menu::Panel) stays the enum of the *shown*
@@ -22,6 +23,7 @@ mod controls;
 mod display;
 mod game;
 mod graphics;
+mod graphics_trails;
 mod input;
 mod physics;
 mod tables;
@@ -32,6 +34,7 @@ pub use controls::ControlsPanel;
 pub use display::{DisplayPanel, display_rows};
 pub use game::GamePanel;
 pub use graphics::GraphicsPanel;
+pub use graphics_trails::TRAIL_ROWS;
 pub use input::InputPanel;
 pub use physics::PhysicsPanel;
 pub use tables::TablesPanel;
@@ -103,6 +106,7 @@ pub fn panel_for(p: MenuPanel) -> &'static dyn Panel {
         MenuPanel::Tables => &TablesPanel,
         MenuPanel::Display => &DisplayPanel,
         MenuPanel::Input => &InputPanel,
+        MenuPanel::Graphics => &GraphicsPanel,
     }
 }
 

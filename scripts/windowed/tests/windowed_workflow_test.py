@@ -127,6 +127,21 @@ class WindowedWorkflowTest(unittest.TestCase):
         self.assertIn('PIN_FORCE_FALLBACK_ADAPTER: "1"', "\n".join(runs[0]))
         self.assertIn("export PIN_FORCE_FALLBACK_ADAPTER=1", RUN_SH.read_text(encoding="utf-8"))
 
+    def test_kp237_trails_step_between_bundle_and_verdict_tests(self):
+        names = [l.strip() for st in steps(self.text) for l in st[:1]]
+        trail = [i for i, st in enumerate(steps(self.text))
+                 if any("scripts/windowed/kp237_trails.sh target/kp237_windowed" in l for l in st)]
+        self.assertEqual(len(trail), 1, "one step runs scripts/windowed/kp237_trails.sh")
+        bundle = [i for i, n in enumerate(names) if n == "- name: Build the grey-box bundle"]
+        verdict = [i for i, n in enumerate(names) if n == "- name: Windowed verdict unit tests"]
+        self.assertEqual(len(bundle), 1)
+        self.assertEqual(len(verdict), 1)
+        self.assertEqual(trail[0], bundle[0] + 1, "right after the bundle build")
+        self.assertEqual(trail[0] + 1, verdict[0], "right before the verdict unit tests")
+        step = "\n".join(steps(self.text)[trail[0]])
+        self.assertIn('PIN_FORCE_FALLBACK_ADAPTER: "1"', step)
+        self.assertTrue((ROOT / "scripts" / "windowed" / "kp237_trails.sh").is_file())
+
     def test_upload_artifact_always(self):
         uploads = [s for s in steps(self.text) if any("actions/upload-artifact@v4" in l for l in s)]
         self.assertEqual(len(uploads), 1)

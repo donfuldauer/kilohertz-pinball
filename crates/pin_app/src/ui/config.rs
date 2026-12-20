@@ -66,6 +66,7 @@ mod cabinet;
 mod controls;
 mod game;
 mod graphics;
+mod graphics_trails;
 mod physics;
 
 pub use audio::*;
@@ -77,6 +78,9 @@ pub use display::*;
 pub use dof::*;
 pub use game::GameConfig;
 pub use graphics::GraphicsConfig;
+pub use graphics_trails::{
+    TRAIL_LENGTH_DEFAULT_MS, TRAIL_LENGTH_MAX_MS, TRAIL_LENGTH_MIN_MS, TrailsColor, TrailsConfig,
+};
 pub use input::*;
 pub use io::*;
 pub use overrides::{
@@ -309,7 +313,7 @@ const TOP_KEYS: &[&str] = &[
 
 /// Dotted paths of every `f32` setting, written as shortest round-trip
 /// decimals by [`AppConfig::to_toml_string`].
-const F32_KEYS: [&[&str]; 18] = [
+const F32_KEYS: [&[&str]; 20] = [
     &["camera_distance_m"],
     &["camera_height_m"],
     &["camera_pitch_deg"],
@@ -328,6 +332,8 @@ const F32_KEYS: [&[&str]; 18] = [
     &["calibration", "dual_stage_lower"],
     &["calibration", "dual_stage_upper"],
     &["ui_scale"],
+    &["graphics", "trails", "opacity"],
+    &["graphics", "trails", "fade"],
 ];
 /// Known keys of the nested tables (dotted path, keys).
 const SECTIONS: [(&[&str], &[&str]); 8] = [
@@ -372,13 +378,22 @@ fn all_sections() -> impl Iterator<Item = (&'static [&'static str], &'static [&'
         ["controls"],
         ["cabinet"],
     ];
-    SECTIONS.iter().copied().chain(
-        PATHS
-            .iter()
-            .zip(M3_SECTIONS)
-            .map(|(p, (_, keys))| (p.as_slice(), keys)),
-    )
+    SECTIONS
+        .iter()
+        .copied()
+        .chain(
+            PATHS
+                .iter()
+                .zip(M3_SECTIONS)
+                .map(|(p, (_, keys))| (p.as_slice(), keys)),
+        )
+        .chain(M3_SUBSECTIONS.iter().copied())
 }
+
+/// Nested tables of the registered M3 sections with their known keys
+/// (`[graphics.trails]`, #534 KP-237): checked key by key and their unknown
+/// keys preserved and warned as `<section>.<sub>.<key>`.
+const M3_SUBSECTIONS: [(&[&str], &[&str]); 1] = [(&["graphics", "trails"], graphics_trails::KEYS)];
 
 impl AppConfig {
     /// The preserved-extra table of each registered M3 section, by name.
@@ -406,6 +421,7 @@ impl AppConfig {
                 *table = t.clone();
             }
         }
+        graphics_trails::adopt_extra(&mut self.graphics);
     }
 
     /// Resets every out-of-range value to its default, pushing one
