@@ -910,6 +910,16 @@ impl RunLimits {
         self.frames.is_some() || self.ticks.is_some()
     }
 
+    /// `true` when the run ends by itself: `--run-frames`, `--run-ticks`
+    /// or `--run-ms` was given (a scripted or harness run). Such a run never
+    /// pauses on focus loss (KP-223: several app windows can share one
+    /// display server without a window manager, and a stalled sim would
+    /// never meet the run's conditions); the Pause input and the menu still
+    /// pause it.
+    pub fn is_bounded(&self) -> bool {
+        self.has_conditions() || self.cap.is_some()
+    }
+
     /// `true` when there is at least one condition and every given one
     /// holds in `stats`.
     pub fn conditions_met(&self, stats: &StatsSnapshot) -> bool {
@@ -2876,6 +2886,24 @@ mod tests {
         ] {
             let e = RunLimits::from_args(&args(bad)).unwrap_err();
             assert!(e.starts_with(bad[0]), "{bad:?}: {e}");
+        }
+    }
+
+    /// KP-223 fix: every run with `--run-frames`, `--run-ticks` or
+    /// `--run-ms` is bounded (focus loss never pauses it); a plain run is
+    /// not.
+    #[test]
+    fn bounded_runs_are_the_scripted_ones() {
+        assert!(!RunLimits::default().is_bounded());
+        for flags in [
+            &["--run-frames", "3"][..],
+            &["--run-ticks", "200"],
+            &["--run-ms", "600000"],
+        ] {
+            assert!(
+                RunLimits::from_args(&args(flags)).unwrap().is_bounded(),
+                "{flags:?}"
+            );
         }
     }
 

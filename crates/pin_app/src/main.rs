@@ -1789,6 +1789,12 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let pause = Arc::new(PauseState::new());
     menu.set_pause(Arc::clone(&pause));
     forwarder.set_pause(Arc::clone(&pause));
+    if limits.is_bounded() {
+        // A scripted run (--run-frames/--run-ticks/--run-ms) must end by
+        // itself: focus loss never pauses it (KP-223).
+        forwarder.set_focus_pause(false);
+        eprintln!("pin_app: pause: focus-loss pause off (bounded run)");
+    }
     let mut pause_log = PauseLog::new();
     let menu_share = MenuShare::new().with_pause(Arc::clone(&pause));
     // The table being played picks its camera override (#101); the render

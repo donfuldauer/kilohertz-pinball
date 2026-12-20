@@ -337,6 +337,29 @@ fn focus_loss_and_minimise_pause() {
     assert!(!r.pause.is_held(), "{}", r.pause.reasons());
 }
 
+/// Fix for the shared-display hang (KP-223): with focus pause forbidden
+/// (what the app does for `--run-frames` / `--run-ticks` / `--run-ms`
+/// runs) focus loss and minimising never pause, and forbidding it clears a
+/// focus reason already set; the Pause input still pauses.
+#[test]
+fn bounded_run_is_not_paused_by_focus_loss() {
+    let mut r = rig("bounded", 64);
+    assert!(r.f.focus_pause());
+    r.f.forward(&win(1, 10, SdlWindowEvent::FocusGained));
+    r.f.forward(&win(2, 10, SdlWindowEvent::FocusLost));
+    r.f.poll(3);
+    assert!(r.pause.has_reason(PauseReason::Focus));
+    r.f.set_focus_pause(false);
+    assert!(!r.f.focus_pause());
+    r.f.poll(4);
+    assert!(!r.pause.is_held());
+    r.f.forward(&win(5, 10, SdlWindowEvent::Minimized));
+    r.f.poll(6);
+    assert!(!r.pause.is_held());
+    r.f.forward(&key(true, Scancode::P, 7));
+    assert!(r.pause.has_reason(PauseReason::Manual));
+}
+
 /// Requirement 6: with a resume countdown the game stays held after the
 /// last reason clears until the countdown ends; the input is reconciled
 /// only then; a re-pause during the countdown cancels it.

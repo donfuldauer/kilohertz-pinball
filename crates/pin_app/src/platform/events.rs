@@ -426,6 +426,8 @@ pub struct EventForwarder {
     pause: Option<Arc<PauseState>>,
     /// Focus and minimise state of the registered windows (KP-223).
     focus: FocusTracker,
+    /// Whether focus loss may pause at all (`false` in bounded runs).
+    focus_pause: bool,
 }
 
 /// Focus of the app's windows, from their window events (KP-223).
@@ -476,7 +478,23 @@ impl EventForwarder {
             publish_rx: None,
             pause: None,
             focus: FocusTracker::default(),
+            focus_pause: true,
         }
+    }
+
+    /// Allows (`true`, the default) or forbids focus loss and minimising to
+    /// pause the game, whatever `[game] pause_on_focus_loss` says. The app
+    /// forbids it in bounded runs (`RunLimits::is_bounded`: `--run-frames`,
+    /// `--run-ticks`, `--run-ms`), which must run to their end unattended;
+    /// forbidding it clears a focus reason at the next [`poll`](Self::poll).
+    /// The Pause input and the menu still pause.
+    pub fn set_focus_pause(&mut self, allowed: bool) {
+        self.focus_pause = allowed;
+    }
+
+    /// Whether focus loss may pause ([`set_focus_pause`](Self::set_focus_pause)).
+    pub fn focus_pause(&self) -> bool {
+        self.focus_pause
     }
 
     /// Connects the app's pause state (KP-223, module docs): the Pause host
@@ -920,10 +938,11 @@ impl EventForwarder {
             }
         }
         if let Some(p) = self.pause.as_ref() {
-            let on = self
-                .menu
-                .as_ref()
-                .is_none_or(|m| m.config().game.pause_on_focus_loss)
+            let on = self.focus_pause
+                && self
+                    .menu
+                    .as_ref()
+                    .is_none_or(|m| m.config().game.pause_on_focus_loss)
                 && self.focus.lost();
             p.set_reason(PauseReason::Focus, on);
             p.advance_countdown(now_ns);
