@@ -1,0 +1,3 @@
+# Shipped preset. Default levelers and mount give 6.5 degrees.
+schema_version = 1
+preset = "modern_standard"
