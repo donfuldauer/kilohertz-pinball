@@ -121,7 +121,7 @@ same repository conventions apply in both harnesses:
 ### Unattended sessions
 
 Scheduled-task sessions run with nobody watching, so a permission prompt stalls them until a
-person answers. Agents therefore never take an action that prompts: they never archive, delete or interrupt a session,
+person answers. Agents therefore never take an action that prompts: they never delete or interrupt a session, never archive one except as below,
 never create, fire, update or delete a scheduled task (`send_later` check-ins and
 `subscribe_pr_activity` are fine), never start another session except as below, never delete a branch (local or remote: the repository deletes
 merged branches, and stale `review-base/*` and `review/*` branches are inert), and never reset,
@@ -135,8 +135,11 @@ allowed without a prompt.
 `todo-orchestrator` skill: one child session per Todo issue), the coordinator session the owner
 started may create child sessions with `create_session`, one per issue, each working its issue
 through `work-issue`. Child sessions never create sessions themselves, and no session creates one
-to chain to the next issue after a merge (`work-issue` §8). Archiving, interrupting or deleting a
-session and every scheduled-task change stay denied.
+to chain to the next issue after a merge (`work-issue` §8). The coordinator may archive a child
+session it created with `archive_session` once that child's work is finished: the child reported
+done or escalated, its issue is closed and each PR it opened is merged or closed. It never archives
+any other session, and it does not unarchive. Interrupting or deleting a session and every
+scheduled-task change stay denied.
 
 ## P2. Execution rules (R1–R12)
 

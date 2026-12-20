@@ -379,3 +379,14 @@ acceptance of these requests.
 The owner requested one follow-up PR for #499. As with CR-018 through CR-023,
 acceptance of these requests depends on the combined merge with their consumers.
 The request records were added during review, after implementation.
+
+### CR-028 — Game-flow scripting surface
+
+- **Requested by** #509 (KP-212, tracking #507), engine-owned game flow.
+- **Status** Open.
+- **Kind** Additive. No schema change; every existing method, field and caller is unchanged.
+- **Items** `pin_core::script`.
+- **Change** Add `PLAYER_SLOTS = 64`, `MAX_PLAYERS = 4`, `GameMode` (Standard, Practice, Arcade, OneBall, Time, Flips, Distance, Tournament), `Difficulty` (Easy, Normal default, Hard), `PowerUp` (BallSave, ScoreMultiplier, SuperSlowMotion), each with `index`/`from_index`, the read-only `GameView` snapshot (multiplier defaults to 1; `slot(i)` returns 0 out of range) and the open `mode_event` kinds 1–5 (0 reserved). Add six commands to `HostCommandQueue`: `report_score` (4 per step, the fifth is dropped with `QueueOverflow`), `award_extra_ball` (counter, 4 per step, the fifth is `QueueOverflow` and the counter stays 4), `start_ball_save` (last write wins, never overflows, 0 means no ball save), `award_power_up` (8 per step), `set_player_slot` (16 per step; a slot ≥ 64 is rejected, not stored, with `QueueOverflow`), `end_ball_now` (idempotent, never overflows). `len()` counts them and `clear()` resets them. Add seven default-no-op `TableScriptBackend` methods: `on_game_view`, `on_game_start`, `on_ball_start`, `on_ball_end`, `on_player_change`, `on_game_over`, `on_mode_event`.
+- **Why** The engine owns game flow for tables with `[game]` in `table.toml`: players 1–4, balls, extra balls, ball save, tilt end of ball and game over, with per-player scores kept by the engine. Rules get 64 `i64` slots per player, saved and restored on each player change, and the command set above. `HostView` and `HostCtx` stay unchanged on purpose because exhaustive literals of them exist outside pin_core; game state arrives through `on_game_view` instead. An unused game-command set leaves the queue equal to its default, so replay digests do not move.
+- **Affected crates** pin_core now; pin_sim (KP-215 game-flow service); pin_script and the guest SDK (KP-216 bindings).
+- **Workaround meanwhile** Tables without `[game]` keep script-driven game flow.

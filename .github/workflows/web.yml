@@ -199,7 +199,10 @@ jobs:
     needs: [changes, web-build]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
     runs-on: ${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}
-    timeout-minutes: 45
+    # Issue #565: 75 min (was 45). The Intel leg hit the 45-min cap in 7 of its 9 recent runs
+    # (run 50483733143: tools 11 min, build 31 min, cancelled in check_module), and a cancelled
+    # job never saves its cache, so it stayed cold; successes reached 38.7 min.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

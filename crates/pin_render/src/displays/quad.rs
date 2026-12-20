@@ -5,7 +5,7 @@
 use super::RgbaImage;
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
-use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, LAST_CHAR};
+use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, FONT_8X16, LAST_CHAR};
 use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
@@ -149,13 +149,24 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         c = in.color * cov;
     } else if (mode >= 4) {
         let tint = in.color.rgb / max(0.00001, in.color.a);
-        var rgb = vec3<f32>(0.0);
-        if (mode < 6) {
-            rgb = mechanical(in.uv,tint,in.params,edge);
+        // Instrument code: kind in the low four bits, 16 added for a
+        // customised cell whose look is in its style texture (`image`).
+        // Without it the unchanged constant path below runs.
+        let code = u32(max(in.params.x, 0.0) + 0.5);
+        let kind = code & 15u;
+        if (kind == 8u) {
+            c = score_lamp(in.uv, in.color, in.params);
         } else {
-            rgb = segmented(in.uv,tint,in.params);
+            var rgb = vec3<f32>(0.0);
+            if (code >= 16u) {
+                rgb = custom_instrument(in.uv,tint,kind,in.params,edge);
+            } else if (mode < 6) {
+                rgb = mechanical(in.uv,tint,in.params,edge);
+            } else {
+                rgb = segmented(in.uv,tint,in.params);
+            }
+            c = vec4<f32>(rgb*in.color.a,in.color.a);
         }
-        c = vec4<f32>(rgb*in.color.a,in.color.a);
     }
     return encode_output(c, globals.srgb);
 }
@@ -566,12 +577,28 @@ pub(super) struct QuadRenderer {
     scratch: Vec<QuadInstance>,
 }
 
+/// First atlas row of the 8×16 reel numerals.
+pub(super) const DIGITS_8X16_ROW: u32 = 7;
+
 /// The vector-font atlas of `font`'s glyph bits: `(width, height, RGBA8)`,
-/// one 5 × 7 slot per glyph (ASCII 32–126, then the fallback). Pixels
+/// one 5 × 7 slot per glyph (ASCII 32–126, then the fallback) in rows 0..7,
+/// then the digits `0`–`9` of `digits` as 8 × 16 cells from row
+/// [`DIGITS_8X16_ROW`] (score reels with `number_font = "8x16"`). Pixels
 /// outside a font's cell read as unlit, so any cell size is safe.
-pub(super) fn font_atlas(font: &BitmapFont) -> (u32, u32, Vec<u8>) {
-    let (aw, ah) = (GLYPH_SLOTS * 5, 7);
+pub(super) fn font_atlas(font: &BitmapFont, digits: &BitmapFont) -> (u32, u32, Vec<u8>) {
+    let (aw, ah) = (GLYPH_SLOTS * 5, DIGITS_8X16_ROW + 16);
     let mut atlas = vec![0u8; (aw * ah * 4) as usize];
+    for d in 0..10u32 {
+        let g = digits.glyph_or_fallback(char::from_digit(d, 10).unwrap_or('0'));
+        for y in 0..16 {
+            for x in 0..8 {
+                if g.pixel(x, y) {
+                    let o = (((DIGITS_8X16_ROW + y) * aw + d * 8 + x) * 4) as usize;
+                    atlas[o..o + 4].copy_from_slice(&[255; 4]);
+                }
+            }
+        }
+    }
     for slot in 0..GLYPH_SLOTS {
         let g = if slot == GLYPH_SLOTS - 1 {
             font.fallback()
@@ -912,7 +939,7 @@ impl QuadRenderer {
             ..Default::default()
         });
         // Font atlas: the 5×7 glyph bits, one 5-column slot per glyph.
-        let (aw, ah, atlas) = font_atlas(FONT_5X7);
+        let (aw, ah, atlas) = font_atlas(FONT_5X7, FONT_8X16);
         let font = upload_rgba8(device, ctx.queue(), "display font atlas", aw, ah, &atlas);
         let font_view = font.create_view(&Default::default());
         let white = upload_rgba8(device, ctx.queue(), "display white", 1, 1, &[255; 4]);
@@ -963,9 +990,10 @@ impl QuadRenderer {
     }
 
     /// Replaces the vector-font atlas with the glyphs of `font` (the
-    /// table's 5×7 font). The upload uses the renderer's own queue.
-    pub(super) fn set_font(&mut self, font: &BitmapFont) {
-        let (aw, ah, atlas) = font_atlas(font);
+    /// table's 5×7 font) and the reel digits of `digits` (its 8×16 font).
+    /// The upload uses the renderer's own queue.
+    pub(super) fn set_fonts(&mut self, font: &BitmapFont, digits: &BitmapFont) {
+        let (aw, ah, atlas) = font_atlas(font, digits);
         let tex = upload_rgba8(
             &self.device,
             &self.queue,

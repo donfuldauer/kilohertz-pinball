@@ -273,6 +273,7 @@ impl LcdDrawList {
                     *kind,
                     *digits,
                     text.as_deref(),
+                    &layer.style,
                     super::instrument::Readout {
                         scores,
                         persist,
@@ -328,9 +329,20 @@ pub struct LcdRenderer {
     spec: LcdSpec,
     images: BTreeMap<String, usize>,
     videos: [Option<usize>; super::video::SLOTS],
+    /// Style textures of customised instrument cells, by content. Never
+    /// replaced (a recorded draw may still sample one); at most
+    /// [`MAX_STYLE_TEXTURES`].
+    styles: BTreeMap<[u8; STYLE_BYTES], usize>,
     list: Option<LcdDrawList>,
     dirty: bool,
 }
+
+const STYLE_BYTES: usize = super::instrument::STYLE_TEXELS * 4;
+
+/// Most distinct instrument styles one LCD keeps textures for. Styles come
+/// from the table's scenes (at most 64 layers each); a cell whose style
+/// finds the cache full is drawn with today's look.
+pub const MAX_STYLE_TEXTURES: usize = 1024;
 
 impl LcdRenderer {
     /// A renderer of a `spec` canvas for targets of `format`.
@@ -340,6 +352,7 @@ impl LcdRenderer {
             spec,
             images: BTreeMap::new(),
             videos: [None; super::video::SLOTS],
+            styles: BTreeMap::new(),
             list: None,
             dirty: true,
         }
@@ -381,12 +394,12 @@ impl LcdRenderer {
 
     /// Rebuilds the vector-font atlas from `fonts.font_5x7()` (the LCD's
     /// vector font is the 5×7 glyph set, so a bundle's `font_dmd_5x7` sheet
-    /// drives it; the 8×16 font is DMD-only) and marks the display
-    /// changed. Like [`set_image`](Self::set_image), the upload uses the
+    /// drives it) and the reel numerals of `number_font = "8x16"` from
+    /// `fonts.font_8x16()`, and marks the display changed. Like [`set_image`](Self::set_image), the upload uses the
     /// queue of the context the renderer was created with.
     pub fn set_fonts(&mut self, ctx: &GpuContext, fonts: &DisplayFonts) {
         let _ = ctx; // the owning queue is used (see set_image)
-        self.quads.set_font(fonts.font_5x7());
+        self.quads.set_fonts(fonts.font_5x7(), fonts.font_8x16());
         self.dirty = true;
     }
 
@@ -423,6 +436,20 @@ impl LcdRenderer {
             return dirty;
         }
         for item in &list.items {
+            if let LcdItem::Instrument { cell, .. } = item
+                && let Some(texels) = cell.style_texels()
+                && !self.styles.contains_key(&texels)
+                && self.styles.len() < MAX_STYLE_TEXTURES
+            {
+                let image = RgbaImage {
+                    width: super::instrument::STYLE_TEXELS as u32,
+                    height: 1,
+                    pixels: texels.to_vec(),
+                };
+                if let Ok(index) = self.quads.add_image(&image) {
+                    self.styles.insert(texels, index);
+                }
+            }
             let LcdItem::Video { slot, frame, .. } = item else {
                 continue;
             };
@@ -518,16 +545,39 @@ impl LcdRenderer {
                         } else {
                             [0.0, 0.0, 1.0, 1.0]
                         };
+                        let lamp = match cell.style {
+                            super::CellStyle::Lamp {
+                                unlit,
+                                print,
+                                label,
+                                ..
+                            } if cell.kind == super::Instrument::ScoreLamps => {
+                                Some((unlit, print, label))
+                            }
+                            _ => None,
+                        };
+                        let tint = match lamp {
+                            Some((unlit, ..)) if cell.value == 0 => {
+                                [unlit[0], unlit[1], unlit[2], color[3]]
+                            }
+                            _ => *color,
+                        };
+                        let style = cell
+                            .style_texels()
+                            .and_then(|t| self.styles.get(&t).copied());
                         draws.push(QuadDraw {
                             inst: QuadInstance {
                                 rect,
                                 uv,
-                                color: premul(*color),
-                                params: cell.params(rect[3] - rect[1]),
+                                color: premul(tint),
+                                params: cell.params(rect[3] - rect[1], style.is_some()),
                             },
-                            tex: (WHITE, WHITE),
+                            tex: (style.unwrap_or(WHITE), WHITE),
                             blend: super::quad::Blend::Over,
                         });
+                        if let Some((_, print, label)) = lamp {
+                            lamp_label(&mut draws, rect, label.as_str(), print, color[3]);
+                        }
                     }
                     LcdItem::Text {
                         text,
@@ -559,6 +609,41 @@ impl LcdRenderer {
         }
         self.quads
             .encode(encoder, view, target_size, viewport, &draws);
+    }
+}
+
+/// The printed value of a score lamp whose glow square is `rect` (target
+/// pixels): vector glyphs centred on the lamp, sized so the whole label
+/// box stays within 0.75 of the lamp radius (one pixel of margin).
+fn lamp_label(draws: &mut Vec<QuadDraw>, rect: [f32; 4], label: &str, print: [u8; 3], alpha: u8) {
+    let n = label.chars().count();
+    let radius = (rect[3] - rect[1]) * 0.25;
+    let reach = 0.75 * radius - 1.0;
+    if n == 0 || reach <= 0.0 {
+        return;
+    }
+    // Half-width of the label box per unit of cell height, and half-height.
+    let half_w = (GLYPH_ADVANCE_UNITS * n as f32 - 1.0) / 14.0;
+    let cell = (reach / (half_w * half_w + 0.25).sqrt()).min(0.6 * radius);
+    let unit = cell / 7.0;
+    let (cx, cy) = (0.5 * (rect[0] + rect[2]), 0.5 * (rect[1] + rect[3]));
+    let (x0, y0) = (cx - half_w * cell, cy - 0.5 * cell);
+    let color = premul([print[0], print[1], print[2], alpha]);
+    for (i, ch) in label.chars().enumerate() {
+        if ch == ' ' {
+            continue;
+        }
+        let x = x0 + i as f32 * GLYPH_ADVANCE_UNITS * unit;
+        draws.push(QuadDraw {
+            inst: QuadInstance {
+                rect: [x, y0, x + 5.0 * unit, y0 + 7.0 * unit],
+                uv: [0.0, 0.0, 5.0, 7.0],
+                color,
+                params: [3.0, glyph_slot(ch) as f32, unit, 0.0],
+            },
+            tex: (WHITE, WHITE),
+            blend: super::quad::Blend::Over,
+        });
     }
 }
 

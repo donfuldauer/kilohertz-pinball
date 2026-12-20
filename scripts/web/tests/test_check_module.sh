@@ -4,7 +4,7 @@
 # sources in fixtures/: (a) env and wasi_snapshot_preview1 imports and an import from another
 # module; (b) mixed legacy try + try_table, and try_table alone; (c) relaxed SIMD
 # (i32x4.relaxed_trunc_f32x4_s, f32x4.relaxed_madd); (d) oversize: incompressible data above the
-# WebGPU 2.5 MiB / WebGL2 3.0 MiB brotli budgets fails, just under passes, and --max-brotli is
+# WebGPU 3.0 MiB / WebGL2 3.5 MiB brotli budgets fails, just under passes, and --max-brotli is
 # exact to the byte; (e) invalid modules (a type error, garbage bytes). A valid minimal module
 # with only glue imports, legacy try and simd128 passes. The real optimised modules are checked
 # by test_build.sh (AC1). Needs: fetch_tools.sh run (wasm-tools), Node 22.
@@ -78,24 +78,24 @@ gen() { # name bytes seed
   node "$T_TESTS/gen_data_wat.cjs" "$2" "$3" > "$T_WORK/$1.wat" && "$T_WASM_TOOLS" parse "$T_WORK/$1.wat" -o "$T_WORK/$1.wasm" && rm -f "$T_WORK/$1.wat"
 }
 # brotli of random data is its size plus a few hundred bytes of framing: 16 KiB margins.
-gen over_webgpu $((2621440 + 16384)) 11
-gen under_webgpu $((2621440 - 16384)) 12
-gen over_webgl $((3145728 + 16384)) 13
-gen under_webgl $((3145728 - 16384)) 14
+gen over_webgpu $((3145728 + 16384)) 11
+gen under_webgpu $((3145728 - 16384)) 12
+gen over_webgl $((3670016 + 16384)) 13
+gen under_webgl $((3670016 - 16384)) 14
 for m in over_webgpu under_webgpu over_webgl under_webgl; do
   eval "br_$m=\$(brotli_of \"\$T_WORK/$m.wasm\")"
 done
 # shellcheck disable=SC2154  # br_* are set by the eval above
-if [ "$br_over_webgpu" -gt 2621440 ] && [ "$br_under_webgpu" -le 2621440 ] &&
-  [ "$br_over_webgl" -gt 3145728 ] && [ "$br_under_webgl" -le 3145728 ] && [ "$br_under_webgl" -gt 2621440 ]; then
+if [ "$br_over_webgpu" -gt 3145728 ] && [ "$br_under_webgpu" -le 3145728 ] &&
+  [ "$br_over_webgl" -gt 3670016 ] && [ "$br_under_webgl" -le 3670016 ] && [ "$br_under_webgl" -gt 3145728 ]; then
   t_row "$N" "(d) generated size fixtures straddle the budgets" PASS "brotli B: webgpu over $br_over_webgpu under $br_under_webgpu; webgl over $br_over_webgl under $br_under_webgl"
 else
   t_row "$N" "(d) generated size fixtures straddle the budgets" FAIL "brotli B: $br_over_webgpu $br_under_webgpu $br_over_webgl $br_under_webgl"
 fi
-expect "(d) oversize for WebGPU (> 2.5 MiB brotli)" 1 size "$T_WORK/over_webgpu.wasm" --webgpu
-expect "(d) just under 2.5 MiB brotli --webgpu" 0 - "$T_WORK/under_webgpu.wasm" --webgpu
-expect "(d) oversize for WebGL2 (> 3.0 MiB brotli)" 1 size "$T_WORK/over_webgl.wasm" --webgl
-expect "(d) just under 3.0 MiB brotli --webgl" 0 - "$T_WORK/under_webgl.wasm" --webgl
+expect "(d) oversize for WebGPU (> 3.0 MiB brotli)" 1 size "$T_WORK/over_webgpu.wasm" --webgpu
+expect "(d) just under 3.0 MiB brotli --webgpu" 0 - "$T_WORK/under_webgpu.wasm" --webgpu
+expect "(d) oversize for WebGL2 (> 3.5 MiB brotli)" 1 size "$T_WORK/over_webgl.wasm" --webgl
+expect "(d) just under 3.5 MiB brotli --webgl" 0 - "$T_WORK/under_webgl.wasm" --webgl
 expect "(d) under the WebGL2 budget but over WebGPU's" 1 size "$T_WORK/under_webgl.wasm" --webgpu
 expect "(d) --max-brotli equal to the brotli size" 0 - "$T_WORK/under_webgpu.wasm" --max-brotli "$br_under_webgpu"
 expect "(d) --max-brotli one byte below" 1 size "$T_WORK/under_webgpu.wasm" --max-brotli $((br_under_webgpu - 1))
