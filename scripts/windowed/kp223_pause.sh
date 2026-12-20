@@ -153,6 +153,7 @@ export DISPLAY
 rm -f "$dispfile"
 
 # key <down|up|tap> <key>: the shared XTest sender (xtest_keys.sh).
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
 . "$KP_WINDOWED_DIR/xtest_keys.sh"
 
 # capture <file>: the X root as PNG; fails on a blank (single-colour) image.

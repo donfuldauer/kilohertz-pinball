@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared key sender for the windowed evidence scripts (#582). Source it (POSIX sh,
 # no side effects beyond defining things) after setting KP_WINDOWED_DIR to this
 # directory:

@@ -79,8 +79,8 @@ export SDL_AUDIO_DRIVER=dummy
 xvfb_pid=
 app_pid=
 cleanup() {
-  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || :
-  [ -n "$xvfb_pid" ] && kill "$xvfb_pid" 2>/dev/null || :
+  if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || :; fi
+  if [ -n "$xvfb_pid" ]; then kill "$xvfb_pid" 2>/dev/null || :; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -100,6 +100,7 @@ export DISPLAY
 rm -f "$dispfile"
 
 # key <down|up|tap> <key>: the shared XTest sender (xtest_keys.sh).
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
 . "$KP_WINDOWED_DIR/xtest_keys.sh"
 
 # capture <file>: the X root as PNG; fails on a blank (single-colour) image.
@@ -138,7 +139,7 @@ start_app() {
   # pointer over the window gives it the keyboard).
   if [ "$have_xdotool" = 1 ]; then
     win=$(xdotool search --sync --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || :)
-    [ -n "$win" ] && xdotool windowactivate "$win" 2>/dev/null || :
+    if [ -n "$win" ]; then xdotool windowactivate "$win" 2>/dev/null || :; fi
   fi
   sleep "$settle"
 }
