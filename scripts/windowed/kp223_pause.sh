@@ -109,9 +109,9 @@ countdown_geo=480x190+400+265
 xvfb_pid=
 app_pid=
 cleanup() {
-  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || :
-  [ -n "$xvfb_pid" ] && kill "$xvfb_pid" 2>/dev/null || :
-  [ -n "${xtest_py:-}" ] && rm -f "$xtest_py" || :
+  if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || :; fi
+  if [ -n "$xvfb_pid" ]; then kill "$xvfb_pid" 2>/dev/null || :; fi
+  if [ -n "${xtest_py:-}" ]; then rm -f "$xtest_py" || :; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -121,12 +121,14 @@ fail() {
     echo "result: FAIL"
     echo "reason: $*"
   } >>"$summary"
-  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && {
-    echo "### Windowed pause run (KP-223)"
-    echo '```'
-    cat "$summary"
-    echo '```'
-  } >>"$GITHUB_STEP_SUMMARY" || :
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### Windowed pause run (KP-223)"
+      echo '```'
+      cat "$summary"
+      echo '```'
+    } >>"$GITHUB_STEP_SUMMARY" || :
+  fi
   exit 1
 }
 
@@ -230,7 +232,7 @@ start_app() {
   done
   if [ "$have_xdotool" = 1 ]; then
     win=$(xdotool search --sync --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || :)
-    [ -n "$win" ] && xdotool windowactivate "$win" 2>/dev/null || :
+    if [ -n "$win" ]; then xdotool windowactivate "$win" 2>/dev/null || :; fi
   fi
 }
 
@@ -350,15 +352,15 @@ sleep 0.5
 capture "$out/frame_pause_c1_paused_overlay.png"
 sleep 1
 capture "$out/frame_pause_c2_paused_overlay.png"
-set -- $(region_stats "$out/frame_pause_a_running.png" "$out/frame_pause_c1_paused_overlay.png" "$banner_geo")
-luma=$1
-text_px=$2
+stats=$(region_stats "$out/frame_pause_a_running.png" "$out/frame_pause_c1_paused_overlay.png" "$banner_geo")
+luma=${stats% *}
+text_px=${stats#* }
 note "banner region $banner_geo, c1 vs a: mean |luma diff| $luma, bright text pixels $text_px"
 gt "$luma" "$PAUSE_LUMA_MIN" || fail "banner region of c1 does not differ from a (mean $luma <= $PAUSE_LUMA_MIN)"
 [ "$text_px" -ge "$PAUSE_TEXT_PX_MIN" ] || fail "banner text missing ($text_px bright pixels < $PAUSE_TEXT_PX_MIN)"
-set -- $(diff_outside "$out/frame_pause_c1_paused_overlay.png" "$out/frame_pause_c2_paused_overlay.png" "$banner_geo")
-held_px=$1
-total_px=$2
+stats=$(diff_outside "$out/frame_pause_c1_paused_overlay.png" "$out/frame_pause_c2_paused_overlay.png" "$banner_geo")
+held_px=${stats% *}
+total_px=${stats#* }
 note "c2 vs c1 outside the banner: $held_px of $total_px pixels differ (> 2 %)"
 gt "$held_px" "$(awk -v t="$total_px" -v f="$PAUSE_HOLD_MAX_FRACTION" 'BEGIN { print t * f }')" &&
   fail "the paused frame changed outside the banner ($held_px pixels)"
@@ -372,9 +374,10 @@ gt "$(field "$resumed2" audio_peak_during_pause)" 0 && fail "audio during the ma
 m2=$(field "$resumed2" tick)
 sleep 2
 capture "$out/frame_pause_e_resumed.png"
-set -- $(diff_outside "$out/frame_pause_a_running.png" "$out/frame_pause_e_resumed.png" 1x1+0+0)
-[ "$1" -gt 0 ] || fail "the resumed game looks exactly like the first capture"
-note "e (resumed) vs a: $1 pixels differ: the game runs"
+stats=$(diff_outside "$out/frame_pause_a_running.png" "$out/frame_pause_e_resumed.png" 1x1+0+0)
+e_px=${stats% *}
+[ "$e_px" -gt 0 ] || fail "the resumed game looks exactly like the first capture"
+note "e (resumed) vs a: $e_px pixels differ: the game runs"
 key tap p
 paused3=$(wait_lines "pin_app: pause: paused" 3)
 n3=$(field "$paused3" tick)
@@ -440,9 +443,10 @@ sleep 0.5
 key tap p
 sleep 0.5
 capture "$out/frame_pause_d_countdown.png"
-set -- $(region_stats "$out/frame_pause_d_paused.png" "$out/frame_pause_d_countdown.png" "$countdown_geo")
-note "countdown region $countdown_geo, countdown vs paused: mean |luma diff| $1"
-gt "$1" 0.005 || fail "the countdown capture shows no countdown ($1)"
+stats=$(region_stats "$out/frame_pause_d_paused.png" "$out/frame_pause_d_countdown.png" "$countdown_geo")
+cd_diff=${stats% *}
+note "countdown region $countdown_geo, countdown vs paused: mean |luma diff| $cd_diff"
+gt "$cd_diff" 0.005 || fail "the countdown capture shows no countdown ($cd_diff)"
 resumed=$(wait_lines "pin_app: pause: resumed" 1)
 note "countdown resume: $resumed"
 [ "$(field "$resumed" ticks_during_pause)" = 0 ] || fail "ticks ran during the countdown"
@@ -454,10 +458,12 @@ note "check: frozen through the 2 s countdown (paused ${cms} ms): ok"
 stop_app
 
 echo "result: PASS" >>"$summary"
-[ -n "${GITHUB_STEP_SUMMARY:-}" ] && {
-  echo "### Windowed pause run (KP-223)"
-  echo '```'
-  cat "$summary"
-  echo '```'
-} >>"$GITHUB_STEP_SUMMARY" || :
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### Windowed pause run (KP-223)"
+    echo '```'
+    cat "$summary"
+    echo '```'
+  } >>"$GITHUB_STEP_SUMMARY" || :
+fi
 echo "kp223_pause.sh: all checks passed; captures in $out/frame_pause_*.png"
