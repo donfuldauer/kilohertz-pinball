@@ -1172,8 +1172,11 @@ mod kp259_gpu {
             // The bezel case runs a different shader path (`mechanical_custom`)
             // whose window pixels Metal rounds a few codes differently from
             // `mechanical`; tolerate that (<= 16/255) but not a real spill.
-            let thresh = if want_inside { 0 } else { 16 };
-            let diff = changed_by(&base, &img, thresh);
+            let diff = if want_inside {
+                changed(&base, &img)
+            } else {
+                changed_by(&base, &img, 16)
+            };
             assert!(diff.len() > 20, "{field}");
             for (x, y) in diff {
                 if want_inside {
