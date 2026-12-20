@@ -83,6 +83,122 @@ loader) before shipping.
   ~22 mm (~30 mm for a plain arc) and no stretch within ~44 mm of another;
   helical ramps must be wireforms.
 
+## `table.toml` `[game]` and part adjustments
+
+Contract CR-029. Full examples: `crates/pin_core/fixtures/table_game.toml` and its layout
+`crates/pin_core/fixtures/layout_adjust.toml`.
+
+### `[game]`: engine game flow
+
+A table opts into engine game flow with a `[game]` section. The engine then owns game
+start, players, the ball in play and the ball count, end of ball, extra balls, ball save,
+tilt end of ball and game over. The table's rules keep scoring, features and modes. A
+table without `[game]` keeps its script-driven game flow unchanged. The game modes that
+need engine flow are then unavailable, and mode selection shows why.
+
+| Key | Range | Default | Meaning |
+|---|---|---|---|
+| `balls_per_game` | 1–10 | 3 | Balls per game. |
+| `trough_switches` | 1–8 ids | required | Trough switches (`[[switches]]` ids). |
+| `shooter_switch` | id | required | Shooter-lane switch. |
+| `outlane_switches` | 0–8 ids | `[]` | Outlane switches. |
+| `drain_switch` | id | required | The drain zone between the flippers. |
+| `serve_coil` | id | required | `[[coils]]` coil that serves a ball from the trough to the shooter lane. |
+| `launch` | id | none | `[[coils]]` coil the engine auto-launches with. Without it the player launches (launch button or plunger). |
+| `max_players` | 1–4 | 4 | Players per game. |
+| `ball_save_default_ms` | 0–60000 | 0 | Default ball save, ms (0 = none). |
+| `extra_ball_value` | 0–1000000000 | 100000 | Points when an extra ball is converted (Tournament converts extra balls to points). |
+| `modes` | no repeats | all | Game modes the table supports: `standard`, `practice`, `arcade`, `one_ball`, `time`, `flips`, `distance`, `tournament`. |
+
+```toml
+[game]
+balls_per_game = 3
+trough_switches = ["trough_1", "trough_2", "trough_3"]
+shooter_switch = "shooter_lane"
+outlane_switches = ["left_outlane", "right_outlane"]
+drain_switch = "drain"
+serve_coil = "trough_eject"
+launch = "auto_launch"
+max_players = 4
+ball_save_default_ms = 8000
+extra_ball_value = 250000
+modes = ["standard", "practice", "arcade", "one_ball", "tournament"]
+```
+
+- Every switch named here is the `id` of a `[[switches]]` entry and every coil the
+  `id` of a `[[coils]]` entry. A switch has one role: a name may not repeat within a
+  list or across the four switch keys.
+- `max_players` is the number of players the engine runs, and each player's score is
+  shown. Older reel and tally tables get the same four-player score display as any
+  other table. `meta.players_max` is not used for engine flow.
+- Slow motion: once armed, the Arcade Super Slow-Motion power-up also triggers when a
+  live ball closes an outlane switch or enters the drain zone (`drain_switch`) moving
+  down-table. Name the outlane and drain switches for it to work.
+- Unknown keys and every out-of-range value are errors that name the key
+  (`game.balls_per_game`, `game.trough_switches[1]`, `game.modes[2]`).
+
+### `[[part_adjust]]`: Easy, Normal and Hard placements
+
+Operators adjust real machines by moving outlane posts and changing rubbers. A table
+declares the same alternatives: Easy and Hard placements of any part. Normal is the base
+placement in `[[parts]]` or `layout.toml` and has no key. Standard, Practice, Arcade and
+the challenges use the player's chosen difficulty (default Normal). Tournament uses
+Hard. Every table in the game list declares at least a harder outlane post or rubber
+position.
+
+```toml
+[[part_adjust]]
+part = "posts[0]"                 # a layout.toml post
+[part_adjust.easy]
+position = [56.0, 352.0, 0.0]
+[part_adjust.hard]
+position = [64.0, 346.0, 0.0]
+[part_adjust.hard.overrides]
+diameter = 12.0
+
+[[part_adjust]]
+part = "upper_ring"               # a [[parts]] id
+[part_adjust.easy.overrides]
+ring_size = "ring_32"
+[part_adjust.hard]
+position = [257.0, 610.0, 0.0]
+rotation_deg = [0.0, 0.0, 15.0]
+```
+
+- `part` is a `[[parts]]` id or a `layout.toml` post `posts[N]`. A part bound to a
+  layout element is adjusted through that element (`posts[N]`). At most one entry per
+  part and 256 entries per table.
+- Each entry gives `easy`, `hard` or both. Each variant sets at least one of
+  `position` (mm), `rotation_deg` (degrees) and `overrides`. Every field it gives
+  replaces the base value.
+- `overrides` may set only `ring_size`, `inner_diameter`, `section` and `diameter`, each
+  only where it applies to the part's kind, with the same ranges as the base field. A
+  variant `ring_size` also supplies its own ring numbers. A part that takes its position
+  from a bound element (a mech, lamp or switch with a position) can change size and
+  rotation but not position.
+- A `posts[N]` target accepts only `position` (its x and y; a post sits on the
+  playfield, so z is not used) and `overrides.diameter` (the post radius becomes
+  diameter / 2).
+- The override is a placement, not a second part: the visual and the collider come from
+  the same placement, so they move together.
+
+What is checked where:
+
+- **At parse** (`pin_core`): the rules above, with errors that name the key path
+  (`part_adjust[0].hard.overrides.height`) and the part, and every variant resolved like
+  its base part (style, ring size, ranges).
+- **Per difficulty** (`TableManifest::check_adjustments`, `pin_core`): Easy, Normal and
+  Hard each pass the same checks. Posts, walls and guides are as tall as their style or
+  `playfield.wall_height` says. Every part lies inside the playfield. A variant moves no
+  post or rubber ring into a layout wall or another post or ring (a contact the Normal
+  placement already has, such as a post on a wall's end, is the design). No part rises above the glass, and
+  the cabinet contains the playfield, glass and tallest part. Errors name the difficulty
+  (`easy`, `normal`, `hard`) and the part.
+- **By the loader and validators** (KP-226): `TableManifest::at_difficulty` gives the
+  table and layout as authored at one difficulty. The table generator's visual/collider
+  agreement (0.5 mm) and clearance checks (one ball diameter around walls, ramps clear
+  the walls they pass over by one ball diameter) run on it once per difficulty.
+
 ## Rules scripts (Lua)
 
 Rules run under the sandbox and budgets below.
