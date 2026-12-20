@@ -131,6 +131,11 @@ pub enum AppSetting {
     /// `resume_countdown_s`; KP-223): the main thread's pause state follows
     /// them at once.
     Pause,
+    /// The cabinet presentation (`[cabinet]`, #539 KP-242: rotations,
+    /// mirrors, playfield panel size, eye point, layout label): the render
+    /// thread's Cabinet camera and the backglass / score windows follow at
+    /// once. (The monitors are [`AppSetting::DisplayMode`].)
+    Cabinet,
 }
 
 /// When a changed [`AppSetting`] takes effect in the app.
@@ -162,7 +167,7 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 10] = [
+    pub const ALL: [AppSetting; 11] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ShowPip,
@@ -173,6 +178,7 @@ impl AppSetting {
         AppSetting::CameraPreset,
         AppSetting::RenderQuality,
         AppSetting::Pause,
+        AppSetting::Cabinet,
     ];
 
     /// Name used on stderr.
@@ -189,6 +195,7 @@ impl AppSetting {
             AppSetting::Wireframe => "debug wireframe",
             AppSetting::CameraPreset => "camera preset",
             AppSetting::Pause => "pause settings",
+            AppSetting::Cabinet => "cabinet layout",
         }
     }
 
@@ -201,7 +208,8 @@ impl AppSetting {
             | AppSetting::CameraPreset
             | AppSetting::ShowPip
             | AppSetting::RenderQuality
-            | AppSetting::Pause => ApplyTiming::Live,
+            | AppSetting::Pause
+            | AppSetting::Cabinet => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -230,6 +238,13 @@ impl AppSetting {
                 old.camera_preset != new.camera_preset
                     || old.camera_overrides != new.camera_overrides
                     || old.custom_camera() != new.custom_camera()
+            }
+            AppSetting::Cabinet => {
+                let strip = |c: &AppConfig| super::config::CabinetConfig {
+                    extra: toml::Table::new(),
+                    ..c.cabinet.clone()
+                };
+                strip(old) != strip(new)
             }
             AppSetting::Pause => {
                 old.game.pause_on_menu != new.game.pause_on_menu
@@ -372,6 +387,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | debug wireframe | next table load | it is a table-renderer option ORed into `TableRenderOptions::debug_overlay` when the renderer is built for a table (at start-up, and when the table browser swaps in a table) |
 /// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it |
 /// | pause settings (`[game]`: pause on menu, pause on focus loss, resume countdown) | live | the main thread owns the pause state ([`PauseState`]): the menu reason follows `pause_on_menu` at once, the event forwarder re-evaluates the focus reason every pump, and the countdown applies from the next resume |
+/// | cabinet layout (`[cabinet]`: rotations, mirrors, panel size, eye point; #539 KP-242) | live | the main thread hands the cabinet settings and the reported playfield panel size to the render thread (`orchestrator::CameraShare::set_cabinet`): the Cabinet camera and the backglass / score windows' transforms follow at once |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
 #[derive(Debug)]
@@ -536,6 +552,21 @@ impl MenuController {
     pub fn set_display_count(&mut self, n: u32) {
         self.menu.set_display_count(n);
         self.changed();
+    }
+
+    /// The connected displays and their reported physical sizes (#539
+    /// KP-242; [`MenuState::set_display_reports`], which also sets the
+    /// monitor count). Saves nothing; republishes the menu.
+    pub fn set_display_reports(&mut self, reports: Vec<pin_render::topology::DisplayReport>) {
+        self.menu.set_display_reports(reports);
+        self.changed();
+    }
+
+    /// The reported physical size (mm) of the playfield monitor
+    /// ([`MenuState::reported_playfield_mm`]).
+    #[must_use]
+    pub fn reported_playfield_mm(&self) -> Option<[f32; 2]> {
+        self.menu.reported_playfield_mm()
     }
 
     /// Sets the table being played (its `meta.id`; `None`: no table), whose
@@ -887,6 +918,8 @@ mod tests {
                 Live,
                 Live,
                 // KP-223: the pause settings.
+                Live,
+                // #539 KP-242: the cabinet presentation.
                 Live
             ]
         );
@@ -912,6 +945,8 @@ mod tests {
         b.camera_preset = crate::ui::CameraPreset::FullMachine;
         // KP-223: the pause settings.
         b.game.resume_countdown_s = 2;
+        // #539 KP-242: the cabinet presentation.
+        b.cabinet.playfield_rotation = 90;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());
         let mut c = a.clone();
         c.backglass_display = Some(1);

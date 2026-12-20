@@ -84,12 +84,12 @@ fn walk(label: &str) -> (Vec<SettingRow>, Vec<usize>) {
     (rows, focus)
 }
 
-/// The Game tab is shown, after Tables, Display and Input, and no other tab
-/// appeared.
+/// The Game tab is shown, after Tables, Display and Input; the only tab
+/// after it is the Cabinet tab (#539 KP-242).
 #[test]
 fn game_tab_is_shown_after_the_existing_ones() {
     let labels: Vec<&str> = Panel::ALL.iter().map(|p| p.label()).collect();
-    assert_eq!(labels, ["Tables", "Display", "Input", "Game"]);
+    assert_eq!(labels, ["Tables", "Display", "Input", "Game", "Cabinet"]);
     let shown: Vec<&str> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
 }
@@ -119,15 +119,19 @@ fn other_panels_are_unchanged() {
     assert_eq!(&focus[..14], &(1..=14).collect::<Vec<_>>()[..]);
     let (rows, _) = walk("Tables");
     assert!(rows.is_empty());
-    // Tab order by Right from Tables, wrapping through Game.
+    // Tab order by Right from Tables, wrapping through Game and (#539
+    // KP-242) Cabinet.
     let mut m = MenuState::new(AppConfig::default());
     m.apply(MenuInput::Toggle);
     let mut seen = vec![m.panel().label()];
-    for _ in 0..4 {
+    for _ in 0..5 {
         m.apply(MenuInput::Right);
         seen.push(m.panel().label());
     }
-    assert_eq!(seen, ["Tables", "Display", "Input", "Game", "Tables"]);
+    assert_eq!(
+        seen,
+        ["Tables", "Display", "Input", "Game", "Cabinet", "Tables"]
+    );
 }
 
 /// Stepping each row changes its config key and persists it to `config.toml`.

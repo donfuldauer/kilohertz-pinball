@@ -172,11 +172,15 @@ fn tab_bar_navigation_wraps_and_back_closes() {
     assert_eq!(m.panel(), Panel::Display);
     m.apply(MenuInput::Select);
     assert_eq!(m.panel(), Panel::Input);
-    // KP-223: the Game tab follows Input.
+    // KP-223: the Game tab follows Input; #539 KP-242: Cabinet follows Game.
     m.apply(MenuInput::Right);
     assert_eq!(m.panel(), Panel::Game);
     m.apply(MenuInput::Right);
+    assert_eq!(m.panel(), Panel::Cabinet);
+    m.apply(MenuInput::Right);
     assert_eq!(m.panel(), Panel::Tables);
+    m.apply(MenuInput::Left);
+    assert_eq!(m.panel(), Panel::Cabinet);
     m.apply(MenuInput::Left);
     assert_eq!(m.panel(), Panel::Game);
     m.apply(MenuInput::Left);

@@ -125,6 +125,7 @@ use pin_app::platform::{
     Platform, PlatformConfig, WINDOW_RING_CAPACITY, WindowGuard,
 };
 use pin_app::profiler::{Profiler, ProfilerReader, hud_lines};
+use pin_app::ui::config::{CabinetConfig, DisplayMode};
 use pin_app::ui::{
     AppConfig, AppSetting, MenuController, MenuShare, TableLoadState, browser_dir,
     changed_settings, config_path_arg, default_config_path, keyboard_router,
@@ -1032,18 +1033,29 @@ fn apply_config_change(
     platform: &Platform,
     forwarder: &mut EventForwarder,
     camera: &CameraShare,
+    running_mode: DisplayMode,
     applied: &mut AppConfig,
     new: AppConfig,
 ) {
     for s in changed_settings(applied, &new) {
         if s == AppSetting::CameraPreset {
             // The menu's settings are `new`; its current table picks the
-            // override.
-            let effective = forwarder
+            // override. In cabinet mode the default preset is the Cabinet
+            // camera (#539 KP-242).
+            let chosen = forwarder
                 .menu()
                 .and_then(MenuController::current_table)
                 .map_or(new.camera_preset, |id| new.camera_for(id));
+            let effective = CabinetConfig::effective_camera_preset(running_mode, chosen);
             camera.select_with_custom(effective.to_view(), new.custom_camera());
+        }
+        if s == AppSetting::Cabinet {
+            // #539 KP-242: the Cabinet camera and the backglass / score
+            // windows follow at once.
+            let reported = forwarder
+                .menu()
+                .and_then(MenuController::reported_playfield_mm);
+            camera.set_cabinet(&new.cabinet, reported);
         }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
@@ -1749,8 +1761,10 @@ fn run_app(args: &[String]) -> Result<(), String> {
     };
     applied = menu.config().clone();
     options.fresh_gutter = first_plan.is_some();
+    // In cabinet mode each window carries its role transform (#539 KP-242);
+    // the windows and viewports are those of `topology_mode`.
     let plan = first_plan
-        .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
+        .map_or_else(|| CabinetConfig::plan(&applied, manager.displays()), Ok)
         .or_else(|e| {
             eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
             manager.plan(&TopologyMode::SingleMonitor {
@@ -1760,9 +1774,30 @@ fn run_app(args: &[String]) -> Result<(), String> {
             })
         })
         .map_err(|e| e.to_string())?;
-    menu.set_display_count(u32::try_from(manager.displays().len()).unwrap_or(u32::MAX));
+    // The displays with their reported physical sizes (#539 KP-242; also
+    // the monitor count).
+    menu.set_display_reports(manager.reports());
+    // The display mode the windows were created for: the cabinet-mode
+    // default camera follows it, not a mode edited in the menu since.
+    let running_mode = applied.display_mode;
     let created = DisplayTopologyManager::create_windows(platform.video(), &plan)
         .map_err(|e| e.to_string())?;
+    // One line per window (#539 KP-242: the windowed cabinet evidence reads
+    // the bounds and role transforms).
+    for (i, w) in plan.windows.iter().enumerate() {
+        let b = w.bounds;
+        eprintln!(
+            "pin_app: window {i}: {:?} at {},{} {}x{} rotation={} mirror={}",
+            w.primary_role()
+                .unwrap_or(pin_render::topology::SurfaceRole::Playfield),
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            w.transform.rotation.degrees(),
+            w.transform.mirror
+        );
+    }
     let ids: Vec<u32> = created.iter().map(|w| w.id()).collect();
     // The platform's keeper owns the windows from here on; the guards keep
     // each one alive while this function or a surface (or presenter thread)
@@ -1801,10 +1836,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // thread takes the preset in effect before its first frame.
     menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
     let camera_share = CameraShare::new();
-    camera_share.select_with_custom(
-        menu.effective_camera().to_view(),
-        menu.config().custom_camera(),
-    );
+    let start_camera =
+        CabinetConfig::effective_camera_preset(running_mode, menu.effective_camera());
+    eprintln!("pin_app: camera: {}", start_camera.label());
+    camera_share.select_with_custom(start_camera.to_view(), menu.config().custom_camera());
+    // The cabinet presentation (#539 KP-242): Cabinet camera eye, rotation,
+    // panel and mirror, and the backglass / score transforms.
+    camera_share.set_cabinet(&menu.config().cabinet, menu.reported_playfield_mm());
     menu.set_share(menu_share.clone());
     if browser.is_some() {
         // The table browser: menu loads and rescans go to the I/O worker,
@@ -1871,7 +1909,14 @@ fn run_app(args: &[String]) -> Result<(), String> {
             if let Some((_, worker)) = &browser {
                 worker.set_decoded_budget_bytes(new.audio.decoded_budget_bytes());
             }
-            apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
+            apply_config_change(
+                &platform,
+                &mut forwarder,
+                &camera_share,
+                running_mode,
+                &mut applied,
+                new,
+            );
         }
         camera_share.publish_buttons(forwarder.router().map(|r| r.held()));
         // The pause lines the windowed pause harness reads (KP-223).
@@ -1924,7 +1969,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
                         let table_id = app.manifest.meta.id.clone();
                         let camera = forwarder.menu().map_or_else(
                             || pin_app::ui::CameraPreset::default().to_view(),
-                            |m| m.config().camera_for(&table_id).to_view(),
+                            |m| {
+                                CabinetConfig::effective_camera_preset(
+                                    running_mode,
+                                    m.config().camera_for(&table_id),
+                                )
+                                .to_view()
+                            },
                         );
                         let name = path.file_name().map_or_else(
                             || path.display().to_string(),

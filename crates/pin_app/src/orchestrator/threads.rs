@@ -326,7 +326,15 @@ impl Default for RenderConfig {
 pub struct CameraShare {
     slot: Arc<Mutex<Option<(CameraPreset, CustomCameraParams)>>>,
     buttons: CabinetButtons,
+    /// The latest cabinet presentation (#539 KP-242): `[cabinet]` and the
+    /// reported playfield panel size (mm).
+    cabinet: Arc<Mutex<Option<CabinetSelection>>>,
 }
+
+/// The cabinet presentation the main thread hands to the render thread
+/// (#539 KP-242): the `[cabinet]` settings (without preserved unknown keys)
+/// and the platform's reported physical size of the playfield panel.
+pub(crate) type CabinetSelection = (crate::ui::config::CabinetConfig, Option<[f32; 2]>);
 
 /// Held input state sampled at the last possible moment by the playfield
 /// presenter. Both buttons come from one event-pump pass, independent of
@@ -376,6 +384,31 @@ impl CameraShare {
     pub fn take_with_custom(&self) -> Option<(CameraPreset, CustomCameraParams)> {
         self.slot.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
+
+    /// Puts the cabinet presentation in its slot (#539 KP-242), replacing
+    /// an untaken one: `cabinet` (its unknown keys are not carried) and the
+    /// reported physical size (mm) of the playfield panel. The render
+    /// thread applies it to the camera rig (Cabinet eye, rotation, panel,
+    /// mirror) and to the backglass / score windows' transforms.
+    pub fn set_cabinet(
+        &self,
+        cabinet: &crate::ui::config::CabinetConfig,
+        reported_playfield_mm: Option<[f32; 2]>,
+    ) {
+        let c = crate::ui::config::CabinetConfig {
+            extra: toml::Table::new(),
+            ..cabinet.clone()
+        };
+        *self.cabinet.lock().unwrap_or_else(|p| p.into_inner()) = Some((c, reported_playfield_mm));
+    }
+
+    /// The cabinet presentation set since the last take, if any.
+    pub fn take_cabinet(&self) -> Option<(crate::ui::config::CabinetConfig, Option<[f32; 2]>)> {
+        self.cabinet
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+    }
 }
 
 /// The render thread's side of the camera selection: the share, the last
@@ -385,6 +418,9 @@ struct CameraSelection {
     share: CameraShare,
     preset: CameraPreset,
     custom: CustomCameraParams,
+    /// The last cabinet presentation (#539 KP-242), kept across presenter
+    /// rebuilds.
+    cabinet: Option<CabinetSelection>,
     /// `None` until the first rig is wanted; `Some(None)` when the frame
     /// could not be built (no rig, logged once).
     frame: Option<Option<MachineFrame>>,
@@ -396,7 +432,20 @@ impl CameraSelection {
             share,
             preset: CameraPreset::Standard,
             custom: CustomCameraParams::default(),
+            cabinet: None,
             frame: None,
+        }
+    }
+
+    /// Takes the latest cabinet presentation: `true` when one was set since
+    /// the last poll (then also remembered).
+    fn poll_cabinet(&mut self) -> bool {
+        match self.share.take_cabinet() {
+            Some(c) => {
+                self.cabinet = Some(c);
+                true
+            }
+            None => false,
         }
     }
 
@@ -442,6 +491,9 @@ impl CameraSelection {
         frame.map(|f| {
             let mut rig = CameraRig::new(f, self.preset, aspect);
             rig.set_custom(self.custom);
+            if let Some((cabinet, reported)) = &self.cabinet {
+                cabinet.apply_to_rig(&mut rig, *reported);
+            }
             rig
         })
     }
@@ -456,9 +508,17 @@ fn apply_camera_selection(
     surfaces: Option<&mut AppSurfaces>,
 ) {
     let selected = sel.poll();
+    let cabinet_changed = sel.poll_cabinet();
     let (Some(table), Some(s)) = (table, surfaces) else {
         return;
     };
+    // The cabinet presentation (#539 KP-242): to new surfaces once, and
+    // on every change.
+    if let Some((cabinet, reported)) = &sel.cabinet
+        && (cabinet_changed || !s.cabinet_applied())
+    {
+        s.set_cabinet(cabinet, *reported);
+    }
     if s.camera_rig().is_none() {
         let size = s.playfield_size().unwrap_or((0, 0));
         if let Some(rig) = sel.rig(

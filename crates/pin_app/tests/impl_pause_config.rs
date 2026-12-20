@@ -166,15 +166,22 @@ proptest! {
 /// reached by the gamepad in order, and each row changes the config.
 #[test]
 fn game_tab_rows_in_gamepad_order_and_each_changes_the_config() {
+    // #539 KP-242: the Cabinet tab follows Game.
     assert_eq!(
         Panel::ALL,
-        [Panel::Tables, Panel::Display, Panel::Input, Panel::Game]
+        [
+            Panel::Tables,
+            Panel::Display,
+            Panel::Input,
+            Panel::Game,
+            Panel::Cabinet
+        ]
     );
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Game);
+    assert_eq!(Panel::Game.next(), Panel::Cabinet);
+    assert_eq!(Panel::Tables.prev(), Panel::Cabinet);
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Game"]);
+    assert_eq!(shown, ["Tables", "Display", "Input", "Game", "Cabinet"]);
     assert!(GamePanel.visible());
     assert_eq!(panel_for(Panel::Game).title(), "Game");
     let mut m = MenuState::new(AppConfig::default());

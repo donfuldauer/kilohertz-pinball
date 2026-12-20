@@ -216,12 +216,40 @@ parallel. Each later unit owns **one panel file and one config file** and edits 
 | `menu.rs` | Root of the menu state machine: `MenuState`, `MenuInput`, `UiCommand`, `SettingRow`, the load lifecycle. The `menu::Panel` enum is the *shown* tabs (`Panel::ALL`). |
 | `panels/mod.rs` | The `panels::Panel` trait (`title`, `visible`, `nav_rows` for gamepad order, `row_count`, `draw`) and `ALL_PANELS`, the one registration list. |
 | `panels/{tables,display,input}.rs` | The three shown panels (widgets moved from `view.rs`, which only dispatches). |
-| `panels/{game,physics,graphics,audio,controls,cabinet}.rs` | Registered, empty and hidden (`visible() == false`): no tab, no navigation row, no snapshot. A unit fills its file and flips `visible()`. |
+| `panels/{physics,graphics,audio,controls}.rs` | Registered, empty and hidden (`visible() == false`): no tab, no navigation row, no snapshot. A unit fills its file and flips `visible()`. (`game.rs` is shown since KP-223, `cabinet.rs` since KP-242.) |
+| `panels/cabinet.rs`, `config/cabinet.rs` | The Cabinet tab and `[cabinet]` (#539 KP-242): see [Cabinet display layouts](#cabinet-display-layouts-kp-242). |
 | `config.rs` | Root of `config.toml`: `AppConfig`, the known-key lists, the registered M3 sections (`M3_SECTIONS`, `M3_F32_KEYS`) and `sanitize` order. Re-exports every public item, so `ui::config::*` paths are unchanged. |
 | `config/{display,camera,calibration,input,audio,telemetry,dof}.rs` | The existing sections (types, known keys, range checks). |
 | `config/{game,physics,graphics,controls,cabinet}.rs` | Registered empty sections: never written while empty, an empty table loads silently, unknown keys keep their own `extra` and warn as `<section>.<key>`. `[audio]` keeps `decoded_budget_mib`. |
 | `config/overrides.rs` | Generic per-table overrides over `BTreeMap<String, T>`: `get_or`, `set`/`clear` (cap 256, ids 1..=128 bytes), `take_table` and `retain_valid` (bad entries dropped alone with a warning). The camera override is its first user. |
 | `config/{io,validate,warning}.rs` | Shared load/save (size cap, atomic durable write, symlink write-through, shortest round-trip `f32`), per-value validation and unknown-key preservation, `ConfigWarning`. |
+
+### Cabinet display layouts (KP-242)
+
+| Path | Role |
+|---|---|
+| `pin_render/src/topology/layout.rs` | Pure, panic-free: `LAYOUT_PRESETS` (`single`, `cabinet2_landscape`, `cabinet2_portrait`, `cabinet3_landscape`, `cabinet3_portrait`), `suggest_layout` over `DisplayReport`s (physical area when every display reports one, else pixel area; largest = playfield), `RoleTransform` (clockwise `Rotation`, then a horizontal mirror), `plan_assignments` (a cabinet `TopologyPlan` whose windows carry their role's transform), `edid_physical_size_mm` and `parse_mock_displays`. |
+| `pin_render/src/displays/quad.rs` | `TransformBlit`: a dedicated backglass / score window with a transform is laid out at `RoleTransform::layout_size` (90/270 swap width and height) in a layout texture and copied onto the window pixel for pixel; a mirrored Cabinet playfield is rendered unmirrored and flipped the same way (a mirrored projection would reverse the triangle winding). PiPs are never transformed. |
+| `pin_app/src/orchestrator/view/camera.rs` | The Cabinet camera at true scale: `CameraRig::set_cabinet_panel` (panel height sets the pixel pitch, plan centred, cropped symmetrically, the eye only changes parallax) and `set_cabinet_mirror`. |
+| `pin_app/src/platform/display.rs` | `DisplayTopologyManager::reports()`: on Linux a best-effort physical size from `/sys/class/drm/*/edid`, kept only when one connector's preferred mode matches one display's bounds. |
+
+`PIN_MOCK_DISPLAYS` replaces SDL's display list (start-up and display change): comma-separated
+`WxH+X+Y` items, each optionally `@HZ` and then `/PWxPH` (physical mm), e.g.
+`1080x1920+0+0/530x940,1280x1024+1080+0@60`; the index is the position, at most 8 items, and a
+malformed value is ignored with one stderr line. Mocked windows are borderless at the mocked bounds,
+never fullscreen, so several fit in one Xvfb screen. In cabinet mode (`display_mode = "multi"`) the
+Cabinet camera is the default when the chosen preset is Standard; `[cabinet]` settings are
+presentation only (never in a replay). The app prints one `pin_app: window <i>: <role> at x,y wxh
+rotation=<deg> mirror=<bool>` line per window and `pin_app: camera: <preset>` at start.
+
+Windowed evidence: `KP242_PROFILE=dev scripts/windowed/kp242_impl_cabinet.sh <out_dir>` (release by
+default) runs the grey-box table under its own Xvfb (1280x1024) on lavapipe with three mocked
+displays, once plain and once with `playfield_rotation = 90`, `backglass_rotation = 180`,
+`score_mirror = true`, and checks the window lines, black gaps between the windows, the backglass
+region equal to the plain one turned 180, the score region to the plain one mirrored and the
+playfield's centred square (both runs at true scale on the mocked 300x533 mm panel) to the plain one
+turned 90 clockwise; it also captures the Cabinet menu tab. Captures `<out_dir>/frame_cabinet_*.png`,
+numbers in `<out_dir>/cabinet_summary.txt`.
 
 The simulation and table generators build on `pin_core` and the domain libraries.
 `pin_engine` exposes them to any host. Run `bash scripts/check_engine.sh` to check

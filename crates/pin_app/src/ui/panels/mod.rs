@@ -3,9 +3,10 @@
 //! Every panel implements [`Panel`]: its tab title, whether it is shown,
 //! the setting rows the gamepad navigates (rows `1..`; row 0 is the tab bar)
 //! and the egui widgets of its body. [`ALL_PANELS`] is the one list of
-//! panels; the Game panel is shown (KP-223, after Input); the Physics,
-//! Graphics, Audio, Controls and Cabinet panels are registered there but
-//! hidden (`visible() == false`) until the M3 unit
+//! panels; the Game panel is shown (KP-223, after Input) and the Cabinet
+//! panel after it (#539 KP-242); the Physics, Graphics, Audio and Controls
+//! panels are registered there but hidden (`visible() == false`) until the
+//! M3 unit
 //! that owns each fills its `panels/<name>.rs`. Hidden panels appear in no
 //! tab bar, no navigation order and no snapshot.
 //!
@@ -28,7 +29,7 @@ mod physics;
 mod tables;
 
 pub use audio::AudioPanel;
-pub use cabinet::CabinetPanel;
+pub use cabinet::{CabinetPanel, REFERENCE_PLAYFIELD_M, cabinet_info_lines};
 pub use controls::ControlsPanel;
 pub use display::{DisplayPanel, display_rows};
 pub use game::GamePanel;
@@ -105,6 +106,7 @@ pub fn panel_for(p: MenuPanel) -> &'static dyn Panel {
         MenuPanel::Display => &DisplayPanel,
         MenuPanel::Input => &InputPanel,
         MenuPanel::Game => &GamePanel,
+        MenuPanel::Cabinet => &CabinetPanel,
     }
 }
 

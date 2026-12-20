@@ -85,8 +85,8 @@ pub use view::{
     routes_for_window, table_camera, vertex_normals,
 };
 pub use view::{
-    CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
-    MachineFrame, ScreenRotation,
+    CabinetCameraParams, CabinetPanel, CameraPreset, CameraRig, CustomCameraParams,
+    FOLLOW_CLOSE_RADIUS_M, MachineFrame, ScreenRotation,
 };
 pub use view::{
     DEFAULT_FLASHER_COLOR, DEFAULT_LAMP_COLOR, FLASHER_DEFAULT_RANGE_M, FLASHER_LIGHT_INTENSITY,
