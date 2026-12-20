@@ -1,5 +1,5 @@
 //! Independent spec tests for KP-018 (issue #98): motion blur follows screen-space motion
-//! between the previous and the current camera (REQ-CAM-005, SPEC §7.2; post chain SPEC §5.2).
+//! between the previous and the current camera (post cha).
 //!
 //! Black-box tests written from the brief and the public API docs only.
 //!
@@ -60,7 +60,7 @@ fn same_bits(a: &ScreenMotion, b: &ScreenMotion) -> bool {
 // CPU tests
 // ---------------------------------------------------------------------------------------
 
-/// REQ-CAM-005: a ball moving with a following camera has zero screen displacement.
+/// A ball moving with a following camera has zero screen displacement.
 #[test]
 fn following_camera_gives_zero_displacement() {
     let a = cam_a();
@@ -86,7 +86,7 @@ fn following_camera_gives_zero_displacement() {
 }
 
 proptest! {
-    /// REQ-CAM-005: the following-camera property over a sweep.
+    /// The following-camera property over a sweep.
     #[test]
     fn following_camera_zero_displacement_sweep(
         p in prop::array::uniform3(-0.02f32..0.02),
@@ -101,7 +101,7 @@ proptest! {
         prop_assert!(m.displacement_px[1].abs() < 1e-3, "{:?}", m.displacement_px);
     }
 
-    /// SPEC §5.2: with a still camera (prev == current) the result equals `screen_motion`
+    /// With a still camera (prev == current) the result equals `screen_motion`
     /// bit for bit.
     #[test]
     fn still_camera_equals_screen_motion_bitwise(
@@ -117,7 +117,7 @@ proptest! {
     }
 }
 
-/// REQ-CAM-005: a ball at rest in front of a moving camera moves on screen by exactly the
+/// A ball at rest in front of a moving camera moves on screen by exactly the
 /// difference of its two projections.
 #[test]
 fn resting_ball_displacement_is_difference_of_projections() {
@@ -155,7 +155,7 @@ fn resting_ball_displacement_is_difference_of_projections() {
     }
 }
 
-/// SPEC §5.2 / REQ-CAM-005: with different cameras the displacement is not the one-camera
+/// With different cameras the displacement is not the one-camera
 /// displacement; a following-camera ball is not blurred even though `screen_motion` of the
 /// current camera alone would blur it.
 #[test]
@@ -182,7 +182,7 @@ fn different_cameras_are_not_the_one_camera_displacement() {
     }
 }
 
-/// REQ-CAM-005 / SPEC §5.2: `None` when the start is behind the previous camera's near
+/// `None` when the start is behind the previous camera's near
 /// plane, when the end is behind the current camera's, and for non-finite input.
 #[test]
 fn none_cases() {
@@ -219,7 +219,7 @@ fn none_cases() {
     }
 }
 
-/// REQ-CAM-005: a non-finite radius is a non-finite input, so the result is `None` (brief:
+/// A non-finite radius is a non-finite input, so the result is `None` (brief:
 /// "None if ... any input is non-finite").
 #[test]
 fn none_for_non_finite_radius() {
@@ -236,7 +236,7 @@ fn none_for_non_finite_radius() {
     }
 }
 
-/// REQ-CAM-005: a non-finite shutter is a non-finite input, so the result is `None`.
+/// A non-finite shutter is a non-finite input, so the result is `None`.
 #[test]
 fn none_for_non_finite_shutter() {
     let a = cam_a();
@@ -326,6 +326,7 @@ mod gpu {
             let ctx = ctx()?;
             let chain = PostChain::new(ctx, SIZE, SIZE, wgpu::TextureFormat::Rgba8Unorm).unwrap();
             let out = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("kp018 out"),
                 size: wgpu::Extent3d {
                     width: SIZE,
@@ -444,7 +445,7 @@ mod gpu {
 
     const SHUTTER: f32 = 1.0 / 120.0;
 
-    /// REQ-CAM-005, SPEC §5.2, R12a: with a following camera the second frame has no blurred
+    /// R12a: with a following camera the second frame has no blurred
     /// balls and its pixels equal the blur-disabled render.
     #[test]
     fn following_camera_frame_is_not_blurred() {
@@ -471,7 +472,7 @@ mod gpu {
         }
     }
 
-    /// REQ-CAM-005 / SPEC §5.2, R12a: a fast ball over a still camera blurs along its
+    /// R12a: a fast ball over a still camera blurs along its
     /// projected velocity and not across it.
     #[test]
     fn still_camera_streak_runs_along_the_velocity() {
@@ -507,7 +508,7 @@ mod gpu {
         }
     }
 
-    /// REQ-CAM-005: after `reset_camera_history` the next frame behaves as a first frame:
+    /// After `reset_camera_history` the next frame behaves as a first frame:
     /// the blur equals the one-camera `screen_motion` displacement of the current camera.
     #[test]
     fn reset_camera_history_uses_the_current_camera_for_both_ends() {

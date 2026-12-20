@@ -19,7 +19,7 @@
 //!   outside. (Over black the two agree: the pre-fix shader decodes its
 //!   premultiplied output, and `encode(decode(s) + 0)` is `s`; so every
 //!   case but the first has a non-black destination.)
-//! * Analytic region means (D30): the display-encoded alpha-over result,
+//! * Analytic region means: the display-encoded alpha-over result,
 //!   within [`ANALYTIC_TOLERANCE`] (1 LSB, 8-bit rounding of the
 //!   premultiplied upload and the blend).
 //! * The pre-fix path (renderer built for the `*Srgb` format, drawn through
@@ -36,10 +36,25 @@ use std::sync::OnceLock;
 use wgpu::TextureFormat as F;
 
 /// One device per test process (lavapipe crashes with a device per test
-/// thread; DECISIONS "1.4 — CI fix: lavapipe SIGSEGV and macOS occlusion").
+/// thread).
 fn ctx(name: &str) -> Option<&'static GpuContext> {
     static CTX: OnceLock<Option<GpuContext>> = OnceLock::new();
     CTX.get_or_init(|| context_for_tests(name)).as_ref()
+}
+
+/// Serialises every use of the shared device in this binary (#257, #294,
+/// gfx-rs/wgpu#10547): each test holds the guard from its first statement to
+/// its end, because the fault state is shared by every call into the device
+/// and the queue, not only pipeline creation. #265 revisits this lock once a
+/// wgpu release contains the upstream fix (gfx-rs/wgpu#10805).
+static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Takes [`GPU_LOCK`] for one test. A poisoned lock (a test that failed while
+/// holding it) is taken anyway, so one failure does not mask the others.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// `*Srgb` target vs non-sRGB twin, per stored channel.
@@ -149,6 +164,7 @@ fn render(
     let target = comp.target();
     let view_formats = target.view_formats();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("srgb blend target"),
         size: wgpu::Extent3d {
             width: w,
@@ -305,6 +321,7 @@ fn srgb_targets(ctx: &GpuContext, srgb: F) -> Vec<(&'static str, LayerTarget)> {
 
 #[test]
 fn srgb_target_layers_match_the_non_srgb_twin() {
+    let _serial = serial();
     let Some(ctx) = ctx("srgb_target_layers_match_the_non_srgb_twin") else {
         return;
     };
@@ -388,6 +405,7 @@ fn expected_linear(case: &Case) -> [f64; 4] {
 /// [`srgb_target_layers_match_the_non_srgb_twin`] fails on it.
 #[test]
 fn linear_blend_on_the_srgb_view_is_detected() {
+    let _serial = serial();
     let Some(ctx) = ctx("linear_blend_on_the_srgb_view_is_detected") else {
         return;
     };
@@ -443,6 +461,7 @@ fn linear_blend_on_the_srgb_view_is_detected() {
 /// otherwise) keeps matching the twin.
 #[test]
 fn compositor_is_reused_across_frames_and_sizes() {
+    let _serial = serial();
     let Some(ctx) = ctx("compositor_is_reused_across_frames_and_sizes") else {
         return;
     };

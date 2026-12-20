@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# #164 KP-070: one feature per backend (D10 amended, REQ-WEB-001). The default
+# #164 KP-070: one feature per backend (amended). The default
 # keeps every native build unchanged; `--no-default-features` builds only the
 # engine-neutral modules (`config`, `rng`, `budget`, the Wasm pre-scan and the
 # name tables), which compile for wasm32-unknown-unknown.
@@ -19,12 +19,13 @@ lua = ["dep:mlua", "dep:libm"]
 # The native Wasm backend (wasmtime), WAT text input to the pre-scan and the
 # file watcher hot reload uses.
 wasmtime = ["dep:wasmtime", "dep:wat", "dep:notify"]
-# The web Wasm engine dependency only (its backend is a later unit).
+# The web Wasm backend (`wasm::wasmi::WasmiBackend`, #174 KP-080): the same
+# instrumented rules module run by wasmi 2.0.3.
 wasmi = ["dep:wasmi"]
 
 [dependencies]
 pin_core.workspace = true
-# #164 KP-070: the pre-compile scan (`wasm/limits.rs`) uses wasmparser
+# #164 KP-070: the pre-compile scan (`wasm/prescan.rs`) uses wasmparser
 # directly, the exact version wasmtime 50.0.1 resolves, so it builds without
 # any backend; wasm-encoder is the same wasm-tools release.
 wasmparser.workspace = true
@@ -36,14 +37,23 @@ notify = { workspace = true, optional = true }
 wasmtime = { workspace = true, features = ["reexport-wasmparser"], optional = true }
 # 4.5 fix B1: WAT text -> binary before the size pre-scan. The exact version
 # wasmtime 50 already pulls in (Cargo.lock).
-wat = { workspace = true, optional = true }
+wat = { workspace = true, optional = true, features = ["component-model"] }
 wasmi = { workspace = true, optional = true }
 
 [dev-dependencies]
-proptest.workspace = true
 # #164 KP-070: random valid modules for the later wasmtime/wasmi differential
 # test (the wasm-tools release of wasmparser 0.261.0).
 wasm-smith.workspace = true
+# #172 KP-078: wasm-smith takes arbitrary::Unstructured, which it does not re-export.
+arbitrary.workspace = true
+
+# #174 KP-080: native-only dev-dependencies. proptest (rand -> getrandom 0.4,
+# and wait-timeout) does not build for wasm32-unknown-unknown, and the
+# `spec_wasmi_node` example is built for that target with the
+# dev-dependencies in scope. Every suite that uses it runs natively; the
+# version is unchanged.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+proptest.workspace = true
 
 # #164 KP-070: the suites below predate the backend features and drive both
 # native backends; they build and run with the default features.
@@ -151,3 +161,53 @@ required-features = ["lua", "wasmtime"]
 [[test]]
 name = "wasm_parity"
 required-features = ["lua", "wasmtime"]
+
+# #171 KP-077: instrumented-module fuel spec tests.
+[[test]]
+name = "spec_instr_fuel_exact"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_instr_boundaries"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_depth_counter"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_nan_canonical"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_instr_differential"
+required-features = ["wasmtime"]
+
+# #316 KP-143: wasm-smith fuel differential.
+[[test]]
+name = "wasm_instr_smith"
+required-features = ["wasmtime"]
+
+# #173 KP-079: the native backend runs the instrumented module; adversarial
+# corpus against the base commit's golden.
+[[test]]
+name = "spec_web_sandbox"
+required-features = ["lua", "wasmtime"]
+
+# #174 KP-080: wasmi backend spec tests.
+[[test]]
+name = "spec_wasmi_corpus"
+required-features = ["lua", "wasmtime", "wasmi"]
+
+[[test]]
+name = "spec_wasmi_alloc"
+required-features = ["wasmtime", "wasmi"]
+
+[[test]]
+name = "spec_wasmi_node"
+required-features = ["wasmi"]
+
+[[example]]
+name = "spec_wasmi_node"
+crate-type = ["cdylib"]
+required-features = ["wasmi"]

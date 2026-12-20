@@ -3,7 +3,7 @@
 //! `spawn_guarded`). GPU-free: a mock window whose `Drop` records when and how
 //! often it ran, a mock surface owned by the thread body, and an `mpsc`
 //! channel standing in for a swap chain that stalls past the stop deadline.
-//! No sleeps (D8): every wait is a channel receive or a join.
+//! No sleeps: every wait is a channel receive or a join.
 
 use pin_render::gpu::{PRESENTER_JOIN_TIMEOUT, WindowGuard, spawn_guarded};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

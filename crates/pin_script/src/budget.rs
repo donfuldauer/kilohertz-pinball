@@ -1,4 +1,4 @@
-//! The per-tick script budget (D45, R11, SPEC §3.4).
+//! The per-tick script budget (R11).
 //!
 //! One allowance of [`TICK_BUDGET_UNITS`] exact units is shared by every
 //! callback of one sim tick (the `on_switch_edge` calls and `on_tick`). It
@@ -7,9 +7,9 @@
 //! what is left. Units are counted by the caller (Lua: VM instructions
 //! including KHZ charges; Wasm: fuel); [`TickBudget`] only does the
 //! arithmetic. It is pure: no allocation, no clock and no I/O (R4, R6), and
-//! it is built under every feature combination (REQ-WEB-001).
+//! it is built under every feature combination.
 
-/// The units one tick's callbacks may use together (D45).
+/// The units one tick's callbacks may use together.
 pub const TICK_BUDGET_UNITS: u64 = 200_000;
 
 /// What is left of one tick's [`TICK_BUDGET_UNITS`] allowance.
@@ -78,10 +78,10 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// REQ-WEB-001 / D45: the allowance is 200 000 units and a fresh budget
+    /// The allowance is 200 000 units and a fresh budget
     /// holds all of it.
     #[test]
-    fn new_is_full_req_web_001() {
+    fn new_is_full() {
         assert_eq!(TICK_BUDGET_UNITS, 200_000);
         const B: TickBudget = TickBudget::new();
         assert_eq!(B.left(), TICK_BUDGET_UNITS);
@@ -90,7 +90,7 @@ mod tests {
         assert!(format!("{B:?}").contains("TickBudget"));
     }
 
-    /// D45: callbacks share one allowance; each runs with
+    /// Callbacks share one allowance; each runs with
     /// `min(per_callback, left)`; exhaustion saturates at 0.
     #[test]
     fn grant_and_consume_share_the_allowance() {
@@ -116,7 +116,7 @@ mod tests {
         assert!(b.is_exhausted());
     }
 
-    /// D45: the allowance resets once per `HostView::tick`; repeated calls
+    /// The allowance resets once per `HostView::tick`; repeated calls
     /// within a tick change nothing; the first call always resets.
     #[test]
     fn begin_tick_resets_once_per_tick() {
@@ -174,13 +174,13 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-WEB-001 / D45 invariants over any operation sequence:
+        /// Invariants over any operation sequence:
         /// `left <= TICK_BUDGET_UNITS`, `grant(x) <= x`, `grant(x) <= left`,
         /// `left` only grows through `reset` / a new tick, and when every
         /// `consume` is bounded by the preceding `grant`, one tick's total
         /// never exceeds the allowance.
         #[test]
-        fn invariants_req_web_001(ops in proptest::collection::vec(op(), 0..64)) {
+        fn tick_budget_invariants_hold(ops in proptest::collection::vec(op(), 0..64)) {
             let mut b = TickBudget::new();
             let mut last_grant = 0u64;
             // Consumed since the last refill, counting only bounded consumes;
