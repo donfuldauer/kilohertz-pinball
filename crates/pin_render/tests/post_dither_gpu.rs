@@ -31,6 +31,15 @@ fn linear_of_code(code: f64) -> f32 {
 }
 
 fn render(ctx: &GpuContext, dither: bool, f: impl Fn(u32, u32) -> f64) -> LdrImage {
+    render_with(ctx, dither, PostConfig::neutral(), f)
+}
+
+fn render_with(
+    ctx: &GpuContext,
+    dither: bool,
+    config: PostConfig,
+    f: impl Fn(u32, u32) -> f64,
+) -> LdrImage {
     let mut pixels = Vec::with_capacity((W * H) as usize);
     for y in 0..H {
         for x in 0..W {
@@ -41,6 +50,7 @@ fn render(ctx: &GpuContext, dither: bool, f: impl Fn(u32, u32) -> f64) -> LdrIma
     render_image(
         ctx,
         dither,
+        config,
         &HdrImage {
             width: W,
             height: H,
@@ -49,10 +59,10 @@ fn render(ctx: &GpuContext, dither: bool, f: impl Fn(u32, u32) -> f64) -> LdrIma
     )
 }
 
-fn render_image(ctx: &GpuContext, dither: bool, img: &HdrImage) -> LdrImage {
+fn render_image(ctx: &GpuContext, dither: bool, config: PostConfig, img: &HdrImage) -> LdrImage {
     let input = HdrInput::from_image(ctx, img).unwrap();
     let mut chain = PostChain::new(ctx, W, H, wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    chain.set_config(PostConfig::neutral());
+    chain.set_config(config);
     assert!(!chain.dither(), "off by default");
     chain.set_dither(dither);
     let cam = PbrCamera::look_at(
@@ -126,6 +136,33 @@ fn dither_removes_the_steps_of_a_dim_ramp() {
     println!("largest column error: plain {plain:.3}, dithered {dithered:.3} code");
     assert!(plain > 0.45, "the plain ramp steps: {plain}");
     assert!(dithered < 0.15, "the dithered ramp: {dithered}");
+}
+
+/// The dither is kept through post-process anti-aliasing, which reads the
+/// composite's 8-bit display image: a dithered flat field and a dithered
+/// dim ramp (no edge anywhere) come out of the AA pass byte-identical to
+/// the dithered image without AA, so the means hold as above.
+#[test]
+fn dither_survives_post_aa() {
+    let Some(ctx) = ctx() else { return };
+    let aa = PostConfig {
+        aa: pin_render::post::AaMode::PostAa,
+        ..PostConfig::neutral()
+    };
+    let ramp = |x: u32, _| 20.0 + 4.0 * (f64::from(x) + 0.5) / f64::from(W);
+    let flat = |_, _| 20.3;
+    for (name, f) in [("flat", &flat as &dyn Fn(u32, u32) -> f64), ("ramp", &ramp)] {
+        let plain = render(ctx, true, f);
+        let filtered = render_with(ctx, true, aa, f);
+        assert!(
+            plain.pixels == filtered.pixels,
+            "{name}: AA changed the dithered image"
+        );
+        assert!(
+            plain.pixels != render(ctx, false, f).pixels,
+            "{name}: the dither is on"
+        );
+    }
 }
 
 /// Codes 0 and 255 stay exact with the dither on.
@@ -218,7 +255,7 @@ fn compare_with_model(ctx: &GpuContext, bits: impl Fn(u32, u32, usize) -> u16) -
         height: H,
         pixels,
     };
-    let out = render_image(ctx, true, &img);
+    let out = render_image(ctx, true, PostConfig::neutral(), &img);
     let (mut mismatches, mut ties) = (0usize, 0usize);
     let mut by_delta = [0usize; 5];
     let mut first = None;

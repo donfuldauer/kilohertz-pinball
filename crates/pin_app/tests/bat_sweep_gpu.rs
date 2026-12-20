@@ -145,8 +145,8 @@ fn save(img: &RgbaImage, name: &str) {
 
 /// A bat at rest, or turning by less than the threshold over the exposure,
 /// is drawn once (no copies, no masks) and its image is bit-identical to
-/// the same frame with motion blur off; the same holds without 4× MSAA
-/// for a turning bat.
+/// the same frame with motion blur off; without 4× MSAA (one sample, or
+/// 2× / 8×) a turning bat is drawn once.
 #[test]
 fn a_resting_bat_is_drawn_exactly_as_without_blur() {
     let t = greybox();
@@ -170,12 +170,28 @@ fn a_resting_bat_is_drawn_exactly_as_without_blur() {
         );
     }
     // One sample per pixel: a turning bat is drawn once.
-    let mut fxaa = renderer(&t.v, opts(AaMode::PostAa, true));
-    fxaa.set_camera(cam_above(&fxaa, fo.base_m, 0.25));
-    let _ = fxaa
+    let mut post_aa = renderer(&t.v, opts(AaMode::PostAa, true));
+    post_aa.set_camera(cam_above(&post_aa, fo.base_m, 0.25));
+    let _ = post_aa
         .render_to_image(gpu(), &[], &turning(&t.snap, 0, 0.6, 100.0))
         .expect("render");
-    assert!(fxaa.frame_sample_masks().is_empty());
+    assert!(post_aa.frame_sample_masks().is_empty());
+    // 2× and 8× MSAA (where the adapter has them): the masks name four
+    // samples, so a turning bat is drawn once there too.
+    for mode in [AaMode::Msaa2, AaMode::Msaa8] {
+        if pin_render::post::AaCapabilities::query(gpu())
+            .check(mode)
+            .is_err()
+        {
+            continue;
+        }
+        let mut r = renderer(&t.v, opts(mode, true));
+        r.set_camera(cam_above(&r, fo.base_m, 0.25));
+        let _ = r
+            .render_to_image(gpu(), &[], &turning(&t.snap, 0, 0.6, 100.0))
+            .expect("render");
+        assert!(r.frame_sample_masks().is_empty(), "{mode:?}");
+    }
 }
 
 /// A bat published at 0.6 rad turning at 100 rad/s over a 2 ms exposure
