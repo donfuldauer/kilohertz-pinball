@@ -10,8 +10,8 @@
 //! path, so a constant texture bound here renders like the same constant
 //! image uploaded through [`PbrRenderer::create_material_textures`].
 
-use super::renderer::{PbrRenderer, material_bind_group};
-use super::texture::MaterialTexturesId;
+use super::renderer::{MaterialSource, PbrRenderer};
+use super::texture::{MaterialTexturesId, TextureWrap};
 use crate::gpu::GpuError;
 
 impl PbrRenderer {
@@ -25,7 +25,8 @@ impl PbrRenderer {
     /// comes from the draw's [`MaterialParams`](super::MaterialParams).
     ///
     /// The view is sampled with the trilinear clamp-to-edge sampler of the
-    /// image path (linear magnification, minification and mip filter). It
+    /// image path (linear magnification, minification and mip filter, and
+    /// the anisotropy of [`set_anisotropy`](Self::set_anisotropy)). It
     /// is bound as given, not copied: later GPU writes to the texture show
     /// in the frames submitted after them, and the bind group (and so the
     /// id) stays valid as long as the renderer lives (the bind group keeps
@@ -59,24 +60,12 @@ impl PbrRenderer {
             )));
         }
         check_external_texture(emissive.texture())?;
-        let id = u32::try_from(self.materials.len())
-            .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
-        let d = &self.textures;
-        let group = material_bind_group(
-            &self.device,
-            &d.layout,
-            [
-                (&d.white, &d.clamp),
-                (emissive, &d.clamp),
-                (&d.flat_normal, &d.clamp),
-                (&d.white_data, &d.clamp),
-                (&d.white_data, &d.clamp),
-            ],
-            [emissive_scale, 1.0, 1.0, 0.0],
-        );
-        self.materials.push(group);
-        self.ensure_tex_pipelines();
-        Ok(MaterialTexturesId(id))
+        let source = MaterialSource {
+            views: [None, Some(emissive.clone()), None, None, None],
+            wraps: [TextureWrap::Clamp; 5],
+            scale: [emissive_scale, 1.0, 1.0, 0.0],
+        };
+        self.push_material(source)
     }
 }
 

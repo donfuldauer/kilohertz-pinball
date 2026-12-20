@@ -1,0 +1,131 @@
+# #564 KP-259 windowed evidence fixture (scripts/windowed/kp259_score_devices.sh):
+# the grey-box score view replaced by every period score device. Left: a
+# score_lamps bank (the "100,000" lamp, then one row of 1-9 lamps per decade,
+# 10^5 at the top) over a customised reel bank. Right, top to bottom: seven-
+# segment led_red, seven-segment vfd_blue_green, seven-segment vfd_green and
+# an alphanumeric plasma_orange line. Every device shows the live score.
+# Row boxes (fractions of the LCD) are read back by the script's frame checks:
+#   lamps  x 0.02..0.58  y 0.02..0.58
+#   reels  x 0.02..0.58  y 0.62..0.96
+#   led    x 0.62..0.98  y 0.02..0.22
+#   vfd_bg x 0.62..0.98  y 0.26..0.46
+#   vfd_g  x 0.62..0.98  y 0.50..0.70
+#   plasma x 0.62..0.98  y 0.74..0.94
+schema_version = 1
+duration_ms = 0
+background = "#0c0c14"
+
+[[layers]]
+kind = "score_lamps"
+x = 0.02
+y = 0.02
+w = 0.56
+h = 0.56
+glow = 0.5
+lamps = [
+  { x = 0.5, y = 0.07142857142857142, value = 100000, label = "100,000", radius = 0.055 },
+  { x = 0.0556, y = 0.2143, value = 100000 },
+  { x = 0.1667, y = 0.2143, value = 200000 },
+  { x = 0.2778, y = 0.2143, value = 300000 },
+  { x = 0.3889, y = 0.2143, value = 400000 },
+  { x = 0.5, y = 0.2143, value = 500000 },
+  { x = 0.6111, y = 0.2143, value = 600000 },
+  { x = 0.7222, y = 0.2143, value = 700000 },
+  { x = 0.8333, y = 0.2143, value = 800000 },
+  { x = 0.9444, y = 0.2143, value = 900000 },
+  { x = 0.0556, y = 0.3571, value = 10000 },
+  { x = 0.1667, y = 0.3571, value = 20000 },
+  { x = 0.2778, y = 0.3571, value = 30000 },
+  { x = 0.3889, y = 0.3571, value = 40000 },
+  { x = 0.5, y = 0.3571, value = 50000 },
+  { x = 0.6111, y = 0.3571, value = 60000 },
+  { x = 0.7222, y = 0.3571, value = 70000 },
+  { x = 0.8333, y = 0.3571, value = 80000 },
+  { x = 0.9444, y = 0.3571, value = 90000 },
+  { x = 0.0556, y = 0.5, value = 1000 },
+  { x = 0.1667, y = 0.5, value = 2000 },
+  { x = 0.2778, y = 0.5, value = 3000 },
+  { x = 0.3889, y = 0.5, value = 4000 },
+  { x = 0.5, y = 0.5, value = 5000 },
+  { x = 0.6111, y = 0.5, value = 6000 },
+  { x = 0.7222, y = 0.5, value = 7000 },
+  { x = 0.8333, y = 0.5, value = 8000 },
+  { x = 0.9444, y = 0.5, value = 9000 },
+  { x = 0.0556, y = 0.6429, value = 100 },
+  { x = 0.1667, y = 0.6429, value = 200 },
+  { x = 0.2778, y = 0.6429, value = 300 },
+  { x = 0.3889, y = 0.6429, value = 400 },
+  { x = 0.5, y = 0.6429, value = 500 },
+  { x = 0.6111, y = 0.6429, value = 600 },
+  { x = 0.7222, y = 0.6429, value = 700 },
+  { x = 0.8333, y = 0.6429, value = 800 },
+  { x = 0.9444, y = 0.6429, value = 900 },
+  { x = 0.0556, y = 0.7857, value = 10 },
+  { x = 0.1667, y = 0.7857, value = 20 },
+  { x = 0.2778, y = 0.7857, value = 30 },
+  { x = 0.3889, y = 0.7857, value = 40 },
+  { x = 0.5, y = 0.7857, value = 50 },
+  { x = 0.6111, y = 0.7857, value = 60 },
+  { x = 0.7222, y = 0.7857, value = 70 },
+  { x = 0.8333, y = 0.7857, value = 80 },
+  { x = 0.9444, y = 0.7857, value = 90 },
+  { x = 0.0556, y = 0.9286, value = 1 },
+  { x = 0.1667, y = 0.9286, value = 2 },
+  { x = 0.2778, y = 0.9286, value = 3 },
+  { x = 0.3889, y = 0.9286, value = 4 },
+  { x = 0.5, y = 0.9286, value = 5 },
+  { x = 0.6111, y = 0.9286, value = 6 },
+  { x = 0.7222, y = 0.9286, value = 7 },
+  { x = 0.8333, y = 0.9286, value = 8 },
+  { x = 0.9444, y = 0.9286, value = 9 },
+]
+
+[[layers]]
+kind = "reels"
+x = 0.02
+y = 0.62
+w = 0.56
+h = 0.34
+digits = 6
+face_color = "#f4f4f4"
+number_color = "#101010"
+bezel_color = "#806040"
+number_font = "8x16"
+advance_ms = 300
+
+[[layers]]
+kind = "seven_segment"
+x = 0.62
+y = 0.02
+w = 0.36
+h = 0.2
+digits = 6
+technology = "led_red"
+comma_every = 3
+
+[[layers]]
+kind = "seven_segment"
+x = 0.62
+y = 0.26
+w = 0.36
+h = 0.2
+digits = 6
+technology = "vfd_blue_green"
+
+[[layers]]
+kind = "seven_segment"
+x = 0.62
+y = 0.50
+w = 0.36
+h = 0.2
+digits = 6
+technology = "vfd_green"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.62
+y = 0.74
+w = 0.36
+h = 0.2
+digits = 7
+technology = "plasma_orange"

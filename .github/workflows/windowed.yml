@@ -110,6 +110,16 @@ jobs:
           PIN_FORCE_FALLBACK_ADAPTER: "1"
         run: scripts/windowed/run.sh target/windowed
 
+      # #564 KP-259 (R12): the score devices in the real windowed app: a
+      # fixture LCD score view with score lamps and every segment technology,
+      # captured from the X root and checked by the step's script. Its
+      # captures go into the one windowed-latency artifact below.
+      - name: Score devices windowed evidence (Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+          KP_GREYBOX_BUNDLE: target/greybox
+        run: scripts/windowed/kp259_score_devices.sh target/windowed_kp259
+
       - name: Summary
         if: always()
         shell: bash
@@ -127,6 +137,9 @@ jobs:
             target/windowed/summary.txt
             target/windowed/pin_app_stderr.log
             target/windowed/frame_*.png
+            target/windowed_kp259/*.png
+            target/windowed_kp259/summary.txt
+            target/windowed_kp259/app_*.log
           if-no-files-found: warn
 
   # #312 KP-141: ordinary runs of

@@ -513,6 +513,14 @@ impl Pipelines {
     }
 }
 
+/// The multisampled pipelines of one MSAA count: position + normal, and
+/// (built once needed) UV and textured.
+struct MsaaPipelines {
+    main: Pipelines,
+    uv: Option<Pipelines>,
+    tex: Option<Pipelines>,
+}
+
 /// `true` when the upper 3×3 block of `model` has a negative determinant.
 pub(crate) fn is_mirrored(model: &Mat4) -> bool {
     determinant(model) < 0.0
@@ -905,8 +913,8 @@ fn solid_texture(
 }
 
 /// The material sampler of `wrap`: linear magnification, minification and
-/// mip filtering, no anisotropy.
-fn material_sampler(device: &wgpu::Device, wrap: TextureWrap) -> wgpu::Sampler {
+/// mip filtering, anisotropy clamp `anisotropy` (1 = none; KP-234).
+fn material_sampler(device: &wgpu::Device, wrap: TextureWrap, anisotropy: u16) -> wgpu::Sampler {
     let mode = match wrap {
         TextureWrap::Repeat => wgpu::AddressMode::Repeat,
         TextureWrap::Clamp => wgpu::AddressMode::ClampToEdge,
@@ -919,9 +927,31 @@ fn material_sampler(device: &wgpu::Device, wrap: TextureWrap) -> wgpu::Sampler {
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: anisotropy.max(1),
         ..Default::default()
     })
 }
+
+/// What one material's group 3 is made of (kept so the group can be
+/// rebuilt with new samplers when the anisotropy changes, without
+/// re-uploading the textures): the five views in group-3 order (base
+/// colour, emissive, normal, metallic-roughness, occlusion; `None` = the
+/// slot's 1×1 default), the wrap of each slot's sampler and the
+/// [`MaterialTexUniform`] `scale`.
+pub(crate) struct MaterialSource {
+    pub(crate) views: [Option<wgpu::TextureView>; 5],
+    pub(crate) wraps: [TextureWrap; 5],
+    pub(crate) scale: [f32; 4],
+}
+
+/// What `PbrRenderer::materials` keeps of each [`MaterialSource`]: all of
+/// it, except in the WebGL2 build, which keeps nothing (download size
+/// budget; anisotropy changes there apply to material textures created
+/// afterwards).
+#[cfg(not(feature = "webgl"))]
+pub(crate) type KeptSource = MaterialSource;
+#[cfg(feature = "webgl")]
+pub(crate) type KeptSource = ();
 
 /// The shared resources of group 3: the default textures (white base
 /// colour, black emissive; flat normal, white metallic-roughness and
@@ -935,6 +965,8 @@ pub(crate) struct TextureDefaults {
     pub(crate) white_data: wgpu::TextureView,
     repeat: wgpu::Sampler,
     pub(crate) clamp: wgpu::Sampler,
+    /// Anisotropy clamp of both samplers (1, 2, 4, 8 or 16).
+    pub(crate) anisotropy: u16,
     /// Group 3 of untextured draws: the default textures, emissive scale
     /// 0, normal scale 1, occlusion strength 1.
     none: wgpu::BindGroup,
@@ -956,19 +988,13 @@ impl TextureDefaults {
         let flat_normal =
             solid_texture(device, queue, "pbr default normal", FLAT_NORMAL_TEXEL, data);
         let white_data = solid_texture(device, queue, "pbr default data", [255; 4], data);
-        let repeat = material_sampler(device, TextureWrap::Repeat);
-        let clamp = material_sampler(device, TextureWrap::Clamp);
-        let none = material_bind_group(
+        let repeat = material_sampler(device, TextureWrap::Repeat, 1);
+        let clamp = material_sampler(device, TextureWrap::Clamp, 1);
+        let none = Self::none_group(
             device,
             &layout,
-            [
-                (&white, &clamp),
-                (&black, &clamp),
-                (&flat_normal, &clamp),
-                (&white_data, &clamp),
-                (&white_data, &clamp),
-            ],
-            [0.0, 1.0, 1.0, 0.0],
+            [&white, &black, &flat_normal, &white_data],
+            &clamp,
         );
         TextureDefaults {
             layout,
@@ -978,8 +1004,50 @@ impl TextureDefaults {
             white_data,
             repeat,
             clamp,
+            anisotropy: 1,
             none,
         }
+    }
+
+    /// Group 3 of untextured draws over `[white, black, flat normal, white
+    /// data]`.
+    fn none_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        [white, black, normal, data]: [&wgpu::TextureView; 4],
+        clamp: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        material_bind_group(
+            device,
+            layout,
+            [
+                (white, clamp),
+                (black, clamp),
+                (normal, clamp),
+                (data, clamp),
+                (data, clamp),
+            ],
+            [0.0, 1.0, 1.0, 0.0],
+        )
+    }
+
+    /// Recreates both samplers (and the untextured group 3) with anisotropy
+    /// clamp `level`.
+    pub(crate) fn set_anisotropy(&mut self, device: &wgpu::Device, level: u16) {
+        self.repeat = material_sampler(device, TextureWrap::Repeat, level);
+        self.clamp = material_sampler(device, TextureWrap::Clamp, level);
+        self.anisotropy = level;
+        self.none = Self::none_group(
+            device,
+            &self.layout,
+            [
+                &self.white,
+                &self.black,
+                &self.flat_normal,
+                &self.white_data,
+            ],
+            &self.clamp,
+        );
     }
 
     fn sampler(&self, wrap: TextureWrap) -> &wgpu::Sampler {
@@ -987,6 +1055,29 @@ impl TextureDefaults {
             TextureWrap::Repeat => &self.repeat,
             TextureWrap::Clamp => &self.clamp,
         }
+    }
+
+    /// Group 3 of `source` with the current samplers.
+    pub(crate) fn group(&self, device: &wgpu::Device, source: &MaterialSource) -> wgpu::BindGroup {
+        let defaults = [
+            &self.white,
+            &self.black,
+            &self.flat_normal,
+            &self.white_data,
+            &self.white_data,
+        ];
+        let slot = |i: usize| {
+            (
+                source.views[i].as_ref().unwrap_or(defaults[i]),
+                self.sampler(source.wraps[i]),
+            )
+        };
+        material_bind_group(
+            device,
+            &self.layout,
+            [slot(0), slot(1), slot(2), slot(3), slot(4)],
+            source.scale,
+        )
     }
 }
 
@@ -1281,26 +1372,31 @@ pub struct PbrRenderer {
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: Pipelines,
-    msaa_pipelines: Option<Pipelines>,
+    /// The multisampled pipelines of one MSAA count (`msaa.0`: 2, 4 or 8;
+    /// one shared code path), built when that count is set; a change of
+    /// count replaces them (no stale count's pipelines are kept).
+    msaa: Option<(u32, MsaaPipelines)>,
     /// Pipelines of the UV + tangent layout, built on the first
     /// [`upload_mesh_data_uv`](Self::upload_mesh_data_uv) (single sample)
     /// and when MSAA is enabled with UV meshes present (multisampled).
     uv_pipelines: Option<Pipelines>,
-    uv_msaa_pipelines: Option<Pipelines>,
     /// Pipelines of textured draws (UV layout, group 3 read; #93 KP-013),
     /// built on the first
     /// [`create_material_textures`](Self::create_material_textures) and
     /// when MSAA is enabled with material textures present.
     tex_pipelines: Option<Pipelines>,
-    tex_msaa_pipelines: Option<Pipelines>,
     /// Group 3 defaults and shared samplers.
     pub(crate) textures: TextureDefaults,
-    /// Group 3 of each [`MaterialTexturesId`] (index = id).
-    pub(crate) materials: Vec<wgpu::BindGroup>,
+    /// Group 3 of each [`MaterialTexturesId`] (index = id) and what it is
+    /// made of.
+    pub(crate) materials: Vec<(wgpu::BindGroup, KeptSource)>,
     samples: u32,
     /// Store the multisampled colour after the main pass instead of
     /// discarding it (a later pass draws into it; #534 KP-237 trails).
     keep_msaa_color: bool,
+    /// The device's anti-aliasing capabilities (KP-234).
+    #[cfg(not(feature = "webgl"))]
+    aa_caps: crate::post::AaCapabilities,
     reflection_layout: wgpu::BindGroupLayout,
     no_reflections: wgpu::BindGroup,
     frame_layout: wgpu::BindGroupLayout,
@@ -1507,6 +1603,7 @@ impl PbrRenderer {
         let draw_capacity = 16;
         let draw_buffer = Self::draw_buffer(device, draw_capacity);
         let draw_bind = Self::draw_bind_group(device, &draw_layout, &draw_buffer);
+        let info = ctx.adapter_info();
         Ok(PbrRenderer {
             device: device.clone(),
             queue: ctx.queue().clone(),
@@ -1514,15 +1611,15 @@ impl PbrRenderer {
             module,
             pipeline_layout,
             pipelines,
-            msaa_pipelines: None,
+            msaa: None,
             uv_pipelines: None,
-            uv_msaa_pipelines: None,
             tex_pipelines: None,
-            tex_msaa_pipelines: None,
             textures,
             materials: Vec::new(),
             samples: 1,
             keep_msaa_color: false,
+            #[cfg(not(feature = "webgl"))]
+            aa_caps: crate::post::AaCapabilities::for_device(ctx.adapter(), device, &info.name),
             reflection_layout,
             no_reflections,
             frame_layout,
@@ -1540,10 +1637,10 @@ impl PbrRenderer {
             draw_bind,
             meshes: Vec::new(),
             grids: ClusterGrids::default(),
-            metal_macos: metal_macos(cfg!(target_os = "macos"), ctx.adapter_info().backend),
+            metal_macos: metal_macos(cfg!(target_os = "macos"), info.backend),
             compact_probes: compact_probes(
                 cfg!(all(target_os = "windows", not(target_arch = "wasm32"))),
-                ctx.adapter_info().backend,
+                info.backend,
             ),
             assignment: ClusterAssignment::new(),
             light_list: LightList::new(),
@@ -1735,12 +1832,32 @@ impl PbrRenderer {
         Ok(())
     }
 
-    /// Sets the MSAA sample count of the main pass: 1 (off, the default) or
-    /// 4 (multisampled colour and depth, hardware-resolved into
-    /// [`hdr_texture`](Self::hdr_texture)). Other counts are refused.
-    /// External targets ([`encode_to_target`](Self::encode_to_target)) are
-    /// always single-sampled.
+    /// Sets the MSAA sample count of the main pass: 1 (off, the default),
+    /// 2, 4 or 8 (multisampled colour and depth, hardware-resolved into
+    /// [`hdr_texture`](Self::hdr_texture)) when the device supports it
+    /// ([`aa_capabilities`](Self::aa_capabilities); 4 is supported
+    /// everywhere). Any other count, or a count the device does not support,
+    /// is refused with [`GpuError::InvalidArgument`] carrying the reason, and
+    /// nothing changes. The same count is a no-op. A change rebuilds the
+    /// render targets and builds the pipelines of the new count (the
+    /// previous count's multisampled pipelines are dropped, so at most one
+    /// multisampled set exists); textures, meshes and bind groups are kept. External targets
+    /// ([`encode_to_target`](Self::encode_to_target)) are always
+    /// single-sampled.
     pub fn set_msaa_samples(&mut self, samples: u32) -> Result<(), GpuError> {
+        #[cfg(not(feature = "webgl"))]
+        {
+            let Some(mode) = crate::post::AaMode::from_samples(samples) else {
+                return Err(GpuError::InvalidArgument(format!(
+                    "MSAA sample count {samples} (must be 1, 2, 4 or 8)"
+                )));
+            };
+            self.aa_caps
+                .check(mode)
+                .map_err(GpuError::InvalidArgument)?;
+        }
+        // The WebGL2 build: 1 and 4 (`AaCapabilities` of that build).
+        #[cfg(feature = "webgl")]
         if samples != 1 && samples != 4 {
             return Err(GpuError::InvalidArgument(format!(
                 "MSAA sample count {samples} (supported: 1, 4)"
@@ -1749,20 +1866,41 @@ impl PbrRenderer {
         if samples == self.samples {
             return Ok(());
         }
-        if samples > 1 && self.msaa_pipelines.is_none() {
-            self.msaa_pipelines = Some(make_pipelines(
-                &self.device,
-                &self.pipeline_layout,
-                &self.module,
+        self.samples = samples;
+        if samples > 1 && self.msaa_current().is_none() {
+            let main = make_pipelines(&self.device, &self.pipeline_layout, &self.module, samples);
+            self.msaa = Some((
                 samples,
+                MsaaPipelines {
+                    main,
+                    uv: None,
+                    tex: None,
+                },
             ));
         }
-        self.samples = samples;
         self.ensure_uv_pipelines();
         self.ensure_tex_pipelines();
         let (w, h) = self.size();
         self.targets = make_targets(&self.device, w, h, samples);
         Ok(())
+    }
+
+    /// The current sample count's multisampled pipelines, if built.
+    fn msaa_current(&self) -> Option<&MsaaPipelines> {
+        self.msaa
+            .as_ref()
+            .filter(|(n, _)| *n == self.samples)
+            .map(|(_, m)| m)
+    }
+
+    /// The device's anti-aliasing capabilities: which MSAA counts
+    /// [`set_msaa_samples`](Self::set_msaa_samples) accepts and why not
+    /// (KP-234).
+    pub fn aa_capabilities(&self) -> &crate::post::AaCapabilities {
+        #[cfg(not(feature = "webgl"))]
+        return &self.aa_caps;
+        #[cfg(feature = "webgl")]
+        return &crate::post::aa::WEBGL_CAPABILITIES;
     }
 
     /// Builds the UV-layout pipelines the current sample count needs, once
@@ -1788,8 +1926,11 @@ impl PbrRenderer {
         if self.uv_pipelines.is_none() {
             self.uv_pipelines = Some(make(1));
         }
-        if self.samples > 1 && self.uv_msaa_pipelines.is_none() {
-            self.uv_msaa_pipelines = Some(make(self.samples));
+        if self.msaa_current().is_some_and(|m| m.uv.is_none()) {
+            let p = make(self.samples);
+            if let Some((_, m)) = &mut self.msaa {
+                m.uv = Some(p);
+            }
         }
     }
 
@@ -1812,8 +1953,43 @@ impl PbrRenderer {
         if self.tex_pipelines.is_none() {
             self.tex_pipelines = Some(make(1));
         }
-        if self.samples > 1 && self.tex_msaa_pipelines.is_none() {
-            self.tex_msaa_pipelines = Some(make(self.samples));
+        if self.msaa_current().is_some_and(|m| m.tex.is_none()) {
+            let p = make(self.samples);
+            if let Some((_, m)) = &mut self.msaa {
+                m.tex = Some(p);
+            }
+        }
+    }
+
+    /// Adds a material's group 3 (built from `source` with the current
+    /// samplers) and returns its id.
+    pub(crate) fn push_material(
+        &mut self,
+        source: MaterialSource,
+    ) -> Result<MaterialTexturesId, GpuError> {
+        let id = u32::try_from(self.materials.len())
+            .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
+        let group = self.textures.group(&self.device, &source);
+        #[cfg(not(feature = "webgl"))]
+        self.materials.push((group, source));
+        #[cfg(feature = "webgl")]
+        {
+            drop(source);
+            self.materials.push((group, ()));
+        }
+        self.ensure_tex_pipelines();
+        Ok(MaterialTexturesId(id))
+    }
+
+    /// Rebuilds every material's group 3 with the current samplers (after
+    /// an anisotropy change; no texture is re-uploaded).
+    pub(crate) fn rebuild_material_groups(&mut self) {
+        #[cfg(not(feature = "webgl"))]
+        {
+            let (device, textures) = (&self.device, &self.textures);
+            for (group, source) in &mut self.materials {
+                *group = textures.group(device, source);
+            }
         }
     }
 
@@ -1845,7 +2021,8 @@ impl PbrRenderer {
     /// Each present image is uploaded as `Rgba8UnormSrgb` (the shader
     /// samples linear RGB) with the full mip chain of
     /// [`generate_mips`]`(.., srgb = true)` and a trilinear sampler
-    /// (linear magnification, minification and mip filter, no anisotropy)
+    /// (linear magnification, minification and mip filter; anisotropy per
+    /// [`set_anisotropy`](Self::set_anisotropy), default none)
     /// with the image's [`TextureWrap`] on both axes. A missing base colour
     /// is a 1×1 white texture, a missing emissive a 1×1 black one.
     ///
@@ -1884,7 +2061,8 @@ impl PbrRenderer {
     /// metallic-roughness and occlusion are data textures, `Rgba8Unorm`
     /// with [`generate_mips`]`(.., srgb = false)` (normal-map mips are
     /// averaged in value space; the shader renormalises after sampling).
-    /// Every texture has a trilinear sampler (no anisotropy) with its
+    /// Every texture has a trilinear sampler (anisotropy per
+    /// [`set_anisotropy`](Self::set_anisotropy)) with its
     /// image's [`TextureWrap`]. Missing images are 1×1 defaults that leave
     /// the uniform material unchanged: white base colour, black emissive,
     /// normal `(128, 128, 255, 255)`, metallic-roughness and occlusion
@@ -1922,7 +2100,8 @@ impl PbrRenderer {
         for image in images.into_iter().flatten() {
             self.check_texture_image(image)?;
         }
-        let id = u32::try_from(self.materials.len())
+        // Fail before uploading anything.
+        u32::try_from(self.materials.len())
             .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
         let upload = |image: &Option<TextureImage<'_>>, label: &str, srgb: bool| {
             image
@@ -1953,48 +2132,30 @@ impl PbrRenderer {
             false,
         )?;
         let occlusion_view = upload(&set.occlusion, "pbr occlusion texture", false)?;
-        let defaults = &self.textures;
-        fn pair<'v>(
-            defaults: &'v TextureDefaults,
-            view: &'v Option<wgpu::TextureView>,
-            image: &Option<TextureImage<'_>>,
-            default: &'v wgpu::TextureView,
-        ) -> (&'v wgpu::TextureView, &'v wgpu::Sampler) {
-            (
-                view.as_ref().unwrap_or(default),
-                image.map_or(&defaults.clamp, |i| defaults.sampler(i.wrap)),
-            )
-        }
-        let group = material_bind_group(
-            &self.device,
-            &defaults.layout,
-            [
-                pair(defaults, &base_view, &set.base_color, &defaults.white),
-                pair(defaults, &emissive_view, &set.emissive, &defaults.black),
-                pair(defaults, &normal_view, &set.normal, &defaults.flat_normal),
-                pair(
-                    defaults,
-                    &mr_view,
-                    &set.metallic_roughness,
-                    &defaults.white_data,
-                ),
-                pair(
-                    defaults,
-                    &occlusion_view,
-                    &set.occlusion,
-                    &defaults.white_data,
-                ),
+        let wrap = |i: &Option<TextureImage<'_>>| i.map_or(TextureWrap::Clamp, |i| i.wrap);
+        let source = MaterialSource {
+            views: [
+                base_view,
+                emissive_view,
+                normal_view,
+                mr_view,
+                occlusion_view,
             ],
-            [
+            wraps: [
+                wrap(&set.base_color),
+                wrap(&set.emissive),
+                wrap(&set.normal),
+                wrap(&set.metallic_roughness),
+                wrap(&set.occlusion),
+            ],
+            scale: [
                 set.emissive_scale,
                 set.normal_scale,
                 set.occlusion_strength,
                 0.0,
             ],
-        );
-        self.materials.push(group);
-        self.ensure_tex_pipelines();
-        Ok(MaterialTexturesId(id))
+        };
+        self.push_material(source)
     }
 
     /// The MSAA sample count of the main pass (1 = off).
@@ -2033,7 +2194,7 @@ impl PbrRenderer {
     /// single-sampled. Its content survives the pass only while
     /// [`set_keep_msaa_color`](Self::set_keep_msaa_color) is on.
     pub fn msaa_color_view(&self) -> Option<&wgpu::TextureView> {
-        match (&self.targets.msaa_view, &self.msaa_pipelines) {
+        match (&self.targets.msaa_view, self.msaa_current()) {
             (Some(ms), Some(_)) if self.samples > 1 => Some(ms),
             _ => None,
         }
@@ -2595,14 +2756,14 @@ impl PbrRenderer {
                 self.uv_pipelines.as_ref(),
                 self.tex_pipelines.as_ref(),
             ),
-            Dest::Main => match (&self.targets.msaa_view, &self.msaa_pipelines) {
-                (Some(ms), Some(p)) if self.samples > 1 => (
+            Dest::Main => match (&self.targets.msaa_view, self.msaa_current()) {
+                (Some(ms), Some(p)) => (
                     ms,
                     Some(&self.targets.hdr_view),
                     &self.targets.depth_view,
-                    p,
-                    self.uv_msaa_pipelines.as_ref(),
-                    self.tex_msaa_pipelines.as_ref(),
+                    &p.main,
+                    p.uv.as_ref(),
+                    p.tex.as_ref(),
                 ),
                 _ => (
                     &self.targets.hdr_view,
@@ -2695,7 +2856,7 @@ impl PbrRenderer {
                 && bound_material != Some(index)
             {
                 bound_material = Some(index);
-                pass.set_bind_group(3, &material_groups[index], &[]);
+                pass.set_bind_group(3, &material_groups[index].0, &[]);
             }
         };
         let mut skipped = 0u64;

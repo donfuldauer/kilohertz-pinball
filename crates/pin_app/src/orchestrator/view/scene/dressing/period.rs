@@ -92,6 +92,7 @@ fn meter_frame(kind: Instrument, y: f32, z: f32, width: f32) -> Kit {
         Instrument::Reels => [0.019, 0.19, 0.10],
         Instrument::SevenSegment => [0.34, 0.012, 0.029],
         Instrument::Alphanumeric => [0.038, 0.037, 0.054],
+        Instrument::ScoreLamps => [0.11, 0.16, 0.30],
     };
     let mut kit = Kit::new(paint);
     // Continuous fascia behind the lit panel. The two side sections are
@@ -107,7 +108,7 @@ fn meter_frame(kind: Instrument, y: f32, z: f32, width: f32) -> Kit {
         );
         let x = s * (width * 0.25 + 78.);
         match kind {
-            Instrument::Tally | Instrument::Reels => {
+            Instrument::Tally | Instrument::Reels | Instrument::ScoreLamps => {
                 let r = if kind == Instrument::Tally { 54. } else { 42. };
                 for j in 0..12 {
                     let a = j as f32 * std::f32::consts::TAU / 12.;
@@ -178,12 +179,17 @@ pub(in super::super) fn fit(
     {
         return;
     }
-    let early = matches!(kind, Instrument::Tally | Instrument::Reels);
+    // Light-box score lamps predate reels: the same early wood and brass.
+    let early = matches!(
+        kind,
+        Instrument::Tally | Instrument::Reels | Instrument::ScoreLamps
+    );
     let oak = match kind {
         Instrument::Tally => [0.55, 0.186, 0.049],
         Instrument::Reels => [0.47, 0.215, 0.062],
         Instrument::SevenSegment => [0.19, 0.061, 0.025],
         Instrument::Alphanumeric => [0.054, 0.059, 0.076],
+        Instrument::ScoreLamps => [0.52, 0.20, 0.055],
     };
     let trim = if early {
         [0.91, 0.57, 0.19]
@@ -319,6 +325,7 @@ mod tests {
             Instrument::Reels,
             Instrument::SevenSegment,
             Instrument::Alphanumeric,
+            Instrument::ScoreLamps,
         ] {
             let mut meshes = fixture();
             let mut images = vec![];
@@ -337,7 +344,10 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 rail.is_textured(),
-                matches!(kind, Instrument::Tally | Instrument::Reels)
+                matches!(
+                    kind,
+                    Instrument::Tally | Instrument::Reels | Instrument::ScoreLamps
+                )
             );
             assert!(rail.uvs.iter().flatten().all(|v| v.is_finite()));
             let p = &meshes[0].positions;
