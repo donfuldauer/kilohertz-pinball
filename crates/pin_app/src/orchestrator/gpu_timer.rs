@@ -248,7 +248,7 @@ pub struct GpuFrameTimer {
     period_ns: f32,
     profiler: PresentProfiler,
     recorded: u64,
-    samples_by_quality: [u64; 3],
+    samples_by_quality: [u64; pin_render::post::RenderQuality::SLOTS],
     discarded: u64,
     /// [`Self::collect`] calls so far (the pending timeout's clock).
     frames: u64,
@@ -351,7 +351,7 @@ impl GpuFrameTimer {
             period_ns: ctx.queue().get_timestamp_period(),
             profiler,
             recorded: 0,
-            samples_by_quality: [0; 3],
+            samples_by_quality: [0; pin_render::post::RenderQuality::SLOTS],
             discarded: 0,
             frames: 0,
             recovered: 0,
@@ -561,7 +561,7 @@ impl GpuFrameTimer {
                         Some((ns, probe_ns)) => {
                             self.profiler.record_frame_ns(ns);
                             if let Some(q) = e.quality {
-                                let count = &mut self.samples_by_quality[q as usize];
+                                let count = &mut self.samples_by_quality[q.slot()];
                                 *count += 1;
                                 if *count == 5 || (*count).is_multiple_of(300) {
                                     eprintln!(

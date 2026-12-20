@@ -480,7 +480,7 @@ impl SettingRow {
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
             SettingRow::RenderQuality => c
                 .render_quality
-                .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
+                .map_or_else(|| "Automatic".to_owned(), |q| q.label().to_owned()),
             SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
             SettingRow::TrailsEnabled => if c.graphics.trails.enabled {
                 "On"
@@ -1537,9 +1537,13 @@ impl MenuState {
                     ))),
                     SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
                     SettingRow::RenderQuality => {
-                        let [low, medium, high] = pin_render::post::RenderQuality::ALL.map(Some);
+                        // Automatic, then the named presets; a Custom
+                        // value is not in the list, so stepping leaves it
+                        // for the first or last entry.
+                        let [minimum, low, medium, high, ultra] =
+                            pin_render::post::RenderQuality::ALL.map(Some);
                         Some(SettingChange::RenderQuality(cycle(
-                            &[None, low, medium, high],
+                            &[None, minimum, low, medium, high, ultra],
                             c.render_quality,
                             dir,
                         )))
@@ -2045,7 +2049,7 @@ mod tests {
         assert_eq!(m.setting_text(row), "Automatic");
         for preset in pin_render::post::RenderQuality::ALL {
             m.step(row, 1);
-            assert_eq!(m.setting_text(row), format!("{preset:?}"));
+            assert_eq!(m.setting_text(row), preset.label());
             let saved = toml::to_string(m.config()).unwrap();
             let result = AppConfig::from_toml_str(&saved);
             assert!(result.warnings.is_empty());
@@ -2053,6 +2057,19 @@ mod tests {
         }
         m.step(row, 1);
         assert!(m.config().render_quality.is_none());
+        // #532 KP-235: a Custom value shows "Custom" and stepping leaves it
+        // for the cycle's first preset (forwards) or last (backwards).
+        use pin_render::post::RenderQuality;
+        let custom = RenderQuality::Custom(RenderQuality::Minimum.settings());
+        for (dir, want) in [(1, RenderQuality::Minimum), (-1, RenderQuality::Ultra)] {
+            let mut m = MenuState::new(AppConfig {
+                render_quality: Some(custom),
+                ..AppConfig::default()
+            });
+            assert_eq!(m.setting_text(row), "Custom");
+            m.step(row, dir);
+            assert_eq!(m.config().render_quality, Some(want), "{dir}");
+        }
     }
 
     /// #115 KP-034: the "Picture-in-picture" row sits right

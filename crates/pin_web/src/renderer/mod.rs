@@ -183,9 +183,14 @@ impl BrowserRenderer {
             .map_err(|e| e.to_string())?;
         let gpu = &self.target.gpu;
         let size = (width, height);
-        let quality = *RenderQuality::ALL
-            .get(quality as usize)
-            .ok_or("unknown quality")?;
+        // JS quality index: 0 low, 1 medium, 2 high (the browser presets).
+        let quality = *[
+            RenderQuality::Low,
+            RenderQuality::Medium,
+            RenderQuality::High,
+        ]
+        .get(quality as usize)
+        .ok_or("unknown quality")?;
         if t.quality != quality {
             let mut renderer = TableRenderer::new(
                 gpu,

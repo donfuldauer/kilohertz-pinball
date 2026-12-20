@@ -208,7 +208,7 @@ fn render_options_for_adapter(
 ) -> TableRenderOptions {
     match lean_quality_for(info, warn) {
         Some(q) => TableRenderOptions {
-            quality: Some(RenderQuality::Low),
+            quality: Some(RenderQuality::Minimum),
             post: q.apply_to_post(render.post),
             ..render
         },
@@ -2883,7 +2883,7 @@ mod tests {
         let out =
             render_options_for_adapter(&test_info(wgpu::DeviceType::Cpu), input, &mut |_| n += 1);
         assert_eq!(n, 1);
-        assert_eq!(out.quality, Some(RenderQuality::Low));
+        assert_eq!(out.quality, Some(RenderQuality::Minimum));
         assert_eq!(out.post.aa, pin_render::post::AaMode::Off);
         assert!(!out.post.bloom.enabled && !out.post.motion_blur.enabled);
         assert!(out.debug_overlay && out.profiler_hud);
