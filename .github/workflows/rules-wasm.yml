@@ -85,31 +85,49 @@ jobs:
           test -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" \
             || { echo "::error::wasm32-unknown-unknown is not installed"; exit 1; }
 
-      # Each port is built twice into separate scratch dirs: both builds must
-      # be byte-identical (reproducible) and equal to the committed binary.
-      - name: Rebuild every rules.wasm and compare with the committed binary
+      # Each port, and the pin_script parity fixture, is built twice into
+      # separate scratch files and target dirs: build 1 from this checkout,
+      # build 2 from a second checkout of the same commit at a longer path.
+      # Both must equal the committed binary, so the bytes depend neither on
+      # the checkout path nor on the target dir (#578).
+      - name: Rebuild every rules.wasm from two checkout paths and compare with the committed binary
         shell: bash
         run: |
           set -euo pipefail
           fail=0
           shopt -s nullglob
-          for crate in tables/*/rules-wasm tables/generations/*/rules-wasm; do
-            table=$(basename "$(dirname "$crate")")
-            committed="$(dirname "$crate")/rules.wasm"
+          second="$RUNNER_TEMP/a-much-longer-checkout-directory-name-for-the-second-build"
+          git worktree add --detach "$second" HEAD
+          fixture=crates/pin_script/tests/fixtures/wasm
+          for crate in tables/*/rules-wasm tables/generations/*/rules-wasm "$fixture"; do
+            if [ "$crate" = "$fixture" ]; then
+              table=pin_script_parity_fixture
+              committed="$crate/rules.wasm"
+            else
+              table=$(basename "$(dirname "$crate")")
+              committed="$(dirname "$crate")/rules.wasm"
+            fi
             for run in 1 2; do
+              checkout="$GITHUB_WORKSPACE"
+              if [ "$run" = 2 ]; then
+                checkout="$second"
+              fi
               out="$RUNNER_TEMP/$table.$run.wasm"
+              cd "$checkout"
               CARGO_TARGET_DIR="$RUNNER_TEMP/target-$table-$run" sh "$crate/rebuild.sh" "$out"
+              cd "$GITHUB_WORKSPACE"
               if [ ! -f "$committed" ]; then
                 echo "::error title=rules.wasm missing::$table: $committed is not committed (run $crate/rebuild.sh)"
                 fail=1
               elif ! cmp "$out" "$committed"; then
-                echo "::error title=rules.wasm stale::$table: build $run of $crate differs from $committed; run $crate/rebuild.sh and commit the result"
+                echo "::error title=rules.wasm stale::$table: build $run of $crate (from $checkout) differs from $committed; run $crate/rebuild.sh and commit the result"
                 fail=1
               else
-                echo "$table: build $run matches $committed ($(wc -c < "$committed") bytes)"
+                echo "$table: build $run (from $checkout) matches $committed ($(wc -c < "$committed") bytes)"
               fi
             done
           done
+          git worktree remove --force "$second"
           exit $fail
 
       - name: Guest crates (fmt, clippy, unit tests on the host)
