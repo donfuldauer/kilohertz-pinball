@@ -7,7 +7,7 @@
 //! Needs a native SDL video driver (x11/wayland/windows/cocoa): under
 //! `xvfb-run` on Linux CI. Without one it reports the target as skipped in
 //! libtest's `ignored` form, or fails when `PIN_REQUIRE_GPU=1`. sdl3's raw-window-handle impl panics on the dummy
-//! driver (DECISIONS 0.1 Q4), so the dummy driver is never used here.
+//! driver (0.1 Q4), so the dummy driver is never used here.
 //! The target accepts libtest filters and `--list` through `pin_testmain`.
 //!
 //! The main thread pumps SDL events between frames, as the app does. On
@@ -26,7 +26,7 @@ use pin_render::gpu::{
 };
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 /// How many render iterations a new window may take to become visible
-/// (presentable). A count, not a duration (D8): unpaced iterations yield.
+/// (presentable). A count, not a duration: unpaced iterations yield.
 const WARM_UP_ITERS: u64 = 5_000_000;
 
 /// Renders until the playfield and the secondary surface have each
@@ -93,6 +93,7 @@ fn source(
         viewports.push((SurfaceRole::Score, Rect::new(0, 0, lw / 2, lw / 8)));
     }
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the windows live until the end of `main`, after every

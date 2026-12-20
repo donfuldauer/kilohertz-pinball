@@ -1,4 +1,4 @@
-//! 7.1 (D5, rule 4): recording into the profiler from the sim thread
+//! 7.1 (rule 4): recording into the profiler from the sim thread
 //! allocates nothing.
 //!
 //! * Every sim-side writer call (tick time, input latency, overflow

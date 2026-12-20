@@ -5,7 +5,7 @@
 //! `--headless-ticks N --table` (simulated time). The windowed run is in
 //! `integration_window_gpu.rs` (feature `gpu-tests`).
 //!
-//! Exit conditions are progress counters, never wall time (D8): no test here
+//! Exit conditions are progress counters, never wall time: no test here
 //! passes `--run-ms` or asserts on elapsed time; a hung run is bounded by the
 //! CI job timeout (ci.yml `timeout-minutes: 45`). The cap logic is covered
 //! on supplied durations by `RunLimits::check` (`run_limits_cap.rs`).

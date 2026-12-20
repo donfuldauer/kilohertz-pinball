@@ -5,13 +5,12 @@
 //! `SimStep::step_1ms` path, persist keys by their position in `[persist]
 //! keys`, drains, health checks).
 //!
-//! Only `tables/sky_deck/table.toml` and `layout.toml` are read, and only by
-//! the generators (`pin_tablegen::parse_layout` / `generate`); every other
-//! source file is copied unchanged, `display/` by listing the directory.
+//! The generator reads the layout, base table and external model sources.
+//! The bundle also carries the unchanged rules and display files.
 
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_assets::{LoadedTable, Vfs, load_table};
 use pin_core::TableManifest;
 use pin_core::input::{CabinetInput, InputEvent};
@@ -21,7 +20,7 @@ use pin_core::sim::{SimStep, TICK_NS};
 use pin_core::snapshot::BallState;
 use pin_sim::{BallHandle, SimConfig, Simulation};
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate, write_bundle};
+use pin_tablegen::write_bundle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -94,7 +93,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// generates `playfield.glb` and the merged `table.toml` from `layout.toml`
 /// and `table.toml`; `rules.lua`, `backglass.toml`, `layout.toml`,
 /// `glass.toml` and every file under `display/` are copied unchanged; the
-/// placeholder kit (`pin_assetgen::generate_kit`, title "Sky Deck") adds the
+/// placeholder kit (`pin_assetgen::generate_kit_for_layout_hd`, title "Sky Deck") adds the
 /// sounds, fonts and backglass art.
 pub fn build_sky_deck_bundle(out_dir: &Path) {
     let src = sky_src();
@@ -104,7 +103,8 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
         std::fs::read_to_string(src.join("table.toml")).expect("tables/sky_deck/table.toml exists");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated = generate(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated = pin_tablegen::layout::generate_from_dir(&layout, &base, &src, true)
+        .unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     for f in ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"] {
         std::fs::copy(src.join(f), out_dir.join(f))
@@ -116,7 +116,7 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit(&meta, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// The Sky Deck bundle, built once per test binary.
@@ -145,6 +145,26 @@ pub fn layout() -> &'static LayoutManifest {
         let text = std::fs::read_to_string(bundle().join("layout.toml")).expect("bundle layout");
         parse_layout(&text).expect("bundle layout.toml parses")
     })
+}
+
+/// The wire entry, landing and upper playfield share layer 1. Only
+/// the playable acrylic deck carries the upper flipper pivot.
+pub fn upper_deck() -> (usize, &'static pin_core::schema::layout::Deck) {
+    let [x, y, _] = table()
+        .manifest
+        .flippers
+        .iter()
+        .find(|f| f.id == "upper_right")
+        .expect("upper_right flipper")
+        .base_position;
+    let mut candidates = layout()
+        .decks
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.layer == 1 && inside(&d.outline, [x, y]));
+    let deck = candidates.next().expect("layer-1 deck under upper_right");
+    assert!(candidates.next().is_none(), "overlapping upper decks");
+    deck
 }
 
 /// A fresh simulation of the bundle with simulation seed `seed`.

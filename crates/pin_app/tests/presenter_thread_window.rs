@@ -1,4 +1,4 @@
-//! PR #21 round 4 (CodeRabbit thread 4577423193, D19, issue #9): the table
+//! PR #21 round 4 (CodeRabbit thread 4577423193, issue #9): the table
 //! path's presenter-thread hand-off end to end on real windows.
 //!
 //! Three SDL windows (playfield, backglass, score) get wgpu surfaces and an
@@ -11,7 +11,7 @@
 //! never acquired by the render thread; every renderer, including the
 //! presenter-thread ones, receives every display command; the presenter
 //! threads present frames on their surfaces (counters, polled with an
-//! iteration bound, D8); and dropping `AppSurfaces` joins every presenter
+//! iteration bound); and dropping `AppSurfaces` joins every presenter
 //! thread, which releases its window guard.
 //!
 //! GPU job only (`--features gpu-tests`): without a native SDL video driver
@@ -37,12 +37,12 @@ use pin_sim::SimConfig;
 use support::{greybox_bundle, on_big_stack};
 
 /// Paced renders the windows may take to become presentable and the
-/// presenter threads to present once (a count, not a duration: D8; about ten
+/// presenter threads to present once (a count, not a duration; about ten
 /// seconds at 60 Hz).
 const MAX_RENDER_ATTEMPTS: u64 = 600;
 
 /// Counter-only polls (no render, a `yield_now` each) while the presenter
-/// threads drain their last hand-offs (a count, not a duration: D8).
+/// threads drain their last hand-offs (a count, not a duration).
 const MAX_COUNTER_POLLS: u64 = 5_000_000;
 
 /// Iterations of the checked run after the warm-up.
@@ -62,6 +62,7 @@ fn source(
     let mut viewports = ArrayVec::new();
     viewports.push((role, Rect::new(0, 0, lw, lh)));
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: every window outlives its surface: the keeper destroys a
@@ -273,7 +274,7 @@ fn run() -> pin_testmain::Outcome {
     for s in surfaces.slots() {
         assert_eq!(s.display_commands, 3, "{s:?}");
     }
-    // Bounded poll (iterations, D8) until each presenter took the newest
+    // Bounded poll (iterations) until each presenter took the newest
     // hand-offs: presented frames and posts both advanced.
     let mut after = surfaces.presenter_stats();
     for _ in 0..MAX_COUNTER_POLLS {

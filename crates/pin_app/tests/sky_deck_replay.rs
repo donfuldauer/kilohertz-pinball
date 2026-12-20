@@ -1,4 +1,4 @@
-//! 6.2 T5 (D9): a recorded input stream of a scripted Sky Deck game
+//! 6.2 T5: a recorded input stream of a scripted Sky Deck game
 //! (start, launches, every flipper button including the upper-deck one,
 //! Sky Bridge presses on `action`) replays 10 times to an identical
 //! `state_hash`, through the replay file format; the same inputs played

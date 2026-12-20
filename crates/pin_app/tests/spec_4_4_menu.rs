@@ -244,8 +244,18 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
     assert_eq!(m.panel(), Panel::Display);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Input);
+    // KP-223 (#520): the Game tab follows Input; KP-237 (#534): the
+    // Graphics tab follows Game.
+    m.route_cabinet(CabinetInput::RightUpper, true);
+    assert_eq!(m.panel(), Panel::Game);
+    m.route_cabinet(CabinetInput::RightUpper, true);
+    assert_eq!(m.panel(), Panel::Graphics);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Tables);
+    m.route_cabinet(CabinetInput::LeftUpper, true);
+    assert_eq!(m.panel(), Panel::Graphics);
+    m.route_cabinet(CabinetInput::LeftUpper, true);
+    assert_eq!(m.panel(), Panel::Game);
     m.route_cabinet(CabinetInput::LeftUpper, true);
     assert_eq!(m.panel(), Panel::Input);
     // Rows.
@@ -275,13 +285,26 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
 
 #[test]
 fn panels_cycle_and_show_panel_jumps() {
-    assert_eq!(Panel::ALL, [Panel::Tables, Panel::Display, Panel::Input]);
+    // KP-223 (#520): the Game tab follows Input; KP-237 (#534): the
+    // Graphics tab follows Game.
+    assert_eq!(
+        Panel::ALL,
+        [
+            Panel::Tables,
+            Panel::Display,
+            Panel::Input,
+            Panel::Game,
+            Panel::Graphics
+        ]
+    );
     for p in Panel::ALL {
         assert_eq!(p.next().prev(), p);
         assert!(!p.label().is_empty());
     }
     assert_eq!(Panel::Tables.next(), Panel::Display);
-    assert_eq!(Panel::Input.next(), Panel::Tables);
+    assert_eq!(Panel::Input.next(), Panel::Game);
+    assert_eq!(Panel::Game.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Tables);
     let mut m = opened();
     for p in [Panel::Input, Panel::Display, Panel::Tables, Panel::Display] {
         m.apply(MenuInput::ShowPanel(p));
@@ -486,10 +509,14 @@ fn unknown_profile_is_refused_with_a_notice() {
         m.apply(MenuInput::Set(SettingChange::InputProfile(id.clone())));
         assert_eq!(m.config().input_profile, id);
     }
+    // #246 brief item 2 (PR #197 thread r4713880948): the live choices are
+    // `auto` and exactly the built-ins `keyboard_router` accepts, so a
+    // built-in is offered if and only if the router accepts it (R10).
     for p in pin_input::profiles::builtin_profiles() {
-        assert!(
+        assert_eq!(
             m.profile_choices().contains(&p.id),
-            "builtin profile {} is not offered",
+            pin_app::ui::keyboard_router(&p.id).is_ok(),
+            "builtin profile {} is offered iff keyboard_router accepts it",
             p.id
         );
     }
@@ -579,7 +606,7 @@ fn any_input() -> impl Strategy<Value = MenuInput> {
         1 => Just(MenuInput::Select),
         1 => Just(MenuInput::Back),
         1 => Just(MenuInput::Rescan),
-        1 => (0usize..3).prop_map(|i| MenuInput::ShowPanel(Panel::ALL[i])),
+        1 => (0usize..Panel::ALL.len()).prop_map(|i| MenuInput::ShowPanel(Panel::ALL[i])),
         1 => (0usize..6).prop_map(MenuInput::FocusTable),
         1 => (0usize..6).prop_map(MenuInput::LoadTable),
         1 => "[a-z]{0,3}".prop_map(MenuInput::SetFilter),
