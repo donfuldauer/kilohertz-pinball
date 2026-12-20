@@ -234,6 +234,12 @@ fn layout_inside(size: [u32; 2], ppp: f32) {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
+            // KP-237 (#534) enables the Graphics panel: the trail rows.
+            Panel::Graphics => {
+                for t in ["Ball trails", "Trail length (ms)", "Trail colour"] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
         }
         // Every text fits inside the panel's inner margin (nothing relies on
         // clipping, e.g. a badge row that failed to wrap).

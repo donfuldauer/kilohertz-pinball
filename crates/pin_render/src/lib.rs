@@ -12,4 +12,5 @@ pub mod post;
 pub mod raytrace;
 pub mod reflections;
 pub mod topology;
+pub mod trails;
 pub mod ui;
