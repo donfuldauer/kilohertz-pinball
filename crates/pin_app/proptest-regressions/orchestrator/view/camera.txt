@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 6bcd46fae3acb0da4e804f5a027fd39f61d2f4889b323dda43925164195056b8 # shrinks to fx = 0.0, fy = 0.9909508629660319, aspect = 0.5625
+cc e54d414232ebeb1c153b67469d9bfbc4bc271971d509705d5228864acbc24f79 # ease_monotone: ease(0.99999774804061) rounded to 1.0000000000000009

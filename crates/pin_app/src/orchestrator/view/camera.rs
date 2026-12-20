@@ -2288,7 +2288,9 @@ fn ease(t: f64) -> f64 {
     } else {
         1.0
     };
-    t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+    // Rounding can push the polynomial a few ulps past 1 just below the end;
+    // clamping to the constant bounds keeps it monotone and exact at 0 and 1.
+    (t * t * t * (t * (6.0 * t - 15.0) + 10.0)).clamp(0.0, 1.0)
 }
 
 /// The camera layer of the machine view: the current preset,
@@ -3231,6 +3233,16 @@ mod rig_tests {
                 prop_assert!(cam.proj.iter().flatten().all(|v| v.is_finite()));
             }
         }
+    }
+
+    /// Regression: f64 rounding made the raw smootherstep polynomial
+    /// exceed 1 just below the end; the result must stay within 0..=1.
+    #[test]
+    fn ease_stays_in_unit_range_near_end() {
+        let a = 0.99999774804061_f64;
+        let e = ease(a);
+        assert!((0.0..=1.0).contains(&e), "ease({a}) = {e}");
+        assert!(e <= ease(1.0));
     }
 
     /// The ease has zero speed at both ends and is exact at
