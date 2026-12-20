@@ -1,4 +1,4 @@
-//! Table clearance validation for every ball size (PLAN 2.8).
+//! Table clearance validation for every ball size.
 //!
 //! Owner: Subphase 2.8.
 //!
@@ -87,12 +87,7 @@
 //! of at least 50 mm), kept as the reference. Both return the same
 //! candidates the checks act on, in the same ascending order, so every
 //! report is identical; [`validate_clearance_indexed`] runs either and
-//! counts the narrow-phase work ([`IndexStats`]). See DECISIONS.md
-//! "#135 — clearance spatial index".
-//!
-//! See DECISIONS.md "2.8 — Clearance validator public API" and
-//! `docs/decisions/2026-11-18-fix-2.8-backbox-clearance.md` for the exact
-//! rules.
+//! counts the narrow-phase work ([`IndexStats`]).
 
 mod checks;
 mod cli;
@@ -889,7 +884,7 @@ mod index_tests {
         format!("{:?}\n{:?}", r.errors, r.warnings)
     }
 
-    /// SPEC 2.8 (#135): on a dense scene, with a deck high enough and with
+    /// #135: on a dense scene, with a deck high enough and with
     /// one too low for the large ball, both indexes give the same report
     /// and the fine one examines far fewer candidates.
     #[test]
@@ -919,7 +914,7 @@ mod index_tests {
         }
     }
 
-    /// SPEC 2.8 (#135): on a uniformly dense floor under a deck the ball
+    /// #135: on a uniformly dense floor under a deck the ball
     /// clears, nine times the triangles costs the fine index at most nine
     /// times the candidates; the legacy grid's 50 mm cells cost more than
     /// that (its candidates per support grow with the density).
@@ -955,7 +950,7 @@ mod index_tests {
         assert_eq!((fs.pairs_examined, ls.pairs_examined), (0, 0));
     }
 
-    /// SPEC 2.8, 6.0 (#135): the four shipped tables get the same report
+    /// 6.0 (#135): the four shipped tables get the same report
     /// from either index (declared profiles and a failing diameter sweep),
     /// and the default entry points use the fine one.
     #[test]
@@ -1014,7 +1009,7 @@ mod index_tests {
 
     use pin_core::schema::table::LayerTransitionDef;
 
-    /// SPEC §4 4.1, 4.3 (#137): the four shipped tables draw no layer-exit
+    /// #137: the four shipped tables draw no layer-exit
     /// warning from `validate` (nor from the generator).
     #[test]
     fn shipped_tables_have_no_layer_exit_warning() {
@@ -1027,7 +1022,7 @@ mod index_tests {
         }
     }
 
-    /// SPEC §4 4.1, 4.3 (#137): a base `table.toml` with transitions into
+    /// #137: a base `table.toml` with transitions into
     /// layer 3, which has no exit zone: the generator and `validate` give
     /// the same warnings (path and message, byte for byte), one per
     /// transition leading to layer 3, whatever the ball sizes; the report
@@ -1084,7 +1079,7 @@ mod index_tests {
         t
     }
 
-    /// SPEC §4 4.1 (#137): support decides: an exit zone wholly over a
+    /// #137: support decides: an exit zone wholly over a
     /// layer-3 sheet (at or below the zone's top) does not count, one that
     /// leaves any sample point unsupported does; a sheet above the zone's
     /// top or on another layer supports nothing; backbox colliders support

@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 4.3.
 //!
-//! [`generate`] turns a declarative [`LayoutManifest`] (PLAN.md Appendix A.3)
+//! [`generate`] turns a declarative [`LayoutManifest`]
 //! and a hand-written base [`TableManifest`] (switches, coils, lamps, rules,
 //! splines) into a bundle's `playfield.glb` and the matching `table.toml`;
 //! [`write_bundle`] writes both into a bundle folder. The same inputs always
@@ -17,12 +17,18 @@
 //! | layout element | node(s) | collider | `table.toml` |
 //! |---|---|---|---|
 //! | `[playfield]` | `floor`: the playfield rectangle at z = 0 as one triangle mesh (layer 0, material `wood`) | yes | — |
-//! | `[[decks]]` | `decks[i]`: the outline at `z`, one triangle mesh, layer `layer` | yes | — |
+//! | `[[decks]]` | `decks[i]`: the outline at `z` (window decks follow `slope_y`), one triangle mesh, layer `layer` | yes | — |
 //! | `[[walls]]` | `walls[i]`: the polyline extruded from z = 0 to `wall_height` (zero-thickness, two-sided) | yes | — |
 //! | `[[posts]]` | `posts[i]`: a cylinder to `wall_height`, material `rubber` or `steel` | yes | — |
 //! | `[[lanes]]` | `tablegen:lanes[i].left` / `.right`: visual walls of the two rails | no | two level guide `[[splines]]` with those ids |
 //! | `[[ramps]]` | `ramps[i]`: visual rails (wireform) or wall (guide) of the referenced spline | no | a `[[layer_transitions]]` entry `tablegen:ramps[i].entry` (0 to the spline's layer) when the spline's layer is not 0: the zone starts at the spline's first point and lies along its start tangent, `entry_width` long and wide (see `entry.rs`) |
 //! | `[[inserts]]` | `inserts[i]`: the shape 0.1 mm above the floor, extras `lamp` | no | — |
+//! | walls, posts, guide splines, rollover switches, flippers | `visual:<owner>` (and `visual:<owner>#<detail>`): the parts kit's visual nodes, after every other node (see [`crate::parts`]); a wall bound to a gate or diverter of the base table (`[[mechs]]` id `walls[i]`, see [`crate::parts::is_mech_bound`]) has **no** `visual:` node: the mech's moving `mech:<id>.<part>` node draws it (#281) | no | — |
+//! | `[[mechs]]`, `[[magnets]]` | `mech:<id>.<part>` (moving) and `visual:mech:<id>#<detail>`, after the visual nodes above; a diverter's blade is its rest-set colliders (`<id>.off`) or a flush plate (see [`crate::parts`]) | no | — |
+//!
+//! Walls and posts take their height from their resolved part style
+//! (`TableManifest::all_parts`; unset means `wall_height`), for the
+//! collider and its visual alike.
 //!
 //! Collider nodes are their own collision geometry (a two-sided triangle
 //! mesh): extras `collider: true`, `collision_layer`, and `material` (the
@@ -47,6 +53,14 @@
 //! base) drops them first, so they are replaced, never duplicated.
 //! `meta.playfield_mesh` is set to `playfield.glb`.
 //!
+//! [`generate_with_art`] (#109 KP-028) gives the same nodes
+//! and `table.toml`, but its glb maps the playfield art
+//! ([`PLAYFIELD_ART_FILE`], `pin_assetgen`'s `img_playfield`) onto the
+//! floor with planar UVs (decks get the UVs too) and an appended
+//! `playfield_art` material that the floor uses (#427 KP-181; decks keep
+//! their flat material); [`generate`] stays without
+//! it, because the loader refuses a glb whose image file is missing.
+//!
 //! A layout that cannot be generated validly is an error naming the element
 //! (`walls[2]`, `lanes[0]`, ...); nothing is written. A ramp entry zone that
 //! would overlap a transition from the ramp's layer back to layer 0 is such
@@ -68,11 +82,13 @@
 
 mod cli;
 pub(crate) mod entry;
-mod geom;
-mod glb;
+pub(crate) mod finishes;
+pub(crate) mod geom;
+pub(crate) mod glb;
 mod guides;
-mod materials;
-mod mesh;
+pub(crate) mod materials;
+pub(crate) mod mesh;
+mod models;
 
 pub use cli::{CliError, run_cli};
 
@@ -81,16 +97,20 @@ use glam::Vec3;
 use pin_assets::GltfLimits;
 use pin_assets::validate::MAX_MANIFEST_BYTES;
 use pin_core::Material;
-use pin_core::fmath::max_f64;
+use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::LayoutManifest;
 use pin_core::schema::layout::{InsertShape, LaneKind};
-use pin_core::schema::table::{LayerTransitionDef, SplineDef, SplineKind, TableManifest};
+use pin_core::schema::table::{
+    LayerTransitionDef, SplineDef, SplineKind, SwitchKind, TableManifest,
+};
 use pin_core::units::{mm_to_m, mm3_to_m};
 use pin_physics::world::{CubicSpline, GuideCurve, Wireform};
 use std::path::Path;
 
+use crate::parts::{BACKBOX_PREFIX, FlipperStyle, VISUAL_PREFIX, flipper_visual_styled, kit};
 use glb::{Extras, FlatMaterial, Node};
 use mesh::Mesh;
+use pin_core::schema::parts::{PartKind, PartLibrary, ResolvedPart};
 
 /// Id prefix of every generated `table.toml` entry.
 pub const GENERATED_PREFIX: &str = "tablegen:";
@@ -101,6 +121,9 @@ pub const GENERATED_HEADER: &str =
 pub const PLAYFIELD_FILE: &str = "playfield.glb";
 /// File name of the generated manifest.
 pub const TABLE_FILE: &str = "table.toml";
+/// Bundle path of the playfield art [`generate_with_art`] maps onto the
+/// floor: `pin_assetgen`'s stable asset `img_playfield`.
+pub const PLAYFIELD_ART_FILE: &str = "art/playfield.png";
 /// Largest coordinate (absolute, mm) of any layout point, and largest
 /// playfield width or length.
 pub const MAX_COORD_MM: f32 = 5000.0;
@@ -125,6 +148,8 @@ const WIRE_SIDES: usize = 8;
 pub struct GeneratedTable {
     /// `playfield.glb` bytes.
     pub glb: Vec<u8>,
+    /// Optional bundle-local simulator settings read by [`generate_from_dir`].
+    pub tuning: Option<Vec<u8>>,
     /// The merged manifest (equal to `table_toml` parsed).
     pub table: TableManifest,
     /// `table.toml` text.
@@ -195,9 +220,8 @@ pub fn write_bundle(generated: &GeneratedTable, dir: &Path) -> std::io::Result<(
         .truncate(false)
         .open(dir.join(LOCK_FILE))?;
     lock.lock()?;
-    let result = write_bundle_locked(generated, dir);
-    drop(lock); // releases the lock
-    result
+    // The file guard releases the lock on return.
+    write_bundle_locked(generated, dir)
 }
 
 /// The lock file [`write_bundle`] holds while writing into a bundle folder.
@@ -211,54 +235,7 @@ fn write_bundle_locked(generated: &GeneratedTable, dir: &Path) -> std::io::Resul
         (PLAYFIELD_FILE, generated.glb.as_slice()),
         (TABLE_FILE, generated.table_toml.as_bytes()),
     ];
-    let tmp = |name: &str| dir.join(format!(".{name}.tablegen-tmp"));
-    let bak = |name: &str| dir.join(format!(".{name}.tablegen-bak"));
-    let cleanup = || {
-        for (name, _) in files {
-            let _ = std::fs::remove_file(tmp(name));
-        }
-    };
-    // 1. Stage every output; nothing existing is touched yet.
-    for (name, bytes) in files {
-        if let Err(e) = std::fs::write(tmp(name), bytes) {
-            cleanup();
-            return Err(e);
-        }
-    }
-    // 2. Commit, remembering how to undo each replacement.
-    let mut committed: Vec<(&str, bool)> = Vec::new();
-    let mut result = Ok(());
-    for (name, _) in files {
-        let dest = dir.join(name);
-        // Only a regular file (or link) is moved aside; anything else makes
-        // the rename below fail, which rolls back.
-        let had_old = std::fs::symlink_metadata(&dest).is_ok_and(|m| !m.is_dir());
-        if had_old && let Err(e) = std::fs::rename(&dest, bak(name)) {
-            result = Err(e);
-            break;
-        }
-        if let Err(e) = std::fs::rename(tmp(name), &dest) {
-            if had_old {
-                let _ = std::fs::rename(bak(name), &dest);
-            }
-            result = Err(e);
-            break;
-        }
-        committed.push((name, had_old));
-    }
-    for &(name, had_old) in committed.iter().rev() {
-        if result.is_ok() {
-            if had_old {
-                let _ = std::fs::remove_file(bak(name));
-            }
-        } else if had_old {
-            let _ = std::fs::rename(bak(name), dir.join(name));
-        } else {
-            let _ = std::fs::remove_file(dir.join(name));
-        }
-    }
-    cleanup();
-    result
+    crate::backbox::cli::write_staged(&files, generated.tuning.as_deref(), dir)
 }
 
 /// Checks a finite value lies in `lo..=hi` (`lo` exclusive when
@@ -325,6 +302,7 @@ fn m3(p: [f32; 2], z_mm: f32) -> [f32; 3] {
 /// Material list built in order of first use.
 #[derive(Default)]
 struct Materials {
+    textures: glb::ModelTextures,
     list: Vec<FlatMaterial>,
 }
 
@@ -350,11 +328,78 @@ fn collider(layer: u8, material: Material) -> Extras {
         collider: true,
         collision_layer: layer,
         lamp: None,
+        mount: None,
         strings: vec![("material", material.name().to_owned())],
     }
 }
 
+/// A recessed playfield must match the rectangular opening in the upper
+/// board. Emit the very same inclined triangles for rendering and collision.
+/// The 30 mm headroom includes 3 mm clearance over a standard steel ball.
+fn window_mesh(
+    e: &str,
+    outline: &[[f32; 2]],
+    z: f32,
+    slope: f32,
+    bounds: [f32; 2],
+    pitch: f32,
+) -> Result<Mesh, GenError> {
+    use pin_core::fmath::{max_f32, min_f32};
+    if outline.len() != 4
+        || outline.iter().enumerate().any(|(i, &[x, y])| {
+            let [nx, ny] = outline[(i + 1) % 4];
+            x <= 0.0 || y <= 0.0 || x >= bounds[0] || y >= bounds[1] || (x != nx && y != ny)
+        })
+    {
+        return Err(GenError::new(
+            e,
+            "window requires an axis-aligned rectangle inside the playfield",
+        ));
+    }
+    let [mut x0, mut y0] = outline[0];
+    let [mut x1, mut y1] = outline[0];
+    for &[x, y] in outline {
+        x0 = min_f32(x0, x);
+        x1 = max_f32(x1, x);
+        y0 = min_f32(y0, y);
+        y1 = max_f32(y1, y);
+    }
+    if x1 - x0 < 30.0 || y1 - y0 < 30.0 || !z.is_finite() || z > -30.0 {
+        return Err(GenError::new(
+            e,
+            "window needs 30 mm ball clearance along each axis, including below z=0",
+        ));
+    }
+    // At table pitch p, the y tangent in world-up coordinates is
+    // sin(p) + slope * cos(p). A reverse deck must fall towards +y.
+    if !slope.is_finite() || !pitch.is_finite() || slope >= -libm::tanf(pitch.to_radians()) {
+        return Err(GenError::new(
+            e,
+            "window slope_y must reverse the table pitch",
+        ));
+    }
+    let far = z + slope * (y1 - y0);
+    // Keep 20 mm below the surface for the backing board at the
+    // classic cabinet's 220 mm mount, even discounting the pitch rise.
+    if far < -200.0 {
+        return Err(GenError::new(
+            e,
+            "window floor extends below the 200 mm cabinet depth budget",
+        ));
+    }
+    let mut mesh = Mesh::default();
+    let point = |x, y, z| [mm_to_m(x), mm_to_m(y), mm_to_m(z)];
+    mesh.quad(
+        point(x0, y0, z),
+        point(x1, y0, z),
+        point(x1, y1, far),
+        point(x0, y1, far),
+    );
+    Ok(mesh)
+}
+
 struct Builder<'a> {
+    sweep_warnings: Vec<pin_assets::ValidationError>,
     layout: &'a LayoutManifest,
     base: &'a TableManifest,
     nodes: Vec<Node>,
@@ -366,11 +411,58 @@ struct Builder<'a> {
     vertices: u64,
     indices: u64,
     bin_bytes: u64,
+    /// Every part of the table and layout, resolved (empty when they do
+    /// not resolve; see `parts_error`).
+    parts: Vec<ResolvedPart>,
+    /// Why the parts did not resolve, reported after the layout's own
+    /// checks.
+    parts_error: Option<GenError>,
+    /// Visual nodes of walls and posts, emitted after every collider node.
+    visuals: Vec<StagedVisual>,
+    /// Whether the glb maps the playfield art ([`generate_with_art`]).
+    art: bool,
 }
 
-/// The layout element a node was generated from (`posts[3]`, `lanes[0]`).
+/// A visual node waiting for its material index.
+struct StagedVisual {
+    name: String,
+    mesh: Mesh,
+    material_id: String,
+    extras: Extras,
+}
+
+/// The visual node of `owner` (or its detail `detail`): `collider: false`,
+/// the owner's `collision_layer`, `visual_of` naming the owner.
+fn visual_node(
+    owner: &str,
+    detail: Option<&str>,
+    mesh: Mesh,
+    layer: u8,
+    material_id: String,
+) -> StagedVisual {
+    let name = match detail {
+        Some(d) => format!("{VISUAL_PREFIX}{owner}#{d}"),
+        None => format!("{VISUAL_PREFIX}{owner}"),
+    };
+    StagedVisual {
+        name,
+        mesh,
+        material_id,
+        extras: Extras {
+            collider: false,
+            collision_layer: layer,
+            lamp: None,
+            mount: None,
+            strings: vec![("visual_of", owner.to_owned())],
+        },
+    }
+}
+
+/// The layout element a node was generated from (`posts[3]`, `lanes[0]`;
+/// a visual node's owner's).
 fn element_of(node: &str) -> &str {
-    let name = node.strip_prefix(GENERATED_PREFIX).unwrap_or(node);
+    let name = node.strip_prefix(VISUAL_PREFIX).unwrap_or(node);
+    let name = name.strip_prefix(GENERATED_PREFIX).unwrap_or(name);
     match name.find(']') {
         Some(end) => &name[..=end],
         None => name,
@@ -429,7 +521,114 @@ fn generate_with_limits(
     base: &TableManifest,
     limits: GltfLimits,
 ) -> Result<GeneratedTable, GenError> {
+    generate_inner(layout, base, limits, true, false)
+}
+
+/// [`generate`] with the playfield art mapped onto the floor (#109 KP-028): the same nodes (names,
+/// geometry, extras), splines,
+/// warnings and byte-identical `table_toml`, but `playfield.glb` gives the
+/// floor and every deck planar `TEXCOORD_0` (`u = x / width`,
+/// `v = 1 - y / length`) and appends a material `playfield_art` whose base
+/// colour texture is the image [`PLAYFIELD_ART_FILE`] (relative to the
+/// glb). Collider extras, and with them physics, are unchanged.
+///
+/// The floor references the `playfield_art` material (#427 KP-181), so the
+/// app draws the art on it through the base colour texture; its physics
+/// material stays its node `extras` (`wood`). Every other node, decks
+/// included, keeps `generate`'s material.
+///
+/// The bundle must also hold that image (`pin_assetgen`'s
+/// `generate_kit_for_layout` writes it): the loader refuses a glb whose
+/// image is missing, which is why [`generate`] stays without the art.
+///
+/// # Errors
+/// As [`generate`].
+pub fn generate_with_art(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+) -> Result<GeneratedTable, GenError> {
+    generate_inner(layout, base, GltfLimits::default(), true, true)
+}
+
+/// [`generate`] without the parts kit's visual nodes: the generator's
+/// output before #104 (a test seam for the sim-neutrality proof).
+#[cfg(test)]
+pub(crate) fn generate_colliders_only(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+) -> Result<GeneratedTable, GenError> {
+    generate_inner(layout, base, GltfLimits::default(), false, false)
+}
+
+/// Generates a playfield, applying optional `models.toml` in the source directory.
+/// The plain in-memory generators never access the filesystem.
+///
+/// # Errors
+/// Returns a generation error for invalid layouts, models, bindings or source files.
+pub fn generate_from_dir(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+    src: &Path,
+    art: bool,
+) -> Result<GeneratedTable, GenError> {
+    let mut generated = generate_source(layout, base, GltfLimits::default(), true, art, Some(src))?;
+    let file = src.join("tuning.toml");
+    match std::fs::symlink_metadata(&file) {
+        Ok(m) if m.is_file() => {
+            let bytes = crate::backbox::cli::read_capped(&file, "tuning.toml", 65536)
+                .map_err(|e| GenError::new("tuning.toml", e))?;
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|e| GenError::new("tuning.toml", e.to_string()))?;
+            let config: toml::Table =
+                toml::from_str(text).map_err(|e| GenError::new("tuning.toml", e.to_string()))?;
+            if config
+                .get("schema_version")
+                .and_then(toml::Value::as_integer)
+                != Some(1)
+            {
+                return Err(GenError::new("tuning.toml", "expected schema_version = 1"));
+            }
+            generated.tuning = Some(bytes);
+        }
+        Ok(_) => return Err(GenError::new("tuning.toml", "not a regular file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(GenError::new("tuning.toml", e.to_string())),
+    }
+    Ok(generated)
+}
+
+fn generate_inner(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+    limits: GltfLimits,
+    visuals: bool,
+    art: bool,
+) -> Result<GeneratedTable, GenError> {
+    generate_source(layout, base, limits, visuals, art, None)
+}
+
+fn generate_source(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+    limits: GltfLimits,
+    visuals: bool,
+    art: bool,
+    src: Option<&Path>,
+) -> Result<GeneratedTable, GenError> {
+    let (mut parts, parts_error) = match base.all_parts(layout) {
+        Ok(p) => (p, None),
+        Err(e) => (Vec::new(), Some(parts_gen_error(&e.to_string()))),
+    };
+    let prepared;
+    let base = if parts_error.is_none() && (!base.parts.is_empty() || !base.part_styles.is_empty())
+    {
+        prepared = finishes::prepare(layout, base, &mut parts)?;
+        &prepared
+    } else {
+        base
+    };
     let mut b = Builder {
+        sweep_warnings: Vec::new(),
         layout,
         base,
         nodes: Vec::new(),
@@ -440,6 +639,10 @@ fn generate_with_limits(
         vertices: 0,
         indices: 0,
         bin_bytes: 0,
+        parts,
+        parts_error,
+        visuals: Vec::new(),
+        art,
     };
     b.playfield()?;
     for i in 0..layout.decks.len() {
@@ -460,12 +663,373 @@ fn generate_with_limits(
     for i in 0..layout.inserts.len() {
         b.insert(i)?;
     }
+    if let Some(e) = b.parts_error.take() {
+        return Err(e);
+    }
+    b.solids()?;
+    if visuals {
+        b.visuals()?;
+    }
+    if let Some(src) = src {
+        models::apply(&mut b, src)?;
+    }
     b.finish()
+}
+
+/// A [`GenError`] for parts that do not resolve: the layout element the
+/// message names (`part `posts[3]`` …), else `parts`.
+fn parts_gen_error(message: &str) -> GenError {
+    let named = message
+        .split_once("part `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .map(|(name, _)| name)
+        .filter(|name| pin_core::schema::parts::parse_layout_bind(name).is_some());
+    GenError::new(named.unwrap_or("parts"), message)
 }
 
 impl Builder<'_> {
     fn wall_height_m(&self) -> f32 {
         mm_to_m(self.layout.playfield.wall_height)
+    }
+
+    fn guide_height_m(&self, id: &str, layer: u8) -> f32 {
+        mm_to_m(pin_assets::validate::guide_height_mm(
+            self.layout,
+            &self.parts,
+            id,
+            layer,
+        ))
+    }
+
+    /// The resolved part named `name` (a layout element such as
+    /// `posts[3]`).
+    fn part(&self, name: &str) -> Option<&ResolvedPart> {
+        self.parts.iter().find(|p| p.name == name)
+    }
+
+    /// The table part of `kind` bound to `id` of `section` (`"<id>"` or
+    /// `"<section>:<id>"`).
+    fn bound(&self, section: &str, id: &str, kind: PartKind) -> Option<&ResolvedPart> {
+        self.parts.iter().find(|p| {
+            p.kind == kind
+                && p.bind.as_deref().is_some_and(|b| {
+                    b == id
+                        || b.strip_prefix(section)
+                            .and_then(|r| r.strip_prefix(':'))
+                            .is_some_and(|r| r == id)
+                })
+        })
+    }
+
+    /// Height (m) of the wall or post `element`: its resolved part's
+    /// style height, else `playfield.wall_height`.
+    fn part_height_m(&self, element: &str) -> Result<f32, GenError> {
+        match self.part(element).and_then(|p| p.fields.height) {
+            Some(h) => {
+                in_range(element, "height", h, true, MAX_SIZE_MM)?;
+                Ok(mm_to_m(h))
+            }
+            None => Ok(self.wall_height_m()),
+        }
+    }
+
+    /// The look (library material id) of the layout element `element`
+    /// whose collider plays as `physical`.
+    fn look(&self, element: &str, physical: Material) -> String {
+        self.part(element)
+            .and_then(|p| p.material.as_ref())
+            .map_or_else(|| physical.name().to_owned(), |m| m.def.id.clone())
+    }
+
+    /// Queues the visual node of `owner` (its collider's own `mesh`) and
+    /// its detail nodes, emitted by [`Self::visuals`] after every collider.
+    fn stage_visual(
+        &mut self,
+        owner: &str,
+        layer: u8,
+        mesh: Mesh,
+        physical: Material,
+        details: Vec<(&'static str, Mesh, String)>,
+    ) {
+        let look = self.look(owner, physical);
+        self.visuals
+            .push(visual_node(owner, None, mesh, layer, look));
+        for (detail, mesh, material) in details {
+            self.visuals
+                .push(visual_node(owner, Some(detail), mesh, layer, material));
+        }
+    }
+
+    /// Decoration of the post `element` (centre and radius m, height m):
+    /// a rubber ring (rubber post or bound `rubber_ring`), a star plate
+    /// (bound `star_post`) and a metal cap, all within the collider radius.
+    fn post_details(
+        &self,
+        element: &str,
+        centre: [f64; 2],
+        r: f64,
+        height: f32,
+        rubber: bool,
+    ) -> Vec<(&'static str, Mesh, String)> {
+        let part = self.part(element);
+        let kind = part.map_or(PartKind::Post, |p| p.kind);
+        let material = self.look(
+            element,
+            if rubber {
+                Material::Rubber
+            } else {
+                Material::Steel
+            },
+        );
+        let trim = part
+            .and_then(|p| p.trim_material.as_ref())
+            .map_or_else(|| "chrome".to_owned(), |m| m.def.id.clone());
+        let h = f64::from(height);
+        let ring = |section_mm: f32| {
+            let s = min_f64(f64::from(section_mm) * 1.0e-3, r);
+            let z = if h > s {
+                (f64::from(kit::RING_HEIGHT_MM) * 1.0e-3).clamp(0.5 * s, h - 0.5 * s)
+            } else {
+                0.5 * h
+            };
+            kit::post_ring(centre, r, s, z)
+        };
+        let cap = || kit::post_cap(centre, r, height, height + mm_to_m(kit::CAP_HEIGHT_MM));
+        let mut out = Vec::new();
+        match kind {
+            PartKind::StarPost => {
+                let points = part.and_then(|p| p.fields.star_points).unwrap_or(8);
+                let top = height + mm_to_m(kit::STAR_PLATE_MM);
+                out.push((
+                    "star",
+                    kit::post_star(centre, r, points, height, top),
+                    material,
+                ));
+            }
+            PartKind::RubberRing => {
+                let section = part
+                    .and_then(|p| p.fields.section)
+                    .unwrap_or(kit::POST_RUBBER_SECTION_MM);
+                out.push(("ring", ring(section), material));
+                out.push(("cap", cap(), trim));
+            }
+            _ => {
+                if rubber {
+                    out.push(("ring", ring(kit::POST_RUBBER_SECTION_MM), material));
+                }
+                out.push(("cap", cap(), trim));
+            }
+        }
+        out
+    }
+
+    /// The glTF material index of library material `id` (an existing
+    /// material of that name is reused).
+    fn library_material(&mut self, lib: &PartLibrary, id: &str) -> usize {
+        if let Some(i) = self.materials.list.iter().position(|m| m.name == id) {
+            return i;
+        }
+        let (key, tint) = id.split_once('#').map_or((id, None), |(key, rgb)| {
+            (key, materials::parse_hex(&format!("#{rgb}")))
+        });
+        let mut flat = lib.material(key).map_or_else(
+            || FlatMaterial {
+                name: id.to_owned(),
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                metallic: 0.0,
+                roughness: 0.5,
+            },
+            kit::flat_material,
+        );
+        if let Some(rgb) = tint {
+            flat.name = id.to_owned();
+            flat.base_color[..3].copy_from_slice(&rgb.map(materials::srgb_to_linear));
+        }
+        self.materials.index(flat)
+    }
+
+    /// Pushes a staged visual node with its library material.
+    fn push_visual(&mut self, lib: &PartLibrary, node: StagedVisual) -> Result<(), GenError> {
+        let mat = self.library_material(lib, &node.material_id);
+        self.push(node.name, node.mesh, mat, node.extras)
+    }
+
+    /// Adds every visual node (see `crate::parts`): walls and posts (as
+    /// staged), guide splines, rollovers, flippers. After every collider
+    /// node, so the existing nodes and materials keep their indices.
+    fn visuals(&mut self) -> Result<(), GenError> {
+        let lib = self
+            .base
+            .part_library()
+            .or_else(|_| PartLibrary::builtin())
+            .map_err(|e| GenError::new("parts", e.to_string()))?;
+        for node in core::mem::take(&mut self.visuals) {
+            self.push_visual(&lib, node)?;
+        }
+        self.guide_visuals(&lib)?;
+        self.rollover_visuals(&lib)?;
+        self.flipper_visuals(&lib)?;
+        // Mechs and magnets (#106): built in `crate::parts`, appended last.
+        let bound: Vec<crate::parts::BoundCollider<'_>> = (self.nodes.iter())
+            .filter(|n| n.extras.collider)
+            .map(|n| crate::parts::BoundCollider {
+                name: &n.name,
+                positions: &n.mesh.positions,
+                normals: &n.mesh.normals,
+                indices: &n.mesh.indices,
+            })
+            .collect();
+        let defaults = pin_core::schema::MechDefaults::default();
+        let mechs = crate::parts::table_visuals_with_layout(
+            self.base,
+            Some(self.layout),
+            &defaults,
+            &self.parts,
+            &bound,
+        )
+        .map_err(|e| GenError::new(e.element, e.error.to_string()))?;
+        for n in mechs {
+            let mut node = visual_node(&n.owner, None, Mesh::default(), n.layer, n.mesh.material);
+            (node.name, node.mesh) = (
+                n.name,
+                Mesh {
+                    positions: n.mesh.positions,
+                    normals: n.mesh.normals,
+                    indices: n.mesh.indices,
+                },
+            );
+            self.push_visual(&lib, node)?;
+        }
+        Ok(())
+    }
+
+    /// `visual:<spline id>` for every guide spline of the merged table, at
+    /// the playfield wall height (4.3).
+    fn guide_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
+        let base = self.base;
+        let layout = self.layout;
+        let rails = self.splines.clone();
+        let default_look = lib
+            .resolve_style(PartKind::LaneGuide.name())
+            .ok()
+            .and_then(|s| s.fields.material)
+            .unwrap_or_else(|| Material::Steel.name().to_owned());
+        let guides = base
+            .splines
+            .iter()
+            .filter(|s| !s.id.starts_with(GENERATED_PREFIX))
+            .chain(&rails)
+            .filter(|s| s.kind == SplineKind::Guide);
+        for s in guides {
+            let (points, closed) = loader_points(s);
+            if points.len() < 2 || points.iter().any(|p| !p.is_finite()) {
+                continue;
+            }
+            let built = if closed {
+                CubicSpline::interpolate_closed(&points)
+            } else {
+                CubicSpline::interpolate(&points)
+            };
+            let Ok(spline) = built else {
+                continue;
+            };
+            let samples = mesh::spline_samples(&spline);
+            let mesh = mesh::ribbon(&samples, false, self.guide_height_m(&s.id, s.layer));
+            // A generated rail looks like its lane; a hand-written guide
+            // like the part bound to it (or to the layout ramp using it).
+            let lane =
+                s.id.starts_with(GENERATED_PREFIX)
+                    .then(|| element_of(&s.id));
+            let ramp = layout
+                .ramps
+                .iter()
+                .position(|r| r.spline == s.id)
+                .map(|n| format!("ramps[{n}]"));
+            let look = lane
+                .and_then(|e| self.part(e))
+                .or_else(|| {
+                    [
+                        PartKind::LaneGuide,
+                        PartKind::PlasticRamp,
+                        PartKind::Wireform,
+                    ]
+                    .into_iter()
+                    .find_map(|k| self.bound("splines", &s.id, k))
+                })
+                .or_else(|| ramp.as_deref().and_then(|e| self.part(e)))
+                .and_then(|p| p.material.as_ref())
+                .map_or_else(|| default_look.clone(), |m| m.def.id.clone());
+            let node = visual_node(&s.id, None, mesh, s.layer, look);
+            self.push_visual(lib, node)?;
+        }
+        Ok(())
+    }
+
+    /// `visual:rollover:<id>` for every rollover switch with a position.
+    fn rollover_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
+        let base = self.base;
+        for s in &base.switches {
+            let Some(p) = s.position else {
+                continue;
+            };
+            if s.kind != SwitchKind::Rollover
+                || s.id.starts_with(BACKBOX_PREFIX)
+                || !p.iter().all(|v| v.is_finite())
+            {
+                continue;
+            }
+            let at = mm3_to_m(p).map(f64::from);
+            let owner = format!("rollover:{}", s.id);
+            let mesh = kit::rollover_loop(at);
+            let node = visual_node(&owner, None, mesh, s.layer, kit::WIRE_MATERIAL.into());
+            self.push_visual(lib, node)?;
+        }
+        Ok(())
+    }
+
+    /// `visual:flipper:<id>` (bat at rest) with `#rubber` and `#shaft` for
+    /// every flipper of the base table except the backbox's.
+    fn flipper_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
+        let base = self.base;
+        for (i, f) in base.flippers.iter().enumerate() {
+            if f.id.starts_with(BACKBOX_PREFIX) {
+                continue;
+            }
+            let mut style = FlipperStyle::builtin();
+            if let Some(m) = self
+                .bound("flippers", &f.id, PartKind::FlipperBat)
+                .and_then(|p| p.material.as_ref())
+            {
+                style.bat_material = m.def.id.clone();
+            }
+            if let Some(p) = self.bound("flippers", &f.id, PartKind::FlipperRubber) {
+                if let Some(m) = &p.material {
+                    style.rubber_material = m.def.id.clone();
+                }
+                if let Some(s) = p.fields.section {
+                    style.rubber_section_mm = s;
+                }
+            }
+            let config = kit::flipper_config(f);
+            let v = flipper_visual_styled(&config, config.rest_angle_deg, 0.0, &style)
+                .map_err(|e| GenError::new(format!("flippers[{i}]"), e.to_string()))?;
+            let owner = format!("flipper:{}", f.id);
+            let parts = [
+                (None, v.bat),
+                (Some("rubber"), v.rubber),
+                (Some("shaft"), v.shaft),
+            ];
+            for (detail, part) in parts {
+                let mesh = Mesh {
+                    positions: part.positions,
+                    normals: part.normals,
+                    indices: part.indices,
+                };
+                let node = visual_node(&owner, detail, mesh, f.collision_layer, part.material);
+                self.push_visual(lib, node)?;
+            }
+        }
+        Ok(())
     }
 
     /// Adds a node, refusing (naming its element) once the glb would exceed
@@ -480,8 +1044,12 @@ impl Builder<'_> {
         let (v, i) = (mesh.positions.len() as u64, mesh.indices.len() as u64);
         self.vertices += v;
         self.indices += i;
-        // Positions and normals (12 bytes each per vertex), u32 indices.
+        // Positions and normals (12 bytes each per vertex), u32 indices,
+        // and with the art the floor's and decks' UVs (8 bytes per vertex).
         self.bin_bytes += 24 * v + 4 * i;
+        if self.art && glb::takes_art_uvs(&name) {
+            self.bin_bytes += 8 * v;
+        }
         let n = self.nodes.len() + 1;
         let l = &self.limits;
         let over = if n > l.max_meshes || n > l.max_nodes {
@@ -555,7 +1123,12 @@ impl Builder<'_> {
                 ),
             ));
         }
-        in_range(&e, "z", d.z, true, MAX_SIZE_MM)?;
+        if !d.window {
+            in_range(&e, "z", d.z, true, MAX_SIZE_MM)?;
+            if d.slope_y != 0.0 {
+                return Err(GenError::new(&e, "slope_y requires a window deck"));
+            }
+        }
         let mut outline = d.outline.clone();
         if outline.len() > 3 && outline.first() == outline.last() {
             outline.pop();
@@ -578,8 +1151,39 @@ impl Builder<'_> {
         let tris = geom::triangulate(&poly)
             .ok_or_else(|| GenError::new(&e, "the outline cannot be triangulated"))?;
         let mut mesh = Mesh::default();
-        mesh.flat(&poly, &tris, mm_to_m(d.z));
+        if d.window {
+            let pf = &self.layout.playfield;
+            mesh = window_mesh(
+                &e,
+                &outline,
+                d.z,
+                d.slope_y,
+                [pf.width, pf.length],
+                self.base.meta.pitch_deg,
+            )?;
+        } else {
+            mesh.flat(&poly, &tris, mm_to_m(d.z));
+        }
+        if let Some(thickness) = self.part(&e).and_then(|p| p.fields.thickness) {
+            if d.window
+                && mesh
+                    .positions
+                    .iter()
+                    .any(|p| p[2] - mm_to_m(thickness) < -0.2)
+            {
+                return Err(GenError::new(
+                    &e,
+                    "deck thickness exceeds the window's 200 mm depth budget",
+                ));
+            }
+            mesh::thicken_deck(&mut mesh, mm_to_m(thickness));
+        }
         let mat = self.materials.physical(d.material);
+        // Retain the physics material on the collider. The renderer hides
+        // it in favour of its styled surface, just as for walls and posts.
+        if self.look(&e, d.material) != d.material.name() {
+            self.stage_visual(&e, d.layer, mesh.clone(), d.material, Vec::new());
+        }
         self.push(e, mesh, mat, collider(d.layer, d.material))?;
         Ok(())
     }
@@ -604,11 +1208,33 @@ impl Builder<'_> {
                 ));
             }
         }
+        let height = self.part_height_m(&e)?;
         let pts: Vec<[f32; 3]> = points.iter().map(|&p| m3(p, 0.0)).collect();
-        let mesh = mesh::ribbon(&pts, w.closed, self.wall_height_m());
+        let mesh = match self.part(&e).and_then(|p| p.fields.thickness) {
+            Some(t) => mesh::solid_wall(&pts, w.closed, height, mm_to_m(t)).ok_or_else(|| {
+                GenError::new(
+                    &e,
+                    "wall thickness produces intersecting faces or an unsafe mitre",
+                )
+            })?,
+            None => mesh::ribbon(&pts, w.closed, height),
+        };
         let mat = self.materials.physical(w.material);
+        // A wall a gate or diverter binds is drawn by the mech's moving
+        // node only (#281): a static copy would show the
+        // closed wall while the mech is open.
+        if !self.mech_bound(&e) {
+            self.stage_visual(&e, 0, mesh.clone(), w.material, Vec::new());
+        }
         self.push(e, mesh, mat, collider(0, w.material))?;
         Ok(())
+    }
+
+    /// Whether the collider node `name` is bound to a gate or diverter of
+    /// the base table ([`crate::parts::is_mech_bound`]), so it gets no
+    /// static `visual:` node (#281).
+    fn mech_bound(&self, name: &str) -> bool {
+        crate::parts::is_mech_bound(&self.base.mechs, name)
     }
 
     fn post(&mut self, i: usize) -> Result<(), GenError> {
@@ -621,13 +1247,12 @@ impl Builder<'_> {
         } else {
             Material::Steel
         };
-        let mesh = mesh::post(
-            m2(p.position),
-            f64::from(mm_to_m(p.radius)),
-            0.0,
-            self.wall_height_m(),
-        );
+        let height = self.part_height_m(&e)?;
+        let (centre, r) = (m2(p.position), f64::from(mm_to_m(p.radius)));
+        let mesh = mesh::post(centre, r, 0.0, height);
         let mat = self.materials.physical(material);
+        let details = self.post_details(&e, centre, r, height, p.rubber);
+        self.stage_visual(&e, 0, mesh.clone(), material, details);
         self.push(e, mesh, mat, collider(0, material))?;
         Ok(())
     }
@@ -675,11 +1300,12 @@ impl Builder<'_> {
         for (side, rail) in ["left", "right"].into_iter().zip(rails) {
             let id = format!("{GENERATED_PREFIX}{e}.{side}");
             let samples = mesh::spline_samples(&rail.spline_m);
-            let mesh = mesh::ribbon(&samples, false, self.wall_height_m());
+            let mesh = mesh::ribbon(&samples, false, self.guide_height_m(&id, 0));
             let extras = Extras {
                 collider: false,
                 collision_layer: 0,
                 lamp: None,
+                mount: None,
                 strings: vec![
                     ("guide", id.clone()),
                     ("lane_kind", lane_kind(lane.kind).to_owned()),
@@ -744,13 +1370,18 @@ impl Builder<'_> {
                 GuideCurve::new(centre.clone(), 0.0)
                     .map_err(|err| bad(format!("does not construct: {err}")))?;
                 let samples = mesh::spline_samples(&centre);
-                mesh::ribbon(&samples, false, self.wall_height_m())
+                mesh::ribbon(
+                    &samples,
+                    false,
+                    self.guide_height_m(&spline.id, spline.layer),
+                )
             }
         };
         let extras = Extras {
             collider: false,
             collision_layer: spline.layer,
             lamp: None,
+            mount: None,
             strings: vec![
                 ("spline", spline.id.clone()),
                 ("material", Material::Steel.name().to_owned()),
@@ -836,12 +1467,22 @@ impl Builder<'_> {
         let tris = geom::triangulate(&outline)
             .ok_or_else(|| GenError::new(&e, "the shape cannot be triangulated"))?;
         let mut mesh = Mesh::default();
-        mesh.flat(&outline, &tris, mm_to_m(INSERT_LIFT_MM));
-        let mat = self.materials.index(materials::insert(rgb));
+        let part = self.part(&e);
+        let lift = part.and_then(|p| p.fields.lift).unwrap_or(INSERT_LIFT_MM);
+        mesh.flat(&outline, &tris, mm_to_m(lift));
+        let mut finish = materials::insert(rgb);
+        if let Some(p) = part
+            && let Some(m) = &p.material
+            && (m.def.id != "insert_lens" || self.base.materials.iter().any(|d| d.id == m.def.id))
+        {
+            finish = kit::flat_material(&m.def);
+        }
+        let mat = self.materials.index(finish);
         let extras = Extras {
             collider: false,
             collision_layer: 0,
             lamp: Some(ins.lamp.clone()),
+            mount: None,
             strings: Vec::new(),
         };
         self.push(e, mesh, mat, extras)?;
@@ -896,15 +1537,34 @@ impl Builder<'_> {
             };
             return Err(GenError::new(kind, message));
         }
-        let warnings = entry::layer_exit_warnings(&table.layer_transitions, &self.nodes);
-        let glb = glb::write(&self.nodes, &self.materials.list);
+        let mut warnings = entry::layer_exit_warnings(&table, &self.nodes);
+        warnings.extend(self.sweep_warnings);
+        let art = self.art.then(|| glb::PlayfieldArt {
+            image_uri: PLAYFIELD_ART_FILE.to_owned(),
+            width_m: mm_to_m(self.layout.playfield.width),
+            length_m: mm_to_m(self.layout.playfield.length),
+        });
+        let textures = &self.materials.textures;
+        let glb = if textures.images.is_empty() && textures.uvs.is_empty() {
+            match &art {
+                None => glb::write(&self.nodes, &self.materials.list),
+                Some(a) => glb::write_with_art(&self.nodes, &self.materials.list, Some(a)),
+            }
+        } else {
+            glb::write_textured(&self.nodes, &self.materials.list, art.as_ref(), textures)
+        };
         let json = glb
             .get(12..16)
             .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         if u64::from(json) > self.limits.max_json_bytes {
-            // Name the kind with the most nodes: it carries most of the JSON.
-            let (kind, count) =
-                most_common_kind(self.nodes.iter().map(|n| n.name.as_str()), "layout.toml");
+            // Name the kind with the most nodes: it carries most of the JSON
+            // (a visual node follows its owner, so only owners are counted).
+            let owners = self
+                .nodes
+                .iter()
+                .map(|n| n.name.as_str())
+                .filter(|n| !n.starts_with(VISUAL_PREFIX));
+            let (kind, count) = most_common_kind(owners, "layout.toml");
             return Err(GenError::new(
                 kind,
                 format!(
@@ -916,6 +1576,7 @@ impl Builder<'_> {
         }
         Ok(GeneratedTable {
             glb,
+            tuning: None,
             table,
             table_toml,
             warnings,
@@ -1067,3 +1728,435 @@ fn insert_outline(shape: InsertShape, c: [f64; 2], size: f64) -> Vec<[f64; 2]> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod art_tests {
+    //! #109 KP-028: the playfield art on the generated playfield, and `generate` unchanged.
+
+    use super::*;
+    use pin_assetgen::TableMeta;
+    use pin_assetgen::art::{Image, title_band_mm};
+
+    const SHIPPED: [&str; 4] = ["apex_circuit", "sky_deck", "greybox", "feature_lab"];
+
+    /// SHA-256 of `generate`'s glb and `table_toml` for the shipped tables,
+    /// recorded from origin/main 18d6ef8 before #109 changed the writer.
+    /// Recomputed for the layouts at 2694c433 with authored finishes and Sky Deck's falcon_hit.
+    /// The collider-only GLBs match 2694c433 on all four tables.
+    const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
+        // #118 KP-037: re-recorded for the Apex Circuit v2 sources (fix
+        // round 2: the closed top, the right-orbit gate and its coil; CI
+        // fix: lamp colours, `gi_top_left` and the sling plastics moved).
+        (
+            "apex_circuit",
+            "9ce008d1bee2bdb3548d4f033e74bc556416d8635f50e65c970de0ebf52868f6",
+            "6fe520170de8ce8100af97144ee2a2cbab705571627e57295e24bfd59712cfa1",
+        ),
+        (
+            "sky_deck",
+            "e9afe94cdb99763ac18c680e5276021f678a132408a0f7eb3408c0bdf6fb68fc",
+            "012751052c7765bbce30868ba9f1b2797ac8c2e49f8bd8745dbd410c7c5ba1cd",
+        ),
+        (
+            "greybox",
+            "e96d65f6e68f815627dca1d7d5be27cb131c8443ecf10ebac6d122ea90c7a0ff",
+            "50d5e272ffc0922d31b114f46b18db0c0a7e809252e947523d8859cd736c4d0d",
+        ),
+        (
+            "feature_lab",
+            "4e41d4520165139aaca06a1723b1adaf9b53d07f918408e7af9a7e21c34ce493",
+            "95eda848aaca3eff794a101539843396134a55e597fe18d73e316117c2af8517",
+        ),
+    ];
+
+    fn shipped(name: &str) -> (LayoutManifest, TableManifest) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tables")
+            .join(name);
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let layout = parse_layout(&read("layout.toml")).unwrap();
+        let base = TableManifest::from_toml_str(&read("table.toml")).unwrap();
+        (layout, base)
+    }
+
+    /// The kit meta `pin_tablegen build` uses: title `meta.name`, palette
+    /// `meta.palette`, seed 0.
+    fn meta_of(base: &TableManifest) -> TableMeta {
+        TableMeta {
+            title: base.meta.name.clone(),
+            palette: base
+                .meta
+                .palette
+                .iter()
+                .map(|c| crate::backbox::parse_hex(c).unwrap())
+                .collect(),
+            seed: 0,
+        }
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let d =
+            std::env::temp_dir().join(format!("pin_tablegen_art_{tag}_{}_{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Writes the art bundle (glb, table.toml, kit) of a shipped table into
+    /// a fresh folder and loads its glb.
+    fn art_bundle(
+        name: &str,
+    ) -> (
+        std::path::PathBuf,
+        GeneratedTable,
+        pin_assets::GltfScene,
+        LayoutManifest,
+        TableManifest,
+    ) {
+        let (layout, base) = shipped(name);
+        let g = generate_with_art(&layout, &base).unwrap();
+        let dir = scratch(name);
+        write_bundle(&g, &dir).unwrap();
+        pin_assetgen::generate_kit_for_layout(&meta_of(&base), &layout, &base, &dir).unwrap();
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        let scene = pin_assets::load_gltf(&vfs, PLAYFIELD_FILE).unwrap();
+        (dir, g, scene, layout, base)
+    }
+
+    /// Plain generation matches the recorded GLB and manifest for every shipped table.
+    #[test]
+    fn generate_is_unchanged() {
+        for (t, glb, toml) in PRE_ART_DIGESTS {
+            let (l, b) = shipped(t);
+            let g = generate(&l, &b).unwrap();
+            assert_eq!(pin_assetgen::sha256_hex(&g.glb), glb, "{t} glb");
+            assert_eq!(
+                pin_assetgen::sha256_hex(g.table_toml.as_bytes()),
+                toml,
+                "{t} table.toml"
+            );
+        }
+    }
+
+    /// And acceptance "Asset hashes stable; IDs resolve": the art
+    /// bundle has the same nodes, extras, splines and table.toml as
+    /// `generate`; two builds are byte-identical; `img_playfield` is
+    /// `art/playfield.png`, the glb's image uri; the `playfield_art`
+    /// material's image is the layout's size at 1 px/mm, the floor uses
+    /// that material (#427 KP-181), and every other node keeps `generate`'s
+    /// material.
+    #[test]
+    fn generate_with_art_matches_generate() {
+        for t in SHIPPED {
+            let (dir, g, scene, layout, base) = art_bundle(t);
+            let plain = generate(&layout, &base).unwrap();
+            assert_eq!(g.table_toml, plain.table_toml, "{t}");
+            assert_eq!(g.table, plain.table, "{t}");
+            assert_eq!(g.warnings, plain.warnings, "{t}");
+            let pdir = scratch(&format!("{t}_plain"));
+            write_bundle(&plain, &pdir).unwrap();
+            let p = pin_assets::load_gltf(&pin_assets::Vfs::open(&pdir).unwrap(), PLAYFIELD_FILE)
+                .unwrap();
+            assert_eq!(p.meshes.len(), scene.meshes.len(), "{t}");
+            for (a, b) in p.meshes.iter().zip(&scene.meshes) {
+                assert_eq!(a.name, b.name, "{t}");
+                assert_eq!(a.positions, b.positions, "{t} {}", a.name);
+                assert_eq!(a.indices, b.indices, "{t} {}", a.name);
+                assert_eq!(a.extras, b.extras, "{t} {}", a.name);
+                if a.name == glb::FLOOR_NODE {
+                    assert_eq!(p.materials[a.material.unwrap()].name, "wood", "{t}");
+                    assert_eq!(b.material, Some(scene.materials.len() - 1), "{t}");
+                    assert!(!b.uvs.is_empty(), "{t} floor UVs");
+                    continue;
+                }
+                assert_eq!(a.material, b.material, "{t} {}", a.name);
+                assert_eq!(
+                    p.materials[a.material.unwrap()],
+                    scene.materials[b.material.unwrap()],
+                    "{t} {}",
+                    a.name
+                );
+                assert_eq!(
+                    b.uvs.is_empty(),
+                    !(b.name == "floor" || b.name.starts_with("decks[")),
+                    "{t} {}",
+                    b.name
+                );
+            }
+            let json = {
+                let n = u32::from_le_bytes(g.glb[12..16].try_into().unwrap()) as usize;
+                String::from_utf8(g.glb[20..20 + n].to_vec()).unwrap()
+            };
+            assert!(json.contains(&format!(
+                "\"images\":[{{\"uri\":\"{PLAYFIELD_ART_FILE}\"}}]"
+            )));
+            let kit = pin_assetgen::KitManifest::read(&dir).unwrap();
+            assert_eq!(kit.get("img_playfield").unwrap().path, PLAYFIELD_ART_FILE);
+            let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
+            let floor_mat = &scene.materials[floor.material.unwrap()];
+            assert_eq!(floor_mat.name, glb::ART_MATERIAL, "{t}");
+            assert!(floor_mat.base_color_image.is_some(), "{t}");
+            assert_eq!(floor.extras.material, Some(pin_core::Material::Wood), "{t}");
+            let mat = scene
+                .materials
+                .iter()
+                .find(|m| m.name == glb::ART_MATERIAL)
+                .unwrap();
+            assert_eq!(mat.base_color, [1.0, 1.0, 1.0, 1.0], "{t}");
+            let img = &scene.images[mat.base_color_image.unwrap()];
+            assert_eq!(
+                (img.width, img.height),
+                (
+                    layout.playfield.width.round() as u32,
+                    layout.playfield.length.round() as u32
+                ),
+                "{t}"
+            );
+            // A second build is byte-identical.
+            let dir2 = scratch(&format!("{t}_again"));
+            let g2 = generate_with_art(&layout, &base).unwrap();
+            write_bundle(&g2, &dir2).unwrap();
+            pin_assetgen::generate_kit_for_layout(&meta_of(&base), &layout, &base, &dir2).unwrap();
+            for f in [
+                PLAYFIELD_FILE,
+                PLAYFIELD_ART_FILE,
+                "assets.toml",
+                TABLE_FILE,
+            ] {
+                assert_eq!(
+                    std::fs::read(dir.join(f)).unwrap(),
+                    std::fs::read(dir2.join(f)).unwrap(),
+                    "{t} {f}"
+                );
+            }
+            for d in [dir, dir2, pdir] {
+                std::fs::remove_dir_all(d).unwrap();
+            }
+        }
+    }
+
+    /// The floor's texture mapping inverted: pixel centre `(c + 0.5, r +
+    /// 0.5)` of a `w × h` image to playfield mm, through the floor's UVs.
+    struct UvFrame {
+        /// u = a[0] x + a[1], v = b[0] y + b[1] (x, y in mm).
+        a: [f64; 2],
+        b: [f64; 2],
+        w: f64,
+        h: f64,
+    }
+
+    impl UvFrame {
+        fn new(floor: &pin_assets::MeshData, w: u32, h: u32) -> UvFrame {
+            let p = &floor.positions;
+            let uv = &floor.uvs;
+            // Vertices 0 (0, 0) and 2 (w, l) of the floor rectangle.
+            let x = |i: usize| f64::from(p[i][0]) * 1000.0;
+            let y = |i: usize| f64::from(p[i][1]) * 1000.0;
+            let au = (f64::from(uv[2][0]) - f64::from(uv[0][0])) / (x(2) - x(0));
+            let bv = (f64::from(uv[2][1]) - f64::from(uv[0][1])) / (y(2) - y(0));
+            UvFrame {
+                a: [au, f64::from(uv[0][0]) - au * x(0)],
+                b: [bv, f64::from(uv[0][1]) - bv * y(0)],
+                w: f64::from(w),
+                h: f64::from(h),
+            }
+        }
+        /// Image pixel coordinates (continuous) to playfield mm.
+        fn to_mm(&self, c: f64, r: f64) -> [f64; 2] {
+            let (u, v) = (c / self.w, r / self.h);
+            [(u - self.a[1]) / self.a[0], (v - self.b[1]) / self.b[0]]
+        }
+        /// Playfield mm to image pixel coordinates (continuous).
+        fn to_px(&self, x: f64, y: f64) -> [f64; 2] {
+            [
+                (self.a[0] * x + self.a[1]) * self.w,
+                (self.b[0] * y + self.b[1]) * self.h,
+            ]
+        }
+    }
+
+    fn rgb_at(img: &pin_assets::ImageData, c: i64, r: i64) -> [u8; 3] {
+        let o = (r as usize * img.width as usize + c as usize) * 4;
+        [img.rgba8[o], img.rgba8[o + 1], img.rgba8[o + 2]]
+    }
+
+    /// Acceptance "top-down render" for the shipped tables: the art under
+    /// each insert (the bounding box of its exact lamp-colour stroke, mapped
+    /// through the floor's UVs back to mm) lies within 1 mm of the insert's
+    /// mesh; the title band's mean colour seen from above (the floor
+    /// textured through its UVs, sampled at 0.5 mm) matches the image's
+    /// mean over the band within 5 %.
+    #[test]
+    fn acceptance_inserts_and_title_band_on_the_floor() {
+        let mut checked = 0;
+        for t in SHIPPED {
+            let (dir, _, scene, layout, base) = art_bundle(t);
+            let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
+            // The art image is the `playfield_art` material's, which the
+            // floor uses (#427 KP-181), and its UVs map the image.
+            let mat = scene
+                .materials
+                .iter()
+                .find(|m| m.name == glb::ART_MATERIAL)
+                .unwrap();
+            let img = &scene.images[mat.base_color_image.unwrap()];
+            let f = UvFrame::new(floor, img.width, img.height);
+            for m in scene.meshes.iter().filter(|m| m.extras.lamp.is_some()) {
+                let lamp = m.extras.lamp.as_deref().unwrap();
+                let rgb = base
+                    .lamps
+                    .iter()
+                    .find(|l| l.id == lamp)
+                    .and_then(|l| l.color.as_deref())
+                    .and_then(materials::parse_hex)
+                    .unwrap_or([255, 255, 255]);
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for p in &m.positions {
+                    for k in 0..2 {
+                        let v = f64::from(p[k]) * 1000.0;
+                        lo[k] = min_f64(lo[k], v);
+                        hi[k] = max_f64(hi[k], v);
+                    }
+                }
+                let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                // The stroke reaches 3 mm out; search 1.5 mm further.
+                let reach = 4.5;
+                let a = f.to_px(lo[0] - reach, hi[1] + reach);
+                let b = f.to_px(hi[0] + reach, lo[1] - reach);
+                let (mut c0, mut r0, mut c1, mut r1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+                for r in (a[1] as i64).max(0)..=(b[1] as i64).min(i64::from(img.height) - 1) {
+                    for c in (a[0] as i64).max(0)..=(b[0] as i64).min(i64::from(img.width) - 1) {
+                        if rgb_at(img, c, r) == rgb {
+                            (c0, r0, c1, r1) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r));
+                        }
+                    }
+                }
+                assert!(c0 <= c1, "{t} {}: no stroke of {rgb:?}", m.name);
+                let mid = f.to_mm((c0 + c1 + 1) as f64 / 2.0, (r0 + r1 + 1) as f64 / 2.0);
+                let d = [mid[0] - centre[0], mid[1] - centre[1]];
+                assert!(
+                    libm::sqrt(d[0] * d[0] + d[1] * d[1]) <= 1.0,
+                    "{t} {}: art centre {mid:?}, mesh centre {centre:?}",
+                    m.name
+                );
+                checked += 1;
+            }
+            // Title band: the image's own mean over the band's pixels, and the
+            // mean of the textured floor sampled from above.
+            let band = title_band_mm(&layout);
+            let (pa, pb) = (
+                f.to_px(f64::from(band[0]), f64::from(band[3])),
+                f.to_px(f64::from(band[2]), f64::from(band[1])),
+            );
+            let mut img_sum = [0.0f64; 3];
+            let mut n = 0.0;
+            for r in (pa[1] as i64)..(pb[1] as i64) {
+                for c in (pa[0] as i64)..(pb[0] as i64) {
+                    let p = rgb_at(img, c, r);
+                    for k in 0..3 {
+                        img_sum[k] += f64::from(p[k]);
+                    }
+                    n += 1.0;
+                }
+            }
+            let mut view_sum = [0.0f64; 3];
+            let mut m = 0.0;
+            let mut y = f64::from(band[1]) + 0.25;
+            while y < f64::from(band[3]) {
+                let mut x = f64::from(band[0]) + 0.25;
+                while x < f64::from(band[2]) {
+                    let p = f.to_px(x, y);
+                    let px = rgb_at(img, p[0] as i64, p[1] as i64);
+                    for k in 0..3 {
+                        view_sum[k] += f64::from(px[k]);
+                    }
+                    m += 1.0;
+                    x += 0.5;
+                }
+                y += 0.5;
+            }
+            for k in 0..3 {
+                let (a, b) = (img_sum[k] / n, view_sum[k] / m);
+                assert!(
+                    (a - b).abs() <= 0.05 * max_f64(a, 1.0),
+                    "{t}: band channel {k}: image {a}, view {b}"
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        assert!(checked >= 4, "{checked} inserts checked");
+    }
+
+    /// `pin_tablegen build` writes `generate_with_art`'s glb and the layout
+    /// art of `generate_kit_for_layout` (title `meta.name`, palette
+    /// `meta.palette`, seed 0).
+    #[test]
+    fn build_writes_the_art_bundle() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/feature_lab");
+        let dir = scratch("build");
+        crate::backbox::build_from(&src, &dir).unwrap();
+        let (layout, base) = shipped("feature_lab");
+        // The physical entrance cup and its rim are part of the playfield
+        // only when the backbox VUK has been resolved (#442).
+        let bb = crate::backbox::parse_backbox_layout(
+            &std::fs::read_to_string(src.join("backbox_layout.toml")).unwrap(),
+        )
+        .unwrap();
+        let merged = crate::backbox::generate_backbox(&bb.backbox, &base).unwrap();
+        let g = generate_with_art(&layout, &merged.table).unwrap();
+        assert_eq!(std::fs::read(dir.join(PLAYFIELD_FILE)).unwrap(), g.glb);
+        let art = pin_assetgen::art::playfield_from_layout(&meta_of(&base), &layout, &base);
+        assert_eq!(
+            std::fs::read(dir.join(PLAYFIELD_ART_FILE)).unwrap(),
+            art.to_png().unwrap()
+        );
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        assert!(pin_assets::load_gltf(&vfs, PLAYFIELD_FILE).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The JSON budget still applies to the art glb.
+    #[test]
+    fn art_json_budget() {
+        let (layout, base) = shipped("greybox");
+        let g = generate_with_art(&layout, &base).unwrap();
+        let json = u64::from(u32::from_le_bytes(g.glb[12..16].try_into().unwrap()));
+        let limits = |max_json_bytes| GltfLimits {
+            max_json_bytes,
+            ..GltfLimits::default()
+        };
+        assert!(generate_inner(&layout, &base, limits(json), true, true).is_ok());
+        let e = generate_inner(&layout, &base, limits(json - 1), true, true).unwrap_err();
+        assert!(e.message.contains("JSON"), "{e}");
+        // The plain glb is smaller: it fits the art budget minus one.
+        assert!(generate_inner(&layout, &base, limits(json - 1), true, false).is_ok());
+    }
+
+    /// R11: bounded random bytes through the layout parser, then the art
+    /// generator and `generate_with_art`, never panic.
+    #[test]
+    fn random_bytes_through_parse_and_art() {
+        let (_, base) = shipped("greybox");
+        let meta = meta_of(&base);
+        let mut rng = pin_assetgen::rng::Pcg32::new(109, 28);
+        let seed = "schema_version = 1\n[playfield]\nwidth = 300.0\nlength = 500.0\nwall_height = 20.0\n\
+                    [[inserts]]\nlamp = \"x\"\nposition = [100.0, 100.0]\nshape = \"arrow\"\nsize = 18.0\n";
+        for i in 0..400 {
+            let mut bytes = seed.as_bytes().to_vec();
+            for _ in 0..1 + i % 8 {
+                let k = rng.below(bytes.len() as u32) as usize;
+                bytes[k] = rng.below(256) as u8;
+            }
+            if i % 50 == 0 {
+                bytes = (0..rng.below(256)).map(|_| rng.below(256) as u8).collect();
+            }
+            if let Ok(lay) = parse_layout_bytes(&bytes) {
+                let img: Image = pin_assetgen::art::playfield_from_layout(&meta, &lay, &base);
+                assert!(img.width >= 1 && img.height >= 1);
+                let _ = generate_with_art(&lay, &base);
+            }
+        }
+    }
+}

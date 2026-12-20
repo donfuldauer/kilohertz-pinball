@@ -16,8 +16,7 @@
 //! # `backbox_layout.toml`
 //!
 //! The block lives in its own file next to `layout.toml` (the
-//! `layout.toml` schema is closed, `deny_unknown_fields`; DECISIONS.md "5.5 —
-//! Backbox layout block"). Units: mm and degrees, like `layout.toml`.
+//! `layout.toml` schema is closed, `deny_unknown_fields`). Units: mm and degrees, like `layout.toml`.
 //!
 //! ```toml
 //! schema_version = 1
@@ -66,13 +65,12 @@
 //! (the output is unchanged by this option). With `outline` the panel is
 //! that polygon (3..=1024 points, either winding, non-zero area, not
 //! self-intersecting, bounding box 100..=1000 mm each way); `width` and
-//! `height` stay required and must equal its bounding box within 0.01 mm
-//! (DECISIONS.md "5.5 — backbox outline and walls (spec-test ruling)").
+//! `height` stay required and must equal its bounding box within 0.01 mm.
 //! Each wall is a polyline of 2..=1024 points, not all equal. Errors name
 //! `backbox.outline`, `backbox.outline[i]` (a bad point) or
 //! `backbox.walls[i]`.
 //!
-//! # Frames (DECISIONS.md "5.5 — Backbox vertical-plane convention")
+//! # Frames
 //!
 //! The **backbox frame** (`backbox.glb`, the `[backbox]` camera, metres in
 //! the glb): origin at `origin`, `x` across (= table `x`), `z` world-up,
@@ -130,7 +128,8 @@ mod outline;
 mod tests;
 
 pub use cli::{
-    VUK_LATERAL_M_S, VUK_RISE_M_S, aim_backbox_vuk, build_from, parse_hex, run_build_cli, vuk_eject,
+    VUK_LATERAL_M_S, VUK_RISE_M_S, aim_backbox_vuk, build_from, build_from_hd, parse_hex,
+    run_build_cli, vuk_eject,
 };
 pub use outline::{
     MAX_OUTLINE_POINTS, MIN_OUTLINE_AREA_MM2, OUTLINE_FIT_TOLERANCE_MM, ZERO_SIZE_MM,
@@ -158,7 +157,7 @@ pub const BACKBOX_SCENE_FILE: &str = "backbox.glb";
 pub const BACKBOX_COLLIDERS_FILE: &str = "backbox_colliders.glb";
 /// Id prefix of every generated backbox `table.toml` entry.
 pub const BACKBOX_PREFIX: &str = "tablegen:backbox.";
-/// Default backbox collision layer (mask bit 4, PLAN §2.1).
+/// Default backbox collision layer (mask bit 4).
 pub const DEFAULT_BACKBOX_LAYER: u8 = 4;
 /// Smallest glass-to-back depth, mm: a 27 mm ball plus 3 mm clearance.
 pub const MIN_DEPTH_MM: f32 = 30.0;
@@ -241,7 +240,7 @@ pub struct BackboxLayout {
     /// Glass to back panel, mm.
     pub depth: f32,
     /// Collision layer index (4..=7, default 4; layers 0-3 belong to the
-    /// playfield, upper deck, wireform and subway, PLAN §5.5).
+    /// playfield, upper deck, wireform and subway).
     #[serde(default = "default_layer")]
     pub collision_layer: u8,
     /// `[[backbox.flippers]]`.
@@ -344,7 +343,7 @@ impl BackboxFrame {
     /// The frame at `origin_mm` (table frame) for a playfield pitched by
     /// `pitch_deg`.
     pub fn new(origin_mm: [f32; 3], pitch_deg: f32) -> Self {
-        // −pitch about x, with `libm` for platform-independent bits (D9).
+        // −pitch about x, with `libm` for platform-independent bits.
         let half = -0.5 * pitch_deg.to_radians();
         BackboxFrame {
             origin_m: Vec3::from(origin_mm) * 1.0e-3,
@@ -728,6 +727,67 @@ fn bat_mesh(shape: &BatShape, depth: f32, height: f32) -> Mesh {
     m
 }
 
+/// The atomic motif uses the printed robot on the translite as its backdrop.
+/// The back wall still collides in exactly the same place. Its visual is
+/// replaced by separate illuminated indicators on the inside edge of the box.
+fn atomic_finish(nodes: &mut Vec<Node>, mats: &mut Vec<FlatMaterial>, layer: u8) {
+    let Some(i) = nodes.iter().position(|node| node.name == "backbox.back") else {
+        return;
+    };
+    let rear = nodes.remove(i);
+    let [mut x, mut y, mut z] = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for &p in &rear.mesh.positions {
+        x = min_f32(x, p[0]);
+        y = min_f32(y, p[1]);
+        z = min_f32(z, p[2]);
+        for j in 0..3 {
+            hi[j] = max_f32(hi[j], p[j]);
+        }
+    }
+    let w = hi[0] - x;
+    let h = hi[2] - z;
+    // Dark enamel behind a luminous turquoise edge. Leave the bat and
+    // ball bright so a player can follow them against the illustration.
+    mats[MAT_WOOD].base_color = [0.021, 0.064, 0.13, 1.0];
+    mats[MAT_BAT].base_color = [1.0, 0.55, 0.023, 1.0];
+    for (name, color) in [
+        ("edge", [0.035, 0.85, 0.82, 1.0]),
+        ("signal", [0.44, 0.17, 0.95, 1.0]),
+    ] {
+        let mut mesh = Mesh::default();
+        let mut stripe = |l: f32, b: f32, r: f32, t: f32| {
+            let p = |u: f32, v: f32| [x + u * w, y - 0.0005, z + v * h];
+            mesh.quad(p(l, b), p(r, b), p(r, t), p(l, t), [0.0, -1.0, 0.0]);
+        };
+        if name == "edge" {
+            stripe(0.0, 0.0, 0.015, 1.0);
+            stripe(0.985, 0.0, 1.0, 1.0);
+            stripe(0.015, 0.98, 0.985, 1.0);
+        } else {
+            for row in 0..8 {
+                let a = 0.20 + row as f32 * 0.091;
+                stripe(0.024, a, 0.048, a + 0.058);
+                stripe(0.952, a, 0.976, a + 0.058);
+            }
+        }
+        nodes.push(Node {
+            name: format!("backbox.trim.{name}"),
+            mesh,
+            material: mats.len(),
+            collider: false,
+            collision_layer: layer,
+            strings: Vec::new(),
+        });
+        mats.push(FlatMaterial {
+            name,
+            base_color: color,
+            metallic: 0.1,
+            roughness: 0.4,
+        });
+    }
+}
+
 /// Generates the backbox of `layout` against the base `table.toml`.
 pub fn generate_backbox(
     layout: &BackboxLayout,
@@ -760,7 +820,7 @@ pub fn generate_backbox(
         return Err(gen_err(
             "backbox.collision_layer",
             format!(
-                "layer {layer} must be 4..=7 (layers 0–3 are the playfield, upper deck, wireform and subway; PLAN §5.5)"
+                "layer {layer} must be 4..=7 (layers 0–3 are the playfield, upper deck, wireform and subway)"
             ),
         ));
     }
@@ -1218,6 +1278,8 @@ pub fn generate_backbox(
         threshold_speed_m_s: None,
         inertia_kg_m2: None,
         damping_per_s: None,
+        friction_rad_s2: None,
+        scatter_scale: None,
         eject_speed_m_s: None,
         exit_layer: Some(layer),
         exit_offset: Some((exit - vuk).to_array()),
@@ -1268,8 +1330,14 @@ pub fn generate_backbox(
     let table = TableManifest::from_toml_str(&table_toml)
         .map_err(|err| gen_err("table.toml", format!("does not parse back: {err}")))?;
     let mats = materials();
+    let mut scene_materials = mats.to_vec();
+    if outline.is_none()
+        && base.theme.as_ref().and_then(|theme| theme.motif.as_deref()) == Some("atomic")
+    {
+        atomic_finish(&mut scene_nodes, &mut scene_materials, layer);
+    }
     Ok(GeneratedBackbox {
-        scene_glb: glb::write("backbox", &scene_nodes, &mats),
+        scene_glb: glb::write("backbox", &scene_nodes, &scene_materials),
         colliders_glb: glb::write("backbox_colliders", &collider_nodes, &mats),
         colliders,
         frame,

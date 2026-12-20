@@ -727,16 +727,20 @@ pub(super) fn transitions(w: &World<'_>, balls: &[Ball], sink: &mut Sink) {
 /// to a layer without an exit zone over unsupported area, about no
 /// particular ball. Each layer's support list is built once.
 pub(super) fn layer_exits(world: &World<'_>, sink: &mut Sink) {
-    use crate::layout::entry::{Support, layer_exit_findings};
+    use crate::layout::entry::{Support, layer_exit_findings, powered_return};
     let transitions = &world.table.manifest.layer_transitions;
-    let findings = layer_exit_findings(transitions, |layer| {
-        world
-            .tris
-            .iter()
-            .filter(|t| t.layer == layer)
-            .filter_map(|t| Support::new(t.p.map(|q| q.to_array())))
-            .collect()
-    });
+    let findings = layer_exit_findings(
+        transitions,
+        |layer| {
+            world
+                .tris
+                .iter()
+                .filter(|t| t.layer == layer)
+                .filter_map(|t| Support::new(t.p.map(|q| q.to_array())))
+                .collect()
+        },
+        |n, s| powered_return(&world.table.manifest, n, s),
+    );
     for (i, message) in findings {
         sink.warning(Finding {
             feature: Feature::LayerExit,

@@ -863,7 +863,7 @@ mod outline_geometry {
     }
 }
 
-/// REQ-BUILD-003 (R3): the frame's point, direction and composed-rotation
+/// R3: the frame's point, direction and composed-rotation
 /// products go through `pin_physics::quat_ops` and equal the independent glam
 /// value within 1e-6 for several pitched placements.
 #[test]

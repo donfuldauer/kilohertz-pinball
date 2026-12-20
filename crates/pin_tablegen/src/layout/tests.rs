@@ -179,6 +179,8 @@ fn post_and_insert_errors() {
 #[test]
 fn deck_errors() {
     let deck = |layer: u8, outline: Vec<[f32; 2]>| Deck {
+        slope_y: 0.0,
+        window: false,
         layer,
         z: 50.0,
         outline,
@@ -256,7 +258,7 @@ fn lane_and_ramp_errors() {
     );
     lay.ramps[0].entry_width = f32::INFINITY;
     assert_eq!(err(&lay).element, "ramps[0]");
-    // Tester D1: a width that would collapse the entry zone in f32.
+    // Tester: a width that would collapse the entry zone in f32.
     for w in [1.0e-9, 1.0e-6, 0.05] {
         lay.ramps[0].entry_width = w;
         assert_eq!(err(&lay).element, "ramps[0]", "{w}");
@@ -376,7 +378,7 @@ fn would_be(message: &str) -> u64 {
     rest.split(' ').next().unwrap().parse().unwrap()
 }
 
-/// SPEC §4 4.3 (#137, test A): 12,000 inserts whose lamp id is 1,500
+/// #137, test A: 12,000 inserts whose lamp id is 1,500
 /// characters long carry 18,000,000 bytes of lamp extras, over the
 /// loader's 16 MiB glb JSON budget (with 12,001 nodes, under the 16,384
 /// node cap): the error names `inserts`, the JSON size and the node count.
@@ -431,7 +433,7 @@ fn walls_heavy(walls: usize) -> LayoutManifest {
     lay
 }
 
-/// SPEC §4 4.3 (#137, test B): an oversized walls-heavy layout names
+/// #137, test B: an oversized walls-heavy layout names
 /// `walls` (the kind with the most nodes) and its count; exactly at the
 /// budget it generates.
 #[test]
@@ -455,7 +457,7 @@ fn json_budget_names_walls() {
     assert_eq!(would_be(&e.message), json, "{e}");
 }
 
-/// SPEC §4 4.3 (#137, test C): a layout under the budget generates.
+/// #137, test C: a layout under the budget generates.
 #[test]
 fn layout_under_the_budgets_generates() {
     let g = generate(&walls_heavy(20), &base()).unwrap();
@@ -463,7 +465,7 @@ fn layout_under_the_budgets_generates() {
     assert!(g.table_toml.len() < MAX_MANIFEST_BYTES);
 }
 
-/// SPEC §4 4.3 (#137): the kind with the most generated entries: ties go
+/// #137: the kind with the most generated entries: ties go
 /// to the kind that appears first, nothing names the fallback.
 #[test]
 fn most_common_kind_picks_the_majority() {
@@ -492,7 +494,7 @@ fn oversized_base() -> TableManifest {
     b
 }
 
-/// SPEC §4 4.3 (#137): an oversized `table.toml` names the kind with the
+/// #137: an oversized `table.toml` names the kind with the
 /// most generated entries: `table.toml` with none (the base alone), `ramps`
 /// when ramps outnumber lane rails, `lanes` on a tie (lane rails come
 /// first).
@@ -528,7 +530,7 @@ fn table_toml_budget_names_the_kind_with_most_entries() {
     assert!(e.message.contains("(2 lanes entries)"), "{e}");
 }
 
-/// SPEC §4 4.3 (#137): enough long lanes push the generated `table.toml`
+/// #137: enough long lanes push the generated `table.toml`
 /// over the loader's 4 MiB on their own: the error names `lanes` and their
 /// rail count.
 #[test]
@@ -625,14 +627,14 @@ size = 20.0
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
-        /// SPEC §4 4.3, R11 (#137): arbitrary bytes (up to 2,048) never
+        /// R11 (#137): arbitrary bytes (up to 2,048) never
         /// panic the layout parse or the generator.
         #[test]
         fn arbitrary_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..2048)) {
             run(&bytes);
         }
 
-        /// SPEC §4 4.3, R11 (#137): byte-mutated copies of a valid layout
+        /// R11 (#137): byte-mutated copies of a valid layout
         /// (overwrites, inserts and truncation, up to 2,048 bytes) never
         /// panic.
         #[test]
@@ -653,4 +655,134 @@ size = 20.0
             run(&bytes);
         }
     }
+}
+
+#[test]
+fn window_requires_recessed_rectangular_clearance_and_reverse_drainage() {
+    let mut layout = empty();
+    let outline = vec![[82., 270.], [410., 270.], [410., 830.], [82., 830.]];
+    let mut deck = Deck {
+        layer: 1,
+        z: -44.,
+        slope_y: -0.17,
+        window: true,
+        material: Material::Wood,
+        outline,
+    };
+    layout.decks.push(deck.clone());
+    let mut manifest = base();
+    manifest.meta.pitch_deg = 6.5;
+    let built = generate(&layout, &manifest).unwrap();
+    deck.outline.reverse();
+    deck.outline.push(deck.outline[0]);
+    layout.decks[0] = deck.clone();
+    assert_eq!(generate(&layout, &manifest).unwrap().glb, built.glb);
+    for (z, slope_y, window) in [
+        (0., 0., false),
+        (-50., 0., false),
+        (50., -0.17, false),
+        (-29., -0.17, true),
+        (-40., -0.1, true),
+        (-40., 0., true),
+        (-40., f32::NAN, true),
+        (f32::NAN, -0.17, true),
+        (-150., -0.17, true),
+    ] {
+        layout.decks[0] = Deck {
+            z,
+            slope_y,
+            window,
+            ..deck.clone()
+        };
+        assert_eq!(
+            generate(&layout, &manifest).unwrap_err().element,
+            "decks[0]"
+        );
+    }
+    for position in [[83., 830.], [82., 900.], [0., 830.]] {
+        layout.decks[0] = deck.clone();
+        layout.decks[0].outline[0] = position;
+        layout.decks[0].outline[4] = position;
+        assert_eq!(
+            generate(&layout, &manifest).unwrap_err().element,
+            "decks[0]"
+        );
+    }
+}
+
+#[test]
+fn lower_playfield_triangle_normals_match_the_staged_flipper_axis() {
+    let m = window_mesh(
+        "deck",
+        &[[82., 270.], [410., 270.], [410., 830.], [82., 830.]],
+        -44.,
+        -0.17,
+        [514., 1070.],
+        6.5,
+    )
+    .unwrap();
+    assert_eq!(m.indices, [0, 1, 2, 0, 2, 3]);
+    for ([_, y, z], n) in m.positions.into_iter().zip(m.normals) {
+        assert!((z - (-0.044 - 0.17 * (y - 0.27))).abs() < 1e-6);
+        assert!((n[1] - 0.1675955).abs() < 1e-6);
+        assert!((n[2] - 0.985_855_9).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn only_a_wired_supported_lift_can_replace_a_window_exit_zone() {
+    let mut table = TableManifest::from_toml_str(&format!(
+        r#"{BASE}
+[[switches]]
+id = "cup"
+number = 29
+kind = "leaf"
+layer = 1
+[[coils]]
+id = "lift"
+number = 2
+kind = "vuk"
+[[mechs]]
+id = "lift"
+kind = "vuk"
+layer = 1
+coil = "lift"
+switch = "cup"
+position = [246.0, 790.0, -132.4]
+exit_layer = 0
+exit_offset = [0.0, 0.0, 150.0]
+eject_speed_m_s = 1.2
+[[layer_transitions]]
+id = "enter"
+from_layer = 0
+to_layer = 1
+zone = {{min=[210.0,310.0,0.0],max=[265.0,345.0,30.0]}}
+"#
+    ))
+    .unwrap();
+    let mut lay = empty();
+    lay.decks.push(Deck {
+        layer: 1,
+        z: -44.,
+        window: true,
+        slope_y: -0.17,
+        outline: vec![[82., 270.], [410., 270.], [410., 830.], [82., 830.]],
+        material: Material::Wood,
+    });
+    let warnings = |t: &TableManifest| generate(&lay, t).unwrap().warnings.len();
+    assert_eq!(warnings(&table), 0);
+    let lift = table.mechs[0].clone();
+    table.mechs[0].position = Some([246., 790., -112.]);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift.clone();
+    table.mechs[0].exit_layer = Some(1);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift.clone();
+    table.mechs[0].exit_offset = Some([0., 0., 30.]);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift;
+    table.mechs[0].coil = None;
+    assert_eq!(warnings(&table), 1);
+    table.mechs.clear();
+    assert_eq!(warnings(&table), 1);
 }
