@@ -1,13 +1,22 @@
 // post_aa: post-process anti-aliasing (KP-234).
 //
 // Runs at scene size on the tone-mapped, display-encoded image (Rgba8Unorm
-// intermediate), before any render-scale resampling. Luma-based edge
-// detect on display values: a pixel whose centre-and-diagonals luma range is
-// below max(EDGE_MIN, EDGE_REL * brightest) is passed through exactly.
-// Elsewhere the local edge direction comes from the four diagonal lumas and
-// the pixel is blended, in linear light, with bilinear taps along that
-// direction (two inner and two outer taps; the wider blend is dropped when
-// it leaves the neighbourhood's luma range). Every tap is clamped to the
+// intermediate), before any render-scale resampling. A luma edge filter in
+// the manner of FXAA 3.11 (quality preset 39 search steps), on display
+// values, where edge contrast is perceptual. A pixel whose local contrast
+// (centre and its four neighbours) is below max(EDGE_MIN, EDGE_REL *
+// brightest) is passed through exactly. Otherwise the edge orientation comes
+// from second differences of the 3x3 neighbourhood, the edge is followed in
+// both directions (bilinear luma taps between the pixel's row and its
+// neighbour's, at most STEPS taps each way) until the luma pair changes,
+// and the pixel is resampled across the edge by its distance to the nearer
+// end of the span, the estimated coverage, blending the two sides in linear
+// light (bilinear over the four nearest texels). There is no sub-pixel blend: a
+// straight axis-aligned edge has no stairs and passes unchanged. One-pixel
+// strokes and specks (print, text, wires) are not stair steps: a pixel
+// brighter or darker than both its neighbours across the edge, or next to
+// such a stroke (the luma two pixels away returns to its own), passes
+// unchanged, so thin detail keeps its contrast. Every tap is clamped to the
 // image. No temporal data, no uniforms.
 //
 // Entry points: vs_fullscreen (full-screen triangle with the target's UV),
@@ -17,19 +26,19 @@
 // anti-aliased scene-size image to a larger target, filtered in linear
 // light with clamp-to-edge (the bilinear upscaler's filter).
 //
-// WebGL2 (GLSL ES 3.00) compatible: fragment stage only, textureLoad only,
-// straight-line code, no arrays, no derivatives.
+// WebGL2 (GLSL ES 3.00) compatible: fragment stage only, textureLoad and
+// textureSampleLevel with fixed loop bounds, no derivatives.
 
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
+// The chain's linear clamp sampler (the edge search's bilinear taps).
+@group(0) @binding(2) var lin: sampler;
 
 // Pass-through below this luma range, absolute and relative to the
 // brightest tap.
 const EDGE_MIN: f32 = 0.0312;
 const EDGE_REL: f32 = 0.125;
-// Direction normalisation and the longest blend span (pixels).
-const REDUCE_MIN: f32 = 0.0078125;
-const REDUCE_MUL: f32 = 0.125;
-const SPAN_MAX: f32 = 8.0;
+// Edge-search taps each way.
+const STEPS: i32 = 12;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -44,8 +53,9 @@ fn vs_fullscreen(@builtin(vertex_index) i: u32) -> VsOut {
     return VsOut(vec4<f32>(x, y, 0.0, 1.0), vec2<f32>(0.5 * (x + 1.0), 0.5 * (1.0 - y)));
 }
 
+// Luma of a display value.
 fn luma(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
 }
 
 fn srgb_decode(x: vec3<f32>) -> vec3<f32> {
@@ -84,38 +94,119 @@ fn tap(q: vec2<f32>) -> vec3<f32> {
     return mix(top, bottom, f.y);
 }
 
-// The anti-aliased pixel: (display value, 0) when passed through, (linear
-// value, 1) when blended.
+// Search step lengths (pixels) of quality preset 39.
+fn search_step(i: i32) -> f32 {
+    if (i < 5) { return 1.0; }
+    if (i == 5) { return 1.5; }
+    if (i < 10) { return 2.0; }
+    if (i == 10) { return 4.0; }
+    return 8.0;
+}
+
+// Luma of texel `p`, clamped to the image.
+fn luma_at(p: vec2<i32>) -> f32 {
+    return luma(texel(p));
+}
+
+// Bilinear luma at `uv` (0..1 over the image).
+fn luma_uv(uv: vec2<f32>) -> f32 {
+    return luma(textureSampleLevel(src_tex, lin, uv, 0.0).rgb);
+}
+
+// The anti-aliased pixel at `frag`: (display value, 0) when it passes
+// through, (linear value, 1) when it is resampled across an edge.
 fn post_aa(frag: vec2<f32>) -> vec4<f32> {
+    let inv = 1.0 / vec2<f32>(textureDimensions(src_tex));
     let p = vec2<i32>(floor(frag));
-    let m = texel(p);
-    let nw = texel(p + vec2<i32>(-1, -1));
-    let ne = texel(p + vec2<i32>(1, -1));
-    let sw = texel(p + vec2<i32>(-1, 1));
-    let se = texel(p + vec2<i32>(1, 1));
-    let lm = luma(m);
-    let lnw = luma(nw);
-    let lne = luma(ne);
-    let lsw = luma(sw);
-    let lse = luma(se);
-    let hi = max(lm, max(max(lnw, lne), max(lsw, lse)));
-    let lo = min(lm, min(min(lnw, lne), min(lsw, lse)));
+    let centre = texel(p);
+    let m = luma(centre);
+    var n = luma_at(p + vec2<i32>(0, -1));
+    var s = luma_at(p + vec2<i32>(0, 1));
+    let e = luma_at(p + vec2<i32>(1, 0));
+    let w = luma_at(p + vec2<i32>(-1, 0));
+    let hi = max(max(max(n, s), max(e, w)), m);
+    let lo = min(min(min(n, s), min(e, w)), m);
     if (hi - lo < max(EDGE_MIN, hi * EDGE_REL)) {
-        return vec4<f32>(m, 0.0);
+        return vec4<f32>(centre, 0.0);
     }
-    // Along the edge: perpendicular to the luma gradient.
-    var dir = vec2<f32>((lsw + lse) - (lnw + lne), (lnw + lsw) - (lne + lse));
-    let reduce = max((lnw + lne + lsw + lse) * 0.25 * REDUCE_MUL, REDUCE_MIN);
-    let scale = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
-    dir = clamp(dir * scale, vec2<f32>(-SPAN_MAX), vec2<f32>(SPAN_MAX));
-    let c = vec2<f32>(p) + vec2<f32>(0.5);
-    let a = 0.5 * (tap(c - dir * (1.0 / 6.0)) + tap(c + dir * (1.0 / 6.0)));
-    let b = 0.5 * a + 0.25 * (tap(c - dir * 0.5) + tap(c + dir * 0.5));
-    // The neighbourhood's linear luma range.
-    let llo = luma(srgb_decode(vec3<f32>(lo)));
-    let lhi = luma(srgb_decode(vec3<f32>(hi)));
-    let lb = luma(b);
-    return vec4<f32>(select(b, a, lb < llo || lb > lhi), 1.0);
+    let nw = luma_at(p + vec2<i32>(-1, -1));
+    let ne = luma_at(p + vec2<i32>(1, -1));
+    let sw = luma_at(p + vec2<i32>(-1, 1));
+    let se = luma_at(p + vec2<i32>(1, 1));
+    // Orientation: a horizontal edge (luma changes along y) when the
+    // second differences across rows dominate.
+    let edge_h = abs(nw + sw - 2.0 * w) + 2.0 * abs(n + s - 2.0 * m) + abs(ne + se - 2.0 * e);
+    let edge_v = abs(nw + ne - 2.0 * n) + 2.0 * abs(w + e - 2.0 * m) + abs(sw + se - 2.0 * s);
+    let horizontal = edge_h >= edge_v;
+    if (!horizontal) {
+        n = w;
+        s = e;
+    }
+    var length_sign = select(inv.x, inv.y, horizontal);
+    let grad_n = n - m;
+    let grad_s = s - m;
+    let pair_n = abs(grad_n) >= abs(grad_s);
+    let gradient = max(abs(grad_n), abs(grad_s));
+    if (pair_n) {
+        length_sign = -length_sign;
+    }
+    let luma_nn = select(s, n, pair_n) + m;
+    // A one-pixel stroke: M itself (both neighbours across the edge on the
+    // same side of it), or the neighbour M pairs with (the luma beyond it
+    // returns to M's).
+    let ridge = grad_n * grad_s > 0.0 && min(abs(grad_n), abs(grad_s)) >= 0.5 * gradient;
+    let across = select(vec2<i32>(1, 0), vec2<i32>(0, 1), horizontal) * select(1, -1, pair_n);
+    let beyond = luma_at(p + 2 * across);
+    if (ridge || abs(beyond - m) < 0.25 * gradient) {
+        return vec4<f32>(centre, 0.0);
+    }
+    let pos_m = (vec2<f32>(p) + vec2<f32>(0.5)) * inv;
+    var pos_b = pos_m;
+    if (horizontal) {
+        pos_b.y += 0.5 * length_sign;
+    } else {
+        pos_b.x += 0.5 * length_sign;
+    }
+    let along = select(vec2<f32>(0.0, inv.y), vec2<f32>(inv.x, 0.0), horizontal);
+    var pos_n = pos_b - along * search_step(0);
+    var pos_p = pos_b + along * search_step(0);
+    let half_nn = 0.5 * luma_nn;
+    var end_n = luma_uv(pos_n) - half_nn;
+    var end_p = luma_uv(pos_p) - half_nn;
+    let threshold = 0.25 * gradient;
+    var done_n = abs(end_n) >= threshold;
+    var done_p = abs(end_p) >= threshold;
+    for (var i = 1; i < STEPS; i = i + 1) {
+        if (done_n && done_p) {
+            break;
+        }
+        if (!done_n) {
+            pos_n -= along * search_step(i);
+            end_n = luma_uv(pos_n) - half_nn;
+            done_n = abs(end_n) >= threshold;
+        }
+        if (!done_p) {
+            pos_p += along * search_step(i);
+            end_p = luma_uv(pos_p) - half_nn;
+            done_p = abs(end_p) >= threshold;
+        }
+    }
+    let dst_n = select(pos_m.y - pos_n.y, pos_m.x - pos_n.x, horizontal);
+    let dst_p = select(pos_p.y - pos_m.y, pos_p.x - pos_m.x, horizontal);
+    let m_below = m - half_nn < 0.0;
+    let good_n = (end_n < 0.0) != m_below;
+    let good_p = (end_p < 0.0) != m_below;
+    let span = dst_n + dst_p;
+    let good = select(good_p, good_n, dst_n < dst_p);
+    let offset = select(0.0, 0.5 - min(dst_n, dst_p) / max(span, 1e-12), good);
+    var pos = pos_m;
+    if (horizontal) {
+        pos.y += offset * length_sign;
+    } else {
+        pos.x += offset * length_sign;
+    }
+    // Resample in linear light (the coverage blend of the two sides).
+    return vec4<f32>(tap(pos * vec2<f32>(textureDimensions(src_tex))), 1.0);
 }
 
 @fragment

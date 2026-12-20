@@ -22,7 +22,8 @@ fn ctx() -> Option<&'static GpuContext> {
 const N: u32 = 128;
 
 /// Stair-step error of FXAA over the hard edge, at most this fraction of
-/// the unfiltered error (root mean square against exact coverage).
+/// the unfiltered error (root mean square against the displayed exact
+/// coverage).
 const EDGE_ERROR_FACTOR: f64 = 0.6;
 /// Thin strokes keep at least this fraction of their luma variance.
 const STROKE_VARIANCE_KEPT: f64 = 0.85;
@@ -121,9 +122,21 @@ fn edge(slope: f64, c: f64) -> (Vec<f64>, HdrImage) {
     (cover, img)
 }
 
-/// Root mean square of (display value − coverage) over the pixels within
-/// two pixels of the edge (away from the image border), and the number
-/// of those pixels with an intermediate value (neither black nor white).
+/// The sRGB display value (0..1) of linear value `c`.
+fn srgb_encode(c: f64) -> f64 {
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Root mean square of (display value − display value of the exact
+/// coverage) over the pixels within two pixels of the edge (away from the
+/// image border), and the number of those pixels with an intermediate
+/// value (neither black nor white). The reference is the area coverage in
+/// linear light, displayed: what PostAa's linear-light blend and an MSAA
+/// resolve aim at.
 fn edge_error(img: &LdrImage, cover: &[f64], slope: f64, c: f64) -> (f64, usize) {
     let mut sum = 0.0;
     let mut n = 0.0;
@@ -136,7 +149,7 @@ fn edge_error(img: &LdrImage, cover: &[f64], slope: f64, c: f64) -> (f64, usize)
                 continue;
             }
             let v = value(img, x, y);
-            let e = v - cover[(y * N + x) as usize];
+            let e = v - srgb_encode(cover[(y * N + x) as usize]);
             sum += e * e;
             n += 1.0;
             let byte = img.at(x, y)[1];

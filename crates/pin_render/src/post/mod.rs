@@ -159,9 +159,11 @@ impl Default for MotionBlurConfig {
 pub enum AaMode {
     /// None.
     Off,
-    /// Post-process anti-aliasing: a luma-based edge-detect and
-    /// edge-directed blend of the tone-mapped image (one extra pass, no
-    /// multisampling, no temporal data).
+    /// Post-process anti-aliasing: a luma-based edge-detect on the
+    /// tone-mapped image, an edge-end search along each stair step and a
+    /// linear-light blend across the edge by the estimated coverage
+    /// (one extra pass, no multisampling, no temporal data). One-pixel
+    /// strokes pass unchanged.
     PostAa,
     /// MSAA 2× in the PBR pass, hardware-resolved.
     Msaa2,
