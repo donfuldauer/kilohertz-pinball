@@ -1307,7 +1307,11 @@ proof against the parent), the Feature Lab launch-gate probe (it started
 Circuit and Feature Lab (16 bytes each, the table hash, except the
 Feature Lab bot recording, whose inputs changed from 1,468 to 1,300
 bytes) and 13 pin_web golden files, in which only the extension hash and
-`fnv` changed and the state hash did not. A lone steel ball's 4 s path
+`fnv` changed and the state hash did not. That holds for the gate
+renderer commit (`22d21b76`), which changed only the extension hash and
+`fnv`, with the state hashes identical. The commit that made the gates
+one-way (`05b0adfc`) did change the state hash in 8 goldens, as
+expected, because the gates change play. A lone steel ball's 4 s path
 keeps its digest, `0x03a908c0eaab085b`, with and without an untouched
 gate on the table.
 
@@ -1432,8 +1436,12 @@ behaving correctly: from rest a bat moves 5 ticks after its coil
 energises, and a re-press 51 ticks after release, onto the falling bat,
 takes 11. The harness now compares the traced presses with the presses
 sent and the holds and gaps with the plan, marks a mismatch INVALID, and
-repeats the run up to three times. No check or limit changed. A
-headless test now pins the 5-tick and 11-tick figures.
+repeats the run up to three times. No latency limit changed, but the
+input-hygiene check was wrong in one respect: it treats a press the app
+lost as contaminated input and retries, where a lost press is a failure
+of the app. This is being fixed so that a lost press fails the run.
+<!-- hygiene fix: see "After verification" -->
+A headless test now pins the 5-tick and 11-tick figures.
 
 ### Windows ports of the Linux-only tests
 
@@ -1567,15 +1575,27 @@ over all 28 table pairs. Sheets are in `look/` (before) and
 | Pairwise difference, minimum / mean | Before | After |
 | --- | --- | --- |
 | Print title | 0.000 / 0.360 | 0.446 / 0.711 |
-| Print label | 0.000 / 0.000 | 0.354 / 0.484 |
+| Print label | 0.000 / 0.000 | 0.331 / 0.478 |
 | Print card | 0.114 / 0.507 | 0.477 / 0.667 |
 | Print border | 0.000 / 0.000 | 0.655 / 0.838 |
 | Display drawn mask (minimum) | 0.000 | 0.400 |
 | Display glyph (minimum) | 0.000 | 0.807 |
 
+The figures are re-measured at `14b1d705` from the `look_tables` test
+output (`cargo test -p pin_assetgen --test look_tables -- --nocapture`):
+title 0.446 / 0.711, label 0.331 / 0.478, card 0.477 / 0.667, border
+0.655 / 0.838. An earlier draft of this table gave 0.354 / 0.484 for the
+label; that was wrong. The test's floors on the worst pair (one minus
+the overlap of the two tables' shapes) are 0.30 for the title, 0.25 for
+the label, 0.35 for the card and 0.50 for the border, so the label
+minimum of 0.331 clears its floor of 0.25 by 0.08.
+
 The first print version made titles fuse and smeared labels at 1080p.
 Two tests written for the fix failed on it: letter and word spacing (472
-lines failed) and labels no less legible than plain ones at 0.5 px/mm
+lines failed at a word-gap factor of 3; the test's factor is now 2.5,
+since 3 was tried and monospaced hands cannot meet it; the `c7eefcbd`
+body records the change from 3 to 2.5, and the test's own comment says 2.5
+still reads as a break in monospaced type) and labels no less legible than plain ones at 0.5 px/mm
 (47 labels failed). Both pass now. High frame time is unchanged by the
 finishes (1.988 to 1.988 ms).
 
@@ -1617,6 +1637,12 @@ At `65f548c1` three defects turned up that the test suite had passed.
   play at any preset. Windowed after the fix, RTX 4070, DX12: max frame
   gap 18.62, 17.77 and 17.95 ms; key to photon p50 / p99 14.5 / 23.1,
   17.4 / 25.2 and 16.0 / 24.7 ms (Low, Medium, High); no dropped ticks.
+  Two runs are kept. `final/fix3/windowed1_first_run` (High max gap
+  27.61 ms; p99 23.9 / 25.3 / 27.2 ms) passed all three presets but its
+  top-level verdict was FAIL on the key-timestamps step ("event 0 never
+  arrived"), which the run attributed to focus interference.
+  `final/fix3/windowed2` is the clean PASS whose figures are the ones
+  given above.
 - **WebGL2 in real Chrome crashed at High.** The sample-mask pipelines
   write `gl_SampleMask`, which GLSL ES 3.00 does not have. Chrome on
   ANGLE with D3D11 on the RTX 4070 aborted; CI's SwiftShader accepts the
@@ -1693,8 +1719,24 @@ On the merged tree (`7b9acb5e`):
 | Web size, brotli | n/a | 2,661,259 B (WebGPU) and 3,189,663 B (WebGL2) against 3.0 and 3.5 MiB |
 
 The two RTX failures are the reel-fields test and
-`pixel_identity_with_base_commit`. Both fail identically on main
-`9dd1bf5d` on this card, so they are inherited, not caused by this branch.
+`pixel_identity_with_base_commit`. Both show the same failure on main
+`9dd1bf5d` on this card. The independent verification (below) checked the
+detail: the reel test fails with the same message on both. The identity
+test's baselines differ between the two (main's was captured at
+`751280e`, this branch's was re-captured on `034ff8a0`), and the maximum
+channel difference is 1 to 4 on both. Main's own exact shadows-off test
+also fails on the RTX 4070: one differing channel at one half-float step
+at (91, 80) in scenes 0 to 2, and two channels in scene 3. That supports
+the hardware bound used for the shadows-off test above. So the two
+failures are inherited, not caused by this branch.
+
+The windowed run's raw output is kept in `final/third_pass_windowed/`
+(`windowed.txt`, the top-level `summary.txt`, and for each preset
+`summary.txt` and `latency_trace.csv`): verdict PASS, 133, 135 and 129
+presses at Low, Medium and High, 0 stalled, 0 dropped of 59,999 ticks, key
+to photon p50 / p99 15.1 / 23.4, 16.5 / 24.1 and 16.2 / 24.4 ms. The
+max frame gaps of 19.2 / 17.8 / 18.1 ms in the table above are as
+reported by that run; the harness summary files do not print them.
 
 ### WebGL2 at 31 fps: reflection probes drew every face in full
 
@@ -1713,7 +1755,17 @@ refresh the page settled at every other refresh.
 The unculled capture predates this branch: main was already dropping
 about 5 % of frames. This branch's render work made each probe face
 dearer, and that is what tipped WebGL2 from about 5 % dropped frames to
-a steady 30 fps. Medium, real Chrome, three runs of 20 s:
+a steady 30 fps. Medium, real Chrome, three runs of 20 s. The raw runs are kept in
+`final/webgl_history/` (per-build `*-timer2-summary.txt`, traces,
+captures and gzipped benchmark JSON), and each figure below was checked
+against those summaries. Checked: main 56.80 fps / 192 rejected; branch
+start 47.44 / 754; `05b0adfc` 42.77 / 1,035; `85fe5d17` 30.28 / 1,784;
+`7b9acb5e` 31.74 / 1,697 (`head-timer2-summary.txt`); the fix 60.00 / 0.
+The `22d21b76` row has no summary file that maps to it cleanly: the nearest
+are `e2-timer2-summary.txt` (34.68 fps, 1,521 rejected) and
+`preglsoft-timer2-summary.txt` (1,522 rejected, but that run ended in a
+runtime error and has no fps row). That row is as reported by the
+investigation, without a kept raw run for the exact figure.
 
 | Commit | WebGL2 Medium fps | Rejected draws |
 | --- | --- | --- |
@@ -1762,7 +1814,15 @@ within 3.0 and 3.5 MiB. Raw results and captures are in
 - **Optional headroom on WebGL2.** Two costs remain that do not limit
   the frame rate now: the focus shadow-map pass draws without culling,
   and the GL path changes per-draw state often.
-- **Two RTX-only test failures inherited from main** (above).
+- **Two RTX-only test failures inherited from main** (above): the same
+  failure on main `9dd1bf5d` on this card.
+- **Some playfield lettering sits under ramps and wireforms from the
+  player's view** (for example the mid-field title and two labels on
+  Apex Circuit, one each on Feature Lab and Night Post). This predates
+  the look batch's lettering and is a layout matter, not a rendering one.
+- **Five reflection tests assume the compact native path and fail on
+  native OpenGL on Windows**, before and after this branch. It is not a
+  shipped configuration.
 - **One flaky test.** `uv_mesh_flags_raise_no_validation_error` failed
   once under parallel load on the RTX and passed alone and in the later
   full run.
@@ -1779,4 +1839,87 @@ stops after a nudge, and sub-stepped slings and plunger. There is no
 measured evidence to justify changing every recorded trajectory for
 any of them.
 
-<!-- verdict pending: independent verification -->
+### Independent verification at `14b1d705`
+
+An independent verifier checked this branch at `14b1d705`. Verdict: pass,
+with findings (the findings are recorded under the headings that follow
+and under "After verification"). Its own gate numbers:
+
+| Check | Result |
+| --- | --- |
+| Full suite on lavapipe (software Vulkan) | 9,119 of 9,119 passed (39 skipped) |
+| Full suite on the card, adapter "NVIDIA GeForce RTX 4070 (Dx12, DiscreteGpu)" | 9,099 of 9,101 passed; the two failures are the inherited ones above |
+| Windowed run, RTX 4070, DX12 | PASS. Max frame gap 19.39 / 19.03 / 17.74 ms (Low, Medium, High); key to photon p50 / p99 15.0 / 23.3, 16.8 / 24.6 and 17.2 / 24.2 ms; key timestamps to receipt p50 0.13 ms, max 0.73 ms over 40 events; 0 dropped ticks |
+| Web size, brotli | 2,661,494 B (WebGPU) and 3,190,923 B (WebGL2) against 3.0 and 3.5 MiB |
+| Replay hash | stable over 10 runs |
+
+The verifier's windowed run is kept in `final/verifier_windowed/`
+(`ver_windowed.log`, the summary and each preset's `summary.txt` and
+`latency_trace.csv`). The max frame gaps are as the verifier reported
+them; the kept summaries record the key-to-photon, timestamp and dropped
+tick figures.
+
+**What the reference images do and do not guard.** The image references
+render with shadows off and no quality preset, and the comparison is a
+mean absolute difference of at most 3/255 on lavapipe and 8/255 on other
+adapters. The new rendering is therefore guarded by feature-level tests
+and not by a whole-table reference at Medium or High: `shadows_soft_gpu_tests`,
+`gl_soft_shadow_gpu`, `pbr_glsl_variants`, `coat_reflection_gpu_tests`,
+`swept_gpu_tests`, `bat_sweep_gpu`, `post_dither_gpu`, the probe-cull
+byte-identity test, the preset wiring asserts in `quality.rs`, and
+`materials.rs` with the lamp constants test. Whole-frame Medium and High
+references are being added; they are recorded under "After verification".
+
+**Not verified.** The verifier did not check coverage, the Linux windowed
+latency run, the sound-latency numbers beyond what the commit bodies say,
+or the 54 Windows test ports one by one. It checked the gate soak and the
+real-Chrome benchmark from the recorded evidence only, not by re-running
+them.
+
+### After verification
+
+Two items are in progress and will be recorded here: the input-hygiene
+fix so that a lost press fails the windowed run, and whole-frame Medium
+and High reference images. Until they land green, the statements above
+about those two items describe intent, not result.
+
+### Where returns stand
+
+This section argues from the evidence recorded above and goes no further.
+
+**Visual.** The last render round (R2) kept four changes, the gate pose
+and the three kept rows of its table, and rejected three on measurement.
+The anisotropic print footprint gained nothing measurable: far-third
+gradient 28.59 against 26.52 for a 4K reference, and 28.64 (+0.2%) at
+8:1, with no headroom. Room lights in the glass lowered the ball's
+contrast, by 2.5, 6.1, 11.4 and 20.5% for veils of 2, 5, 10 and 20%.
+Post reflections in the lacquer moved the playfield by a median of 1 to
+2 levels even when the whole environment reflection was removed, so three
+posts subtend far less. Frame time has some headroom left: High uses about 1.97 of its
+2.6 ms at 720p, leaving about 0.63 ms. The work after R2 in this batch found
+defects, not new visible gains: hardware rounding in the dither and
+shadows-off tests, a stall of 1.7 to 2.0 s at the first flipper press, a
+WebGL2 crash at High and a halving of the WebGL2 frame rate. Effort has
+moved from gain to verification. The per-table look was the last change
+a player notices at a glance.
+
+**Physics.** The third physics round's remaining candidates are the ones
+under "Still deliberately not done": rubber spin reversal, wall materials
+other than wood, a cabinet that stops after a nudge, and sub-stepped
+slings and plunger. None has a measurement to justify changing every
+recorded trajectory. The filmed rubber observations are thirteen
+contacts at 0.35 to 1.21 m/s with no visible trend in the ratio, and
+the footage stops at 1.21 m/s and 30 Hz, so a loss law for faster
+contact would have no measurement behind it. The gate soak shows 0 stuck,
+0 endless, 0 escaped and 0 non-finite in 1,000 games per skill on four
+tables (Apex Circuit, Deep Current, Feature Lab, Sky Deck), and 20 of 20
+replays identical.
+
+**What would reopen the work.** Measured real-footage evidence for one of
+the items not done, or a whole-table reference image that shows a
+regression.
+
+On this evidence both tracks have reached significantly diminishing
+returns, subject to the items under "After verification" landing green.
+
+<!-- after-verification results: see subsection above -->
