@@ -1696,11 +1696,72 @@ The two RTX failures are the reel-fields test and
 `pixel_identity_with_base_commit`. Both fail identically on main
 `9dd1bf5d` on this card, so they are inherited, not caused by this branch.
 
+### WebGL2 at 31 fps: reflection probes drew every face in full
+
+In real Chrome (ANGLE on D3D11, RTX 4070, 1280x720 at 60 Hz) WebGL2 ran
+Medium and High at about 31 fps while Low and WebGPU held 60. The cause
+was the reflection-probe capture: each ball's probe draws the scene into
+six cube faces, and on the browser and OpenGL paths every face drew
+every item. The renderer already had a per-face test that skips a draw
+lying wholly beyond one side plane of the face, but it was switched on
+only for Metal on macOS, the scope of the issue that added it. The
+compact native Windows path culls through its own exact clip. In a
+Medium frame 2,304 of 2,862 draws were probe faces. The browser
+renderer keeps one frame in flight, so once a frame cost more than one
+refresh the page settled at every other refresh.
+
+The unculled capture predates this branch: main was already dropping
+about 5 % of frames. This branch's render work made each probe face
+dearer, and that is what tipped WebGL2 from about 5 % dropped frames to
+a steady 30 fps. Medium, real Chrome, three runs of 20 s:
+
+| Commit | WebGL2 Medium fps | Rejected draws |
+| --- | --- | --- |
+| main `9dd1bf5d` | 56.8 | 192 |
+| branch start `ae57c33b` | 47.4 | 754 |
+| `05b0adfc` | 42.8 | 1,035 |
+| `22d21b76` | about 34.6 | 1,522 |
+| `85fe5d17` | 30.3 | 1,784 |
+| `7b9acb5e` | 31.7 | 1,697 |
+| `e020b4ee` (this fix) | 60.00 | 0 |
+
+The fix (`e020b4ee`) turns the side-plane test on for every probe face
+outside the compact path: Metal, OpenGL, WebGL2, browser WebGPU and any
+native fallback. The test does not depend on the backend. It bounds the
+box through the same matrices as the vertex shader, widens it by more
+than the rounding of both CPU and GPU, uses only the x and y side
+planes (never depth, whose range differs between APIs) and skips a draw
+only when the whole box is beyond one of them, so a skipped draw could
+not have covered a sample. A GPU test renders every face of a scene with
+items straddling the face seams with and without the cull and finds the
+bytes identical (RTX 4070 on DX12, Vulkan and OpenGL, and lavapipe).
+
+Real Chrome, Run all, same machine idle, before (`1f5d5ab6`, the same
+renderer as `7b9acb5e`) and after (`e020b4ee`):
+
+| Backend, preset | fps before | fps after | Rejected before / after | Host ms per draw, p50, before / after |
+| --- | --- | --- | --- | --- |
+| WebGL2 Low | 60.00 | 60.00 | 0 / 0 | 1.40 / 1.40 |
+| WebGL2 Medium | 31.51 | 60.00 | 1,711 / 0 | 12.0 / 6.0 |
+| WebGL2 High | 31.29 | 60.00 | 1,724 / 0 | 11.9 / 6.2 |
+| WebGPU Low | 60.00 | 60.00 | 0 / 0 | 0.8 / 0.8 |
+| WebGPU Medium | 59.95 | 59.93 | 3 / 4 | 6.6 / 5.8 |
+| WebGPU High | 59.95 | 59.95 | 3 / 3 | 6.7 / 5.7 |
+
+The captures are pixel-identical before and after on both backends at
+all three presets (0 of 921,600 pixels differ). The WebGL2 GPU time per
+frame fell from 14.5 to 7.7 ms at Medium and from 14.9 to 8.1 ms at
+High. The native Windows path is unchanged: at 720p on DX12 the High GPU
+time p50 is 1.940, 1.964 and 1.978 ms (budget 2.6). Web module sizes
+after the fix, brotli: 2,661,402 B (WebGPU) and 3,191,199 B (WebGL2),
+within 3.0 and 3.5 MiB. Raw results and captures are in
+`target/fidelity-batch3/final/probe_cull/`.
+
 ### Known open items
 
-- **WebGL2 at Medium and High runs at about 31 fps in real Chrome on the
-  RTX 4070** (31.15 and 31.04 fps; WebGPU is at 60). The cause is not
-  established.
+- **Optional headroom on WebGL2.** Two costs remain that do not limit
+  the frame rate now: the focus shadow-map pass draws without culling,
+  and the GL path changes per-draw state often.
 - **Two RTX-only test failures inherited from main** (above).
 - **One flaky test.** `uv_mesh_flags_raise_no_validation_error` failed
   once under parallel load on the RTX and passed alone and in the later
@@ -1718,4 +1779,4 @@ stops after a nudge, and sub-stepped slings and plunger. There is no
 measured evidence to justify changing every recorded trajectory for
 any of them.
 
-<!-- verdict pending: WebGL2 frame-rate investigation and independent verification -->
+<!-- verdict pending: independent verification -->
