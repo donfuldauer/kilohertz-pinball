@@ -151,6 +151,7 @@ pub fn render_offscreen(adapter: &Adapter) -> Result<Vec<u8>, String> {
 
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("target"),
         size: wgpu::Extent3d {
             width: SIZE,
