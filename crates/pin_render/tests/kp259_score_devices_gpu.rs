@@ -19,7 +19,10 @@
 //! compares renders of pre-existing scenes with `fixtures/kp259/baseline/`,
 //! captured on the base commit 751280e with `PIN_UPDATE_BASELINE=1` and
 //! `KP259_BASELINE_OUT=<dir>` (this file copied into a detached worktree of the
-//! base commit). In normal runs it compares and never writes.
+//! base commit). In normal runs it compares and never writes. The comparison is
+//! exact on llvmpipe (where the baselines were captured) and toleranced on other
+//! rasterisers (max channel diff <= 8 and mean |delta| <= 0.25/255), because
+//! Metal and WARP round the unchanged default shader path by 1-5 code values.
 #![cfg(feature = "gpu-tests")]
 
 use pin_core::SceneId;
@@ -1150,8 +1153,20 @@ fn render_case(ctx: &GpuContext, c: &BaseCase) -> RgbaImage {
     draw(ctx, &m, 10_000 + age, BASE_W, BASE_H)
 }
 
+/// Largest per-channel difference accepted on a non-llvmpipe adapter. Observed
+/// rasteriser rounding on Metal and WARP is 1-5 code values; 8 leaves headroom
+/// yet still rejects a real colour change of a few percent (> 8/255).
+const NON_REFERENCE_MAX_DIFF: u8 = 8;
+
+/// Largest mean |delta| per channel (RGBA bytes, in code values) accepted on a
+/// non-llvmpipe adapter. Observed noise is at most 4.6 % of pixels at 1-5 codes
+/// (worst case bound about 0.1), so 0.25 leaves headroom.
+const NON_REFERENCE_MEAN_DIFF: f64 = 0.25;
+
 /// Backward compatible: every pre-existing device configuration and the existing
-/// instrument tables' score scenes render byte-identically to the base commit.
+/// instrument tables' score scenes render byte-identically to the base commit on
+/// llvmpipe (the reference rasteriser) and identically up to rasteriser rounding
+/// (see the constants above) on other adapters.
 #[test]
 fn pixel_identity_with_base_commit() {
     let Some(ctx) = ctx("pixel_identity_with_base_commit") else {
@@ -1168,6 +1183,9 @@ fn pixel_identity_with_base_commit() {
     };
     let cases = baseline_cases();
     assert!(cases.len() >= 20);
+    let info = ctx.adapter_info();
+    // Baselines were captured on llvmpipe: exact there, toleranced elsewhere.
+    let exact = info.name.to_lowercase().contains("llvmpipe");
     let mut failures = Vec::new();
     for c in &cases {
         let img = render_case(ctx, c);
@@ -1200,13 +1218,37 @@ fn pixel_identity_with_base_commit() {
             .zip(img.pixels.chunks(4))
             .filter(|(a, b)| a != b)
             .count();
-        if max != 0 {
-            failures.push(format!("{}: {n} px differ, max channel diff {max}", c.name));
+        let sum: u64 = want
+            .as_raw()
+            .iter()
+            .zip(&img.pixels)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        let mean = sum as f64 / img.pixels.len().max(1) as f64;
+        let ok = if exact {
+            max == 0
+        } else {
+            max <= NON_REFERENCE_MAX_DIFF && mean <= NON_REFERENCE_MEAN_DIFF
+        };
+        if !ok {
+            failures.push(format!(
+                "{}: {n} px differ, max channel diff {max}, mean |delta| {mean:.4}/255",
+                c.name
+            ));
         }
     }
     assert!(
         failures.is_empty(),
-        "not pixel-identical to the base commit:\n{}",
+        "not pixel-identical to the base commit on adapter '{}' ({:?}, {}):\n{}",
+        info.name,
+        info.backend,
+        if exact {
+            "exact".to_string()
+        } else {
+            format!(
+                "tolerance: max diff <= {NON_REFERENCE_MAX_DIFF}, mean <= {NON_REFERENCE_MEAN_DIFF}"
+            )
+        },
         failures.join("\n")
     );
 }
