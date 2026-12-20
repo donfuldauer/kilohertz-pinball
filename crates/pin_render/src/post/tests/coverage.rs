@@ -24,6 +24,12 @@ fn magnification_preserves_a_dark_edge_next_to_a_glint() {
     };
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut post = PostChain::new(ctx, 2, 1, format).unwrap();
+    // The composite's own magnification: the bilinear upscaler (the
+    // default edge-adaptive one resamples in a pass of its own).
+    post.set_upscale(crate::post::UpscaleConfig {
+        upscaler: crate::post::Upscaler::Bilinear,
+        ..crate::post::UpscaleConfig::default()
+    });
     let out = PostChain::new(ctx, 4, 2, format).unwrap();
     let source = HdrImage {
         width: 2,
