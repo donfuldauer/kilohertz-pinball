@@ -2,6 +2,7 @@
 //! displacement test of the StuckBall detector, censored ball times, and
 //! the before/after proof on the pre-fix grey-box (commit 452eedf).
 
+mod generation_support;
 mod sim_support;
 #[path = "fixtures/autoplay/support.rs"]
 mod support;
@@ -366,8 +367,9 @@ fn greybox() -> std::path::PathBuf {
 /// original 2.9 bot: press at the prediction, late-only reaction draw).
 /// fix-2.9-bot-timing changed the shared default timing, which replays a
 /// different game for every seed; the legacy settings keep the pinned trap
-/// games reproducible (docs/decisions/2026-11-18-fix-2.9-bot-timing.md).
+/// games reproducible.
 fn greybox_game(
+    bundle: &std::path::Path,
     game: u32,
     cap: u64,
 ) -> (
@@ -388,15 +390,15 @@ fn greybox_game(
         },
         ..SoakConfig::default()
     };
-    let (s, o) = play_soak_game(&greybox(), &c, game).unwrap();
+    let (s, o) = play_soak_game(bundle, &c, game).unwrap();
     (s, o.findings)
 }
 
 /// Test e: before/after proof. One game per loop class from the
 /// investigator's Gate A1 standard soak on the 452eedf grey-box (which
 /// passed Gate A1 with these games ending at `max_ticks` and no finding):
-/// game 6 (steel ball VUK <-> deck loop), game 82 (powerball bumper_1 <->
-/// orbit guide ping-pong) and game 763 (powerball wedged against the
+/// game 6 (steel ball VUK <-> deck loop), game 76 (powerball bumper_1 <->
+/// orbit guide ping-pong) and game 186 (powerball wedged against the
 /// refiring left sling). History: the sling case moved from game 44 to 334
 /// when the receding-captive fix (6cdb26d) changed simulation output; variant B
 /// of the guide cast contact fix (fix-wireform-flake, user ruling 2026-11-18)
@@ -404,19 +406,36 @@ fn greybox_game(
 /// tick went 72_764 -> 82_935, the bumper loop moved from game 98 to 82 and
 /// the sling pocket from game 334 to 763 (the old games 98 and 334 now drain
 /// to game_over at t55,812 and t39,400). With the new detectors games 82
-/// and 763 are named: the bumper loop as EndlessBall at the 300 s default age
+/// and 756 are named: the bumper loop as EndlessBall at the 300 s default age
 /// limit (before the cap), the sling pocket as StuckBall through the
 /// displacement test. Game 6 now pins the VUK eject scatter breaking the
-/// VUK <-> deck loop (user ruling A3; DECISIONS "w7pre-vuk-scatter").
+/// VUK <-> deck loop (user ruling A3). The #211
+/// Newton end-stop rest rule moved game 6's end tick 82_935 -> 84_586 and the
+/// sling pocket from game 763 to 756 (the old game 763 now drains to game_over
+/// at tick 46_037 with no findings). The KP-147 in-skin guide cast step
+/// bound (#330) moved game 6's end tick 84_586 -> 53_534, the bumper loop
+/// from game 82 to 21 and the sling pocket from game 756 to 29 (the old
+/// games 82 and 756 now end game_over with no findings). With the calibrated flipper stroke
+/// (#277), games 21 and
+/// 29 drain at ticks 45_734 and 81_631. In the same seed-1 legacy soak,
+/// game 76 repeats the bumper loop and game 186 wedges in the sling.
+/// The single-stroke pop and resting-leaf sensor (#499) let all three
+/// games drain. The same soak still catches game 370 coming to rest
+/// at the old upper rail. Exercise the old drive strengths separately.
 #[test]
 fn the_pre_fix_greybox_traps_are_caught_and_named() {
-    let runs = [(6u32, 320_000u64), (82, 330_000), (763, 120_000)];
+    let runs = [
+        (6u32, 320_000u64),
+        (76, 330_000),
+        (186, 120_000),
+        (370, 120_000),
+    ];
     let handles: Vec<_> = runs
         .iter()
         .map(|&(g, cap)| {
             std::thread::Builder::new()
                 .stack_size(pin_sim::cli::SIM_THREAD_STACK_BYTES)
-                .spawn(move || (g, greybox_game(g, cap)))
+                .spawn(move || (g, greybox_game(&greybox(), g, cap)))
                 .unwrap()
         })
         .collect();
@@ -438,16 +457,19 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
         );
         match g {
             6 => {
-                // End tick was 72_764 before variant B of the guide cast fix.
-                // Changed by user ruling A3 (VUK eject scatter, DECISIONS
-                // "w7pre-vuk-scatter"). Before the scatter, every eject was
+                // End tick was 72_764 before variant B of the guide cast fix,
+                // 82_935 before the #211 Newton end-stop rest rule, 84_586
+                // before the KP-147 in-skin guide cast step bound and 53_534
+                // before the #277 coil retune, then 97_843 before #499.
+                // Changed by user ruling A3 (VUK eject scatter). Before the scatter, every eject
+                // was
                 // identical, the steel ball looped VUK <-> deck to the cap
                 // (MaxTicks) and was named as one EndlessBall ("vuk_sw x").
                 // With the scatter the same seed's ejects differ, the loop
                 // breaks, and the game drains to game_over well before the
                 // cap with no EndlessBall and nothing naming the VUK.
                 assert_eq!(summary.end, GameEnd::GameOver, "game 6: {findings:?}");
-                assert_eq!(summary.ticks, 82_935, "game 6 end tick");
+                assert_eq!(summary.ticks, 60_595, "game 6 end tick");
                 assert!(
                     findings.iter().all(|f| f.kind != FindingKind::EndlessBall),
                     "game 6: {findings:?}"
@@ -459,38 +481,71 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                     "game 6: {findings:?}"
                 );
             }
-            82 => {
-                // As before the fix, the game runs on to the cap; now the
-                // trapped ball is named on the way.
-                assert_eq!(summary.end, GameEnd::MaxTicks);
-                let e: Vec<_> = findings
-                    .iter()
-                    .filter(|f| f.kind == FindingKind::EndlessBall)
-                    .collect();
-                assert_eq!(e.len(), 1, "game 82: {findings:?}");
-                assert!(e[0].detail.contains("longer than the 300000 ms limit"));
-                assert_eq!(e[0].subject, "bumper_1_ring");
+            76 | 186 => {
+                assert_eq!(summary.end, GameEnd::GameOver, "game {g}: {findings:?}");
+                assert_eq!(summary.ticks, if g == 76 { 51_039 } else { 46_779 });
+                assert!(findings.is_empty(), "game {g}: {findings:?}");
             }
-            763 => {
-                let s: Vec<_> = findings
-                    .iter()
-                    .filter(|f| f.kind == FindingKind::StuckBall)
-                    .collect();
-                assert_eq!(s.len(), 1, "game 763: {findings:?}");
-                assert!(
-                    s[0].detail.contains("within one ball diameter"),
-                    "{}",
-                    s[0].detail
-                );
-                // Named at the pocket between sling_left and the left
-                // inlane wall (`walls[3]`); the investigator found it first
-                // at (110, 243) mm; the contact point named is now (112, 247) mm.
-                assert_eq!(s[0].subject, "walls[3] @ (112, 247, 14) mm");
+            370 => {
                 assert_eq!(summary.end, GameEnd::Stuck);
+                assert_eq!(summary.ticks, 99_241);
+                assert_eq!(findings.len(), 1, "{findings:?}");
+                let f = &findings[0];
+                assert_eq!(f.kind, FindingKind::StuckBall);
+                assert!(f.detail.contains("within one ball diameter (27 mm)"));
+                assert_eq!(f.subject, "walls[0] @ (252, 1039, 14) mm");
             }
             _ => unreachable!(),
         }
     }
+}
+
+/// Replay the high-power loop using table overrides, without changing
+/// the pinned bundle, engine defaults, ball-age threshold or bot.
+#[test]
+fn legacy_drives_reproduce_the_endless_bumper_loop() {
+    let dir = sim_support::scratch_dir("legacy_drives");
+    generation_support::copy_bundle(&greybox(), &dir);
+    let path = dir.join("table.toml");
+    let mut manifest = std::fs::read_to_string(&path).unwrap();
+    for (coil, setting) in [
+        ("bumper_1", "kick_speed_m_s = 1.7"),
+        ("bumper_2", "kick_speed_m_s = 1.7"),
+        ("bumper_3", "kick_speed_m_s = 1.7"),
+        ("sling_left", "force_n = 60.0"),
+        ("sling_right", "force_n = 60.0"),
+    ] {
+        let key = format!("coil = \"{coil}_coil\"");
+        assert_eq!(manifest.matches(&key).count(), 1);
+        manifest = manifest.replace(&key, &format!("{key}\n{setting}"));
+    }
+    std::fs::write(path, manifest).unwrap();
+    let (summary, findings) = on_sim_thread(move || greybox_game(&dir, 76, 330_000));
+    assert_eq!(summary.end, GameEnd::MaxTicks);
+    let loops: Vec<_> = findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::EndlessBall)
+        .collect();
+    assert_eq!(loops.len(), 1, "{findings:?}");
+    assert!(loops[0].detail.contains("longer than the 300000 ms limit"));
+    assert_eq!(loops[0].subject, "bumper_1_ring");
+}
+
+/// Inject a persistent rattle at game 186's former sling pocket. A
+/// correctly rearming leaf no longer sustains it in normal play.
+#[test]
+fn displaced_sling_rattle_still_identifies_the_wall() {
+    let findings = on_sim_thread(|| {
+        driven("greybox_452eedf", 10_010, 10_000, |tick| {
+            let dx = if tick % 2 == 0 { -0.0001 } else { 0.0001 };
+            ([0.107 + dx, 0.241, R], [-dx * 2000., 0., 0.])
+        })
+    });
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let f = &findings[0];
+    assert_eq!(f.kind, FindingKind::StuckBall);
+    assert!(f.detail.contains("within one ball diameter"));
+    assert_eq!(f.subject, "walls[3] @ (107, 241, 14) mm");
 }
 
 // ---------------------------------------------------------------------------

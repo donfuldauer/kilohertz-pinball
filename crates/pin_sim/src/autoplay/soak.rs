@@ -4,7 +4,7 @@
 //! Game `i` simulates with [`game_seed`]`(cfg.seed, i)` and its bot draws
 //! from [`bot_seed`] of that, both fixed hashes of the soak seed and the
 //! game index, so a game does not depend on which thread runs it or in
-//! which order. Each game runs on simulated time only (D8): the loop is
+//! which order. Each game runs on simulated time only: the loop is
 //! `bot.tick(&mut sim); sim.advance(1); monitor.observe(&sim)` until the
 //! game ends ([`GameEnd`]). Results are merged in game order, so the report
 //! is identical for every thread count. The only wall-clock reads are the
@@ -36,8 +36,9 @@ use std::time::Instant;
 use super::bot::{Bot, BotConfig, BotStats, SkillLevel};
 use super::monitor::{DEFAULT_ENDLESS_BALL_TICKS, DEFAULT_STUCK_TICKS, GameMonitor, GameOutcome};
 use super::report::{
-    CounterTotals, Distribution, Finding, FindingKind, GameEnd, GameSummary, ModeCount, SOAK_WIDE,
-    ShotCount, SoakReport, SwitchCount, Timing,
+    CHECKPOINT_TICK, Continuation, CounterTotals, DEFAULT_IDLE_TICKS, Distribution, Finding,
+    FindingKind, GameEnd, GameSummary, ModeCount, SOAK_WIDE, ShotCount, SoakReport, SwitchCount,
+    Timing,
 };
 use super::table::{MODE_PERSIST_PREFIX, TableInfo};
 use crate::cli::SIM_THREAD_STACK_BYTES;
@@ -68,7 +69,8 @@ pub struct SoakConfig {
     /// Tick limit per game.
     pub max_game_ticks: u64,
     /// A game is over after this many ticks without a ball once one has
-    /// been on the table.
+    /// been on the table. At the game limit the rules can also confirm
+    /// completion while this idle window is still in progress.
     pub idle_end_ticks: u64,
     /// A game in which no ball appears within this many ticks ends.
     pub start_timeout_ticks: u64,
@@ -101,8 +103,8 @@ impl Default for SoakConfig {
             seed: DEFAULT_SEED,
             skill: SkillLevel::Standard,
             threads: 1,
-            max_game_ticks: 600_000,
-            idle_end_ticks: 5_000,
+            max_game_ticks: CHECKPOINT_TICK,
+            idle_end_ticks: DEFAULT_IDLE_TICKS,
             start_timeout_ticks: 10_000,
             stuck_ticks: DEFAULT_STUCK_TICKS,
             endless_ball_ticks: DEFAULT_ENDLESS_BALL_TICKS,
@@ -244,11 +246,38 @@ pub fn tick_budget_finding(hist: &TickHistogram, budget_ms: f64) -> Option<Findi
 #[derive(Clone, Debug)]
 struct GameResult {
     summary: GameSummary,
+    continuation: Option<Continuation>,
     outcome: GameOutcome,
     bot: BotStats,
     table_hash: u64,
     /// The game's bot operations, when it was selected for recording.
     recording: Option<GameRecording>,
+}
+
+/// Shared reference-table convention. Read by name because tables assign
+/// different key indices. Do not assume an absent key is a zero.
+fn progress(sim: &Simulation) -> Option<[i64; 3]> {
+    let value = |name| {
+        sim.ids()
+            .get(pin_assets::IdKind::PersistKey, name)
+            .map(|key| sim.persist(key))
+    };
+    Some([value("games_played")?, value("ball")?, value("game_state")?])
+}
+
+/// A final drain can fall inside the last idle window. Only recognize
+/// a newly recorded, terminal game (OVER = 2), never an inter-ball pause.
+fn completed_at_limit(
+    before: Option<[i64; 3]>,
+    after: Option<[i64; 3]>,
+    seen_ball: bool,
+    empty: bool,
+    faulted: bool,
+) -> bool {
+    let (Some([games, 0, 0]), Some([finished, 0, 2])) = (before, after) else {
+        return false;
+    };
+    seen_ball && empty && !faulted && games >= 0 && games.checked_add(1) == Some(finished)
 }
 
 /// Plays game `game` of the soak, reporting the bot's operations to `sink`
@@ -270,7 +299,9 @@ fn play_game<S: GameOpSink>(
         .with_endless_ticks(cfg.endless_ball_ticks);
     mon.observe(&sim);
     let mut idle = 0u64;
+    let before = progress(&sim);
     let mut end = GameEnd::MaxTicks;
+    let mut checkpoint = None;
     while sim.tick() < cfg.max_game_ticks {
         bot.tick_recorded(&mut sim, sink);
         if cfg.measure_timing {
@@ -281,6 +312,9 @@ fn play_game<S: GameOpSink>(
             sim.advance(1);
         }
         mon.observe(&sim);
+        if cfg.max_game_ticks > CHECKPOINT_TICK && sim.tick() == CHECKPOINT_TICK {
+            checkpoint = Some((sim.state_hash(), u64::from(sim.counters().balls_drained)));
+        }
         if sim.balls_in_play() == 0 {
             idle += 1;
         } else {
@@ -300,16 +334,46 @@ fn play_game<S: GameOpSink>(
         }
     }
     if end == GameEnd::MaxTicks {
-        mon.end_at_cap(&sim);
+        // Preserve the hard tick limit, monitor results and replay hash.
+        if completed_at_limit(
+            before,
+            progress(&sim),
+            bot.seen_ball(),
+            sim.balls_in_play() == 0,
+            sim.script_faulted(),
+        ) {
+            end = GameEnd::GameOver;
+        } else {
+            mon.end_at_cap(&sim);
+        }
     }
     let outcome = mon.finish(&sim);
+    let state_hash = sim.state_hash();
+    let continuation = checkpoint.filter(|_| sim.tick() > CHECKPOINT_TICK).map(
+        |(checkpoint_hash, prior_drains)| Continuation {
+            game,
+            checkpoint_tick: CHECKPOINT_TICK,
+            checkpoint_hash,
+            prior_drains,
+            max_ball_ms: outcome
+                .ball_times_ms
+                .iter()
+                .chain(&outcome.censored_ball_times_ms)
+                .copied()
+                .max()
+                .unwrap_or(0) as u64,
+            end_tick: sim.tick(),
+            end_hash: state_hash,
+        },
+    );
     Ok(GameResult {
+        continuation,
         summary: GameSummary {
             game,
             seed,
             ticks: sim.tick(),
             end,
-            state_hash: sim.state_hash(),
+            state_hash,
             score: sim.score(0),
             balls: outcome.ball_times_ms.len() as u32,
         },
@@ -573,6 +637,7 @@ fn merge(
     let mut counters = CounterTotals::default();
     let mut bot = BotStats::default();
     let mut game_list = Vec::with_capacity(played.len());
+    let mut continuations = Vec::new();
     let mut table_hash = 0;
     for g in played {
         for (a, b) in switch_hits.iter_mut().zip(&g.outcome.switch_hits) {
@@ -592,6 +657,7 @@ fn merge(
         counters.add(&g.outcome.counters);
         bot.add(&g.bot);
         table_hash = g.table_hash;
+        continuations.extend(g.continuation);
         game_list.push(g.summary);
     }
     let games = game_list.len();
@@ -724,6 +790,7 @@ fn merge(
         counters,
         bot,
         game_list,
+        continuations,
         timing,
     }
 }
@@ -731,6 +798,26 @@ fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_rules_can_confirm_a_final_drain_inside_the_idle_window() {
+        let start = Some([0, 0, 0]);
+        let end = Some([1, 0, 2]);
+        assert!(completed_at_limit(start, end, true, true, false));
+        for pending in [
+            None,
+            Some([0, 0, 2]),
+            Some([1, 3, 2]),
+            Some([1, 0, 1]),
+            Some([1, 0, 0]),
+        ] {
+            assert!(!completed_at_limit(start, pending, true, true, false));
+        }
+        assert!(!completed_at_limit(None, end, true, true, false));
+        assert!(!completed_at_limit(start, end, false, true, false));
+        assert!(!completed_at_limit(start, end, true, false, false));
+        assert!(!completed_at_limit(start, end, true, true, true));
+    }
 
     #[test]
     fn seeds_are_fixed_hashes() {

@@ -11,7 +11,7 @@
 //! exactly those operations instead ([`GameOp`]), each with the tick it was
 //! applied before, and [`replay_game`] applies the same operations through
 //! the same calls at the same tick boundaries, then advances one tick, with
-//! no bot running. Same binary and machine (D9) gives the same final
+//! no bot running. Same binary and machine gives the same final
 //! [`state_hash`](Simulation::state_hash) and score as the bot game.
 //!
 //! The format is a sibling of the [`Recording`](super::Recording) file
@@ -360,7 +360,16 @@ impl GameRecording {
     }
 }
 
-/// Applies one operation exactly as the bot does.
+/// Applies one recorded bot operation to `sim` exactly as
+/// [`GameRecording::play`] does (for drivers that step the simulation
+/// themselves, e.g. a per-tick hash dump or a web frame loop).
+///
+/// # Errors
+/// [`SimError::UnknownSwitch`] when the table lacks the cabinet switch.
+pub fn apply_game_op(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
+    apply(sim, op)
+}
+
 fn apply(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
     match op {
         GameOp::SetSwitch { input, closed } => sim.set_switch(input.name(), closed),
@@ -614,3 +623,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "game_tests.rs"]
+mod external_tests;

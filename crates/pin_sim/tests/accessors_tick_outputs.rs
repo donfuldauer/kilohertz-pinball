@@ -5,8 +5,8 @@
 //!   load: `on_init`'s), replaced every tick.
 //! * Reading them never changes the simulation: `state_hash` per tick is
 //!   identical with and without reading them, and a scripted run's final
-//!   hash is stable over 10 runs (D9).
-//! * Stepping with them in use does not allocate (D5).
+//!   hash is stable over 10 runs.
+//! * Stepping with them in use does not allocate.
 
 mod sim_support;
 

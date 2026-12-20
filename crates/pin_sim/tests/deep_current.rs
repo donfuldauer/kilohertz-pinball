@@ -1,0 +1,324 @@
+//! Cabinet input only. Keep the same handle through the
+//! entrance, opposing slope, lower bat shot and coil-powered lift.
+#![cfg(feature = "native-backends")]
+mod generation_support;
+use pin_core::{
+    TableManifest,
+    input::{CabinetInput, InputEvent},
+    sim::{SimStep, TICK_NS},
+    snapshot::{BallState, FrameStateSnapshot},
+};
+use pin_sim::{SimConfig, Simulation};
+use std::{fs, path::Path};
+
+fn build(dir: &Path) {
+    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/generations");
+    let src = kit.join("deep_current");
+    let read = |file: &str| fs::read_to_string(src.join(file)).unwrap();
+    let base = TableManifest::from_toml_str(&read("table.toml")).unwrap();
+    let layout = pin_tablegen::layout::parse_layout(&read("layout.toml")).unwrap();
+    let table = pin_tablegen::generate_with_art(&layout, &base).unwrap();
+    fs::create_dir_all(dir).unwrap();
+    pin_tablegen::write_bundle(&table, dir).unwrap();
+    for file in ["rules.lua", "rules.wasm", "layout.toml", "motors.toml"] {
+        fs::copy(src.join(file), dir.join(file)).unwrap();
+    }
+    for file in ["backglass.toml", "glass.toml", "cabinet.toml"] {
+        fs::copy(kit.join("common").join(file), dir.join(file)).unwrap();
+    }
+    fs::create_dir_all(dir.join("display")).unwrap();
+    let meta = pin_assetgen::TableMeta {
+        title: base.meta.name.clone(),
+        palette: vec![[4, 14, 42], [57, 234, 216], [255, 97, 62]],
+        seed: 0,
+    };
+    pin_assetgen::generate_kit_for_layout_hd(&meta, &layout, &base, dir).unwrap();
+    for scene in base.scenes {
+        fs::copy(src.join(&scene.file), dir.join(&scene.file)).unwrap();
+    }
+}
+
+/// Include one sample before capture to catch a snap *onto* the seat, plus
+/// the first landing after leaving the guide. All samples are solver state.
+fn check_lift(samples: &[(u64, BallState, bool)]) {
+    let tick = |i: usize| samples[i].0;
+    let ball = |i: usize| samples[i].1;
+    let pos = |i| glam::Vec3::from_array(ball(i).position_m);
+    let launch = (2..samples.len()).find(|&i| !samples[i].2).unwrap();
+    let outlet = (launch..samples.len())
+        .find(|&i| ball(i).layer == 0)
+        .unwrap();
+    let seat = glam::Vec3::new(0.246, 0.790, -0.1189);
+    assert!(!samples[0].2 && samples[1].2);
+    assert!(samples[launch..].iter().all(|s| !s.2), "recapture");
+    assert!(
+        pos(1).distance(seat) > 0.015,
+        "capture must preserve approach"
+    );
+    eprintln!(
+        "seat {}",
+        tick((1..launch).find(|&i| pos(i).distance(seat) < 1e-6).unwrap())
+    );
+    assert!(tick(launch) - tick(1) >= 399);
+    assert!(pos(launch - 1).distance(seat) < 1e-6);
+    assert_eq!(ball(launch - 1).velocity_m_s, [0.; 3]);
+    let mut peak = 0.0f32;
+    for i in 1..samples.len() {
+        assert_eq!(tick(i), tick(i - 1) + 1);
+        let step = pos(i).distance(pos(i - 1));
+        if step > peak {
+            peak = step;
+        }
+        // Even 1.2 m/s +4% at the lip requires <2.1 m/s at the seat.
+        let bound = if i < launch { 0.0015 } else { 0.0021 };
+        assert!(step < bound, "jump at {}: {step} m", tick(i));
+        if i < launch {
+            assert!(pos(i).distance(seat) <= pos(i - 1).distance(seat) + 1e-6);
+        }
+    }
+    let [vx, vy, vz] = ball(outlet).velocity_m_s;
+    assert!((pos(outlet).z - 0.0176).abs() < 1e-6);
+    assert!((vz - 1.2).abs() < 1.2 * 0.04);
+    assert!(((vx * vx + vy * vy).sqrt() - vz).abs() < 1e-5);
+    let angle = libm::atan2f(vy, vx).to_degrees();
+    assert!(
+        (angle + 117.).abs() <= 4.001,
+        "authored 243° kick and scatter"
+    );
+    // Independent flight time and potential + kinetic energy across the
+    // 136.5 mm lift. The horizontal kick comes from the lip deflector.
+    let g = 9.81 * libm::cosf(6.5_f32.to_radians());
+    let rise = 0.1365;
+    let launch_speed = (vz * vz + 2. * g * rise).sqrt();
+    let time_ms = 1000. * (launch_speed - vz) / g;
+    let flight = tick(outlet) - tick(launch) + 1;
+    assert!((flight as f32 - time_ms).abs() < 1.);
+    for i in launch..outlet {
+        let [x, y, z] = ball(i).position_m;
+        let w = ball(i).velocity_m_s[2];
+        assert!(z > pos(i - 1).z && w > vz && ball(i).layer == 1);
+        assert!(libm::hypotf(x - seat.x, y - seat.y) <= 0.00301);
+        assert!((w * w + 2. * g * (z - seat.z) - launch_speed * launch_speed).abs() < 1e-4);
+    }
+    let rebound = (outlet + 1..samples.len())
+        .find(|&i| ball(i - 1).velocity_m_s[2] < -0.5 && ball(i).velocity_m_s[2] > 0.)
+        .unwrap();
+    assert!(pos(rebound).z >= 0.01349 && pos(rebound).z < 0.0145);
+    eprintln!(
+        "cup {} pulse {} lip {} ({flight} ms vs {time_ms:.3} ms) {vx:.4} {vy:.4} {vz:.4} m/s, rebound {}, peak step {:.4} mm",
+        tick(1),
+        tick(launch),
+        tick(outlet),
+        tick(rebound),
+        peak * 1000.
+    );
+}
+
+const LOWER_SHOT: u64 = 4224;
+
+fn play(dir: &Path, action: bool, flip_below: bool) -> Vec<u64> {
+    use CabinetInput::*;
+    let mut sim = Simulation::load(
+        dir,
+        SimConfig {
+            seed: 1,
+            ..SimConfig::default()
+        },
+    )
+    .unwrap();
+    let mut frame = FrameStateSnapshot::default();
+    let mut trace = Vec::new();
+    let mut first = None;
+    let mut reached = [false; 6];
+    let mut landed = false;
+    let mut cup = None;
+    let mut samples = Vec::new();
+    let mut previous = None;
+    let mut exit = None;
+    for t in 1..=20000 {
+        let event = [
+            (1, Start),
+            (500, Launch),
+            (650, Action),
+            (2676, RightFlipper),
+            (LOWER_SHOT, RightFlipper),
+        ]
+        .into_iter()
+        .find_map(|(tick, key)| {
+            ((key != Action || action)
+                && (tick != LOWER_SHOT || flip_below)
+                && (t == tick || t == tick + 65))
+                .then(|| InputEvent::button((t - 1) * TICK_NS, key, t == tick))
+        });
+        sim.step_1ms(t, event.as_slice(), &mut frame);
+        assert!(!sim.script_faulted(), "tick {t}: {:?}", sim.script_error());
+        if t % 100 == 0 {
+            trace.push(sim.state_hash());
+        }
+        if t == 2000 {
+            assert_eq!(frame.lamps[43], if action { 1. } else { 0. });
+            assert_eq!((frame.lamps[46], frame.lamps[48]), (1., 0.));
+        }
+        if sim.persist(2) == 2 {
+            eprintln!("drain {t}");
+            break;
+        }
+        let Some(&handle) = sim.ball_handles().first() else {
+            continue;
+        };
+        assert_eq!(*first.get_or_insert(handle), handle);
+        let b = sim.ball(handle).unwrap();
+        let [x, y, z] = b.position_m;
+        if !action {
+            assert_eq!(b.layer, 0, "closed gate at {t}");
+            if t == 3000 {
+                return trace;
+            }
+            continue;
+        }
+        let closed = sim.switch_closed("cup") == Some(true);
+        if closed && samples.is_empty() {
+            samples.push(previous.unwrap());
+        }
+        previous = Some((t, b, closed));
+        if !samples.is_empty() && exit.is_none_or(|e| t <= e + 300) {
+            samples.push((t, b, closed));
+        }
+        if b.layer == 1 {
+            assert!(
+                (0.082..0.410).contains(&x) && (0.270..0.830).contains(&y),
+                "{t}: {b:?}"
+            );
+            if !reached[0] {
+                assert!((0.230..0.262).contains(&x) && (0.305..0.336).contains(&y));
+                reached[0] = true;
+            }
+            if t == 3000 {
+                assert!(z < -0.04 && b.velocity_m_s[1] > 0.0);
+                assert_eq!((frame.lamps[46], frame.lamps[48]), (0., 1.));
+                assert_eq!(sim.persist(6), 1);
+                landed = true;
+            }
+            if t == LOWER_SHOT {
+                assert!((0.25..0.31).contains(&x) && y > 0.65);
+                assert_eq!(sim.score(0), Some(2500));
+                reached[1] = true;
+            }
+            if (LOWER_SHOT + 1..LOWER_SHOT + 100).contains(&t) && b.velocity_m_s[1] < -2.0 {
+                reached[2] = true;
+            }
+            if t == LOWER_SHOT + 100 {
+                // Omit only the second press. The upper shot and the first
+                // coral bell must not produce a second award on their own.
+                if !flip_below {
+                    assert!(landed && reached[1] && !reached[2]);
+                    assert_eq!(sim.score(0), Some(2500));
+                    return trace;
+                }
+                assert_eq!(sim.score(0), Some(5000));
+            }
+            if sim.score(0) == Some(42500) {
+                reached[5] = true;
+            }
+            if closed {
+                cup.get_or_insert(t);
+                reached[3] = true;
+            }
+        } else if reached[0] && !reached[4] {
+            assert!(t - cup.expect("cup precedes ascent") >= 399);
+            assert!(z > 0.013 && b.velocity_m_s[2] > 0.);
+            assert_eq!((frame.lamps[46], frame.lamps[48]), (1., 0.));
+            assert_eq!(sim.score(0), Some(45000));
+            exit = Some(t);
+            reached[4] = true;
+        }
+    }
+    assert!(
+        action && landed && reached.iter().all(|&b| b),
+        "{reached:?}"
+    );
+    check_lift(&samples);
+    assert_eq!(sim.persist(2), 2, "powered return reaches ordinary drain");
+    trace
+}
+
+/// Isolate the upper guides from the timing of the bats. Monitor the
+/// descending ball at mid-table, where the solid shooter wall divides
+/// a free replunge from a live return to the flippers.
+fn upper_guides(path: &Path) {
+    for (position, velocity, min_peak, replunge) in [
+        // Shallow left bat return measured during the mixed-input game.
+        ([0.14556, 0.53663, 0.0135], [-0.36, 3.18, 0.], 0.85, false),
+        // Deliberate high orbit outside the post crosses the head.
+        ([0.093, 0.820, 0.0135], [-0.30, 3.20, 0.], 1.02, true),
+        // A weak plunge may roll back, without losing the ball.
+        ([0.492, 0.500, 0.0135], [0., 0.85, 0.], 0.60, true),
+    ] {
+        let mut sim = Simulation::load(path, SimConfig::default()).unwrap();
+        let ball = sim
+            .spawn_ball("standard_steel", position, velocity)
+            .unwrap();
+        let mut peak = 0.0_f32;
+        let mut return_lane = None;
+        for _ in 0..3000 {
+            sim.advance(1);
+            let [x, y, _] = sim.ball(ball).unwrap().position_m;
+            peak = pin_core::fmath::max_f32(peak, y);
+            if y < 0.49 {
+                return_lane = Some(x > 0.47);
+                break;
+            }
+        }
+        assert!(peak > min_peak, "short shot from {position:?}: {peak}");
+        assert_eq!(return_lane, Some(replunge), "return from {position:?}");
+    }
+}
+
+#[test]
+fn real_launch_gate_descent_lower_shot_and_powered_return() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let dir = std::env::temp_dir().join(format!("deep-current-{}", std::process::id()));
+            if let Some(root) = std::env::var_os("GENERATION_BUNDLES") {
+                let source = Path::new(&root).join("deep_current");
+                for (file, expected) in [
+                    (
+                        "rules.wasm",
+                        include_bytes!("../../../tables/generations/deep_current/rules.wasm")
+                            .as_slice(),
+                    ),
+                    (
+                        "rules.lua",
+                        include_bytes!("../../../tables/generations/deep_current/rules.lua")
+                            .as_slice(),
+                    ),
+                ] {
+                    assert!(
+                        fs::read(source.join(file)).unwrap() == expected,
+                        "Deep Current: stale {file}"
+                    );
+                }
+                generation_support::copy_bundle(&source, &dir);
+            } else {
+                build(&dir);
+            }
+            upper_guides(&dir);
+            play(&dir, false, false);
+            play(&dir, true, false);
+            let lua = play(&dir, true, true);
+            let manifest = dir.join("table.toml");
+            let text = fs::read_to_string(&manifest).unwrap();
+            let wasm = text.replace(
+                "script_entry = \"rules.lua\"",
+                "script_entry = \"rules.wasm\"",
+            );
+            assert_ne!(text, wasm);
+            fs::write(manifest, wasm).unwrap();
+            assert_eq!(lua, play(&dir, true, true));
+            fs::remove_dir_all(dir).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

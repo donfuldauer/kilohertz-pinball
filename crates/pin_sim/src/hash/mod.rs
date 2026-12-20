@@ -4,7 +4,7 @@
 //! Offset basis `0xcbf29ce484222325`, prime `0x100000001b3`, one byte at a
 //! time. Integers are fed little-endian; `f32` and `f64` as their exact bit
 //! pattern, except NaN, which is fed as one canonical pattern (`0x7fc0_0000`
-//! for `f32`, `0x7ff8_0000_0000_0000` for `f64`; D9, REQ-WEB-002), so the hash
+//! for `f32`, `0x7ff8_0000_0000_0000` for `f64`), so the hash
 //! of the same state is the same on every platform even though targets produce
 //! different NaN bits for the same invalid operation.
 //!
@@ -16,9 +16,9 @@ pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 /// FNV-1a 64 prime.
 pub const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-/// The one bit pattern [`Fnv64::write_f32`] feeds for every `f32` NaN (D9).
+/// The one bit pattern [`Fnv64::write_f32`] feeds for every `f32` NaN.
 const CANONICAL_NAN_F32: u32 = 0x7fc0_0000;
-/// The one bit pattern [`Fnv64::write_f64`] feeds for every `f64` NaN (D9).
+/// The one bit pattern [`Fnv64::write_f64`] feeds for every `f64` NaN.
 const CANONICAL_NAN_F64: u64 = 0x7ff8_0000_0000_0000;
 
 /// An incremental FNV-1a 64 hasher (no allocation).
@@ -67,7 +67,7 @@ impl Fnv64 {
     }
 
     /// Feeds an `f32`: its exact bits, little-endian, or the canonical
-    /// pattern `0x7fc0_0000` if it is any NaN (D9, REQ-WEB-002).
+    /// pattern `0x7fc0_0000` if it is any NaN.
     ///
     /// Every other value, including `-0.0`, infinities and subnormals, is fed
     /// bit for bit, so `-0.0` and `+0.0` hash differently.
@@ -80,7 +80,7 @@ impl Fnv64 {
     }
 
     /// Feeds an `f64`: its exact bits, little-endian, or the canonical
-    /// pattern `0x7ff8_0000_0000_0000` if it is any NaN (D9, REQ-WEB-002).
+    /// pattern `0x7ff8_0000_0000_0000` if it is any NaN.
     ///
     /// Every other value, including `-0.0`, infinities and subnormals, is fed
     /// bit for bit, so `-0.0` and `+0.0` hash differently.
@@ -151,7 +151,7 @@ mod tests {
         h.finish()
     }
 
-    /// D9, REQ-WEB-002: f32 NaN payload classes covered by the canonical-NaN tests.
+    /// f32 NaN payload classes covered by the canonical-NaN tests.
     fn f32_nans() -> Vec<f32> {
         let (z1, z2) = (std::hint::black_box(0.0f32), std::hint::black_box(0.0f32));
         vec![
@@ -170,7 +170,7 @@ mod tests {
         ]
     }
 
-    /// D9, REQ-WEB-002: f64 NaN payload classes covered by the canonical-NaN tests.
+    /// f64 NaN payload classes covered by the canonical-NaN tests.
     fn f64_nans() -> Vec<f64> {
         let (z1, z2) = (std::hint::black_box(0.0f64), std::hint::black_box(0.0f64));
         vec![
@@ -189,9 +189,9 @@ mod tests {
         ]
     }
 
-    /// D9, REQ-WEB-002: every f32 NaN hashes as the canonical pattern `0x7fc0_0000`.
+    /// Every f32 NaN hashes as the canonical pattern `0x7fc0_0000`.
     #[test]
-    fn d9_req_web_002_f32_nan_hashes_canonically() {
+    fn d9_f32_nan_hashes_canonically() {
         let canonical = fnv1a64(&0x7fc0_0000u32.to_le_bytes());
         for v in f32_nans() {
             assert!(v.is_nan());
@@ -200,9 +200,9 @@ mod tests {
         assert_eq!(CANONICAL_NAN_F32, 0x7fc0_0000);
     }
 
-    /// D9, REQ-WEB-002: every f64 NaN hashes as the canonical pattern `0x7ff8_0000_0000_0000`.
+    /// Every f64 NaN hashes as the canonical pattern `0x7ff8_0000_0000_0000`.
     #[test]
-    fn d9_req_web_002_f64_nan_hashes_canonically() {
+    fn d9_f64_nan_hashes_canonically() {
         let canonical = fnv1a64(&0x7ff8_0000_0000_0000u64.to_le_bytes());
         for v in f64_nans() {
             assert!(v.is_nan());
@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(CANONICAL_NAN_F64, 0x7ff8_0000_0000_0000);
     }
 
-    /// D9: non-NaN f32 values (zeros, infinities, subnormals, normals) hash their exact
+    /// non-NaN f32 values (zeros, infinities, subnormals, normals) hash their exact
     /// little-endian bits, as before the canonical-NaN change; -0.0 and +0.0 differ.
     #[test]
     fn d9_f32_non_nan_hash_unchanged() {
@@ -237,7 +237,7 @@ mod tests {
         assert_ne!(f32_digest(0.0), f32_digest(-0.0));
     }
 
-    /// D9: non-NaN f64 values hash their exact little-endian bits; -0.0 and +0.0 differ;
+    /// non-NaN f64 values hash their exact little-endian bits; -0.0 and +0.0 differ;
     /// `write_f64` feeds the little-endian bytes of `to_bits`.
     #[test]
     fn d9_f64_non_nan_hash_is_le_bits() {

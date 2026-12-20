@@ -3,7 +3,7 @@
 //! Owner: Subphase 2.5. Stub created by Subphase 1.1.
 //!
 //! A [`Recording`] is everything needed to reproduce a run on the same
-//! binary and machine (D9): the RNG seed, the bundle's
+//! binary and machine: the RNG seed, the bundle's
 //! [`table_hash`](crate::Simulation::table_hash), the number of ticks, and
 //! every input event with the tick it was fed to. [`Recorder`] produces one
 //! while stepping a [`Simulation`]; [`replay`] loads the bundle with the
@@ -44,7 +44,7 @@
 
 pub mod game;
 
-pub use game::{GameOp, GameOpSink, GameRecording, GameReplay, replay_game};
+pub use game::{GameOp, GameOpSink, GameRecording, GameReplay, apply_game_op, replay_game};
 
 use core::fmt;
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};

@@ -9,10 +9,10 @@
 //! (see the test body).
 //!
 //! On the old behaviour (`flip_delay_ms: (0, 0)`, `ReactionDraw::Late`)
-//! this test fails: see `docs/decisions/2026-11-18-fix-2.9-bot-timing.md`
+//! this test fails:
 //! for the measured means.
 //!
-//! Simulated time only (D8): every game is a seeded soak game played by
+//! Simulated time only: every game is a seeded soak game played by
 //! `play_soak_game`; nothing reads the wall clock. The bundle is built by
 //! `tables/greybox/build.sh` into the target dir once per test binary.
 
