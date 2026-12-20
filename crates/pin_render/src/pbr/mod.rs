@@ -224,6 +224,46 @@ pub fn forward_source_for(backend: wgpu::Backend, clustered: bool) -> &'static s
     }
 }
 
+/// Whether a device on `backend` whose downlevel capabilities are `flags`
+/// can write a fragment's sample mask (the `sample_mask` builtin as an
+/// output), which the swept draws of [`PbrRenderer::set_sample_masks`]
+/// use. Every backend but GL can. GL can from desktop GL 4.0 or GLES 3.2,
+/// or with `OES_sample_variables`, which is exactly when wgpu reports
+/// [`wgpu::DownlevelFlags::MULTISAMPLED_SHADING`]; WebGL2 (GLSL ES 3.00)
+/// never can.
+pub fn writes_sample_masks(backend: wgpu::Backend, flags: wgpu::DownlevelFlags) -> bool {
+    backend != wgpu::Backend::Gl || flags.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING)
+}
+
+/// Every entry point of the forward module a renderer on a device on
+/// `backend` with downlevel capabilities `flags` can build a pipeline with,
+/// in a fixed order: the vertex entry points, then the fragment entry
+/// points of every pipeline family (browser targets included). The
+/// sample-mask writers are listed only where [`writes_sample_masks`] holds,
+/// so a WebGL2 device is never given them.
+pub fn forward_entry_points(
+    backend: wgpu::Backend,
+    flags: wgpu::DownlevelFlags,
+) -> Vec<&'static str> {
+    let masks = writes_sample_masks(backend, flags);
+    let mut out: Vec<&'static str> = renderer::VERTEX_ENTRIES.to_vec();
+    for browser_depth in [false, true] {
+        for textured in [false, true] {
+            let e = renderer::fragment_entries(browser_depth, textured);
+            let masked = (masks && !browser_depth).then_some(e.masked);
+            for entry in [Some(e.opaque), Some(e.blended), e.ball, masked]
+                .into_iter()
+                .flatten()
+            {
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `(name, WGSL source)` of every forward module variant the renderer can
 /// select with [`forward_source_for`].
 pub fn forward_variants() -> &'static [(&'static str, &'static str)] {
@@ -250,6 +290,36 @@ pub fn shader_sources() -> &'static [(&'static str, &'static str)] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Masked (motion-blur) pipelines: every non-GL backend writes sample
+    /// masks whatever its downlevel flags; GL only with sample variables
+    /// (GL 4.0 / GLES 3.2 / `OES_sample_variables`), so never on WebGL2.
+    #[test]
+    fn sample_mask_capability_follows_backend_and_gl_sample_variables() {
+        use wgpu::{Backend, DownlevelFlags};
+        let full = DownlevelFlags::all();
+        let webgl2 = DownlevelFlags::all() - DownlevelFlags::MULTISAMPLED_SHADING;
+        for backend in [
+            Backend::Vulkan,
+            Backend::Metal,
+            Backend::Dx12,
+            Backend::BrowserWebGpu,
+        ] {
+            assert!(writes_sample_masks(backend, full), "{backend:?}");
+            assert!(writes_sample_masks(backend, webgl2), "{backend:?}");
+            assert!(
+                writes_sample_masks(backend, DownlevelFlags::empty()),
+                "{backend:?}"
+            );
+        }
+        assert!(writes_sample_masks(Backend::Gl, full));
+        assert!(writes_sample_masks(
+            Backend::Gl,
+            DownlevelFlags::MULTISAMPLED_SHADING
+        ));
+        assert!(!writes_sample_masks(Backend::Gl, webgl2));
+        assert!(!writes_sample_masks(Backend::Gl, DownlevelFlags::empty()));
+    }
 
     #[test]
     fn wgsl_light_capacity_matches() {

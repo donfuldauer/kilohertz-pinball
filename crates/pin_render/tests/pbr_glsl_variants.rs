@@ -8,7 +8,10 @@
 
 use naga::back::glsl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use pin_render::pbr::{forward_source_for, forward_variants, shader_sources, uses_focus_texels};
+use pin_render::pbr::{
+    forward_entry_points, forward_source_for, forward_variants, shader_sources, uses_focus_texels,
+    writes_sample_masks,
+};
 
 fn validated(name: &str, src: &str) -> (naga::Module, naga::valid::ModuleInfo) {
     let module = naga::front::wgsl::parse_str(src)
@@ -209,4 +212,173 @@ fn other_pbr_modules_translate_to_glsl() {
             }
         }
     }
+}
+
+/// The GLSL of entry point `entry` of `src` for `version`, with the writer
+/// flags of wgpu's GL backend.
+fn glsl_of(name: &str, src: &str, version: glsl::Version, entry: &str) -> String {
+    let (module, info) = validated(name, src);
+    let ep = module
+        .entry_points
+        .iter()
+        .find(|ep| ep.name == entry)
+        .unwrap_or_else(|| panic!("{name}: no entry point {entry}"));
+    let options = glsl::Options {
+        version,
+        writer_flags: glsl::WriterFlags::ADJUST_COORDINATE_SPACE
+            | glsl::WriterFlags::FORCE_POINT_SIZE,
+        ..Default::default()
+    };
+    let pipeline = glsl::PipelineOptions {
+        shader_stage: ep.stage,
+        entry_point: ep.name.clone(),
+        multiview: None,
+    };
+    let mut code = String::new();
+    glsl::Writer::new(
+        &mut code,
+        &module,
+        &info,
+        &options,
+        &pipeline,
+        Default::default(),
+    )
+    .and_then(|mut w| w.write())
+    .unwrap_or_else(|e| panic!("{name}/{entry} on GLSL {version:?}: {e}"));
+    code
+}
+
+/// The downlevel flags of a GL device without sample variables (WebGL2,
+/// GLES 3.0 without `OES_sample_variables`, desktop GL 3.3).
+fn no_sample_variables() -> wgpu::DownlevelFlags {
+    wgpu::DownlevelFlags::all() - wgpu::DownlevelFlags::MULTISAMPLED_SHADING
+}
+
+/// GLSL ES 3.00 has no `gl_SampleMask` (Chrome's ANGLE rejected a High
+/// preset pipeline with "undeclared identifier"): every entry point the
+/// renderer can give a GL device without sample variables, at every preset
+/// and for every pipeline family, translates for GLSL ES 3.00 (WebGL2 and
+/// GLES) without referencing it. So do the other PBR modules' entry
+/// points. Before, the sample-mask writers were built for any 4x MSAA
+/// target, WebGL2 included.
+#[test]
+fn webgl2_entry_points_never_write_the_sample_mask() {
+    let src = forward_source_for(wgpu::Backend::Gl, false);
+    let name = variant_name(src);
+    for flags in [no_sample_variables(), wgpu::DownlevelFlags::empty()] {
+        assert!(!writes_sample_masks(wgpu::Backend::Gl, flags));
+        let entries = forward_entry_points(wgpu::Backend::Gl, flags);
+        assert!(entries.len() >= 13, "{entries:?}");
+        for is_webgl in [true, false] {
+            let version = glsl::Version::Embedded {
+                version: 300,
+                is_webgl,
+            };
+            for entry in &entries {
+                let code = glsl_of(name, src, version, entry);
+                assert!(
+                    !code.contains("gl_SampleMask"),
+                    "{name}/{entry} on GLSL {version:?} writes gl_SampleMask"
+                );
+            }
+        }
+    }
+    for (other, src) in shader_sources() {
+        if other.starts_with("pbr_forward") {
+            continue;
+        }
+        let (module, _) = validated(other, src);
+        for ep in &module.entry_points {
+            let version = glsl::Version::Embedded {
+                version: 300,
+                is_webgl: true,
+            };
+            let code = glsl_of(other, src, version, &ep.name);
+            assert!(!code.contains("gl_SampleMask"), "{other}/{}", ep.name);
+        }
+    }
+}
+
+/// The renderer's list of forward entry points is complete: every entry
+/// point of the module is listed for a device that writes sample masks,
+/// and exactly the sample-mask writers are left out for one that cannot.
+/// Where sample variables exist (GLES 3.2, desktop GL 4.x) the writers
+/// translate and do write `gl_SampleMask`.
+#[test]
+fn forward_entry_points_cover_the_module() {
+    for clustered in [true, false] {
+        let src = forward_source_for(wgpu::Backend::Gl, clustered);
+        let name = variant_name(src);
+        let (module, _) = validated(name, src);
+        let all: Vec<&str> = module
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        let full = forward_entry_points(wgpu::Backend::Gl, wgpu::DownlevelFlags::all());
+        let mut sorted_all = all.clone();
+        sorted_all.sort_unstable();
+        let mut sorted_full = full.clone();
+        sorted_full.sort_unstable();
+        assert_eq!(sorted_full, sorted_all, "{name}");
+        let limited = forward_entry_points(wgpu::Backend::Gl, no_sample_variables());
+        let writers: Vec<&str> = full
+            .iter()
+            .copied()
+            .filter(|e| !limited.contains(e))
+            .collect();
+        assert_eq!(
+            writers,
+            ["fs_opaque_masked", "fs_opaque_tex_masked"],
+            "{name}"
+        );
+        if clustered {
+            for version in [
+                glsl::Version::Embedded {
+                    version: 320,
+                    is_webgl: false,
+                },
+                glsl::Version::Desktop(430),
+            ] {
+                for entry in &writers {
+                    let code = glsl_of(name, src, version, entry);
+                    assert!(code.contains("gl_SampleMask"), "{name}/{entry} {version:?}");
+                }
+            }
+        }
+    }
+}
+
+/// No other WGSL in this crate writes a sample mask: only the forward
+/// module's two masked entry points do, so the capability check above
+/// covers every pipeline a GL device can be given.
+#[test]
+fn only_the_forward_module_writes_sample_masks() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|e| e.expect("dir entry").path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "wgsl" || x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    let mut writers = Vec::new();
+    for f in &files {
+        let text = std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        let n = text.matches("@builtin(sample_mask)").count();
+        if n > 0 {
+            let rel = f.strip_prefix(&root).expect("under src");
+            writers.push((rel.to_string_lossy().replace('\\', "/"), n));
+        }
+    }
+    assert_eq!(writers, [("pbr/shaders/forward.wgsl".to_string(), 1)]);
 }

@@ -196,3 +196,33 @@ fn swept_copies_blur_the_edges_over_the_predicted_arc() {
         );
     }
 }
+
+/// A device that rejects the masked pipelines (here: a forward module
+/// without their entry points) degrades: no error escapes to wgpu's
+/// panicking handler, masked draws are reported unsupported, and a swept
+/// frame draws only the sample-0 copy, exactly like one sample per pixel.
+#[test]
+fn rejected_masked_pipelines_degrade_to_the_sample_zero_copy() {
+    let Some(ctx) = shared_context_for_tests("swept_gpu_tests") else {
+        return;
+    };
+    let source = super::forward_source_for(
+        ctx.adapter_info().backend,
+        ctx.device().limits().max_storage_buffers_per_shader_stage >= 2,
+    )
+    .replace("fn fs_opaque_masked(", "fn fs_opaque_masked_gone(")
+    .replace("fn fs_opaque_tex_masked(", "fn fs_opaque_tex_masked_gone(");
+    let mut r = PbrRenderer::with_forward_source(ctx, W, H, &source).unwrap();
+    r.set_msaa_samples(4).unwrap();
+    let quad = r.upload_mesh(&MeshGeometry::quad(1.0)).unwrap();
+    let model = paddle(0.37, 0.3, 0.05);
+    let single = render(&mut r, &[item(quad, model)], &[]);
+    let mut copies = [item(quad, model); 4];
+    for (k, c) in copies.iter_mut().enumerate().skip(1) {
+        c.model = paddle(0.37 + 0.2 * k as f32, 0.3, 0.05);
+    }
+    let masks = [(0, 1), (1, 2), (2, 4), (3, 8)];
+    let swept = render(&mut r, &copies, &masks);
+    assert!(!r.sample_masks_supported());
+    assert_eq!(swept.pixels, single.pixels, "only the sample-0 copy");
+}

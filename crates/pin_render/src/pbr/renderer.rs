@@ -15,7 +15,7 @@ use super::texture::{
     MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
     generate_mips, validate_rgba8, validate_set_scalars,
 };
-use crate::gpu::{GpuContext, GpuError};
+use crate::gpu::{GpuContext, GpuError, pop_scope};
 use wgpu::util::DeviceExt;
 
 /// Format of the HDR colour target (linear radiance; 5.2 post-processes it).
@@ -580,6 +580,50 @@ fn determinant(m: &Mat4) -> f32 {
         + m[2][0] * (m[0][1] * m[1][2] - m[0][2] * m[1][1])
 }
 
+/// The fragment entry points of the forward module for one pipeline
+/// family: single-sampled browser targets (`browser_depth`, which also
+/// write depth into the colour alpha) or not, textured or not.
+pub(crate) struct FragmentEntries {
+    pub(crate) opaque: &'static str,
+    pub(crate) blended: &'static str,
+    /// Ball meshes (untextured families only).
+    pub(crate) ball: Option<&'static str>,
+    /// Swept draws covering only some samples. It writes the sample mask:
+    /// built for multisampled families only, and only on devices that can
+    /// ([`super::writes_sample_masks`]).
+    pub(crate) masked: &'static str,
+}
+
+/// The vertex entry points of the forward module.
+pub(crate) const VERTEX_ENTRIES: [&str; 3] = ["vs_main", "vs_main_uv", "vs_main_tex"];
+
+/// The fragment entry points of the family of `browser_depth` and
+/// `textured` (see [`FragmentEntries`]).
+pub(crate) fn fragment_entries(browser_depth: bool, textured: bool) -> FragmentEntries {
+    let (opaque, blended) = match (browser_depth, textured) {
+        (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
+        (true, false) => ("fs_browser_opaque", "fs_browser_blended"),
+        (false, true) => ("fs_opaque_tex", "fs_blended_tex"),
+        (false, false) => ("fs_opaque", "fs_blended"),
+    };
+    let ball = match (browser_depth, textured) {
+        (_, true) => None,
+        (true, false) => Some("fs_browser_ball"),
+        (false, false) => Some("fs_ball"),
+    };
+    let masked = if textured {
+        "fs_opaque_tex_masked"
+    } else {
+        "fs_opaque_masked"
+    };
+    FragmentEntries {
+        opaque,
+        blended,
+        ball,
+        masked,
+    }
+}
+
 /// One vertex layout and sample count. Specialize the opaque pass for
 /// ball meshes only when uploaded. Ordinary scenes and reflection probes
 /// without a ball never have to compile that entry point.
@@ -631,16 +675,16 @@ impl<'a> PipelineBuilder<'a> {
         ];
         let (vs_entry, stride, attributes, prefix): (_, u64, &[wgpu::VertexAttribute], _) =
             match self.vertex {
-                VertexLayout::PositionNormal => ("vs_main", 24, &ATTRIBUTES, ""),
+                VertexLayout::PositionNormal => (VERTEX_ENTRIES[0], 24, &ATTRIBUTES, ""),
                 VertexLayout::PositionNormalUvTangent => (
-                    "vs_main_uv",
+                    VERTEX_ENTRIES[1],
                     (UV_VERTEX_FLOATS * 4) as u64,
                     &UV_ATTRIBUTES,
                     "uv ",
                 ),
             };
         let (vs_entry, prefix) = if self.textured {
-            ("vs_main_tex", "tex ")
+            (VERTEX_ENTRIES[2], "tex ")
         } else {
             (vs_entry, prefix)
         };
@@ -703,37 +747,40 @@ impl<'a> PipelineBuilder<'a> {
         if pipelines.ccw.ball.is_some() {
             return;
         }
-        let entry = if self.browser_depth() {
-            "fs_browser_ball"
-        } else {
-            "fs_ball"
+        let Some(entry) = fragment_entries(self.browser_depth(), false).ball else {
+            return;
         };
         pipelines.ccw.ball = Some(self.opaque(wgpu::FrontFace::Ccw, entry));
         pipelines.cw.ball = Some(self.opaque(wgpu::FrontFace::Cw, entry));
     }
 
     /// Builds the sample-masked opaque pipelines of a multisampled set
-    /// once, when a frame first has swept draws.
-    fn ensure_masked(&self, pipelines: &mut Pipelines) {
+    /// (once; a no-op for single-sampled sets). Returns `false`, leaving
+    /// the set without them, when the device rejects them: the effect they
+    /// serve is optional, so a failure degrades instead of reaching wgpu's
+    /// (panicking) default error handler.
+    fn ensure_masked(&self, pipelines: &mut Pipelines) -> bool {
         if pipelines.ccw.masked.is_some() || self.samples == 1 || self.browser_depth() {
-            return;
+            return true;
         }
-        let entry = if self.textured {
-            "fs_opaque_tex_masked"
-        } else {
-            "fs_opaque_masked"
-        };
-        pipelines.ccw.masked = Some(self.opaque(wgpu::FrontFace::Ccw, entry));
-        pipelines.cw.masked = Some(self.opaque(wgpu::FrontFace::Cw, entry));
+        let entry = fragment_entries(false, self.textured).masked;
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let ccw = self.opaque(wgpu::FrontFace::Ccw, entry);
+        let cw = self.opaque(wgpu::FrontFace::Cw, entry);
+        let internal = pop_scope(internal, "pbr masked pipelines (internal)");
+        let validation = pop_scope(validation, "pbr masked pipelines");
+        if internal.is_some() || validation.is_some() {
+            return false;
+        }
+        pipelines.ccw.masked = Some(ccw);
+        pipelines.cw.masked = Some(cw);
+        true
     }
 
     fn build(&self) -> Pipelines {
-        let (fs_opaque, fs_blended) = match (self.browser_depth(), self.textured) {
-            (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
-            (true, false) => ("fs_browser_opaque", "fs_browser_blended"),
-            (false, true) => ("fs_opaque_tex", "fs_blended_tex"),
-            (false, false) => ("fs_opaque", "fs_blended"),
-        };
+        let entries = fragment_entries(self.browser_depth(), self.textured);
+        let (fs_opaque, fs_blended) = (entries.opaque, entries.blended);
         let blended = |front, mask| Blended {
             back: self.make(
                 "pbr blended back",
@@ -1508,6 +1555,9 @@ pub struct PbrRenderer {
     /// Draws that cover only some samples (draw index, sample mask), kept
     /// until replaced ([`PbrRenderer::set_sample_masks`]).
     sample_masks: Vec<(usize, u32)>,
+    /// Whether the masked pipelines can be (and, while multisampled, are)
+    /// built: the device writes sample masks and has not rejected them.
+    masks_capable: bool,
     cabinet_lighting: bool,
     blend_order: Vec<(bool, f32, u32)>,
     stats: PbrStats,
@@ -1782,6 +1832,10 @@ impl PbrRenderer {
             draw_data: Vec::new(),
             motion_draws: Vec::new(),
             sample_masks: Vec::new(),
+            masks_capable: super::writes_sample_masks(
+                ctx.adapter_info().backend,
+                ctx.adapter().get_downlevel_capabilities().flags,
+            ),
             cabinet_lighting: false,
             blend_order: Vec::new(),
             stats: PbrStats::default(),
@@ -1937,13 +1991,22 @@ impl PbrRenderer {
     }
 
     /// Whether masked draws ([`set_sample_masks`](Self::set_sample_masks))
-    /// split samples: the main pass is 4× multisampled.
+    /// split samples: the main pass is 4× multisampled and the device can
+    /// write a fragment's sample mask ([`super::writes_sample_masks`];
+    /// WebGL2 cannot). Otherwise swept draws fall back to the copy
+    /// covering sample 0.
     pub fn sample_masks_supported(&self) -> bool {
-        self.samples == 4 && self.msaa_pipelines.is_some()
+        self.samples == 4 && self.msaa_pipelines.is_some() && self.masks_capable
     }
 
-    /// Builds the masked pipelines of every multisampled family present.
+    /// Builds the masked pipelines of every multisampled family present,
+    /// when the device can write sample masks and the main pass is
+    /// multisampled. If the device rejects them, masked draws are disabled
+    /// for good.
     fn ensure_masked_pipelines(&mut self) {
+        if !self.masks_capable || self.samples == 1 {
+            return;
+        }
         let builder = |vertex, textured| PipelineBuilder {
             vertex,
             textured,
@@ -1971,9 +2034,24 @@ impl PbrRenderer {
                 true,
             ),
         ];
+        let mut built = true;
         for (pipelines, vertex, textured) in families {
             if let Some(p) = pipelines {
-                builder(vertex, textured).ensure_masked(p);
+                built &= builder(vertex, textured).ensure_masked(p);
+            }
+        }
+        if !built {
+            self.masks_capable = false;
+            for p in [
+                &mut self.msaa_pipelines,
+                &mut self.uv_msaa_pipelines,
+                &mut self.tex_msaa_pipelines,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                p.ccw.masked = None;
+                p.cw.masked = None;
             }
         }
     }
