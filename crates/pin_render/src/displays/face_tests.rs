@@ -299,3 +299,29 @@ proptest! {
         }
     }
 }
+
+/// The scene key reads any TOML value: a date, a time, nested arrays and
+/// tables, and an array of tables are skipped whole and give the default
+/// face, and the rest of the scene still parses.
+#[test]
+fn scene_font_of_any_toml_type_is_the_default_face() {
+    for v in [
+        "1979-05-27T07:32:00Z",
+        "1979-05-27",
+        "07:32:00",
+        "[[1, 2], [\"italic\"], { a = [3] }]",
+        "{ a = { b = \"italic\" }, c = 1979-05-27 }",
+        "-0.5",
+        "inf",
+    ] {
+        let s = Scene::from_toml_str(&format!("font = {v}\n{}", layer(""))).unwrap();
+        assert_eq!(s.font, Face::Default, "{v}");
+        assert_eq!(s.layers.len(), 1, "{v}");
+    }
+    let s = Scene::from_toml_str(&format!(
+        "{}[[font]]\nx = 1\n[[font]]\ny = \"wave\"\n",
+        layer("")
+    ))
+    .unwrap();
+    assert_eq!(s.font, Face::Default);
+}

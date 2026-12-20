@@ -241,11 +241,54 @@ impl<'de> Deserialize<'de> for FontChoice {
 /// The scene-level face (`font = "…"` at the top of a scene file). Lenient
 /// by design: a missing, unknown, over-long or mistyped value is the
 /// default face, never an error.
-fn scene_face(v: Option<&toml::Value>) -> Face {
-    v.and_then(toml::Value::as_str)
+fn scene_face(v: Option<&LenientName>) -> Face {
+    v.and_then(|n| n.0.as_deref())
         .filter(|s| s.len() <= 32)
         .and_then(Face::from_name)
         .unwrap_or_default()
+}
+
+/// A value read leniently: its text when it is a string, `None` for any
+/// other value (number, boolean, date, array, table), which is skipped
+/// whole. Reading it this way keeps the scene parser free of the generic
+/// TOML value type and its code.
+struct LenientName(Option<String>);
+
+impl<'de> Deserialize<'de> for LenientName {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct AnyValue;
+        impl<'de> Visitor<'de> for AnyValue {
+            type Value = LenientName;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<LenientName, E> {
+                Ok(LenientName(Some(v.to_owned())))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<LenientName, E> {
+                Ok(LenientName(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<LenientName, E> {
+                Ok(LenientName(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<LenientName, E> {
+                Ok(LenientName(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<LenientName, E> {
+                Ok(LenientName(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<LenientName, A::Error> {
+                while a.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientName(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<LenientName, A::Error> {
+                while a.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientName(None))
+            }
+        }
+        d.deserialize_any(AnyValue)
+    }
 }
 
 /// What a layer draws.
@@ -405,7 +448,7 @@ impl Scene {
 #[serde(deny_unknown_fields)]
 struct RawScene {
     #[serde(default)]
-    font: Option<toml::Value>,
+    font: Option<LenientName>,
     #[serde(default)]
     hardware: MediaHardware,
     #[serde(default)]
