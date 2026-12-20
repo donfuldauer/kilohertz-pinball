@@ -1,6 +1,5 @@
 //! #114 KP-033 spec tests (Independent Tester): cabinet art and glTF
-//! base-colour textures are drawn (SPEC §7.3 REQ-CAB-002, REQ-CAB-001; §7.1
-//! REQ-VIS-003), on a real adapter (gpu-tests; never skips:
+//! base-colour textures are drawn (§7.1), on a real adapter (gpu-tests; never skips:
 //! PIN_REQUIRE_GPU=1, lavapipe in CI).
 //!
 //! * The left side art: in Left Three-Quarter, the outer (−x) face of
@@ -136,14 +135,14 @@ const ART_SD_FLOOR: f64 = 0.004;
 /// well clear of all three while a flat panel (detail ≈ 0) cannot reach it.
 const ART_SD_FRACTION: f64 = 0.1;
 
-/// REQ-CAB-002, REQ-CAB-001 (cabinet art): in Left Three-Quarter (960×540)
+/// Cabinet art: in Left Three-Quarter (960×540)
 /// the outer face of the left side panel shows the side art, not one flat
 /// colour: the residual luma standard deviation of its region (CPU-rasterised
 /// −x-facing triangles of `cabinet.body.side_left` under every allowed
 /// placement, shrunk by 2 px) after the quadratic lighting fit is at least
 /// `max(ART_SD_FLOOR, ART_SD_FRACTION × the kit image's)`.
 #[test]
-fn req_cab_002_left_side_art_is_not_flat() {
+fn left_side_art_is_not_flat() {
     let ctx = gpu();
     let t = greybox();
     let f = frame_of(&t.visuals);
@@ -346,7 +345,7 @@ fn floor_uv_map(t: &Table) -> (impl Fn(f64, f64) -> [f64; 2], f64) {
     (inv, resid)
 }
 
-/// REQ-VIS-003 (glTF base-colour textures): the floor of the grey box with
+/// GlTF base-colour textures: the floor of the grey box with
 /// a 2×2 checker `base_color_image` (white factor, planar UVs) under the
 /// table's lighting (post chain neutral, exposure 0.5, so the 8-bit output
 /// is linear radiance in sRGB encoding): over each quadrant's region (floor
@@ -356,11 +355,10 @@ fn floor_uv_map(t: &Table) -> (impl Fn(f64, f64) -> [f64; 2], f64) {
 /// taken less the part that does not scale with the albedo (specular,
 /// clear coat, the glass's reflection: the render with a black factor),
 /// `Σ(T − K) / Σ(U − K)`; the plain ratio `ΣT / ΣU` of the brief cannot
-/// equal the albedo while that part is present (docs/DECISIONS.md "#114
-/// KP-033 (tester) — Texture ratio less the albedo-independent radiance"),
+/// equal the albedo while that part is present,
 /// and is printed for reference.
 #[test]
-fn req_vis_003_gltf_base_colour_texture_on_floor() {
+fn gltf_base_colour_texture_on_floor() {
     let ctx = gpu();
     let tables: Vec<(Floor, Table)> = [Floor::Checker, Floor::White, Floor::Black]
         .into_iter()

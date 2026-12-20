@@ -3,7 +3,7 @@
 # tables/<name>/{layout,table}.toml. Lines: '<case> table.toml <len> <fnv1a64>' and
 # '<case> node <index> <name> <fnv1a64>' (mech_kit_common.rs node_digest of each loaded
 # primitive). Produced from the unmodified main-branch generator, never from this branch.
-# #279 (REQ-VIS-006 table geometry, constants only): the apex_circuit, greybox and sky_deck
+# #279 (table geometry, constants only): the apex_circuit, greybox and sky_deck
 # lines re-baselined from the same (unchanged) generator on the fixed tables/<name> sources.
 # #328 (Gate A2 A2.3b, constants only): the sky_deck table.toml line and its lower-flipper
 # and inlane-wall nodes re-baselined the same way after the lower-flipper geometry change.

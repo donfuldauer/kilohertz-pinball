@@ -1,4 +1,4 @@
-//! The production rules modules (#172 KP-078; SPEC §3.4, REQ-WEB-006):
+//! The production rules modules (#172 KP-078):
 //! they instrument, validate under the engine feature set, stay within a
 //! size bound, rewrite deterministically, and mutations of them never panic
 //! the rewriter (R11). Engine-free.
@@ -28,8 +28,7 @@ fn defined_functions(bin: &[u8]) -> usize {
 }
 
 /// Issue deliverable (growth): the three production modules instrument and
-/// validate within a size bound. Measured (DECISIONS "#172 KP-078 —
-/// Instrumented size of the production modules"): original / #171 fuel only
+/// validate within a size bound. Measured: original / #171 fuel only
 /// / this unit: apex_circuit 20 603 / 26 602 / 27 131, sky_deck 11 811 /
 /// 16 133 / 16 694, feature_lab 15 529 / 21 067 / 21 628 bytes. #132 KP-051
 /// rebuilt apex_circuit (persist key `last_jackpot`): 20 844 / 26 894 /
@@ -38,8 +37,7 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// 30 514 / 31 043 bytes; fuel only derived as 26 894 + the instrumented
 /// growth (+3 620; the depth additions depend on the function count only,
 /// and #132's measurement found the two growths equal, +292 each), the #171
-/// rewriter not being in the tree (docs/DECISIONS.md "#118 KP-037 — Apex
-/// expectations re-baselined in pin_script and pin_web"). #118 fix round 2
+/// rewriter not being in the tree. #118 fix round 2
 /// rebuilt it again (the right-orbit gate; still 16 defined functions):
 /// 24 009 / 31 002 / 31 531 bytes, fuel only derived the same way (31 531
 /// less the unchanged 529-byte depth addition of 16 functions). #119 KP-038
@@ -53,7 +51,7 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// is the fuel-only size plus 40 bytes per function and 128; one weight per
 /// defined function; the same input gives the same bytes (R3).
 #[test]
-fn production_modules_instrument_req_web_006() {
+fn production_modules_instrument() {
     for table in TABLES {
         let bin = production(table);
         let out = instrument(&bin, &Config::engine(100_000)).expect(table);

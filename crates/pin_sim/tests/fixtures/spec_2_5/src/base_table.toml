@@ -24,7 +24,7 @@ start = 6
 launch = 7
 tilt = 8
 
-# Switch positions are on the playfield surface (z = 0), as in Appendix A.1.
+# Switch positions are on the playfield surface (z = 0), as in the example table manifest.
 [[switches]]
 id = "lane_opto"
 number = 20

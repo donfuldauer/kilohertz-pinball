@@ -1,4 +1,4 @@
-//! The trigger message protocol (REQ-WEB-022): 16-byte command records, their
+//! The trigger message protocol: 16-byte command records, their
 //! parser and the fixed pending list that schedules them on render quanta.
 //!
 //! Plain safe Rust with no allocation after [`Scheduler::new`], so it is
@@ -280,7 +280,7 @@ mod tests {
         }
     }
 
-    /// REQ-WEB-022: the record layout is little-endian op, id, gain bits, at.
+    /// The record layout is little-endian op, id, gain bits, at.
     #[test]
     fn encode_layout() {
         let r = encode_trigger(0x0102, 1.0, 7);
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(n.at, At::Next);
     }
 
-    /// REQ-WEB-022: rejects bad ops, ids above 65535 and short records.
+    /// Rejects bad ops, ids above 65535 and short records.
     #[test]
     fn parse_rejects() {
         let mut r = encode_trigger(1, 1.0, 0);
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(parse_record(&[]), Err(Reject::Truncated));
     }
 
-    /// REQ-WEB-022: effective quantum = q for next, max(at, q) otherwise.
+    /// Effective quantum = q for next, max(at, q) otherwise.
     #[test]
     fn effective_quantum() {
         assert_eq!(At::Next.effective(9), 9);
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(At::from_wire(u32::MAX - 1), At::Quantum(u32::MAX - 1));
     }
 
-    /// REQ-WEB-022: release order is (effective quantum, arrival); past `at`
+    /// Release order is (effective quantum, arrival); past `at`
     /// applies at the next quantum; future entries wait.
     #[test]
     fn schedule_order() {
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(s.quantum(), 6);
     }
 
-    /// REQ-WEB-022: a full pending list drops and counts; a refusing sink
+    /// A full pending list drops and counts; a refusing sink
     /// counts as dropped too.
     #[test]
     fn pending_full_and_sink_refusal() {
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(s.dropped(), 1 + (PENDING_CAPACITY as u64 - 10));
     }
 
-    /// REQ-WEB-022: submit counts accepted, rejected and a trailing partial.
+    /// Submit counts accepted, rejected and a trailing partial.
     #[test]
     fn submit_counts() {
         let mut s = Scheduler::new();

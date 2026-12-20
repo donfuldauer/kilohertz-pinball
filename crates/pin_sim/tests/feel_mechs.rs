@@ -1,4 +1,4 @@
-//! REQ-FEEL-001. Record the ball speed ten ticks after each switch
+//! Record the ball speed ten ticks after each switch
 //! closure, after the coil has fired and the sling has completed its
 //! 12 mm stroke. Grey Box is single ball. A fresh hit within that
 //! interval supersedes the unfinished sample.

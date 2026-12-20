@@ -1,5 +1,4 @@
-//! Player and included bundles on the web (SPEC §3.5 web additions,
-//! REQ-WEB-007, R11).
+//! Player and included bundles on the web (web additions, R11).
 //!
 //! The page checks `File.size` against [`MAX_FILE_SIZE`] with
 //! [`check_file_size`] before it copies a single byte into linear memory;
@@ -18,10 +17,10 @@ use std::fmt::Write as _;
 
 use crate::engine::Engine;
 
-/// Largest bundle file the web engine accepts, bytes (32 MiB, SPEC §3.5).
+/// Largest bundle file the web engine accepts, bytes (32 MiB).
 pub const MAX_FILE_SIZE: u64 = 32 << 20;
 
-/// The web zip limits (SPEC §3.5, D25 amended): 64 MiB uncompressed in
+/// The web zip limits (amended): 64 MiB uncompressed in
 /// all, 32 MiB per file, compression ratio 100, 10 000 entries.
 pub const WEB_ZIP_LIMITS: ZipLimits = ZipLimits {
     max_total_uncompressed: 64 << 20,
@@ -72,7 +71,7 @@ impl From<SimError> for LoadError {
     }
 }
 
-/// Checks a bundle file's size before anything is copied (REQ-WEB-007):
+/// Checks a bundle file's size before anything is copied:
 /// at most [`MAX_FILE_SIZE`] bytes (exactly 32 MiB is accepted).
 ///
 /// # Errors
@@ -117,7 +116,7 @@ pub fn load_bundle_with(bytes: Vec<u8>, cfg: SimConfig) -> Result<Engine, LoadEr
     Engine::from_vfs(&vfs, cfg).map_err(LoadError::Sim)
 }
 
-/// The hostile-zip check of the web engine (REQ-WEB-007): opens `bytes`
+/// The hostile-zip check of the web engine: opens `bytes`
 /// under [`WEB_ZIP_LIMITS`] and reads every listed file in list order.
 /// Returns one line: `ok <files>` when everything opens and reads,
 /// `ERR <text>` when the archive is refused (the native `AssetError` text),
@@ -147,10 +146,10 @@ pub fn zip_check(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// SPEC §3.5 web additions: the limits are exactly 64 MiB / 32 MiB /
+    /// Web additions: the limits are exactly 64 MiB / 32 MiB /
     /// 100 / 10 000.
     #[test]
-    fn web_zip_limits_values_spec_3_5_req_web_007() {
+    fn web_zip_limits_values_spec_3_5() {
         assert_eq!(WEB_ZIP_LIMITS.max_total_uncompressed, 67_108_864);
         assert_eq!(WEB_ZIP_LIMITS.max_file, 33_554_432);
         assert_eq!(WEB_ZIP_LIMITS.max_ratio, 100);
@@ -158,10 +157,10 @@ mod tests {
         assert_eq!(MAX_FILE_SIZE, 33_554_432);
     }
 
-    /// REQ-WEB-007: exactly 32 MiB is accepted, one byte more and
+    /// Exactly 32 MiB is accepted, one byte more and
     /// `u64::MAX` are refused with the size in the text.
     #[test]
-    fn check_file_size_edges_req_web_007() {
+    fn check_file_size_edges() {
         assert_eq!(check_file_size(0), Ok(()));
         assert_eq!(check_file_size(32 << 20), Ok(()));
         let e = check_file_size((32 << 20) + 1).unwrap_err();
@@ -170,9 +169,9 @@ mod tests {
         assert!(check_file_size(u64::MAX).is_err());
     }
 
-    /// REQ-WEB-007: the zip text is the native `AssetError` Display.
+    /// The zip text is the native `AssetError` Display.
     #[test]
-    fn zip_errors_carry_the_native_text_req_web_007() {
+    fn zip_errors_carry_the_native_text() {
         let native = Vfs::from_zip_bytes(b"not a zip".to_vec(), WEB_ZIP_LIMITS).unwrap_err();
         let e = open_zip(b"not a zip".to_vec()).unwrap_err();
         assert_eq!(e.to_string(), native.to_string());

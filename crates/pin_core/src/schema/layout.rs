@@ -1,4 +1,4 @@
-//! `layout.toml`, the input to `pin_tablegen` (PLAN.md Appendix A.3). Units mm;
+//! `layout.toml`, the input to `pin_tablegen`. Units mm;
 //! 2-D points are playfield-plane `[x, y]`.
 
 use super::{Manifest, manifest_io};

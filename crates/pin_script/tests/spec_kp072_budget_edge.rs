@@ -1,6 +1,6 @@
 #![cfg(feature = "lua")]
-//! KP-072 (#166) black-box spec test, REQ-WEB-005 (SPEC §4 Phase 9, D10
-//! amended): the per-callback budget edge of the vendored Lua must be the same
+//! KP-072 (#166) black-box spec test, (amended): the per-callback budget edge of the vendored Lua
+//! must be the same
 //! on every target. For eight operations the test finds the largest loop count
 //! `N` whose single `on_tick` does not fault under `LuaConfig::engine()`, and
 //! asserts the reference values measured natively. It prints one
@@ -99,10 +99,10 @@ fn n_max(body: &str) -> u64 {
     ok
 }
 
-/// REQ-WEB-005: the budget edge of each operation equals the native reference
+/// The budget edge of each operation equals the native reference
 /// (2091 / 1092 / 1436 / 47 / 1483 / 4997 / 33664 / 16832).
 #[test]
-fn req_web_005_budget_edge_equals_native_reference() {
+fn budget_edge_equals_native_reference() {
     let mut mismatches = Vec::new();
     for (name, body, want) in OPS {
         let got = n_max(body);
@@ -117,10 +117,10 @@ fn req_web_005_budget_edge_equals_native_reference() {
     );
 }
 
-/// REQ-WEB-005: the edge is sharp: `n_max` passes and `n_max + 1` faults, for
+/// The edge is sharp: `n_max` passes and `n_max + 1` faults, for
 /// every operation (guards the search itself against a non-monotonic budget).
 #[test]
-fn req_web_005_budget_edge_is_sharp() {
+fn budget_edge_is_sharp() {
     for (name, body, want) in OPS {
         assert!(!faults(body, want), "{name}: N={want} must not fault");
         assert!(faults(body, want + 1), "{name}: N={} must fault", want + 1);

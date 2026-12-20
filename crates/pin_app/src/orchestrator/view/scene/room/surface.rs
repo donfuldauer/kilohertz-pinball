@@ -269,7 +269,7 @@ mod tests {
     use pin_core::schema::cabinet::preset_ids;
 
     #[test]
-    fn req_vis_004_floor_visibility_matches_area_integration() {
+    fn floor_visibility_matches_area_integration() {
         // Independent midpoint quadrature over the tilted panel:
         // dF = cos(floor) cos(panel) dA / (pi distance²).
         for id in preset_ids() {
@@ -307,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_004_ambient_contact_follows_each_fitted_leveler() {
+    fn ambient_contact_follows_each_fitted_leveler() {
         for id in preset_ids() {
             let g = CabinetGeometry::preset(id).unwrap();
             let glb = pin_tablegen::cabinet::generate_cabinet(&g).unwrap().glb;
@@ -337,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_005_floor_is_directional_tileable_and_fits_low() {
+    fn floor_is_directional_tileable_and_fits_low() {
         for quality in RenderQuality::ALL {
             assert!(SIDE <= quality.settings().texture_cap);
         }

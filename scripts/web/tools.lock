@@ -1,4 +1,4 @@
-# Browser build tool pins (#178 KP-084; D43, REQ-WEB-026, design W20). Read by fetch_tools.sh
+# Browser build tool pins (#178 KP-084; D43, design W20). Read by fetch_tools.sh
 # with POSIX awk; checked by scripts/web/tests/test_tools_lock.sh (AC8).
 #
 # One line per tool and build-host platform; whitespace-separated columns; '#' starts a comment
@@ -22,7 +22,7 @@
 #             digests, see test_tools_lock.sh)
 #
 # Pin policy: a pin changes only together with this file's re-verification against the publisher
-# (run `KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh`) and a docs/DECISIONS.md entry.
+# (run `KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh`) and a note of the re-verification in the PR description.
 # wasm-bindgen-cli must equal Cargo.lock's wasm-bindgen (the CLI refuses any other crate version).
 # All values below were re-verified on 2026-12-05 (#178): sizes from the downloads, sha256 from
 # the downloads and the publishers' checksum files.

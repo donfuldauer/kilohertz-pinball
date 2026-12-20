@@ -1,7 +1,7 @@
 //! Independent spec tests for `pin_app::orchestrator::{SimLoop, IdleSim, run_headless}`
 //! (Subphase 1.4, verification criteria 1 and 4), written from the FIXED API alone.
 //!
-//! Everything here runs on simulated time: no sleeping, no wall clock (D8).
+//! Everything here runs on simulated time: no sleeping, no wall clock.
 
 use pin_app::orchestrator::{IdleSim, SimLoop, run_headless};
 use pin_core::sim::{SimStep, TICK_NS};
@@ -492,7 +492,7 @@ fn run_headless_returns_the_last_tick() {
 }
 
 /// Simulated time only: a count that would take minutes in real time returns promptly.
-/// (No wall-clock assertion, per D8; a sleeping implementation shows up as a hung test.)
+/// (No wall-clock assertion; a sleeping implementation shows up as a hung test.)
 #[test]
 fn run_headless_handles_a_long_run() {
     assert_eq!(run_headless(300_000), Ok(300_000));

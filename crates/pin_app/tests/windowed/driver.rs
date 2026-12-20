@@ -59,8 +59,7 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 pub mod win;
 
-/// lavapipe worker threads when `LP_NUM_THREADS` is not set (DECISIONS
-/// "#82 — LP_NUM_THREADS cap").
+/// lavapipe worker threads when `LP_NUM_THREADS` is not set.
 pub const DEFAULT_LP_NUM_THREADS: &str = "2";
 /// Default press schedule seed.
 pub const DEFAULT_SEED: u64 = 0x4b50_3030_3220_4c41;
@@ -258,8 +257,7 @@ pub fn base_hold_us(frame_interval_ms: u64) -> u64 {
         .saturating_mul(1000)
 }
 
-/// The press plan over `span_us` microseconds (DECISIONS "#82 — Windowed
-/// press schedule"): the left and right keys each press on their own
+/// The press plan over `span_us` microseconds: the left and right keys each press on their own
 /// timeline (hold [`base_hold_us`] plus 0 to 170 ms of jitter, gap 100 to
 /// 250 ms, both in microseconds so never aligned to ticks), the right one
 /// phase-shifted, so the keys alternate and overlap. A rest screenshot
@@ -461,8 +459,7 @@ fn wait_bounded(child: &mut Child, deadline: Instant, what: &str) -> Result<Exit
 /// Real-process evidence for the bounded runner (windowed run only: it
 /// runs real helper processes): a helper that never exits is killed and
 /// reaped at its deadline (the error says "killed"), and a short one
-/// returns its output. No elapsed-time assertion: wall time is not a SPEC
-/// 7.5 measurement (PROCESS.md R6).
+/// returns its output. No elapsed-time assertion: wall time is not a measurement (PROCESS.md R6).
 ///
 /// # Errors
 /// Any of those checks failed.
@@ -907,7 +904,7 @@ pub fn finish_injection(
     }
 }
 
-/// What [`run_plan`] did (REQ-LAT-001 / KP-094).
+/// What [`run_plan`] did (/ KP-094).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct PlanReport {
     /// Key-downs sent.
@@ -928,7 +925,7 @@ pub fn press_summary(report: &PlanReport) -> String {
     )
 }
 
-/// Runs the press plan against an injected clock (REQ-LAT-001 / KP-094).
+/// Runs the press plan against an injected clock (/ KP-094).
 ///
 /// A key-down is injected only when its whole planned hold (down to its
 /// matching key-up) ends by `press_end`, measured from the moment the
@@ -1089,7 +1086,7 @@ fn drive(
     let send = |verb: &str, k: Key| xdotool(display, &[verb, k.keycode()]).map(drop);
     // Whatever happens in the plan (done, an error), every key that may be
     // down is released before `drive` returns (the fallback for failed
-    // key-ups; `run_plan` never cuts a hold itself, REQ-LAT-001 / KP-094).
+    // key-ups; `run_plan` never cuts a hold itself, / KP-094).
     let press_end_rel = Duration::from_micros(span.as_micros() as u64);
     let report = run_plan(
         &plan,
@@ -1590,7 +1587,7 @@ pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
 
 #[cfg(test)]
 mod run_plan_tests {
-    //! REQ-LAT-001 / KP-094: `run_plan` never cuts a hold.
+    //! KP-094: `run_plan` never cuts a hold.
     use super::*;
     use std::cell::{Cell, RefCell};
 
@@ -1650,7 +1647,7 @@ mod run_plan_tests {
 
     #[test]
     fn kp094_impl_regression_slip_never_cuts_a_hold() {
-        // REQ-LAT-001 / KP-094: run 45547490365.
+        // KP-094: run 45547490365.
         let span = 55_669_000u64;
         let plan = press_plan(DEFAULT_SEED, span, 125);
         let min = Duration::from_micros(base_hold_us(125));
@@ -1675,7 +1672,7 @@ mod run_plan_tests {
 
     #[test]
     fn kp094_impl_no_slip_skips_only_what_cannot_fit() {
-        // REQ-LAT-001 / KP-094.
+        // KP-094.
         let span = 55_669_000u64;
         let plan = press_plan(DEFAULT_SEED, span, 125);
         let (r, log, held) = run(&plan, Duration::from_micros(span), None, false);
@@ -1694,7 +1691,7 @@ mod run_plan_tests {
 
     #[test]
     fn kp094_impl_unfit_down_skips_its_up_and_inner_shot() {
-        // REQ-LAT-001 / KP-094.
+        // KP-094.
         let a = |at_us, step| Action { at_us, step };
         let plan = [
             a(0, Step::Down(Key::Left)),
@@ -1721,7 +1718,7 @@ mod run_plan_tests {
 
     #[test]
     fn kp094_impl_up_error_is_reported_and_key_stays_held() {
-        // REQ-LAT-001 / KP-094.
+        // KP-094.
         let plan = press_plan(DEFAULT_SEED, 55_669_000, 125);
         let (r, _, held) = run(&plan, Duration::from_secs(60), None, true);
         let e = r.unwrap_err();
@@ -1731,7 +1728,7 @@ mod run_plan_tests {
 
     #[test]
     fn kp094_impl_press_summary_text() {
-        // REQ-LAT-001 / KP-094.
+        // KP-094.
         let r = PlanReport {
             injected: 163,
             planned: 164,

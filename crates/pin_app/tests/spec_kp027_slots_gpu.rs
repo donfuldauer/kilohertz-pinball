@@ -1,13 +1,12 @@
 //! #108 KP-027 Independent Tester GPU spec tests: the moving parts are
-//! drawn where their slots put them (SPEC §7.4 REQ-VIS-002, SPEC
-//! Appendix A.5 "Dynamic mesh slot convention") and the drawn bat is the
-//! physics bat (acceptance criterion 1, REQ-VIS-002), brief items 2
+//! drawn where their slots put them ("Dynamic mesh slot convention") and the drawn bat is the
+//! physics bat (acceptance criterion 1), brief items 2
 //! (rendered bat), 3 (slot poses) and 8 (random slots).
 //!
 //! Every frame is rendered through `TableRenderer::render_to_image` with
 //! the post chain neutral (no bloom, no motion blur), from cameras set
 //! through `set_camera`; table points are projected through
-//! `TableRenderer::camera()`. D30 order: analytic region assertions first
+//! `TableRenderer::camera()`. order: analytic region assertions first
 //! (changed-pixel regions against the footprints the contract predicts,
 //! computed by independent maths from the bundle glTF's rest geometry),
 //! then a luma regression snapshot (stored only after the analytic checks
@@ -47,7 +46,7 @@ const CHANGE_THR: u8 = 10;
 /// footprints at any threshold from 0 to 5, every mech of the three
 /// tables, lavapipe). A part close in tone to the deck under it still
 /// changes its footprint by more than 2: the Newton cradle at rest lies on
-/// the playfield's art (REQ-VIS-003) at 3 to 9/255 from it on Sky Deck and
+/// the playfield's art at 3 to 9/255 from it on Sky Deck and
 /// 5 to 12+/255 on Apex Circuit (#427 KP-181), below [`CHANGE_THR`].
 const FOOTPRINT_THR: u8 = 2;
 
@@ -86,7 +85,7 @@ fn fixture(t: Shipped) -> &'static Fixture {
             assert_eq!(
                 usize::from(rest.dynamic_mesh_count),
                 mech_count + usize::from(falcon),
-                "{}: expected one slot per mech and suspended owner (SPEC A.5)",
+                "{}: expected one slot per mech and suspended owner",
                 t.dir_name()
             );
             if falcon {
@@ -129,7 +128,7 @@ fn unit_dir(g: &TableGeom, i: usize) -> V3 {
     [a.cos(), a.sin(), 0.0]
 }
 
-/// The test slot of mech `i` (SPEC A.5 per kind; `rest` is the published
+/// The test slot of mech `i` (per kind; `rest` is the published
 /// rest slot), or `None` for a kind without moving parts.
 fn test_slot(g: &TableGeom, i: usize, rest: &MeshTransform) -> Option<MeshTransform> {
     let m = &g.mechs[i];
@@ -397,7 +396,7 @@ fn check_move(
     }
 }
 
-/// Item 3 (REQ-VIS-002, SPEC A.5): each mech kind of Sky Deck, Apex
+/// Item 3: each mech kind of Sky Deck, Apex
 /// Circuit and Feature Lab moves as its slot says: the arm out along
 /// `angle_deg`, the plunger rod back, the ring offset, the spinner flap
 /// turned 90°, the gate / diverter swung, the cradle swung, the drop
@@ -406,7 +405,7 @@ fn check_move(
 /// the mech's own raised details (cover, cap) are masked out of the
 /// regions (they hide the parts under them).
 #[test]
-fn req_vis_002_slots_move_each_mech_kind() {
+fn slots_move_each_mech_kind() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut kinds_seen = Vec::new();
@@ -480,18 +479,16 @@ fn req_vis_002_slots_move_each_mech_kind() {
     assert!(failures.is_empty(), "slot poses:\n{}", failures.join("\n"));
 }
 
-/// Item 3 (REQ-VIS-002, visual checklist): a drop target with slot
+/// Item 3 (visual checklist): a drop target with slot
 /// `z = −depth` shows the deck colour over its footprint, a raised one does
 /// not. Top-down camera; the deck reference is the same frame with the
 /// target sunk 0.5 m (certainly below the playfield). Every drop target of
 /// the grey box, Sky Deck and Apex Circuit standing on an opaque deck. A
 /// target on a see-through deck (material alpha below 1) is seen through
 /// it when dropped, and from above its white top looks the same 20 mm
-/// lower: it is reported, not asserted here (the 15° slot test checks it;
-/// docs/DECISIONS.md "#108 KP-027 (tester) — Drop targets on a see-through
-/// deck").
+/// lower: it is reported, not asserted here (the 15° slot test checks it).
 #[test]
-fn req_vis_002_dropped_target_shows_the_deck() {
+fn dropped_target_shows_the_deck() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut checked = 0;
@@ -557,7 +554,7 @@ fn req_vis_002_dropped_target_shows_the_deck() {
             if clear {
                 // Seen from above through a see-through deck, a white face
                 // 20 mm down looks like the raised one: the drop is checked
-                // from 15° by `req_vis_002_slots_move_each_mech_kind`.
+                // from 15° by `slots_move_each_mech_kind`.
                 println!(
                     "[kp027_spec] {tag}: on a see-through deck (not asserted here); dropped \
                      differs from raised on {:.0} %",
@@ -588,14 +585,14 @@ fn req_vis_002_dropped_target_shows_the_deck() {
     );
 }
 
-/// Item 3 (REQ-VIS-002, SPEC A.5): identity slots (zero offsets, the
+/// Item 3: identity slots (zero offsets, the
 /// published pivots with identity orientation) and `dynamic_mesh_count = 0`
 /// draw the rest scene; with `dynamic_mesh_count = k` below the mech count
 /// the mechs from `k` on are drawn at rest even when the array holds
-/// moved transforms there. Then (D30 b) a luma snapshot of each table with
+/// moved transforms there. Then (b) a luma snapshot of each table with
 /// every slot moved.
 #[test]
-fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
+fn identity_and_unpublished_slots_draw_at_rest() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut shots = Vec::new();
@@ -708,7 +705,7 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
     }
 }
 
-/// Item 2 (acceptance criterion 1, REQ-VIS-002): the bat the renderer
+/// Item 2 (acceptance criterion 1): the bat the renderer
 /// draws at a flipper contact is the physics bat. From Apex Circuit bot
 /// game 0, flipper contacts with the bat at least 0.3 rad up; each frame
 /// (balls removed) against the same frame with that bat at rest: every
@@ -718,7 +715,7 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
 /// rest bat; the maths-posed footprint changed (the bat is drawn there)
 /// and the rest footprint changed (it reverted to the deck).
 #[test]
-fn req_vis_002_rendered_bat_matches_the_physics_pose() {
+fn rendered_bat_matches_the_physics_pose() {
     let ctx = gpu();
     let t = Shipped::Apex;
     let f = fixture(t);
@@ -871,7 +868,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// Item 8 (R11, REQ-VIS-002): random slot values for every mech of
+    /// Item 8 (R11): random slot values for every mech of
     /// Feature Lab and Sky Deck (finite and non-finite, any quaternion, any
     /// `dynamic_mesh_count` up to 64) never panic the renderer, and leave
     /// nothing behind: the rest frame rendered right after is the rest
@@ -879,7 +876,7 @@ proptest! {
     /// 8-bit pixels cannot hold a NaN, so this is the non-finite-pixel
     /// check).
     #[test]
-    fn req_vis_002_random_slots_never_break_the_renderer(
+    fn random_slots_never_break_the_renderer(
         slots in proptest::collection::vec(any_slot(), 64),
         count in 0u8..=64,
         table in 0usize..2,

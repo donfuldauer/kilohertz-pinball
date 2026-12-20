@@ -1,6 +1,6 @@
 //! Subphase 6.2 spec test (Independent Tester, brief C7): the real "Sky
 //! Deck" simulation stepped through `pin_app::orchestrator::SimLoop` makes
-//! no heap allocation per tick once warmed up (PLAN §2.3 rule 4, D5),
+//! no heap allocation per tick once warmed up,
 //! including the ticks of a Sky Bridge `action` press, of the arming
 //! (Newton ball and drop bank struck by balls) and of a Night Overdrive
 //! start (UV GI, Glo-Ball served and lifted to the deck). The guard is

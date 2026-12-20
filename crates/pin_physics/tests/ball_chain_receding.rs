@@ -1,6 +1,5 @@
 //! A free ball touching a Newton-chain captive ball that moves away from it
-//! faster than the ball follows (fix a1fix-A, docs/DECISIONS.md
-//! "a1fix-A-resolved — receding-captive gravity defect fixed").
+//! faster than the ball follows (fix a1fix-A).
 //!
 //! The solver advances the chain to the end of the tick first and casts the
 //! free ball against the captive balls at those positions. A ball whose path

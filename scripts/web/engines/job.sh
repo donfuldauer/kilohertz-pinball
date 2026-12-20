@@ -1,5 +1,5 @@
 #!/bin/sh
-# One unit of the web-engines check (#184 KP-090; REQ-WEB-024, D43 parity promise): one command of
+# One unit of the web-engines check (#184 KP-090; parity promise): one command of
 # scripts/web/engines/run_shell.mjs on one engine and tier, with its verdict. Started by
 # scripts/web/run_engines.sh (`run`), several in parallel (PAR); ported from spike S10's
 # harness/job.sh and eng.sh (history only).

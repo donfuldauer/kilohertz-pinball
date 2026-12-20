@@ -1,9 +1,9 @@
 //! #174 KP-080 spec tests (Independent Tester): the wasmi backend runs the
 //! load-time instrumented module exactly like native wasmtime
-//! (REQ-WEB-006; SPEC §0 D10 amended: "Wasm rules run from a
+//! (amended: "Wasm rules run from a
 //! load-time-instrumented module on every platform: wasmtime natively and
 //! wasmi 2.0.3 in the browser; the rewrite's fuel ... and weighted
-//! call-depth counter decide every kill point"; SPEC §3.4; D25; D45).
+//! call-depth counter decide every kill point").
 //!
 //! Black-box: only `pin_script::wasm::wasmi::WasmiBackend`, the reference
 //! `pin_script::wasm::WasmScriptBackend`, `NameTables`, the instrumentation
@@ -16,7 +16,7 @@
 //!   too: host traps, the depth fault and fuel faults must be equal
 //!   verbatim; engine-trap texts that differ (same class) are listed.
 //! * Seeded game traffic on the three production modules is identical.
-//! * Depth and fuel limits, the per-tick budget (D45), the start-function
+//! * Depth and fuel limits, the per-tick budget, the start-function
 //!   budget, `id_of` charges, the tilt state, the hot-reload refusal and
 //!   the load errors equal native.
 //! * Bounded random bytes never panic or hang `WasmiBackend::new` (R11),
@@ -49,18 +49,17 @@ const LONG: u64 = 3_600;
 /// The three production tables with a committed `rules.wasm`.
 const TABLES: [&str; 3] = ["apex_circuit", "feature_lab", "sky_deck"];
 
-/// The documented externref refusal line (DECISIONS #171 / #173).
+/// The documented externref refusal line (#171 / #173).
 const EXTERNREF_LINE: &str = "feat_reference_types";
 
-/// The depth counter's fault (SPEC §3.4, DECISIONS #172 KP-078).
+/// The depth counter's fault (#172 KP-078).
 const DEPTH_FAULT: &str = "call stack exhausted (depth counter)";
 
 /// Live i32 locals per frame → largest completing recursion depth
-/// (DECISIONS #172 KP-078, asserted for native by KP-079).
+/// (#172 KP-078, asserted for native by KP-079).
 const DEPTH_LIMITS: [(u32, u16); 5] = [(0, 2_338), (16, 711), (64, 229), (200, 78), (1_000, 15)];
 
-/// The hot-reload refusal text (brief, DECISIONS "#174 KP-080 — no hot
-/// reload on the web").
+/// The hot-reload refusal text (brief).
 const NO_RELOAD: &str = "hot reload is not available on the web";
 
 fn the_corpus() -> Vec<Case> {
@@ -91,7 +90,7 @@ fn golden_map() -> BTreeMap<String, String> {
         .collect()
 }
 
-// Compile-time: the backend is `Send` (SPEC §3.4 `TableScriptBackend: Send`)
+// Compile-time: the backend is `Send` (`TableScriptBackend: Send`)
 // and `Debug` (brief).
 const _: fn() = || {
     fn send_debug<T: Send + std::fmt::Debug + TableScriptBackend>() {}
@@ -156,7 +155,7 @@ fn compare_texts(
 // ---------------------------------------------------------------------------
 // Deliverable 1: the corpus.
 
-/// REQ-WEB-006, D10: the 82-line adversarial corpus (79 modules + 3
+/// The 82-line adversarial corpus (79 modules + 3
 /// bisected fuel boundaries) is identical between native wasmtime running
 /// the instrumented module and `WasmiBackend`: load class, outcome class
 /// per call, exact fuel per call (verified with F and F - 1 on each
@@ -165,7 +164,7 @@ fn compare_texts(
 /// both. Host-trap, depth-fault, fuel and load texts are equal verbatim;
 /// engine-trap texts may differ only within their class and are printed.
 #[test]
-fn corpus_82_lines_identical_native_vs_wasmi_req_web_006_d10() {
+fn corpus_82_lines_identical_native_vs_wasmi_d10() {
     watchdog("corpus", LONG, corpus_identical);
 }
 
@@ -190,7 +189,7 @@ fn corpus_identical() {
             for (who, l) in [("native", &ln), ("wasmi", &lw)] {
                 assert!(
                     l.contains("load=load:") && l.contains("externref"),
-                    "DECISIONS #171/#173: {EXTERNREF_LINE} must be a load refusal naming \
+                    "{EXTERNREF_LINE} must be a load refusal naming \
                      externref on {who}: {l}"
                 );
             }
@@ -223,22 +222,22 @@ fn corpus_identical() {
     }
     assert!(
         strict.is_empty(),
-        "REQ-WEB-006: host-trap / depth / fuel / load texts differ between engines:\n{}",
+        "host-trap / depth / fuel / load texts differ between engines:\n{}",
         strict.join("\n")
     );
     assert_eq!(
         same, 82,
-        "REQ-WEB-006: {same}/82 corpus lines identical; differing: {differing:?}\n{report}"
+        "{same}/82 corpus lines identical; differing: {differing:?}\n{report}"
     );
 }
 
-/// REQ-WEB-006, D10: seeded synthetic game traffic (`on_init`, then 20 000
+/// Seeded synthetic game traffic (`on_init`, then 20 000
 /// ticks of 0-3 `on_switch_edge` calls plus `on_tick`; three seeds) on each
 /// production `rules.wasm` gives the same per-callback outcome, queue
 /// digest, scores, host RNG and memory size on both engines, with
 /// `WasmConfig::engine()`.
 #[test]
-fn production_traffic_identical_native_vs_wasmi_req_web_006_d10() {
+fn production_traffic_identical_native_vs_wasmi_d10() {
     watchdog("production", LONG, || {
         for table in TABLES {
             let bin = table_file(table, "rules.wasm");
@@ -287,13 +286,13 @@ fn production_traffic_identical_native_vs_wasmi_req_web_006_d10() {
 // ---------------------------------------------------------------------------
 // Deliverable 2: depth and fuel limits.
 
-/// SPEC §3.4, D10, D25, REQ-WEB-006: on `WasmiBackend` the spike's
+/// On `WasmiBackend` the spike's
 /// recursion module completes for exactly n ≤ 2 338 / 711 / 229 / 78 / 15
 /// with 0 / 16 / 64 / 200 / 1 000 live locals per frame (the native
 /// numbers), and n + 1 faults with exactly
 /// `Runtime("call stack exhausted (depth counter)")` on both engines.
 #[test]
-fn recursion_limits_on_wasmi_are_the_depth_counter_d10_req_web_006() {
+fn recursion_limits_on_wasmi_are_the_depth_counter_d10() {
     watchdog("depth limits", LONG, || {
         let names = NameTables::default();
         for (locals, want) in DEPTH_LIMITS {
@@ -338,7 +337,7 @@ fn recursion_limits_on_wasmi_are_the_depth_counter_d10_req_web_006() {
                 }
                 assert_eq!(
                     lo, want,
-                    "SPEC §3.4 {engine:?}: largest completing recursion depth with {locals} \
+                    "{engine:?}: largest completing recursion depth with {locals} \
                      live locals"
                 );
                 let r = probe(want + 1);
@@ -356,7 +355,7 @@ fn recursion_limits_on_wasmi_are_the_depth_counter_d10_req_web_006() {
     });
 }
 
-/// D25, D10: fuel exhaustion on `WasmiBackend` is `BudgetExceeded` and
+/// Fuel exhaustion on `WasmiBackend` is `BudgetExceeded` and
 /// tilts the backend, for back-edge loops, call loops and host-call loops,
 /// with the engine budget and with small budgets (1, 10, 1 000); the fuel
 /// of a counted loop is the same exact threshold as native.
@@ -392,13 +391,13 @@ fn fuel_exhaustion_is_budget_exceeded_on_wasmi_d25_d10() {
             assert_eq!(
                 fuel_of(Engine::Wasmi, &bin, &s, 1),
                 fuel_of(Engine::Native, &bin, &s, 1),
-                "D10: per-callback fuel of {n} iterations"
+                "per-callback fuel of {n} iterations"
             );
         }
     });
 }
 
-/// D45, SPEC §3.4: on `WasmiBackend` the 200 000 per-tick allowance is
+/// On `WasmiBackend` the 200 000 per-tick allowance is
 /// shared by the tick's `on_switch_edge` calls and `on_tick`, `on_init` is
 /// not counted, a new tick has the full allowance, and the third callback
 /// is killed with `BudgetExceeded` exactly where the allowance is gone:
@@ -408,12 +407,8 @@ fn per_tick_budget_on_wasmi_equals_native_d45() {
     watchdog("tick budget", LONG, || {
         let native = tick_budget_text(Engine::Native);
         let wasmi = tick_budget_text(Engine::Wasmi);
-        assert_eq!(wasmi, native, "D45: wasmi per-tick budget numbers");
-        assert_eq!(
-            wasmi,
-            read_golden("tick_budget.txt"),
-            "D45: the KP-079 numbers"
-        );
+        assert_eq!(wasmi, native, "wasmi per-tick budget numbers");
+        assert_eq!(wasmi, read_golden("tick_budget.txt"), "the KP-079 numbers");
     });
 }
 
@@ -441,7 +436,7 @@ fn load_threshold(engine: Engine, bin: &[u8]) -> u64 {
     fuel_of(engine, bin, &[], 1)
 }
 
-/// D25, SPEC §3.4: the start function runs on the per-callback budget on
+/// The start function runs on the per-callback budget on
 /// wasmi as natively (threshold S loads, S - 1 is `BudgetExceeded`, one
 /// more fuel unit moves S by one; S equals native and the KP-079 golden),
 /// and `id_of` costs one fuel unit per name byte plus one (the KP-079
@@ -475,15 +470,11 @@ fn start_budget_and_id_of_charges_equal_native_d25() {
             assert_eq!(fw, fuel_of(Engine::Native, &with, &sc, 1), "id_of L = {l}");
             let _ = writeln!(text, "id_of L={l} F={fw}");
         }
-        assert_eq!(
-            text,
-            read_golden("id_of_fuel.txt"),
-            "SPEC §3.4 id_of charges"
-        );
+        assert_eq!(text, read_golden("id_of_fuel.txt"), "id_of charges");
     });
 }
 
-/// SPEC §3.4 faults ("tilt"), D25: after a trap `WasmiBackend` is faulted,
+/// Faults ("tilt"): after a trap `WasmiBackend` is faulted,
 /// the trapping callback's commands are dropped, its held coils are
 /// released exactly once, and every later callback queues nothing; the
 /// same queues as native at every step.
@@ -544,12 +535,12 @@ fn faulted_wasmi_backend_queues_nothing_and_releases_held_coils_d25() {
     });
 }
 
-/// REQ-WEB-006 (brief): `apply_reload` on `WasmiBackend` returns
+/// Brief: `apply_reload` on `WasmiBackend` returns
 /// `ScriptError::Load` containing "hot reload is not available on the
 /// web", for a good module, garbage and the running module itself, and the
 /// running module keeps running unchanged (not faulted, same scores).
 #[test]
-fn apply_reload_is_refused_on_the_web_req_web_006() {
+fn apply_reload_is_refused_on_the_web() {
     let good = module("", "", "(call $set_score (i32.const 1) (i64.const 42))", "");
     let other = module("", "", "(call $set_score (i32.const 1) (i64.const 7))", "");
     let mut b = WasmiBackend::new(&good, &corpus_names(), cfg(ENGINE_FUEL)).expect("load");
@@ -571,14 +562,14 @@ fn apply_reload_is_refused_on_the_web_req_web_006() {
     assert_eq!(b.fault_count(), 0);
 }
 
-/// REQ-WEB-006, D25: `WasmiBackend::new` returns the same error class
+/// `WasmiBackend::new` returns the same error class
 /// (variant and normalised message) as native for bad input: non-Wasm
 /// bytes, empty input, missing exports, a wrong import signature, an
 /// unknown import, an oversize memory and table, a trapping start
 /// function and a start function out of fuel. `config()` returns the
 /// configuration it was built with.
 #[test]
-fn new_rejects_bad_input_like_native_req_web_006_d25() {
+fn new_rejects_bad_input_like_native_d25() {
     let names = corpus_names();
     let plain = |body: &str| corpus::wat(&format!("(module {body})"));
     let exports = r#"(memory (export "memory") 1)
@@ -715,7 +706,7 @@ fn new_rejects_bad_input_like_native_req_web_006_d25() {
     assert!(!format!("{b:?}").is_empty());
 }
 
-/// D25: the memory cap is `WasmConfig::memory_limit_bytes` on wasmi as
+/// The memory cap is `WasmConfig::memory_limit_bytes` on wasmi as
 /// natively: for 2, 4 and 16 MiB a declared initial memory of exactly the
 /// cap loads and one page more is `MemoryLimit`, and `memory.grow` one
 /// page at a time returns -1 exactly at the cap.
@@ -781,14 +772,14 @@ fn exercise(engine: Engine, m: &[u8], fuel: u64) -> (String, u64) {
     ("ok".to_owned(), d)
 }
 
-/// R11, D25, REQ-WEB-006: 2 112 bounded random inputs (bit flips, byte
+/// R11: 2 112 bounded random inputs (bit flips, byte
 /// overwrites, truncations and insertions of the three production
 /// modules, plus pure random bytes with and without a Wasm header) never
 /// panic or hang `WasmiBackend::new` (nor the callbacks of the modules that
 /// load), with budgets 10, 1 000 and 100 000; each load result has the same
 /// class as native, and a module that loads gives the same queues.
 #[test]
-fn random_bytes_never_panic_or_hang_on_wasmi_r11_req_web_006() {
+fn random_bytes_never_panic_or_hang_on_wasmi_r11() {
     watchdog("random bytes", LONG, || {
         let mut rng = Pcg32::seed_from_u64(0x0174_b17e);
         let (mut tried, mut loaded) = (0u32, 0u32);
@@ -849,7 +840,7 @@ fn random_bytes_never_panic_or_hang_on_wasmi_r11_req_web_006() {
         assert!(loaded > 0, "some mutations must still load");
         assert!(
             mismatches.is_empty(),
-            "REQ-WEB-006: random inputs behave differently ({}):\n{}",
+            "random inputs behave differently ({}):\n{}",
             mismatches.len(),
             mismatches.join("\n")
         );
@@ -861,7 +852,7 @@ fn random_bytes_never_panic_or_hang_on_wasmi_r11_req_web_006() {
 
 /// wasm-smith configuration for small valid modules: no imports (the
 /// wrapper below adds the rules ABI exports), MVP + bulk memory, multi
-/// value, sign extension, saturating conversions, within the D25 limits.
+/// value, sign extension, saturating conversions, within the limits.
 fn smith_config() -> wasm_smith::Config {
     wasm_smith::Config {
         export_everything: false,
@@ -1138,13 +1129,13 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// REQ-WEB-006, D10 (property): small valid wasm-smith modules, wrapped
+    /// Small valid wasm-smith modules, wrapped
     /// into the rules ABI, run identically on `WasmiBackend` and native for
     /// three callbacks (`on_init`, `on_tick`, `on_switch_edge`): load class,
     /// outcome class, queue digest, memory size and scores, with the engine
     /// budget and with a per-callback fuel limit of 5 000.
     #[test]
-    fn wasm_smith_modules_identical_on_both_backends_req_web_006(
+    fn wasm_smith_modules_identical_on_both_backends(
         bytes in prop::collection::vec(any::<u8>(), 64..4_096),
         seed in any::<u64>(),
         id in 0u16..300,
@@ -1174,7 +1165,7 @@ proptest! {
 /// least half of the wasm-smith modules load on both engines, and every
 /// one of them gives the same trace on both.
 #[test]
-fn wasm_smith_wrapper_yields_loadable_modules_req_web_006() {
+fn wasm_smith_wrapper_yields_loadable_modules() {
     let (mut wrapped, mut loaded) = (0u32, 0u32);
     let mut classes = BTreeMap::new();
     for seed in 0..200u64 {

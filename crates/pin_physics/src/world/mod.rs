@@ -1,11 +1,11 @@
 //! BVH, collision layers and C² spline colliders.
 //!
-//! Owner: Subphase 2.1 (PLAN.md §4, D13).
+//! Owner: Subphase 2.1.
 //!
 //! Everything here is SI (metres, seconds) and `f32`. Per-tick queries
 //! (closest point, sphere cast, contacts, layer transitions) never allocate,
 //! use no fused multiply-add, and take transcendental functions from `libm`,
-//! so results are bit-identical across platforms (PLAN.md §2.4).
+//! so results are bit-identical across platforms.
 //!
 //! * [`CubicSpline`]: C² interpolating cubic spline stored as Bézier segments.
 //! * [`Wireform`]: two-rail wireform framed by a rotation-minimizing frame.

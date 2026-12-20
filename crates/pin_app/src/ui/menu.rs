@@ -25,16 +25,18 @@
 //!   on the next menu input, or when a new request starts.
 //!
 //! A second request while `LoadRequested` or `Loading` is **refused**
-//! ([`LoadRefusal::Busy`]), not queued (DECISIONS.md "4.4 — Menu UI
-//! decisions"): a queued switch would fire after the player has already seen
+//! ([`LoadRefusal::Busy`]), not queued: a queued switch would fire after the player has already
+//! seen
 //! the first table start, and a refusal is visible in the menu at once.
 
+use super::config::overrides;
 use super::config::{
     AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
     MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
     MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
 };
 use super::live::InputMonitor;
+use super::panels;
 use super::scan::TableEntry;
 use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
@@ -59,14 +61,13 @@ pub fn is_menu_toggle_button(button: GamepadButton) -> bool {
 }
 
 /// SDL scancode of `R` (`SDL_SCANCODE_R`), which asks for a table rescan
-/// ([`MenuInput::Rescan`]) while the menu is open (#246; DECISIONS.md
-/// "#246 — Cabinet-accessible Rescan"). No shipped input profile binds it
-/// and it is not a camera key (REQ-CAM-002).
+/// ([`MenuInput::Rescan`]) while the menu is open (#246). No shipped input profile binds it
+/// and it is not a camera key.
 pub const MENU_RESCAN_SCANCODE: u32 = 21;
 
 /// Gamepad button that asks for a table rescan ([`MenuInput::Rescan`])
 /// while the menu is open: D-pad down, which no shipped gamepad profile
-/// binds and which is not a camera button (REQ-CAM-002 uses D-pad
+/// binds and which is not a camera button (uses D-pad
 /// left/right).
 pub const MENU_RESCAN_BUTTON: GamepadButton = GamepadButton::DpadDown;
 
@@ -187,7 +188,7 @@ pub enum SettingRow {
     /// applies to the next table load).
     DecodedAudioBudget,
     /// The current table's camera override
-    /// ([`AppConfig::camera_overrides`], SPEC §7.2 REQ-CAM-002): "Global"
+    /// ([`AppConfig::camera_overrides`]): "Global"
     /// (no override) or one of the fourteen presets. Last row of the display
     /// panel; a no-op while no table is loaded
     /// ([`MenuState::set_current_table`]).
@@ -802,24 +803,12 @@ impl MenuState {
         self.focus[self.panel.index()]
     }
 
-    /// The active camera exposes its tuning controls after the preset
-    /// rows. Keep the table override in place as it cycles through Custom.
+    /// The rows of the display panel for the active camera: the custom
+    /// camera exposes its tuning controls after the preset rows (see
+    /// [`panels::display_rows`]). The table override stays in place as it
+    /// cycles through Custom.
     pub fn display_rows(&self) -> &'static [SettingRow] {
-        if self.effective_camera() != CameraPreset::Custom {
-            return &SettingRow::DISPLAY;
-        }
-        static ROWS: std::sync::OnceLock<Vec<SettingRow>> = std::sync::OnceLock::new();
-        ROWS.get_or_init(|| {
-            let mut rows = SettingRow::DISPLAY.to_vec();
-            rows.extend([
-                SettingRow::CameraDistance,
-                SettingRow::CameraHeight,
-                SettingRow::CameraPitch,
-                SettingRow::CameraFov,
-                SettingRow::CameraLateral,
-            ]);
-            rows
-        })
+        panels::display_rows(self.effective_camera())
     }
 
     fn clamp_display_focus(&mut self) {
@@ -830,21 +819,16 @@ impl MenuState {
 
     /// Number of rows of the shown panel, tab bar included.
     pub fn row_count(&self) -> usize {
-        1 + match self.panel {
-            Panel::Tables => self.visible.len(),
-            Panel::Display => self.display_rows().len(),
-            Panel::Input => SettingRow::INPUT.len(),
-        }
+        1 + panels::panel_for(self.panel).row_count(self)
     }
 
     /// The setting row under the focus (display/input panels).
     pub fn focused_setting(&self) -> Option<SettingRow> {
         let row = self.focus().checked_sub(1)?;
-        match self.panel {
-            Panel::Tables => None,
-            Panel::Display => self.display_rows().get(row).copied(),
-            Panel::Input => SettingRow::INPUT.get(row).copied(),
-        }
+        panels::panel_for(self.panel)
+            .nav_rows(self)
+            .get(row)
+            .copied()
     }
 
     /// Index (into [`tables`](Self::tables)) of the focused table.
@@ -913,7 +897,7 @@ impl MenuState {
 
     /// Applies a camera change ([`SettingChange::CameraPreset`] or
     /// [`SettingChange::TableCameraPreset`]) whether the menu is open or
-    /// closed (camera keys work during play, SPEC §7.2 REQ-CAM-002), emitting
+    /// closed (camera keys work during play), emitting
     /// [`UiCommand::ConfigChanged`] when the settings changed. Returns
     /// `false` (and changes nothing) for any other change.
     pub fn set_camera(&mut self, change: SettingChange) -> bool {
@@ -1461,18 +1445,15 @@ impl MenuState {
                 {
                     match p {
                         Some(p) => {
-                            if c.camera_overrides.len() < MAX_CAMERA_OVERRIDES
-                                || c.camera_overrides.contains_key(id)
+                            if !overrides::set(&mut c.camera_overrides, id, p, MAX_CAMERA_OVERRIDES)
                             {
-                                c.camera_overrides.insert(id.to_owned(), p);
-                            } else {
                                 self.notice = Some(format!(
                                     "at most {MAX_CAMERA_OVERRIDES} tables keep their own camera"
                                 ));
                             }
                         }
                         None => {
-                            c.camera_overrides.remove(id);
+                            overrides::clear(&mut c.camera_overrides, id);
                         }
                     }
                 }
@@ -1643,10 +1624,10 @@ mod tests {
         m
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): the `UiScale` row sits in the display
+    /// #131: the `UiScale` row sits in the display
     /// panel right after `ScoreDisplay` and before the audio budget row
     /// (under its "Advanced" heading), which is followed only by the
-    /// per-table camera row #101 appends (REQ-CAM-002).
+    /// per-table camera row #101 appends.
     #[test]
     fn spec_4_4_ui_scale_row_placement() {
         let d = SettingRow::DISPLAY;
@@ -1681,7 +1662,7 @@ mod tests {
         assert_eq!(SettingRow::UiScale.value_text(&c), "2.50x");
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): `SettingChange::UiScale` clamps to the
+    /// #131: `SettingChange::UiScale` clamps to the
     /// row range and resets a non-finite value to the default.
     #[test]
     fn spec_4_4_ui_scale_change_clamps() {
@@ -1705,7 +1686,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): `Left` / `Right` on the row step by
+    /// #131: `Left` / `Right` on the row step by
     /// 0.25 inside 0.5..=4 and emit one coalesced `ConfigChanged` holding
     /// the latest scale.
     #[test]
@@ -1748,7 +1729,7 @@ mod tests {
         assert_eq!(m.config().ui_scale, 0.5);
     }
 
-    /// SPEC §4 4.4 (input panel), #246 / PR #197 thread r4713880948: the
+    /// (input panel), #246 / PR #197 thread r4713880948: the
     /// input panel offers `auto` and exactly the built-in profiles
     /// `keyboard_router` accepts; the gamepad-only ones (which it rejects)
     /// are not offered.
@@ -1803,7 +1784,7 @@ mod tests {
         assert!(m.notice().is_some());
     }
 
-    /// SPEC §4 4.4, #246 / PR #197 thread r4713880948: a gamepad-only (or
+    /// #246 / PR #197 thread r4713880948: a gamepad-only (or
     /// unknown) id read from an existing config is kept as read, not
     /// rewritten or dropped; the app's existing fallback (the auto keyboard
     /// profile, `keyboard_router` rejecting the id) is unchanged; the input
@@ -1840,7 +1821,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 4.4, REQ-CAM-002, #246 / PR #197 thread r4713880943: the
+    /// #246 / PR #197 thread r4713880943: the
     /// rescan key and button are their own inputs: not the toggle, not a
     /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
     /// any shipped profile (as a button or a nudge), so taking them while
@@ -1880,7 +1861,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_005_quality_row_cycles_and_round_trips() {
+    fn quality_row_cycles_and_round_trips() {
         let mut m = MenuState::new(AppConfig::default());
         let row = SettingRow::RenderQuality;
         assert_eq!(m.setting_text(row), "Automatic");
@@ -1896,7 +1877,7 @@ mod tests {
         assert!(m.config().render_quality.is_none());
     }
 
-    /// #115 KP-034, REQ-VIEW-002: the "Picture-in-picture" row sits right
+    /// #115 KP-034: the "Picture-in-picture" row sits right
     /// before the backglass PiP corner in the display panel, reads Off by
     /// default and toggles like the wireframe row (Select, Left, Right, a
     /// direct edit), each change queuing one `ConfigChanged` (saved and

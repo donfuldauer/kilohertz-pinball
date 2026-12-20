@@ -1,4 +1,4 @@
-//! #148 / KP-062 (SPEC §7.5 REQ-LAT-005, CR-016): `Simulation::publish_snapshot` writes
+//! #148 / KP-062 (CR-016): `Simulation::publish_snapshot` writes
 //! `FlipperState::coil_energised` for every published flipper, every tick.
 //!
 //! Headless, simulated time only: the replay fixture's two dedicated-button flippers
@@ -56,10 +56,10 @@ fn step(sim: &mut Simulation, inputs: &[InputEvent], out: &mut FrameStateSnapsho
     tick
 }
 
-/// REQ-LAT-005: false before a press, true in the applying tick's snapshot and while held,
+/// False before a press, true in the applying tick's snapshot and while held,
 /// false in the release tick's snapshot, and false throughout for the flipper not pressed.
 #[test]
-fn req_lat_005_flag_follows_press_hold_and_release_in_the_applying_ticks() {
+fn flag_follows_press_hold_and_release_in_the_applying_ticks() {
     on_sim_thread(|| {
         let mut sim = load();
         let left = id(&sim, "lower_left");
@@ -125,10 +125,10 @@ fn req_lat_005_flag_follows_press_hold_and_release_in_the_applying_ticks() {
     });
 }
 
-/// REQ-LAT-005: each flipper's flag follows its own coil; pressing or releasing one leaves the
+/// Each flipper's flag follows its own coil; pressing or releasing one leaves the
 /// other's flag as it was.
 #[test]
-fn req_lat_005_each_flipper_has_its_own_flag() {
+fn each_flipper_has_its_own_flag() {
     on_sim_thread(|| {
         let mut sim = load();
         let left = id(&sim, "lower_left");
@@ -164,7 +164,7 @@ fn req_lat_005_each_flipper_has_its_own_flag() {
 /// The flag is a published view: the replay state hash of a run does not depend on it. Two
 /// identical runs give equal hashes and equal snapshots (determinism, R3).
 #[test]
-fn req_lat_005_flag_is_deterministic_across_identical_runs() {
+fn flag_is_deterministic_across_identical_runs() {
     on_sim_thread(|| {
         let run = || {
             let mut sim = load();
@@ -214,11 +214,11 @@ fn op() -> impl Strategy<Value = Op> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// REQ-LAT-005 invariant: over random press/release schedules (simulated time), each
+    /// Invariant: over random press/release schedules (simulated time), each
     /// dedicated-button flipper's published `coil_energised` equals "its staging button is
     /// held" in every tick's snapshot, from the applying tick on.
     #[test]
-    fn req_lat_005_flag_equals_button_held_every_tick(ops in prop::collection::vec(op(), 1..300)) {
+    fn flag_equals_button_held_every_tick(ops in prop::collection::vec(op(), 1..300)) {
         let failure = on_sim_thread(move || -> Option<String> {
             let mut sim = load();
             let ids = [id(&sim, FLIPPERS[0].0), id(&sim, FLIPPERS[1].0)];

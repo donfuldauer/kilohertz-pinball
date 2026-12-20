@@ -1,4 +1,4 @@
-//! REQ-TBL-004. The release job sets GENERATION_BUNDLES to the actual output
+//! The release job sets GENERATION_BUNDLES to the actual output
 //! of the four builders. No nested Cargo, table edits or Wasm cross-compilation
 //! on a test thread. Both backends play to the physical trough.
 #![cfg(feature = "native-backends")]

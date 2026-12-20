@@ -1,8 +1,7 @@
 // post: the HDR post chain (5.2). Entry points: vs_fullscreen, fs_blur
 // (exposure + ball motion blur), fs_prefilter (bloom threshold), fs_down
 // (6x6 binomial downsample), fs_up (binomial upsample + level blend),
-// fs_composite (bloom composite, tone mapping, sRGB), fs_fxaa (post
-// anti-aliasing of the encoded composite). Group 0: the frame
+// fs_composite (bloom composite, tone mapping, sRGB). Group 0: the frame
 // uniform; group 1: the pass inputs (tex_a, tex_b, and a linear clamp
 // sampler for subpixel motion; the bloom uses textureLoad).
 
@@ -24,9 +23,7 @@ struct Post {
     flags: vec4<f32>,
     // scene width and height, inverse output size when upscaling.
     image: vec4<f32>,
-    // x: post anti-aliasing (1: the composite writes the display-encoded
-    // colour and its luma for fs_fxaa), y: dither the 8-bit output (0/1),
-    // zw unused.
+    // x unused, y: dither the 8-bit output (0/1), zw unused.
     aa: vec4<f32>,
     balls: array<BlurBall, 16>,
 };
@@ -307,7 +304,7 @@ fn fs_prefilter(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // edge while the size stays even through the levels; where a level's size
 // turns odd the deeper edges fall a quarter texel off the grid, and a
 // pixel next to that edge has an energy error of up to ~±30 % of its
-// scattered part (see DECISIONS "5.2 — fix round 1").
+// scattered part.
 
 fn b6(k: i32) -> f32 {
     switch k {
@@ -518,21 +515,116 @@ fn composite_output(c: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     } else {
         mapped = aces_film(c);
     }
-    if (post.aa.x > 0.5) {
-        // Input of fs_fxaa: filter in display space, where edge contrast
-        // is perceptual, with the luma precomputed in alpha.
-        let encoded = srgb_encode(mapped);
-        return vec4<f32>(encoded, fxaa_luma_of(encoded));
-    }
     if (post.flags.y > 0.5) {
         mapped = dither_output(srgb_encode(mapped), frag);
     }
     return vec4<f32>(mapped, 1.0);
 }
 
+// ---- supersampling (scene larger than the output, KP-233) -----------------
+// Each output pixel is the box mean, over its footprint on the scene, of the
+// display-encoded (tone-mapped, sRGB-curve) values: at most three scene
+// texels per axis, each weighted by its covered length; the weights are
+// normalised, so a constant image stays constant.
+
+fn srgb_decode(x: vec3<f32>) -> vec3<f32> {
+    let c = clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+// Whether the output is smaller than the scene on an axis.
+fn downscaling() -> bool {
+    return post.image.z > 0.0 && (post.image.x * post.image.z > 1.0 || post.image.y * post.image.w > 1.0);
+}
+
+// Tone-mapped, sRGB-encoded value of linear `c`.
+fn display_value(c: vec3<f32>) -> vec3<f32> {
+    var mapped: vec3<f32>;
+    if (post.params.w > 0.5) {
+        mapped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        mapped = aces_film(c);
+    }
+    return srgb_encode(mapped);
+}
+
+fn box_overlap(lo: f32, hi: f32, k: f32) -> f32 {
+    return max(min(hi, k + 1.0) - max(lo, k), 0.0);
+}
+
+struct Footprint {
+    start: vec2<i32>,
+    wx: vec3<f32>,
+    wy: vec3<f32>,
+};
+
+fn footprint(frag: vec2<f32>) -> Footprint {
+    let ratio = post.image.xy * post.image.zw;
+    let pixel = floor(frag);
+    let lo = pixel * ratio;
+    let hi = min((pixel + vec2<f32>(1.0)) * ratio, post.image.xy);
+    let s = floor(lo);
+    return Footprint(
+        vec2<i32>(s),
+        vec3<f32>(box_overlap(lo.x, hi.x, s.x), box_overlap(lo.x, hi.x, s.x + 1.0), box_overlap(lo.x, hi.x, s.x + 2.0)),
+        vec3<f32>(box_overlap(lo.y, hi.y, s.y), box_overlap(lo.y, hi.y, s.y + 1.0), box_overlap(lo.y, hi.y, s.y + 2.0)),
+    );
+}
+
+// The box mean `sum` / weights, written for the output format (an sRGB
+// format encodes on write, so it gets the linear value).
+fn downscaled_output(sum: vec3<f32>, f: Footprint) -> vec4<f32> {
+    let d = sum / max((f.wx.x + f.wx.y + f.wx.z) * (f.wy.x + f.wy.y + f.wy.z), 1e-6);
+    if (post.flags.y > 0.5) {
+        return vec4<f32>(d, 1.0);
+    }
+    return vec4<f32>(srgb_decode(d), 1.0);
+}
+
+fn scene_texel(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2<i32>(0), vec2<i32>(post.image.xy) - vec2<i32>(1));
+}
+
+fn plain_row(y: i32, x0: i32, wx: vec3<f32>) -> vec3<f32> {
+    return wx.x * display_value(load_a(scene_texel(vec2<i32>(x0, y))))
+        + wx.y * display_value(load_a(scene_texel(vec2<i32>(x0 + 1, y))))
+        + wx.z * display_value(load_a(scene_texel(vec2<i32>(x0 + 2, y))));
+}
+
+fn bloom_tap(p: vec2<i32>) -> vec3<f32> {
+    let q = scene_texel(p);
+    return display_value(scattered(q, load_a(q)));
+}
+
+fn bloom_row(y: i32, x0: i32, wx: vec3<f32>) -> vec3<f32> {
+    return wx.x * bloom_tap(vec2<i32>(x0, y)) + wx.y * bloom_tap(vec2<i32>(x0 + 1, y))
+        + wx.z * bloom_tap(vec2<i32>(x0 + 2, y));
+}
+
+fn downscale_plain(frag: vec2<f32>) -> vec4<f32> {
+    let f = footprint(frag);
+    var sum = f.wy.x * plain_row(f.start.y, f.start.x, f.wx);
+    sum = sum + f.wy.y * plain_row(f.start.y + 1, f.start.x, f.wx);
+    sum = sum + f.wy.z * plain_row(f.start.y + 2, f.start.x, f.wx);
+    return downscaled_output(sum, f);
+}
+
+fn downscale_bloom(frag: vec2<f32>) -> vec4<f32> {
+    let f = footprint(frag);
+    var sum = f.wy.x * bloom_row(f.start.y, f.start.x, f.wx);
+    sum = sum + f.wy.y * bloom_row(f.start.y + 1, f.start.x, f.wx);
+    sum = sum + f.wy.z * bloom_row(f.start.y + 2, f.start.x, f.wx);
+    return downscaled_output(sum, f);
+}
+
 // The Metal no-bloom pipeline has no reachable bloom sampling code.
 @fragment
 fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (downscaling()) {
+        return downscale_plain(frag.xy);
+    }
     if (post.image.z > 0.0) {
         return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb, frag.xy);
     }
@@ -542,6 +634,12 @@ fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
 @fragment
 fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (downscaling()) {
+        if (post.flags.w > 0.5) {
+            return downscale_bloom(frag.xy);
+        }
+        return downscale_plain(frag.xy);
+    }
     let p = vec2<i32>(floor(frag.xy));
     var c = load_a(p);
     if (post.image.z > 0.0) {
@@ -561,160 +659,4 @@ fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         c = scattered(p, c);
     }
     return composite_output(c, frag.xy);
-}
-
-// ---- 4. post anti-aliasing ----------------------------------------------
-//
-// A luma edge filter in the manner of FXAA 3.11 (quality preset 39 search
-// steps). tex_a holds the display-encoded composite with its luma in
-// alpha (composite_output with aa.x set). A pixel whose local contrast is
-// below the thresholds passes unchanged. Otherwise the edge orientation
-// comes from second differences of the 3x3 neighbourhood, the edge is
-// followed in both directions (bilinear taps between the pixel's row and
-// its neighbour's, at most FXAA_STEPS taps each way) until the luma pair
-// changes, and the pixel is resampled across the edge by its distance to
-// the nearer end of the span, the estimated coverage. There is no
-// sub-pixel blend: a straight edge has no stairs and passes unchanged.
-// One-pixel strokes and specks (print, text, wires) are not stair steps: a pixel brighter or darker than both its
-// neighbours across the edge, or next to such a stroke (the luma two
-// pixels away returns to its own), passes unchanged, so thin detail keeps
-// its contrast. Only textureLoad and textureSampleLevel with fixed loop
-// bounds: valid on WebGPU and WebGL2.
-
-const FXAA_EDGE_THRESHOLD: f32 = 0.125;
-const FXAA_EDGE_THRESHOLD_MIN: f32 = 0.0312;
-const FXAA_STEPS: i32 = 12;
-
-fn fxaa_luma_of(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
-}
-
-// Search step lengths (pixels) of quality preset 39.
-fn fxaa_step(i: i32) -> f32 {
-    if (i < 5) { return 1.0; }
-    if (i == 5) { return 1.5; }
-    if (i < 10) { return 2.0; }
-    if (i == 10) { return 4.0; }
-    return 8.0;
-}
-
-fn fxaa_tap(p: vec2<i32>) -> f32 {
-    let hi = vec2<i32>(textureDimensions(tex_a)) - vec2<i32>(1);
-    return textureLoad(tex_a, clamp(p, vec2<i32>(0), hi), 0).a;
-}
-
-fn fxaa_at(uv: vec2<f32>) -> f32 {
-    return textureSampleLevel(tex_a, lin, uv, 0.0).a;
-}
-
-// Encoded colour to the output: as is when the shader encodes, decoded
-// to linear when the target is an sRGB format (the hardware re-encodes).
-fn fxaa_output(encoded: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
-    if (post.flags.y > 0.5) {
-        return vec4<f32>(dither_output(encoded, frag), 1.0);
-    }
-    let c = clamp(encoded, vec3<f32>(0.0), vec3<f32>(1.0));
-    let lo = c / 12.92;
-    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return vec4<f32>(select(hi, lo, c <= vec3<f32>(0.04045)), 1.0);
-}
-
-@fragment
-fn fs_fxaa(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let inv = 1.0 / vec2<f32>(textureDimensions(tex_a));
-    let p = vec2<i32>(floor(frag.xy));
-    let centre = textureLoad(tex_a, p, 0);
-    let m = centre.a;
-    var n = fxaa_tap(p + vec2<i32>(0, -1));
-    var s = fxaa_tap(p + vec2<i32>(0, 1));
-    let e = fxaa_tap(p + vec2<i32>(1, 0));
-    let w = fxaa_tap(p + vec2<i32>(-1, 0));
-    let hi = max(max(max(n, s), max(e, w)), m);
-    let lo = min(min(min(n, s), min(e, w)), m);
-    let range = hi - lo;
-    if (range < max(FXAA_EDGE_THRESHOLD_MIN, hi * FXAA_EDGE_THRESHOLD)) {
-        return fxaa_output(centre.rgb, frag.xy);
-    }
-    let nw = fxaa_tap(p + vec2<i32>(-1, -1));
-    let ne = fxaa_tap(p + vec2<i32>(1, -1));
-    let sw = fxaa_tap(p + vec2<i32>(-1, 1));
-    let se = fxaa_tap(p + vec2<i32>(1, 1));
-
-
-    // Orientation: a horizontal edge (luma changes along y) when the
-    // second differences across rows dominate.
-    let edge_h = abs(nw + sw - 2.0 * w) + 2.0 * abs(n + s - 2.0 * m) + abs(ne + se - 2.0 * e);
-    let edge_v = abs(nw + ne - 2.0 * n) + 2.0 * abs(w + e - 2.0 * m) + abs(sw + se - 2.0 * s);
-    let horizontal = edge_h >= edge_v;
-    if (!horizontal) {
-        n = w;
-        s = e;
-    }
-    var length_sign = select(inv.x, inv.y, horizontal);
-    let grad_n = n - m;
-    let grad_s = s - m;
-    let pair_n = abs(grad_n) >= abs(grad_s);
-    let gradient = max(abs(grad_n), abs(grad_s));
-    if (pair_n) {
-        length_sign = -length_sign;
-    }
-    let luma_nn = select(s, n, pair_n) + m;
-    // A one-pixel stroke: M itself (both neighbours across the edge on the
-    // same side of it), or the neighbour M pairs with (the luma beyond it
-    // returns to M's).
-    let ridge = grad_n * grad_s > 0.0 && min(abs(grad_n), abs(grad_s)) >= 0.5 * gradient;
-    let across = select(vec2<i32>(1, 0), vec2<i32>(0, 1), horizontal) * select(1, -1, pair_n);
-    let beyond = fxaa_tap(p + 2 * across);
-    if (ridge || abs(beyond - m) < 0.25 * gradient) {
-        return fxaa_output(centre.rgb, frag.xy);
-    }
-
-    let pos_m = (vec2<f32>(p) + vec2<f32>(0.5)) * inv;
-    var pos_b = pos_m;
-    if (horizontal) {
-        pos_b.y += 0.5 * length_sign;
-    } else {
-        pos_b.x += 0.5 * length_sign;
-    }
-    let along = select(vec2<f32>(0.0, inv.y), vec2<f32>(inv.x, 0.0), horizontal);
-    var pos_n = pos_b - along * fxaa_step(0);
-    var pos_p = pos_b + along * fxaa_step(0);
-    let half_nn = 0.5 * luma_nn;
-    var end_n = fxaa_at(pos_n) - half_nn;
-    var end_p = fxaa_at(pos_p) - half_nn;
-    let threshold = 0.25 * gradient;
-    var done_n = abs(end_n) >= threshold;
-    var done_p = abs(end_p) >= threshold;
-    for (var i = 1; i < FXAA_STEPS; i = i + 1) {
-        if (done_n && done_p) {
-            break;
-        }
-        if (!done_n) {
-            pos_n -= along * fxaa_step(i);
-            end_n = fxaa_at(pos_n) - half_nn;
-            done_n = abs(end_n) >= threshold;
-        }
-        if (!done_p) {
-            pos_p += along * fxaa_step(i);
-            end_p = fxaa_at(pos_p) - half_nn;
-            done_p = abs(end_p) >= threshold;
-        }
-    }
-    let dst_n = select(pos_m.y - pos_n.y, pos_m.x - pos_n.x, horizontal);
-    let dst_p = select(pos_p.y - pos_m.y, pos_p.x - pos_m.x, horizontal);
-    let m_below = m - half_nn < 0.0;
-    let good_n = (end_n < 0.0) != m_below;
-    let good_p = (end_p < 0.0) != m_below;
-    let span = dst_n + dst_p;
-    let nearer_n = dst_n < dst_p;
-    let good = select(good_p, good_n, nearer_n);
-    let offset = select(0.0, 0.5 - min(dst_n, dst_p) / max(span, 1e-12), good);
-    let shift = offset;
-    var pos = pos_m;
-    if (horizontal) {
-        pos.y += shift * length_sign;
-    } else {
-        pos.x += shift * length_sign;
-    }
-    return fxaa_output(textureSampleLevel(tex_a, lin, pos, 0.0).rgb, frag.xy);
 }

@@ -1,5 +1,5 @@
-//! NaN canonicalisation (#172 KP-078; SPEC §3.4 sandbox "NaN
-//! canonicalisation on", SPEC §2.4 parity exceptions, spike A12): the
+//! NaN canonicalisation (#172 KP-078; sandbox "NaN
+//! canonicalisation on", parity exceptions, spike A12): the
 //! instrumented module, run on an engine that does NOT canonicalise, gives
 //! the bits native wasmtime (Cranelift NaN canonicalisation on) gives, for
 //! every canonicalised operator and for the operators left alone.
@@ -167,11 +167,11 @@ fn both(bin: &[u8]) -> (u64, u64) {
     )
 }
 
-/// SPEC §3.4 / A12: every canonicalised operator gives the canonical NaN
+/// A12: every canonicalised operator gives the canonical NaN
 /// (`0x7fc00000` / `0x7ff8000000000000`), equal to native wasmtime, on an
 /// engine that does not canonicalise.
 #[test]
-fn canonicalised_operators_req_web_006() {
+fn canonicalised_operators() {
     for (name, e) in canon_f32() {
         let bin = module(&format!("(i64.extend_i32_u (i32.reinterpret_f32 {e}))"));
         let (native, instr) = both(&bin);
@@ -196,11 +196,11 @@ fn raw_engine_keeps_payloads() {
     assert_ne!(run_on(raw_engine(), &bin, false), 0x7fc0_0000);
 }
 
-/// SPEC §2.4: operators Cranelift does not canonicalise (neg, abs,
+/// Operators Cranelift does not canonicalise (neg, abs,
 /// copysign, reinterpret, load/store, select, local/global access,
 /// constants) keep their NaN bits, equal to native wasmtime.
 #[test]
-fn untouched_operators_keep_bits_req_web_006() {
+fn untouched_operators_keep_bits() {
     for (name, body, want) in untouched() {
         let (native, instr) = both(&module(&body));
         assert_eq!(native, want, "native {name}");
@@ -246,10 +246,10 @@ fn non_nan_results_unchanged() {
     }
 }
 
-/// REQ-WEB-006: the canonicalisation is uncharged: fuel and kill point of a
+/// The canonicalisation is uncharged: fuel and kill point of a
 /// float loop equal native wasmtime's.
 #[test]
-fn canonicalisation_uncharged_req_web_006() {
+fn canonicalisation_uncharged() {
     let bin = wat(&format!(
         r#"(module
           (func (export "run") (param i32) (result i64) (local $f f32) (local $d f64)

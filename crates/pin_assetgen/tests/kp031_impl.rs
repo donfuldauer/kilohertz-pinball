@@ -1,5 +1,5 @@
 //! #112 KP-031 Implementer tests: cabinet and backbox art from the table
-//! theme (REQ-CAB-002, SPEC §7.3; SPEC Appendix F.3 item 2; D32).
+//! theme.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -121,9 +121,9 @@ fn all_pngs(meta: &TableMeta, th: &Theme, cab: &CabinetGeometry) -> Vec<Vec<u8>>
         .collect()
 }
 
-/// REQ-CAB-002 (decision D-2): the size rule on the three presets.
+/// Decision D-2: the size rule on the three presets.
 #[test]
-fn req_cab_002_sizes_for_the_three_presets() {
+fn sizes_for_the_three_presets() {
     let want: [(&str, [(u32, u32); 11]); 3] = [
         (
             "classic_standard",
@@ -189,10 +189,10 @@ fn req_cab_002_sizes_for_the_three_presets() {
     }
 }
 
-/// REQ-CAB-002 (D-2): a side longer than 2048 mm scales the surface so its
+/// D-2: a side longer than 2048 mm scales the surface so its
 /// longer side is 2048 px; unknown ids are None.
 #[test]
-fn req_cab_002_size_cap() {
+fn size_cap() {
     let mut cab = preset("classic_standard");
     cab.body.length = 4096.0;
     cab.body.front_height = 400.0;
@@ -224,10 +224,10 @@ fn req_cab_002_size_cap() {
     assert!(cabinet_art(&apex(), &theme("A", "dots"), &cab, "").is_none());
 }
 
-/// REQ-CAB-002 (D-2): non-finite, zero, negative and sub-1 mm dimensions
+/// D-2: non-finite, zero, negative and sub-1 mm dimensions
 /// count as 1 mm.
 #[test]
-fn req_cab_002_degenerate_geometry() {
+fn degenerate_geometry() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -10.0, 0.4] {
         let mut cab = preset("classic_standard");
         cab.body.length = bad;
@@ -263,11 +263,11 @@ fn req_cab_002_degenerate_geometry() {
     }
 }
 
-/// REQ-CAB-002 / F.3 item 2 (properties 4a, 4b): every surface is
+/// Properties 4a, 4b: every surface is
 /// non-uniform (luma standard deviation >= 10) and holds palette entries 0,
 /// 1 and 2 as exact pixels, over presets, palettes and motifs.
 #[test]
-fn req_cab_002_non_uniform_and_uses_the_palette() {
+fn non_uniform_and_uses_the_palette() {
     let mut worst = f64::MAX;
     for p in PRESETS {
         let cab = preset(p);
@@ -293,9 +293,9 @@ fn req_cab_002_non_uniform_and_uses_the_palette() {
     assert!(worst >= 15.0, "worst luma std {worst}");
 }
 
-/// REQ-CAB-002 (4c): identical inputs give byte-identical PNGs.
+/// 4c: identical inputs give byte-identical PNGs.
 #[test]
-fn req_cab_002_deterministic() {
+fn identical_inputs_give_identical_pngs() {
     for p in PRESETS {
         let cab = preset(p);
         for motif in MOTIFS {
@@ -305,12 +305,12 @@ fn req_cab_002_deterministic() {
     }
 }
 
-/// REQ-CAB-002 / D32 (4d): every image follows the theme: palette entries
+/// 4d: every image follows the theme: palette entries
 /// and the motif change all eleven, the title changes the seven titled ones
 /// (and only those), the seed changes every one (at least the cabinet and
 /// backbox sides).
 #[test]
-fn req_cab_002_varies_with_the_theme() {
+fn varies_with_the_theme() {
     let cab = preset("classic_standard");
     let th = theme("Apex Circuit", "geometric");
     let mut meta = apex();
@@ -339,9 +339,9 @@ fn req_cab_002_varies_with_the_theme() {
     }
 }
 
-/// REQ-CAB-002 (4e): all eleven images differ pairwise, left from right too.
+/// 4e: all eleven images differ pairwise, left from right too.
 #[test]
-fn req_cab_002_distinct() {
+fn all_eleven_images_differ_pairwise() {
     for p in PRESETS {
         let cab = preset(p);
         for motif in MOTIFS {
@@ -373,11 +373,11 @@ fn changed_rows(a: &Image, b: &Image, y0: u32, y1: u32) -> usize {
         .sum()
 }
 
-/// REQ-CAB-002 (point 3): the title is drawn on the titled surfaces inside
+/// Point 3: the title is drawn on the titled surfaces inside
 /// the image (the change a title makes stays clear of the frame), and the
 /// apron cards draw their fixed text.
 #[test]
-fn req_cab_002_title_and_card_text_placement() {
+fn title_and_card_text_placement() {
     assert_eq!(APRON_SCORE_HEADING, "SCORE");
     assert_eq!(
         APRON_INSTRUCTION_LINES,
@@ -410,10 +410,10 @@ fn req_cab_002_title_and_card_text_placement() {
     }
 }
 
-/// REQ-CAB-002 (point 3): the speaker panel has a grille cap in palette
+/// Point 3: the speaker panel has a grille cap in palette
 /// entry 1 at both grille centres; the coin door has two black coin slots.
 #[test]
-fn req_cab_002_speaker_grilles_and_coin_door() {
+fn speaker_grilles_and_coin_door() {
     let cab = preset("classic_standard");
     let meta = apex();
     let c1 = palette_color(&meta, 1);
@@ -471,11 +471,11 @@ fn arb_title() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// REQ-CAB-002 / R11 (4f): arbitrary geometry, titles, motifs and
+    /// R11 (4f): arbitrary geometry, titles, motifs and
     /// palettes (0..=16 entries) never panic; every known id draws at its
     /// size, the longer side within 1..=2048.
     #[test]
-    fn req_cab_002_never_panics(
+    fn never_panics(
         dims in proptest::collection::vec(arb_dim(), 11),
         title in arb_title(),
         motif in ".{0,40}",
@@ -518,12 +518,12 @@ fn apex_layout() -> LayoutManifest {
         .unwrap()
 }
 
-/// REQ-CAB-002 / D32 (kit): the eleven ids follow the earlier entries in
+/// Kit: the eleven ids follow the earlier entries in
 /// `stable_ids()`; every id resolves to a file whose SHA-256 is the
 /// manifest's; two runs are byte-identical; the PNGs decode to the size of
 /// `classic_standard`; `assets.toml` round-trips with the new ids.
 #[test]
-fn req_cab_002_kit_entries_resolve_and_are_stable() {
+fn kit_entries_resolve_and_are_stable() {
     let ids = stable_ids();
     let n = ids.len();
     let tail: Vec<&str> = ids[n - CABINET_ART.len()..]
@@ -572,14 +572,14 @@ fn req_cab_002_kit_entries_resolve_and_are_stable() {
     assert_eq!(ka.to_toml(&apex()), text);
 }
 
-/// REQ-CAB-002 / D32: `generate_kit_for_layout` draws the eleven cabinet
+/// `generate_kit_for_layout` draws the eleven cabinet
 /// art files from the table's `effective_theme()`. The shipped Apex Circuit
 /// (v2, #118 KP-037) has its own `[theme]` (motif `circuit`, its palette),
 /// so its layout kit's cabinet art is exactly that theme's drawing and
 /// differs from `generate_kit`'s (meta's title and palette, the default
 /// motif); a `[theme]` title and motif added to the table text likewise.
 #[test]
-fn req_cab_002_layout_kit_uses_the_table_theme() {
+fn layout_kit_uses_the_table_theme() {
     let layout = apex_layout();
     let table = TableManifest::from_toml_str(&apex_table_text()).unwrap();
     let (g, l) = (temp_dir("g"), temp_dir("l"));

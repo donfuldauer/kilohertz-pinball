@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 4.1.
 //!
-//! glTF files come from untrusted bundles (D25). The `gltf` crate is used
+//! glTF files come from untrusted bundles. The `gltf` crate is used
 //! only to deserialize and index-validate the JSON document (its `import`
 //! feature is off: it would read the real filesystem). The GLB container,
 //! buffers (GLB `BIN`, `data:` URIs, or bundle files resolved through the
@@ -631,7 +631,7 @@ fn read_image_file(
 ///
 /// Hostile input is rejected by explicit checks; as defence in depth, a panic
 /// inside the pinned `gltf` crate is also caught and reported as
-/// [`AssetError::Gltf`] (DECISIONS.md, 4.1).
+/// [`AssetError::Gltf`] (4.1).
 pub fn load_gltf(vfs: &Vfs, path: &str) -> Result<GltfScene, AssetError> {
     load_gltf_with_limits(vfs, path, &GltfLimits::default())
 }

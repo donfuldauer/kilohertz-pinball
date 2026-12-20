@@ -1,5 +1,4 @@
-//! Unit tests of the mech kit (SPEC §7.4: REQ-VIS-001, REQ-VIS-002,
-//! REQ-VIS-006, REQ-VIS-007): node names, footprint agreement over
+//! Unit tests of the mech kit: node names, footprint agreement over
 //! parameter sweeps, flush pieces, the VUK cup, the default mirror, and
 //! property tests of determinism and hostile input.
 
@@ -25,7 +24,7 @@ const ALL: [MechKind; 11] = [
 
 /// Footprint tolerance, m.
 const FOOT_M: f64 = MECH_FOOTPRINT_TOLERANCE_MM as f64 * 1.0e-3;
-/// Vertex tolerance (REQ-VIS-006 expansion), m.
+/// Vertex tolerance (expansion), m.
 const GROW_M: f64 = 0.5e-3;
 /// `f32` slack, m.
 const SLACK_M: f64 = 2.0e-6;
@@ -103,7 +102,7 @@ fn bounds_of<'a>(it: impl Iterator<Item = &'a [f32; 3]>) -> Option<([f64; 3], [f
     b
 }
 
-/// The REQ-VIS-001 footprint rule and the REQ-VIS-006 vertex rule for
+/// The footprint rule and the vertex rule for
 /// one generated mech (no bound colliders): contact bounds equal the
 /// collider's within 0.1 mm; every vertex inside the collider grown by
 /// 0.5 mm or flush.
@@ -166,11 +165,11 @@ fn check_mesh(ns: &[MechNode]) {
     }
 }
 
-/// REQ-VIS-002: every kind gets exactly the contract's moving nodes
+/// Every kind gets exactly the contract's moving nodes
 /// `mech:<id>.<part>` and static details `visual:mech:<id>#<detail>`,
 /// owner `mech:<id>`, the mech's layer; moving parts first.
 #[test]
-fn req_vis_002_node_names_follow_the_contract() {
+fn node_names_follow_the_contract() {
     type Want = (MechKind, &'static [&'static str], &'static [&'static str]);
     let want: [Want; 11] = [
         (
@@ -409,11 +408,11 @@ fn invalid_mech_values_name_the_field() {
     assert!(magnet_visual(&magnet("mag", [10.0, 20.0, 0.0])).is_ok());
 }
 
-/// REQ-VIS-001 / REQ-VIS-006 sweep (R7): contact bounds equal the
+/// Sweep (R7): contact bounds equal the
 /// collider's within 0.1 mm and nothing protrudes, over positions,
 /// angles 0..360°, layers and size overrides, for every kind.
 #[test]
-fn req_vis_001_mech_footprints_match_their_colliders_over_a_sweep() {
+fn mech_footprints_match_their_colliders_over_a_sweep() {
     type Sizes = (Option<f32>, Option<f32>, Option<f32>, Option<f32>);
     let sizes: [Sizes; 4] = [
         (None, None, None, None),
@@ -446,11 +445,11 @@ fn req_vis_001_mech_footprints_match_their_colliders_over_a_sweep() {
     assert_eq!(count, 11 * 4 * 24);
 }
 
-/// REQ-VIS-006 for kinds without a collider: a VUK, a Newton ball, a
+/// For kinds without a collider: a VUK, a Newton ball, a
 /// gate or diverter with nothing bound and a magnet are flush (at most
 /// 0.5 mm above their playfield).
 #[test]
-fn req_vis_006_no_collider_kinds_are_flush() {
+fn no_collider_kinds_are_flush() {
     for kind in [
         MechKind::Vuk,
         MechKind::NewtonBall,
@@ -484,11 +483,11 @@ fn req_vis_006_no_collider_kinds_are_flush() {
     assert!((hi[0] - lo[0] - 2.0 * r).abs() < 1.0e-6);
 }
 
-/// REQ-VIS-007: the VUK cup lies below the playfield, at least one ball
+/// The VUK cup lies below the playfield, at least one ball
 /// diameter (27 mm) deep, and its hole radius is the capture radius
 /// within 0.1 mm; the rim's inner edge is the hole's.
 #[test]
-fn req_vis_007_vuk_cup_hides_the_sinking_ball() {
+fn vuk_cup_hides_the_sinking_ball() {
     for (radius, z) in [
         (None, 0.0),
         (Some(14.0), 0.0),
@@ -534,7 +533,7 @@ fn req_vis_007_vuk_cup_hides_the_sinking_ball() {
 /// Gates and diverters copy the colliders bound to them by name: the
 /// moving node's bounds are theirs exactly; other colliders are ignored.
 #[test]
-fn req_vis_001_gate_copies_its_bound_colliders() {
+fn gate_copies_its_bound_colliders() {
     let wall = [
         [0.47f32, 0.93, 0.0],
         [0.47, 1.0, 0.0],
@@ -619,7 +618,7 @@ fn req_vis_001_gate_copies_its_bound_colliders() {
 /// The pivot of a hanging gate can be well above the playfield, which
 /// itself may be on a raised deck. Ignore unreferenced and invalid faces.
 #[test]
-fn req_vis_002_gate_feet_rest_on_the_bound_deck() {
+fn gate_feet_rest_on_the_bound_deck() {
     let mut gate = def(MechKind::Gate);
     gate.position = Some([200.0, 500.0, 124.0]);
     let wall = BoundCollider {
@@ -867,7 +866,7 @@ fn plan_box(points: &[[f32; 3]]) -> ([f64; 2], [f64; 2]) {
     ([lo[0], lo[1]], [hi[0], hi[1]])
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-006 (#281): a diverter's `blade`
+/// #281: a diverter's `blade`
 /// is the colliders pin_sim enables at rest, its `.off` set only. With
 /// `.off` colliders (alone or with `.on` / bare `<id>`) the blade's bounds
 /// are the union of the `.off` colliders' within 0.1 mm; with only `.on`
@@ -876,7 +875,7 @@ fn plan_box(points: &[[f32; 3]]) -> ([f64; 2], [f64; 2]) {
 /// ball passes there at rest), and the moving `blade` node still exists for
 /// slot binding.
 #[test]
-fn req_vis_001_req_vis_006_diverter_blade_is_its_rest_set() {
+fn diverter_blade_is_its_rest_set() {
     let off_a = quad([0.19, 0.42], [0.21, 0.43], 0.03);
     let off_b = quad([0.205, 0.40], [0.215, 0.41], 0.025);
     let on = quad([0.2, 0.38], [0.2, 0.42], 0.035);
@@ -1101,12 +1100,12 @@ fn standup(id: &str) -> MechDef {
     d
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 (#282): a stand-up target's nodes are
+/// #282: a stand-up target's nodes are
 /// `mech:<id>.face` (moving, its contact part) and
 /// `visual:mech:<id>#base`; its collider is the drop target's raised box
 /// (same parameters, same defaults), and the face is exactly that box.
 #[test]
-fn req_vis_001_standup_face_is_the_collider_box() {
+fn standup_face_is_the_collider_box() {
     assert_eq!(moving_parts(MechKind::StandupTarget), ["face"]);
     assert_eq!(contact_parts(MechKind::StandupTarget), ["face"]);
     assert_eq!(static_details(MechKind::StandupTarget), ["base"]);
@@ -1180,11 +1179,11 @@ fn standup_style_material_and_shape() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-VIS-001 / REQ-VIS-006 (#282): over random sizes, angles,
+    /// #282: over random sizes, angles,
     /// positions and layers the face bounds equal the collider's within
     /// 0.1 mm and no vertex is outside the collider (0.5 mm) unless flush.
     #[test]
-    fn req_vis_001_standup_footprint_props(
+    fn standup_footprint_props(
         length in 0.5f32..500.0,
         height in 0.5f32..500.0,
         thickness in 0.5f32..500.0,

@@ -1,4 +1,4 @@
-//! KP-096 (#199), REQ-LAT-003 (SPEC §7.5): the latency-trace join's output is
+//! KP-096 (#199): the latency-trace join's output is
 //! unchanged by the indexed lookup. Black-box tests compare
 //! `pin_app::orchestrator::trace::join_trace` row for row with `reference_join`,
 //! an independent port of the original O(presses x (moves + frames)) algorithm
@@ -101,7 +101,7 @@ fn reference_join(
 }
 
 /// Joins with the implementation under test and asserts row-for-row equality
-/// with the oracle (REQ-LAT-003); returns the rows.
+/// with the oracle; returns the rows.
 fn check(
     inputs: &[InputRecord],
     moves: &[MoveRecord],
@@ -368,9 +368,9 @@ fn rng_jitter(seq: u64) -> u64 {
 
 // ---------------------------------------------------------------- large / seeded
 
-/// REQ-LAT-003 (deliverables 2, 3): large trace, ~4 000 inputs x ~40 000 frames.
+/// Deliverables 2, 3: large trace, ~4 000 inputs x ~40 000 frames.
 #[test]
-fn large_trace_matches_reference_req_lat_003() {
+fn large_trace_matches_reference() {
     let t = gen_trace(0xC0FFEE, 4000, 40_000, 3, true);
     let rows = check(&t.inputs, &t.moves, &t.frames, &t.bindings);
     assert_eq!(rows.len(), 4000);
@@ -415,9 +415,9 @@ fn large_trace_matches_reference_req_lat_003() {
     assert!(tie_runs >= 1000, "equal snap_tick neighbours: {tie_runs}");
 }
 
-/// REQ-LAT-003 (deliverable 3): several seeds and sizes, including 0, 1 and 2 inputs.
+/// Deliverable 3: several seeds and sizes, including 0, 1 and 2 inputs.
 #[test]
-fn seeded_sizes_match_reference_req_lat_003() {
+fn seeded_sizes_match_reference() {
     for &(n_inputs, n_frames) in &[(0, 0), (0, 50), (1, 0), (1, 30), (2, 2), (2, 60)] {
         for seed in 1..=8u64 {
             let t = gen_trace(seed, n_inputs, n_frames, 2, true);
@@ -433,10 +433,10 @@ fn seeded_sizes_match_reference_req_lat_003() {
     }
 }
 
-/// REQ-LAT-003 (deliverable 3): a large case whose frames are not in
+/// Deliverable 3: a large case whose frames are not in
 /// snap-tick order still equals the oracle.
 #[test]
-fn large_unsorted_frames_match_reference_req_lat_003() {
+fn large_unsorted_frames_match_reference() {
     let t = gen_trace(0xBADC0DE, 1500, 12_000, 3, false);
     assert!(t.frames.windows(2).any(|w| w[0].snap_tick > w[1].snap_tick));
     check(&t.inputs, &t.moves, &t.frames, &t.bindings);
@@ -444,10 +444,10 @@ fn large_unsorted_frames_match_reference_req_lat_003() {
 
 // ---------------------------------------------------------------- property loop
 
-/// REQ-LAT-003 (deliverable 5): 300 small seeded traces with small tick
+/// Deliverable 5: 300 small seeded traces with small tick
 /// ranges, a third with non-monotone `snap_tick`.
 #[test]
-fn property_small_random_traces_match_reference_req_lat_003() {
+fn property_small_random_traces_match_reference() {
     let mut matched = 0usize;
     let mut unmatched = 0usize;
     for seed in 0..300u64 {
@@ -467,7 +467,7 @@ fn property_small_random_traces_match_reference_req_lat_003() {
 
 // ---------------------------------------------------------------- edge cases
 
-/// REQ-LAT-003 (deliverable 4): empty inputs give no rows.
+/// Deliverable 4: empty inputs give no rows.
 #[test]
 fn edge_empty_inputs() {
     let rows = check(&[], &[mv(0, 1, 1)], &[fr(0, 1, UP)], &left_bindings());
@@ -475,7 +475,7 @@ fn edge_empty_inputs() {
     assert!(check(&[], &[], &[], &left_bindings()).is_empty());
 }
 
-/// REQ-LAT-003 (deliverable 4): no moves means no move tick and no frame.
+/// Deliverable 4: no moves means no move tick and no frame.
 #[test]
 fn edge_empty_moves() {
     let inputs = [inp(0, CabinetInput::LeftFlipper, true, 5)];
@@ -499,7 +499,7 @@ fn edge_empty_moves() {
     );
 }
 
-/// REQ-LAT-003 (deliverable 4): no frames keeps `move_tick` but matches nothing.
+/// Deliverable 4: no frames keeps `move_tick` but matches nothing.
 #[test]
 fn edge_empty_frames() {
     let inputs = [inp(0, CabinetInput::LeftFlipper, true, 5)];
@@ -511,7 +511,7 @@ fn edge_empty_frames() {
     assert_eq!(rows[0].frames_to_photon, None);
 }
 
-/// REQ-LAT-003 (deliverable 4): a raised frame exactly at the release tick
+/// Deliverable 4: a raised frame exactly at the release tick
 /// counts when no same-tick re-press follows.
 #[test]
 fn edge_frame_at_release_tick_counts() {
@@ -526,7 +526,7 @@ fn edge_frame_at_release_tick_counts() {
     assert_eq!(rows[0].present_ns, Some(1500));
 }
 
-/// REQ-LAT-003 (deliverable 4): the same frame does not count when the
+/// Deliverable 4: the same frame does not count when the
 /// release is followed by a press of the same input in the same tick.
 #[test]
 fn edge_frame_at_release_tick_not_counted_when_repressed() {
@@ -544,7 +544,7 @@ fn edge_frame_at_release_tick_not_counted_when_repressed() {
     assert_eq!(rows[2].frame, Some(1));
 }
 
-/// REQ-LAT-003 (deliverable 4): a frame before the re-press release tick
+/// Deliverable 4: a frame before the re-press release tick
 /// still counts when a re-press follows.
 #[test]
 fn edge_frame_before_release_tick_counts_when_repressed() {
@@ -558,7 +558,7 @@ fn edge_frame_before_release_tick_counts_when_repressed() {
     assert_eq!(rows[0].frame, Some(0));
 }
 
-/// REQ-LAT-003 (deliverable 4): a raised frame after the release is outside
+/// Deliverable 4: a raised frame after the release is outside
 /// the hold and never counts.
 #[test]
 fn edge_frame_after_release_not_counted() {
@@ -570,7 +570,7 @@ fn edge_frame_after_release_not_counted() {
     assert_eq!(rows[0].frame, None);
 }
 
-/// REQ-LAT-003 (deliverable 4): the bat crossing 1 degree and falling back
+/// Deliverable 4: the bat crossing 1 degree and falling back
 /// before a later frame shows it raised again; the later frame is matched.
 #[test]
 fn edge_crosses_falls_back_then_raised_again() {
@@ -588,7 +588,7 @@ fn edge_crosses_falls_back_then_raised_again() {
     assert_eq!(rows[0].present_ns, Some(3500));
 }
 
-/// REQ-LAT-003 (deliverable 4): the threshold is inclusive and measured from
+/// Deliverable 4: the threshold is inclusive and measured from
 /// the move's base angle.
 #[test]
 fn edge_threshold_and_base() {
@@ -606,7 +606,7 @@ fn edge_threshold_and_base() {
     assert_eq!(rows[0].frame, None);
 }
 
-/// REQ-LAT-003 (deliverable 4): motion in the non-energised direction never
+/// Deliverable 4: motion in the non-energised direction never
 /// counts; the negative-sweep flipper counts only downward motion.
 #[test]
 fn edge_wrong_direction_never_counts() {
@@ -623,7 +623,7 @@ fn edge_wrong_direction_never_counts() {
     assert_eq!(rows[0].frame, None);
 }
 
-/// REQ-LAT-003 (deliverable 4): bits outside the move's mask are ignored; a
+/// Deliverable 4: bits outside the move's mask are ignored; a
 /// multi-bit mask counts any raised bat.
 #[test]
 fn edge_mask_selects_flippers() {
@@ -639,7 +639,7 @@ fn edge_mask_selects_flippers() {
     assert_eq!(rows[0].frame, Some(1));
 }
 
-/// REQ-LAT-003 (deliverable 4): frames with `snap_tick < move_tick` are skipped.
+/// Deliverable 4: frames with `snap_tick < move_tick` are skipped.
 #[test]
 fn edge_frames_before_move_tick_skipped() {
     let inputs = [inp(0, CabinetInput::LeftFlipper, true, 5)];
@@ -649,7 +649,7 @@ fn edge_frames_before_move_tick_skipped() {
     assert_eq!(rows[0].move_tick, Some(7));
 }
 
-/// REQ-LAT-003 (deliverable 4): `frames_to_photon` is `frame - F0`, `F0`
+/// Deliverable 4: `frames_to_photon` is `frame - F0`, `F0`
 /// being the last frame presented at or before the press timestamp.
 #[test]
 fn edge_frames_to_photon_counts_from_last_presented() {
@@ -663,7 +663,7 @@ fn edge_frames_to_photon_counts_from_last_presented() {
     assert_eq!(rows[0].frames_to_photon, Some(3 - 1));
 }
 
-/// REQ-LAT-003 (deliverable 4): with no frame presented at or before the
+/// Deliverable 4: with no frame presented at or before the
 /// press, `frames_to_photon` is `frame + 1`.
 #[test]
 fn edge_frames_to_photon_none_presented_yet() {
@@ -676,7 +676,7 @@ fn edge_frames_to_photon_none_presented_yet() {
     assert_eq!(rows[0].frames_to_photon, Some(2));
 }
 
-/// REQ-LAT-003 (deliverable 4): the first of duplicate move seqs wins.
+/// Deliverable 4: the first of duplicate move seqs wins.
 #[test]
 fn edge_duplicate_move_seq_first_wins() {
     let inputs = [inp(0, CabinetInput::LeftFlipper, true, 5)];
@@ -687,7 +687,7 @@ fn edge_duplicate_move_seq_first_wins() {
     assert_eq!(rows[0].frame, Some(0));
 }
 
-/// REQ-LAT-003 (deliverable 4): frames whose `snap_tick` is not sorted are
+/// Deliverable 4: frames whose `snap_tick` is not sorted are
 /// searched in index (present) order, not by tick.
 #[test]
 fn edge_unsorted_snap_ticks() {
@@ -714,7 +714,7 @@ fn edge_unsorted_snap_ticks() {
     assert_eq!(rows[0].frame, Some(2));
 }
 
-/// REQ-LAT-003 (deliverable 4): a press with no release is bounded only by
+/// Deliverable 4: a press with no release is bounded only by
 /// the end of the frames; releases of other inputs do not bound it.
 #[test]
 fn edge_no_release_and_other_input_release() {

@@ -1,7 +1,6 @@
 //! The table scene: the GPU-free [`TableVisuals`] of a validated table,
-//! the room it stands in (floor and back wall, SPEC §7.1 REQ-VIEW-004) and
-//! the [`TableRenderer`] that draws both through the table → room transform
-//! (REQ-VIEW-001).
+//! the room it stands in (floor and back wall) and
+//! the [`TableRenderer`] that draws both through the table → room transform.
 
 use super::Mat4;
 use super::camera::{
@@ -96,7 +95,7 @@ pub struct VisualMesh {
     /// `TEXCOORD_0` per vertex (glTF convention: `(0, 0)` is the image's
     /// top-left corner); empty without UVs ([`TableVisuals::of`] keeps a
     /// playfield mesh's UVs only when it is textured). Only a mesh with UVs
-    /// can be textured (#114 KP-033, REQ-VIS-003).
+    /// can be textured (#114 KP-033).
     pub uvs: Vec<[f32; 2]>,
     /// Base-colour image (index into [`TableVisuals::images`]): its linear
     /// RGB multiplies [`material`](Self::material)'s base colour. Ignored
@@ -134,24 +133,24 @@ pub struct TableVisuals {
     /// unusable `meta.pitch_deg`).
     pub warnings: Vec<String>,
     /// The table's `meta.pitch_deg` (degrees): the playfield pitch the
-    /// renderer's table → room transform uses (REQ-VIEW-001). A value that
+    /// renderer's table → room transform uses. A value that
     /// is not finite or outside `-45..=45` is replaced by 6.5 (the
     /// `meta.pitch_deg` default) by [`TableVisuals::of`], with a warning,
     /// and clamped the same way by [`TableRenderer`].
     pub pitch_deg: f32,
-    /// The table's lamps that light the scene (REQ-VIS-004), in lamp-index
+    /// The table's lamps that light the scene, in lamp-index
     /// order: one per `[[lamps]]` entry with an explicit `position` or with
     /// lamp-tagged meshes (see [`LampSource`]).
     pub lamp_sources: Vec<LampSource>,
-    /// The table's resolved cabinet geometry (#114 KP-033, REQ-CAB-003,
-    /// REQ-CAB-004): its `cabinet.toml` resolved against its preset, or the
+    /// The table's resolved cabinet geometry (#114 KP-033): its `cabinet.toml` resolved against
+    /// its preset, or the
     /// `classic_standard` preset without one; `None` when it does not
     /// resolve (then no cabinet is drawn and a warning says why). The
     /// camera presets' [`MachineFrame`](super::MachineFrame) should be
     /// built from it.
     pub cabinet_geometry: Option<CabinetGeometry>,
-    /// The cabinet model's meshes (REQ-CAB-001) in the **cabinet** frame
-    /// (SPEC Appendix A.4: metres, `x` across from the body centreline,
+    /// The cabinet model's meshes in the **cabinet** frame
+    /// (metres, `x` across from the body centreline,
     /// `y` from the body's front face toward the rear, `z` the height above
     /// the floor; `model` = the node's world transform), in `cabinet.glb`
     /// node order, every node with a mesh. From the bundle's `cabinet.glb`
@@ -162,19 +161,18 @@ pub struct TableVisuals {
     /// Decoded images (RGBA8, sRGB-encoded, top row first) referenced by
     /// the meshes' [`base_color_image`](VisualMesh::base_color_image) and
     /// [`emissive_image`](VisualMesh::emissive_image): glTF material images
-    /// and the cabinet art (REQ-VIS-003, REQ-CAB-002).
+    /// and the cabinet art.
     pub images: Vec<ImageData>,
     /// The cabinet flipper button that drives each flipper (`FlipperId`
     /// order): [`CabinetInput::LeftFlipper`], [`CabinetInput::RightFlipper`]
-    /// or `None` (from the flipper's `staging`; REQ-VIEW-005).
+    /// or `None` (from the flipper's `staging`).
     pub flipper_buttons: Vec<Option<CabinetInput>>,
     /// The plunger mech's dynamic-mesh slot (the index of the table's
     /// first `kind = "plunger"` `[[mechs]]` entry) and its unit launch
     /// direction in the table frame; `None` without a plunger
-    /// (REQ-VIEW-005: the rod then rests).
+    /// (the rod then rests).
     pub plunger_slot: Option<(usize, [f32; 3])>,
-    /// The table's moving and hidden parts (#108 KP-027, REQ-VIS-001,
-    /// REQ-VIS-002, REQ-VIS-007): which [`meshes`](Self::meshes) follow a
+    /// The table's moving and hidden parts (#108 KP-027): which [`meshes`](Self::meshes) follow a
     /// mech's dynamic-mesh slot or a flipper's state, which are not drawn
     /// because another node draws the same surface, bats generated for
     /// flippers without a bat node, the holes that hide held balls, and the
@@ -182,7 +180,7 @@ pub struct TableVisuals {
     pub parts: TableParts,
 }
 
-/// A table lamp that casts light into the scene (SPEC §7.4 REQ-VIS-004):
+/// A table lamp that casts light into the scene:
 /// where it is and what it looks like at full level. Table frame, SI; the
 /// [`TableRenderer`] turns it into a room-frame point light whose level
 /// follows the lamp's warm-up.
@@ -208,7 +206,7 @@ pub struct LampSource {
     pub incandescent: bool,
 }
 
-/// The [`LampSource`]s of `defs` (REQ-VIS-004), in lamp-index order:
+/// The [`LampSource`]s of `defs`, in lamp-index order:
 /// `index` maps a lamp id to its `LampId` index; `meshes` are the table
 /// meshes (their `lamp` tags and `model`s). Problems (a malformed colour,
 /// an unusable position or radius) push one warning each onto `warnings`
@@ -528,7 +526,7 @@ impl TableVisuals {
                 ),
                 (None, None) => kind.params(),
             };
-            // REQ-VIS-003: a material that carries an image is drawn with
+            // A material that carries an image is drawn with
             // it (only a mesh with UVs can be textured).
             let uvs = if m.uvs.len() == m.positions.len() {
                 m.uvs.clone()
@@ -863,7 +861,7 @@ impl TableVisuals {
     }
 
     /// The rigid cabinet-frame → room transform of the cabinet
-    /// of [`cabinet_geometry`](Self::cabinet_geometry); REQ-VIEW-001): a translation that puts the cabinet's playfield
+    /// of [`cabinet_geometry`](Self::cabinet_geometry)): a translation that puts the cabinet's playfield
     /// front-edge centre where the renderer puts the playfield's
     /// (`(0, 0, 0.80)`), as [`MachineFrame::from_table`](super::MachineFrame::from_table)
     /// places the cabinet. `None` without a geometry.
@@ -894,11 +892,11 @@ pub struct TableRenderOptions {
     /// unchanged.
     pub profiler_hud: bool,
     /// Draw the backglass and the score display on the 3D backbox when
-    /// possible (#115 KP-034, REQ-VIEW-002): the table has displays, a
+    /// possible (#115 KP-034): the table has displays, a
     /// cabinet is drawn and its `cabinet.glb` has the
     /// [`BACKBOX_TRANSLITE_NODE`] / [`BACKBOX_DISPLAY_NODE`] quads. Default
     /// on; the app turns it off in multi-monitor cabinet mode, whose
-    /// backglass and score display have their own windows (REQ-VIEW-003).
+    /// backglass and score display have their own windows.
     /// Off, frames are exactly those of a renderer without backbox
     /// displays.
     pub backbox_displays: bool,
@@ -959,10 +957,14 @@ pub fn playfield_shadow_focus(
     Some(out)
 }
 
+/// Scene (PBR and post) size for a `width`×`height` output: the preset's
+/// render scale through [`pin_render::post::scene_size`] (Low is
+/// `ceil(w / 2)`×`ceil(h / 2)`, the others the output); without a preset
+/// the scene has the output size.
 fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
     match quality {
-        Some(RenderQuality::Low) => (width.div_ceil(2), height.div_ceil(2)),
-        _ => (width, height),
+        Some(q) => pin_render::post::scene_size((width, height), q.settings().render_scale),
+        None => (width, height),
     }
 }
 
@@ -975,14 +977,14 @@ pub const ROOM_WALL_GAP_M: f32 = 1.5;
 /// Height of the back wall (m); it is as wide as the floor.
 pub const ROOM_WALL_HEIGHT_M: f32 = 4.0;
 
-/// Linear RGB albedo of the floor under a drawn cabinet (#114 KP-033,
-/// REQ-VIEW-004): a third of [`ROOM_ALBEDO`](super::ROOM_ALBEDO) (a dark,
+/// Linear RGB albedo of the floor under a drawn cabinet (#114 KP-033): a third of
+/// [`ROOM_ALBEDO`](super::ROOM_ALBEDO) (a dark,
 /// slightly warm floor), so the lit machine, its legs and levelers stand
 /// out against it. A table without a cabinet keeps the room's albedo.
 pub const CABINET_FLOOR_ALBEDO: [f32; 3] = [0.10, 0.097, 0.09];
 
-/// The room's ambient light while a cabinet is drawn (#114 KP-033,
-/// REQ-VIEW-004): the room's `ROOM_ENVIRONMENT` with the ground
+/// The room's ambient light while a cabinet is drawn (#114 KP-033): the room's `ROOM_ENVIRONMENT`
+/// with the ground
 /// term (what faces below the horizon see and reflect: the legs, the
 /// cabinet sides, the levelers) raised from 0.02 to 0.15, the radiance of
 /// the room's floor and walls under the ambient alone (albedo 0.30 ×
@@ -996,7 +998,7 @@ pub const CABINET_ROOM_ENVIRONMENT: Environment = Environment {
     ground: [0.15, 0.15, 0.15],
 };
 
-/// The static meshes of the room (room frame, REQ-VIEW-004).
+/// The static meshes of the room (room frame).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomGeometry {
     /// The floor: a [`ROOM_FLOOR_SIZE_M`] square at z = 0 centred under
@@ -1019,7 +1021,7 @@ fn quad(c: [[f32; 3]; 4], normal: [f32; 3]) -> MeshGeometry {
 }
 
 /// The room around a playfield of table-frame `bounds` placed by
-/// `room_from_table` (REQ-VIEW-004): the floor centred under the
+/// `room_from_table`: the floor centred under the
 /// playfield's centre and the back wall behind its back edge.
 pub fn room_geometry(room_from_table: &Mat4, bounds: ([f32; 3], [f32; 3])) -> RoomGeometry {
     let (min, max) = bounds;
@@ -1168,8 +1170,8 @@ fn upload_visual_mesh(
 }
 
 /// Uploads the cabinet meshes of `visuals` (UV meshes where they have
-/// UVs) placed by `room_from_cabinet`, with their textures (#114 KP-033,
-/// REQ-VIEW-001, REQ-CAB-001, REQ-CAB-002). A mesh that cannot be uploaded
+/// UVs) placed by `room_from_cabinet`, with their textures (#114 KP-033). A mesh that cannot be
+/// uploaded
 /// is left out (one stderr line); a draw always has a mesh.
 fn cabinet_draws(
     pbr: &mut PbrRenderer,
@@ -1281,7 +1283,7 @@ pub struct TableRenderer {
     plan: ([f32; 2], [f32; 2]),
     /// Room-frame lights: the table's key lights and the room's key light.
     lights: Vec<PointLight>,
-    /// The table's lamps as lights with their warm-up (REQ-VIS-004); its
+    /// The table's lamps as lights with their warm-up; its
     /// light list (the key lights then the lit lamps) is the frame's.
     lamps: LampLighting,
     mounted_lamps: Vec<MountedLamp>,
@@ -1412,6 +1414,11 @@ impl TableRenderer {
         }
         let (rw, rh) = scene_size(opts.quality, width, height);
         let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
+        // Oblique prints stay sharp along the view: 16x anisotropy on a
+        // GPU, none on a software adapter (set before any material exists).
+        pbr.set_anisotropy(u32::from(pin_render::pbr::adapter_anisotropy(
+            &ctx.adapter_info(),
+        )));
         pbr.set_msaa_samples(opts.post.aa.samples())?;
         let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
@@ -1490,7 +1497,7 @@ impl TableRenderer {
         let ball_mesh = pbr.upload_marked_ball_sphere(&ball_sphere())?;
         let room = room_geometry(&room_from_table, visuals.bounds);
         let mut room_draws = Vec::with_capacity(2);
-        // With a cabinet the floor is darker (REQ-VIEW-004 tuned for the
+        // With a cabinet the floor is darker (tuned for the
         // machine, #114 KP-033); without one the room is as before.
         let mut room_textures = [None; 2];
         for (i, g) in [&room.floor, &room.wall].into_iter().enumerate() {
@@ -1563,7 +1570,7 @@ impl TableRenderer {
         }
         parts.camera_feed = visuals.parts.camera_feed.clone();
         parts.finish(&visuals.parts.holes);
-        // The displays on the backbox quads (#115 KP-034, REQ-VIEW-002):
+        // The displays on the backbox quads (#115 KP-034):
         // their materials are created after every other one, so earlier
         // ids are unchanged; without them nothing here changes the frame.
         let period =
@@ -1834,7 +1841,7 @@ impl TableRenderer {
     /// The camera of the playfield view in the **room** frame (the PBR
     /// world), as given to [`set_camera`](Self::set_camera); before any
     /// `set_camera`, the default: [`table_camera`](super::table_camera)
-    /// with its eye, target and up mapped into the room (REQ-VIEW-001).
+    /// with its eye, target and up mapped into the room.
     pub fn room_camera(&self) -> &PbrCamera {
         &self.room_camera
     }
@@ -1864,7 +1871,7 @@ impl TableRenderer {
     /// The rigid table → room transform (column-major `m[col][row]`): a
     /// rotation about +x by the table's pitch (`meta.pitch_deg`,
     /// sanitised), then the translation that puts the centre of the
-    /// playfield's front edge at `(0, 0, 0.80)` m (REQ-VIEW-001).
+    /// playfield's front edge at `(0, 0, 0.80)` m.
     pub fn room_from_table(&self) -> [[f32; 4]; 4] {
         self.room_from_table
     }
@@ -1968,7 +1975,7 @@ impl TableRenderer {
 
     /// Shows `content` on the score display instead of the content the
     /// score model composes for each frame, while it is `Some` (#115
-    /// KP-034, REQ-VIEW-002): on the backbox's score display quad and in the
+    /// KP-034): on the backbox's score display quad and in the
     /// score display's PiP or window alike. `None` returns to the composed
     /// content. A diagnostic and test seam (for example an all-lit or
     /// all-off DMD frame); content of the other display mode than the
@@ -1979,7 +1986,7 @@ impl TableRenderer {
     }
 
     /// `(translite on the backbox, score display on the backbox)` (#115
-    /// KP-034, REQ-VIEW-002): `true` only when that quad's display texture
+    /// KP-034): `true` only when that quad's display texture
     /// is bound and drawn, i.e. [`TableRenderOptions::backbox_displays`] is
     /// on, the table has that display, a cabinet is drawn whose
     /// `cabinet.glb` has the quad ([`BACKBOX_TRANSLITE_NODE`],
@@ -1991,7 +1998,7 @@ impl TableRenderer {
     }
 
     /// Brings the backbox display textures up to date for `snap` (#115
-    /// KP-034, REQ-VIEW-002): the score display with the composed content
+    /// KP-034): the score display with the composed content
     /// of `snap.tick` (or the override,
     /// [`set_display_content_override`](Self::set_display_content_override)),
     /// the translite with `snap.lamps`. Each texture redraws, in one submit
@@ -2139,7 +2146,7 @@ impl TableRenderer {
 
     /// Builds the frame of `snap` into the renderer's buffers: advances the
     /// lamp warm-up, rebuilds the light list (key lights, then the lit
-    /// lamps, REQ-VIS-004), the draws (table draws with their lamp-tagged
+    /// lamps), the draws (table draws with their lamp-tagged
     /// emission at the warmed-up level, the room, balls, flippers), the
     /// motion-blur balls and the reflective balls (room frame).
     fn build_frame(&mut self, snap: &FrameStateSnapshot) {
@@ -2165,7 +2172,7 @@ impl TableRenderer {
         self.frame_textures.extend_from_slice(&self.room_textures);
         self.frame_textures.resize(self.draws.len(), None);
         // The cabinet (#114 KP-033): its moving nodes from this snapshot,
-        // computed in the same call as the bats below (REQ-VIEW-005).
+        // computed in the same call as the bats below.
         let (start, action) = self.cabinet_buttons;
         let motion = CabinetMotion::of(
             snap,
@@ -2189,7 +2196,7 @@ impl TableRenderer {
             self.draws.push(d);
             self.frame_textures.push(c.texture);
         }
-        // The moving mech nodes, posed from their slots (REQ-VIS-002).
+        // The moving mech nodes, posed from their slots.
         let m = self.room_from_table;
         self.parts.push_mechs(
             snap,
@@ -2199,7 +2206,7 @@ impl TableRenderer {
             &mut self.draws,
             &mut self.frame_textures,
         );
-        // Balls: held ones sink and hide (REQ-VIS-007); backbox balls are
+        // Balls: held ones sink and hide; backbox balls are
         // drawn in the backbox; each ball turns with its orientation.
         self.parts
             .update_balls(snap, &|b: &pin_core::snapshot::BallState| {
@@ -2288,8 +2295,8 @@ impl TableRenderer {
         self.pbr.set_sample_masks(&self.sample_masks);
     }
 
-    /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
-    /// the ball reflects the room, the lit inserts and the key lights):
+    /// Brings the balls' reflection probes up to date for `snap` (the ball reflects the room, the
+    /// lit inserts and the key lights):
     /// builds the frame, updates the backbox textures before sampling
     /// them in reflections and captures up to
     /// [`PROBE_BUDGET`](pin_render::reflections::PROBE_BUDGET) probes,
@@ -2421,7 +2428,7 @@ impl TableRenderer {
     }
 
     /// The room-frame lights of the last built frame: the key lights, then
-    /// the table's lit lamps at their warmed-up level (REQ-VIS-004).
+    /// the table's lit lamps at their warmed-up level.
     pub fn frame_lights(&self) -> &[PointLight] {
         self.lamps.lights()
     }
@@ -2438,8 +2445,8 @@ impl TableRenderer {
         self.lamps.level(lamp)
     }
 
-    /// Sets whether the cabinet's start and action buttons are held
-    /// (REQ-VIEW-005): from the next frame a held button is pressed in by
+    /// Sets whether the cabinet's start and action buttons are held: from the next frame a held
+    /// button is pressed in by
     /// 4 mm and lit. Start presses along +y, the generated lockdown bar
     /// action switch along -z. Both are released by default.
     pub fn set_cabinet_buttons(&mut self, start: bool, action: bool) {
@@ -2453,14 +2460,14 @@ impl TableRenderer {
     }
 
     /// Number of cabinet nodes drawn (0 when the table has no cabinet:
-    /// its frames are drawn exactly as without one; REQ-CAB-001).
+    /// its frames are drawn exactly as without one).
     pub fn cabinet_node_count(&self) -> usize {
         self.cabinet_draws.len()
     }
 
     /// The room-frame model matrix cabinet node `name` was drawn with in
     /// the last built frame (at rest before any frame), or `None` for a
-    /// node that is not drawn (REQ-VIEW-005: the buttons and the plunger
+    /// node that is not drawn (the buttons and the plunger
     /// rod move along their travel axes).
     pub fn cabinet_node_model(&self, name: &str) -> Option<Mat4> {
         let c = self.cabinet_draws.iter().find(|c| c.name == name)?;
@@ -2490,8 +2497,7 @@ impl TableRenderer {
         &self.sample_masks
     }
 
-    /// How many draws of the last built frame are textured (REQ-VIS-003,
-    /// REQ-CAB-002).
+    /// How many draws of the last built frame are textured.
     pub fn frame_textured_draws(&self) -> usize {
         self.frame_textures.iter().filter(|t| t.is_some()).count()
     }
@@ -2532,7 +2538,7 @@ impl TableRenderer {
             _ => self.environment.binding(),
         };
         // A textured playfield, cabinet or backbox must not disconnect
-        // the balls from their reflection atlas (REQ-VIS-004).
+        // the balls from their reflection atlas.
         let textured = self.frame_textures.iter().any(Option::is_some)
             && match self.pbr.encode_textured_reflected(
                 encoder,
@@ -2691,7 +2697,7 @@ impl TableRenderer {
         unpack_rgba8(&tex, self.format, padded, &bytes)
     }
 
-    /// D30 / REQ-WEB-015 comparison frame. Identical, unscripted state on all
+    /// Comparison frame. Identical, unscripted state on all
     /// backends, rendered by the regular camera and scene paths. This never
     /// executes player scripts and does not depend on the frame clock.
     pub fn comparison_frame(
@@ -2952,13 +2958,13 @@ mod tests {
         ]
     }
 
-    /// REQ-VIEW-004: the floor is at least 8 m × 8 m at z = 0, centred
+    /// The floor is at least 8 m × 8 m at z = 0, centred
     /// under the playfield; the back wall is at least 3 m high, as wide as
     /// the floor and 1.5 m behind the back edge; both face into the room
     /// (winding and normals agree); neither intersects the pitched
     /// playfield.
     #[test]
-    fn req_view_004_room_geometry() {
+    fn room_floor_and_wall_clear_the_playfield() {
         for pitch in [0.0, 6.5, 10.0, -3.0] {
             let bounds = ([0.0, 0.0, -0.02], [0.52, 1.07, 0.12]);
             let m = room_from_plan(pitch, ([0.0, 0.0], [0.52, 1.07]));
@@ -3049,11 +3055,11 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004: an explicit `position` (mm) becomes metres; a lamp with
+    /// An explicit `position` (mm) becomes metres; a lamp with
     /// tagged meshes gets their centroid raised by the lift; a lamp with
     /// neither gets no source; sources come in lamp-index order.
     #[test]
-    fn req_vis_004_lamp_sources_positions() {
+    fn lamp_sources_positions() {
         let mut a = lamp_def("a", LampKind::Insert);
         a.position = Some([100.0, 250.0, 30.0]);
         let b = lamp_def("b", LampKind::Insert);
@@ -3115,12 +3121,12 @@ mod tests {
         assert!(inferred(def).is_empty());
     }
 
-    /// REQ-VIS-004: colour (sRGB `#rrggbb` to linear, defaults per kind, a
+    /// Colour (sRGB `#rrggbb` to linear, defaults per kind, a
     /// malformed colour warns and uses the default), flasher radius (mm to
     /// m; unusable values warn and fall back; other kinds ignore it) and
     /// the response.
     #[test]
-    fn req_vis_004_lamp_sources_colour_radius_response() {
+    fn lamp_sources_colour_radius_response() {
         let at = |mut d: LampDef| {
             d.position = Some([10.0, 20.0, 0.0]);
             d
@@ -3157,10 +3163,10 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004 / R11: an unusable explicit position warns and falls back
+    /// R11: an unusable explicit position warns and falls back
     /// to the meshes' centroid, or gives no source.
     #[test]
-    fn req_vis_004_lamp_sources_bad_positions() {
+    fn lamp_sources_bad_positions() {
         let meshes = [tagged_mesh(Some(3), [0.1, 0.1, 0.0])];
         for bad in [
             [f32::NAN, 0.0, 0.0],
@@ -3188,7 +3194,7 @@ mod tests {
     /// `TableVisuals::pitch_deg` is documented and reaches the transform
     /// sanitised.
     #[test]
-    fn req_view_001_renderer_pitch_is_clamped() {
+    fn renderer_pitch_is_clamped() {
         let plan = ([0.0, 0.0], [0.52, 1.07]);
         for bad in [f32::NAN, f32::INFINITY, 90.0, -90.0] {
             assert_eq!(
@@ -3200,16 +3206,18 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn req_vis_005_low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
+        fn low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
             let (a,b)=scene_size(Some(RenderQuality::Low),w,h);
             proptest::prop_assert_eq!(a,w/2+w%2);
             proptest::prop_assert_eq!(b,h/2+h%2);
             proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h),(w,h));
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::Medium),w,h),(w,h));
+            proptest::prop_assert_eq!(scene_size(None,w,h),(w,h));
         }
     }
 
     #[test]
-    fn req_vis_005_texture_cap_preserves_aspect() {
+    fn texture_cap_preserves_aspect() {
         let images = [ImageData {
             width: 8,
             height: 2,
@@ -3328,12 +3336,12 @@ mod tests {
             (0..4).all(|c| (0..4).all(|r| (a[c][r] - b[c][r]).abs() <= tol))
         }
 
-        /// REQ-VIEW-001: `set_camera` then `room_camera()` / `camera()`
+        /// `set_camera` then `room_camera()` / `camera()`
         /// round trip, the overlay view-projection is `view_proj(room) ·
         /// room_from_table`, and `resize` keeps a set camera while it
         /// recomputes the default one.
         #[test]
-        fn req_view_001_set_camera_round_trip_and_overlay_camera() {
+        fn set_camera_round_trip_and_overlay_camera() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             let mut r = renderer(ctx, &v, true);
@@ -3371,11 +3379,11 @@ mod tests {
                 .expect("render")
         }
 
-        /// REQ-VIS-004. Inspect the actual contact list, then the receiver
+        /// Inspect the actual contact list, then the receiver
         /// just beyond the silhouette and a patch of floor in the projected
         /// shadow of the playfield. Both views use the same key direction.
         #[test]
-        fn req_vis_004_room_key_and_visible_ball_contacts() {
+        fn room_key_and_visible_ball_contacts() {
             use pin_core::snapshot::BallState;
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
@@ -3556,11 +3564,11 @@ mod tests {
             );
         }
 
-        /// REQ-CAM-005, REQ-WEB-015. Pan by exactly one shutter's worth of
+        /// Pan by exactly one shutter's worth of
         /// travel. A tracked ball stays sharp, while cutting to the same view
         /// keeps the ball's full untracked streak.
         #[test]
-        fn req_web_015_tracking_preserves_shutter_history_until_a_cut() {
+        fn tracking_preserves_shutter_history_until_a_cut() {
             let Some(ctx) = ctx() else { return };
             let mut r = renderer(ctx, &visuals(false), false);
             let m = r.room_from_table();
@@ -3602,10 +3610,10 @@ mod tests {
             assert!(draw(&mut r) > 5.);
         }
 
-        /// REQ-VIS-005. Matched geometry, camera, lights and chrome. Only
+        /// Matched geometry, camera, lights and chrome. Only
         /// the albedo or emissive texture changes between each exposure.
         #[test]
-        fn req_vis_005_chrome_reflects_art_and_emissive_panels() {
+        fn chrome_reflects_art_and_emissive_panels() {
             let Some(ctx) = ctx() else { return };
             let mut v = visuals(false);
             let floor = &mut v.meshes[0];
@@ -3700,10 +3708,10 @@ mod tests {
             assert!(red > no_red + 10 && green > no_green + 10);
         }
 
-        /// REQ-VIS-004. A texture anywhere in the scene used to drop the
+        /// A texture anywhere in the scene used to drop the
         /// probe binding. The ball should still mirror the red insert.
         #[test]
-        fn req_vis_004_textured_scene_binds_prepared_probes() {
+        fn textured_scene_binds_prepared_probes() {
             let Some(ctx) = ctx() else { return };
             let mut v = visuals(false);
             let wood = &mut v.meshes[0];
@@ -3800,10 +3808,10 @@ mod tests {
             );
         }
 
-        /// REQ-VIS-005. Scene resolution can differ from the window. The
+        /// Scene resolution can differ from the window. The
         /// floor and both horizontal edges must survive the final upscale.
         #[test]
-        fn req_vis_005_every_preset_renders_and_resizes() {
+        fn every_preset_renders_and_resizes() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             for quality in RenderQuality::ALL {
@@ -3850,11 +3858,11 @@ mod tests {
             }
         }
 
-        /// REQ-VIEW-004: with nothing but the room in view (an oblique
+        /// With nothing but the room in view (an oblique
         /// player view and a high far view), every pixel shows lit floor,
         /// wall or the room background: luma at least 16, never black.
         #[test]
-        fn req_view_004_room_only_views_have_no_black_pixels() {
+        fn room_only_views_have_no_black_pixels() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(true);
             let mut r = renderer(ctx, &v, false);
@@ -3931,11 +3939,11 @@ mod tests {
             read_rgba8(ctx, &tex, r.format).expect("readback")
         }
 
-        /// REQ-VIS-004 (#102): a table without lamp sources and balls, and
+        /// #102: a table without lamp sources and balls, and
         /// one whose lamps are all off, render pixel-identically to the
         /// pre-change lights-only path (key lights, no reflection source).
         #[test]
-        fn req_vis_004_unlit_table_matches_the_lights_only_path() {
+        fn unlit_table_matches_the_lights_only_path() {
             let Some(ctx) = ctx() else { return };
             let mut v = visuals(false);
             let mut r = renderer(ctx, &v, false);
@@ -4052,14 +4060,14 @@ mod tests {
             s
         }
 
-        /// REQ-VIEW-005 (model level): for one snapshot the draw list's
+        /// Model level: for one snapshot the draw list's
         /// left button node moved 4 mm along its axis (+x) and the left bat
         /// model equals `room_from_table · bat_pose(.., angle)` (#108: the
         /// bat node's pose replaces the box bat's model), both
         /// built in the same call; the right button rests; start / action
         /// press 4 mm along +y and light; the rod follows the plunger slot.
         #[test]
-        fn req_view_005_draw_list_button_and_bat_same_snapshot() {
+        fn draw_list_button_and_bat_same_snapshot() {
             let Some(ctx) = ctx() else { return };
             let v = with_cabinet();
             let mut r = renderer(ctx, &v, false);
@@ -4128,12 +4136,12 @@ mod tests {
             assert_eq!(r.cabinet_buttons(), (false, false));
         }
 
-        /// REQ-CAB-001: a table without a cabinet draws exactly the
+        /// A table without a cabinet draws exactly the
         /// pre-#114 draw list (table, room, balls, bats; no texture), so
         /// its frame is the pre-change frame; with a cabinet the nodes come
         /// after the room and before the balls.
         #[test]
-        fn req_cab_001_no_cabinet_keeps_the_draw_list() {
+        fn no_cabinet_keeps_the_draw_list() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             let mut r = renderer(ctx, &v, false);
@@ -4180,12 +4188,12 @@ mod tests {
             )
         }
 
-        /// REQ-VIEW-001: under an oblique player camera the overlay lines
+        /// Under an oblique player camera the overlay lines
         /// land on the projected playfield outline (perspective included):
         /// near the projection of each edge's midpoint the overlay image
         /// has a green pixel the plain image does not.
         #[test]
-        fn req_view_001_overlay_follows_the_perspective_camera() {
+        fn overlay_follows_the_perspective_camera() {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             let mut plain = renderer(ctx, &v, false);

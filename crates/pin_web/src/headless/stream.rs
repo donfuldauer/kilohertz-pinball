@@ -1,4 +1,4 @@
-//! The per-step script stream check (S1 §4; REQ-WEB-002, REQ-WEB-005).
+//! The per-step script stream check (S1 §4).
 //!
 //! [`StreamScript`] wraps the table's rules backend (made for the Lua
 //! backend; it wraps any [`RulesBackend`]) and, for every script step

@@ -1,7 +1,7 @@
 //! Subphase 6.0 wiring (PR #21 review #12): the loaded table is drawn with
 //! the 5.1 PBR renderer (through the 5.2 post chain) and the sim's display
 //! scenes drive the 5.3 score display and backglass, rendered offscreen on
-//! the test adapter (lavapipe in CI). Analytic pixel assertions only (D30):
+//! the test adapter (lavapipe in CI). Analytic pixel assertions only:
 //! region means, luminance and differences between frames.
 //!
 //! A required GPU target: it exists only under `--features gpu-tests` (the CI
@@ -42,8 +42,7 @@ const BACKGLASS: Rect = Rect {
 /// The shared test adapter. Panics without one (set `PIN_REQUIRE_GPU=1` to
 /// make a missing adapter fail inside `context_for_tests` itself).
 fn gpu() -> &'static GpuContext {
-    // One context per test binary (lavapipe and many devices, DECISIONS
-    // "Wave 5 gate fix").
+    // One context per test binary (lavapipe and many devices).
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| pin_render::gpu::context_for_tests("wiring_render"))
         .as_ref()
@@ -573,7 +572,7 @@ fn project(r: &TableRenderer, p: [f32; 3]) -> (i32, i32) {
 
 /// Generated inserts light with their lamp (fix-15): the insert plastic is
 /// `LightInsert`, whose lamp term is `base * lamp_emissive * lamp level`
-/// (DECISIONS 6.0 render), so the region mean over an insert is clearly
+/// (6.0 render), so the region mean over an insert is clearly
 /// brighter at lamp 1 than at lamp 0, on the bare playfield and under the
 /// blended acrylic upper deck, and lighting one lamp leaves the other insert
 /// unchanged.
@@ -659,12 +658,12 @@ fn apex_bundle_dir() -> std::path::PathBuf {
     dir
 }
 
-/// REQ-VIS-001: `TableVisuals::of` populates `VisualMesh::double_sided` from
+/// `TableVisuals::of` populates `VisualMesh::double_sided` from
 /// glTF `doubleSided`, and an angled player-view render of Apex Circuit
 /// changes by fewer than 0.1 % of pixels when reversed-winding copies of every
 /// mesh are added.
 #[test]
-fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_sides() {
+fn apex_circuit_player_view_renders_single_winding_walls_from_both_sides() {
     use pin_render::pbr::{DrawItem, Environment, FrameDesc, PbrCamera, PbrRenderer, PointLight};
     use pin_render::post::{PostChain, PostConfig, PostFrame};
 
@@ -794,7 +793,7 @@ fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_s
     };
     // Variant 1: every opaque mesh gets a reversed-winding copy (transparent
     // meshes are already drawn two-sided by the blended back/front passes;
-    // a copy would blend twice, DECISIONS.md "KP-011 (#91)").
+    // a copy would blend twice).
     let with_copies = |meshes: &[pin_app::orchestrator::VisualMesh]| {
         let mut out = meshes.to_vec();
         out.extend(meshes.iter().filter(|m| !m.transparent).map(reversed));
@@ -822,7 +821,7 @@ fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_s
     let (b_copies_px, b_copies_pct) = pct(&before, &render_meshes(&with_copies(&forced_single)));
     let (b_repl_px, b_repl_pct) = pct(&before, &render_meshes(&replaced(&forced_single)));
     println!(
-        "[REQ-VIS-001] Apex player view {w}x{h}: double_sided from glTF: \
+        "Apex player view {w}x{h}: double_sided from glTF: \
          opaque copies {copies_px}/{total_px} ({copies_pct:.4} %), \
          replace all {repl_px}/{total_px} ({repl_pct:.4} %); \
          double_sided forced false: opaque copies {b_copies_px}/{total_px} ({b_copies_pct:.4} %), \

@@ -1,4 +1,4 @@
-//! REQ-WEB-022 / D43 real-browser evidence (R12): Chromium renders the S6
+//! Real-browser evidence (R12): Chromium renders the S6
 //! script through the `pin-web-audio` AudioWorklet (and through the
 //! main-thread fallback) in an OfflineAudioContext; the FNV-1a digest of the
 //! 600 × 128 stereo frames must equal native `Mixer::render`. The page is
@@ -136,10 +136,10 @@ fn write_f32(path: &Path, xs: &[f32]) {
     std::fs::write(path, bytes).unwrap();
 }
 
-/// REQ-WEB-022 / D43: worklet and fallback digests equal native in Chromium;
+/// Worklet and fallback digests equal native in Chromium;
 /// CSP, no imports, 128-frame quanta, zero errors, gesture start, latency.
 #[test]
-fn req_web_022_chromium_offline_digest_and_gesture() {
+fn chromium_offline_digest_and_gesture() {
     let pcm = vec![
         (1u16, Bus::Sfx, Sample::from_mono_vec(noise(9_600, 7))),
         (2, Bus::Music, Sample::from_mono_vec(noise(24_000, 11))),

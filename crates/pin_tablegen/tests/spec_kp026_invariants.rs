@@ -1,4 +1,4 @@
-//! REQ-VIS-006 (SPEC §7.4, issue #107 brief requirement 5: NODE-NAMING
+//! (issue #107 brief requirement 5: NODE-NAMING
 //! CONTRACT 5 and 7), Independent Tester, black box, as invariants (no
 //! exact positions):
 //!
@@ -129,8 +129,7 @@ fn apron_problems(
             }
             // "above the playfield" applies over the playfield: a vertex
             // outside its plan rectangle (or on its edge, within 0.5 mm) is
-            // not above it (DECISIONS "#107 tester — Apron and trough
-            // cover readings").
+            // not above it.
             let over = p[0] > TOL_MM && p[1] > TOL_MM && p[0] < w - TOL_MM && p[1] < l - TOL_MM;
             if over && p[2] > FLUSH_MM {
                 bad.push(format!(
@@ -160,10 +159,10 @@ fn reach_of(layout: &LayoutManifest, table: &TableManifest, scene: &GltfScene) -
     )
 }
 
-/// REQ-VIS-006 (brief requirement 5): supports, bulbs, domes, apron and
+/// Brief requirement 5: supports, bulbs, domes, apron and
 /// trough cover of the four shipped tables keep out of the ball's way.
 #[test]
-fn req_vis_006_shipped_supports_apron_and_trough_cover_keep_out_of_the_ball_path() {
+fn shipped_supports_apron_and_trough_cover_keep_out_of_the_ball_path() {
     let mut bad = Vec::new();
     for name in SHIPPED {
         let (l, _) = shipped(name);
@@ -179,14 +178,14 @@ fn req_vis_006_shipped_supports_apron_and_trough_cover_keep_out_of_the_ball_path
         bad.extend(bulb_problems(name, &g.table, &scene));
         bad.extend(apron_problems(name, &l, &g.table, &scene, &reach));
     }
-    assert!(bad.is_empty(), "REQ-VIS-006:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-006 (brief requirement 5): the same on the fixture (supports of
+/// Brief requirement 5: the same on the fixture (supports of
 /// four wireforms, one over walls[5]; bulbs and domes hidden in posts or
 /// sunk; its apron and trough cover).
 #[test]
-fn req_vis_006_fixture_supports_bulbs_domes_apron_and_trough_cover() {
+fn fixture_supports_bulbs_domes_apron_and_trough_cover() {
     let l = layout();
     let g = generated();
     let scene = scene_of(&g.glb, "fixture");
@@ -194,7 +193,7 @@ fn req_vis_006_fixture_supports_bulbs_domes_apron_and_trough_cover() {
     let mut bad = support_problems("fixture", &l, &g.table, &scene);
     bad.extend(bulb_problems("fixture", &g.table, &scene));
     bad.extend(apron_problems("fixture", &l, &g.table, &scene, &reach));
-    assert!(bad.is_empty(), "REQ-VIS-006:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
 
 /// The reach oracle is sound and can fail: on the fixture it covers the
@@ -204,7 +203,7 @@ fn req_vis_006_fixture_supports_bulbs_domes_apron_and_trough_cover() {
 /// and not the outside. A support or bulb vertex placed in the open
 /// playfield fails the footprint rule; a vertex on a post passes.
 #[test]
-fn req_vis_006_oracles_accept_hidden_and_reject_open_playfield_points() {
+fn oracles_accept_hidden_and_reject_open_playfield_points() {
     let l = layout();
     let g = generated();
     let scene = scene_of(&g.glb, "oracle");

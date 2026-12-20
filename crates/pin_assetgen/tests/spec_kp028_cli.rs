@@ -1,6 +1,5 @@
 //! #109 (KP-028) Independent Tester spec tests: the pin_assetgen command
-//! line with `--layout <layout.toml> --table <table.toml>` (REQ-CAB-002,
-//! D32; R11 for bad inputs).
+//! line with `--layout <layout.toml> --table <table.toml>` (R11 for bad inputs).
 
 mod spec_kp028_support;
 
@@ -31,11 +30,11 @@ fn sources(tag: &str) -> (std::path::PathBuf, String, String) {
     (src, l.display().to_string(), t.display().to_string())
 }
 
-/// REQ-CAB-002 / D32: `pin_assetgen --title --palette --out --layout
+/// `pin_assetgen --title --palette --out --layout
 /// --table` writes exactly what `generate_kit_for_layout` writes for the
 /// same title and palette (and seed).
 #[test]
-fn req_cab_002_cli_layout_flags_equal_generate_kit_for_layout() {
+fn cli_layout_flags_equal_generate_kit_for_layout() {
     let (src, l, t) = sources("cli_src");
     let palette: Vec<String> = FIX_PALETTE.iter().map(|c| hex(*c)).collect();
     let pal = palette.join(",");
@@ -77,10 +76,10 @@ fn req_cab_002_cli_layout_flags_equal_generate_kit_for_layout() {
     let _ = std::fs::remove_dir_all(src);
 }
 
-/// REQ-CAB-002: `--layout` and `--table` only together: either alone is a
+/// `--layout` and `--table` only together: either alone is a
 /// usage error (non-zero exit, usage text on stderr, nothing written).
 #[test]
-fn req_cab_002_cli_layout_and_table_flags_only_together() {
+fn cli_layout_and_table_flags_only_together() {
     let (src, l, t) = sources("cli_one");
     for args in [["--layout", l.as_str()], ["--table", t.as_str()]] {
         let out = tmp("cli_one_out");

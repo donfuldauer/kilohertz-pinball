@@ -1,5 +1,5 @@
-//! Property test over random structured programs (SPEC §3.4,
-//! REQ-WEB-006): nested blocks, loops, ifs, every branch form, calls, host
+//! Property test over random structured programs: nested blocks, loops, ifs, every branch form,
+//! calls, host
 //! charges, every bulk operator with sizes from constants, locals (set
 //! before, inside and around loops), globals and loads, early returns,
 //! static and dynamic traps, and unreachable code after branches. For each,
@@ -8,8 +8,7 @@
 //! the same point).
 //!
 //! wasm-smith needs an `arbitrary::Unstructured`, and `arbitrary` is not a
-//! dev-dependency of this crate (see DECISIONS "#171 KP-077 — Random
-//! modules for the differential property test"), so the programs come from
+//! dev-dependency of this crate, so the programs come from
 //! this generator, driven by proptest bytes.
 
 use super::harness::{Pair, wat};
@@ -267,11 +266,11 @@ fn program(bytes: &[u8]) -> String {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// REQ-WEB-006: random programs use the same fuel and die at the same
+    /// Random programs use the same fuel and die at the same
     /// point instrumented as natively (budget 20 000, so loops that do not
     /// terminate exhaust it).
     #[test]
-    fn random_programs_match_native_req_web_006(
+    fn random_programs_match_native(
         bytes in proptest::collection::vec(any::<u8>(), 0..300),
         arg in prop_oneof![Just(0), Just(1), Just(128), Just(129), any::<i32>()],
     ) {

@@ -1,5 +1,5 @@
 //! The bot-game harness of the #108 KP-027 spec tests (acceptance
-//! criteria 1 and 2; REQ-VIS-001, REQ-VIS-002, REQ-VIS-007).
+//! criteria 1 and 2).
 //!
 //! Each game is played as `pin_sim::autoplay::play_soak_game` plays it
 //! (the default soak seed, game seeds from `game_seed`, a `Standard` bot
@@ -8,8 +8,7 @@
 //! Games end as the soak ends them (game over after 5 s without a ball, no
 //! ball within 10 s) or at the soak's tick cap.
 //!
-//! **Bounce detector** (docs/DECISIONS.md "#108 KP-027 (tester) — Bounce
-//! detector"): a tick where a ball's velocity change minus gravity,
+//! **Bounce detector**: a tick where a ball's velocity change minus gravity,
 //! `Δv − g·dt`, is at least [`IMPULSE_DV_M_S`] is an impulse along
 //! `n = unit(Δv − g·dt)`. Its instant `tc` is where the incoming and
 //! outgoing straight paths meet (clamped into the tick), the ball centre
@@ -31,7 +30,7 @@
 //! capture footprint (kick and hold have no collider); a bumper's kick at a
 //! distance (pin_physics kicks balls up to `kick_reach` off the ring); the
 //! playfield glass (an impulse pointing down with the ball top within 3 mm
-//! of the glass underside: the glass is no drawn part of the REQ-VIS-001
+//! of the glass underside: the glass is no drawn part of the
 //! list); and the backbox layer (drawn in the backbox scene on the
 //! backglass, in its own frame; brief item 7 tests it).
 //!
@@ -41,7 +40,7 @@
 //! by the flipper state at `tc` ([`bat_at`]); its gap must be at most
 //! [`TOL_M`] either way (no overlap allowance).
 //!
-//! **Held balls** (REQ-VIS-007): a ball whose centre lies within a VUK's
+//! **Held balls**: a ball whose centre lies within a VUK's
 //! capture radius + 2 mm of its position is in a capture footprint (hidden
 //! below the playfield by the renderer; the GPU test checks the pixels).
 //! A ball at rest (< 0.05 m/s) in a footprint is captured until it leaves
@@ -119,7 +118,7 @@ pub struct Metrics {
     /// any time (information only).
     pub visible_jumps: u64,
     /// Impossible departures from a capture footprint
-    /// (REQ-VIS-007: must be 0).
+    /// (must be 0).
     pub held_jumps: u64,
     /// Bounce distance samples (m), for the pilot statistics.
     pub bounce_d: Vec<f64>,
@@ -261,8 +260,7 @@ pub fn games_from_env() -> u32 {
         .unwrap_or(DEFAULT_GAMES)
 }
 
-/// Default games per table (docs/DECISIONS.md "#108 KP-027 (tester) — Bot
-/// game cost control").
+/// Default games per table.
 pub const DEFAULT_GAMES: u32 = 30;
 /// Tick cap per game (simulated time; the soak's own cap is 600 000).
 pub const MAX_GAME_TICKS: u64 = 600_000;
@@ -540,7 +538,7 @@ pub(crate) fn held_check(
 }
 
 /// A kept capture's snapshot is taken this many ticks after the capture
-/// (0.5 s: after any drawn sinking into the hole, REQ-VIS-007).
+/// (0.5 s: after any drawn sinking into the hole).
 pub const HOLD_KEEP_TICKS: u64 = 500;
 /// Ticks between two presented frames (60 Hz).
 pub const FRAME_TICKS: usize = 16;

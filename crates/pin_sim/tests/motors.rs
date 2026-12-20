@@ -1,4 +1,4 @@
-//! REQ-TBL-005. Wire the Deep Current drive file into an independent
+//! Wire the Deep Current drive file into an independent
 //! fixture so the test works without generated table assets.
 mod sim_support;
 

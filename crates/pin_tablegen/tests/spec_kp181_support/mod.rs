@@ -1,4 +1,4 @@
-//! Helpers for the KP-181 (#427) playfield-art floor tests (REQ-VIS-003).
+//! Helpers for the KP-181 (#427) playfield-art floor tests.
 #![allow(dead_code)]
 
 use pin_assets::{GltfScene, Vfs, load_gltf};

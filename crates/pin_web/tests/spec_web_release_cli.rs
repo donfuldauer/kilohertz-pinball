@@ -1,4 +1,4 @@
-//! REQ-WEB-002, REQ-TBL-004. Run the browser fixture workflow through the
+//! Run the browser fixture workflow through the
 //! native tools. Each rules VM needs its own table-bound recording, while
 //! the actual tick digests must agree.
 

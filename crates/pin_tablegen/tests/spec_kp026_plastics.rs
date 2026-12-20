@@ -1,4 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-004 (SPEC §7.4, issue #107 brief requirement 3),
+//! (issue #107 brief requirement 3),
 //! Independent Tester, black box: every standalone `[[parts]]` plastic or
 //! decoration is drawn as `visual:part:<id>` (owner `part:<id>`, layer 0)
 //! with its bottom face at exactly the `position` z (within 1 µm) and its
@@ -138,12 +138,12 @@ fn prism_problems(
     bad
 }
 
-/// REQ-VIS-001 / REQ-VIS-004 (brief requirement 3): plates at z = 0, 5,
+/// Brief requirement 3: plates at z = 0, 5,
 /// 30 and 55 mm have their bottom face at exactly z and their top at z +
 /// thickness (within 1 µm), plan bounds width × length within 0.1 mm, the
 /// contract's name, owner, layer and extras.
 #[test]
-fn req_vis_001_plastic_heights_bottom_at_z_top_at_z_plus_thickness() {
+fn plastic_heights_bottom_at_z_top_at_z_plus_thickness() {
     let g = generated();
     let scene = scene_of(&g.glb, "heights");
     let raw = raw_nodes(&g.glb);
@@ -191,12 +191,12 @@ fn plan_size_problems(id: &str, b: &Aabb, w: f64, l: f64) -> Vec<String> {
     }
 }
 
-/// REQ-VIS-001 (brief requirement 3, rotation): polygon plates unrotated,
+/// Brief requirement 3, rotation: polygon plates unrotated,
 /// rz = 90, rx = 90 and [30, 20, 10] lie exactly (0.01 mm) on the prism
 /// `position + Rz·Ry·Rx·(outline × [0, thickness])`; named checks: rz = 90
 /// turns local +x to playfield +y, rx = 90 turns local +y to +z.
 #[test]
-fn req_vis_001_plastic_rotation_follows_rz_ry_rx_about_fixed_axes() {
+fn plastic_rotation_follows_rz_ry_rx_about_fixed_axes() {
     let g = generated();
     let scene = scene_of(&g.glb, "rotation");
     let mut bad = Vec::new();
@@ -243,13 +243,13 @@ fn req_vis_001_plastic_rotation_follows_rz_ry_rx_about_fixed_axes() {
     assert!(bad.is_empty(), "plastic rotation:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (brief requirement 3, shapes): rectangle, capsule,
+/// Brief requirement 3, shapes: rectangle, capsule,
 /// triangle and arrow plastics and a round decoration have the plan bounds
 /// of their style dimensions within 0.1 mm and the bottom face at z = 30
 /// (within 1 µm); the plastics' top at z + 3 (default thickness); a star
 /// decoration fits its `size`.
 #[test]
-fn req_vis_001_plastic_shapes_plan_bounds_equal_the_style_dimensions() {
+fn plastic_shapes_plan_bounds_equal_the_style_dimensions() {
     let g = generated();
     let scene = scene_of(&g.glb, "shapes");
     let raw = raw_nodes(&g.glb);
@@ -307,12 +307,12 @@ fn req_vis_001_plastic_shapes_plan_bounds_equal_the_style_dimensions() {
     assert!(bad.is_empty(), "plastic shapes:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-004 (brief requirement 3, materials): `plastic_translucent` by
+/// Brief requirement 3, materials: `plastic_translucent` by
 /// default, the part's `material` otherwise (`plastic_white`,
 /// `acrylic_clear`, the table's own `[[materials]]` entry `kp026_tint`); a
 /// decoration defaults to `plastic_white`.
 #[test]
-fn req_vis_004_plastic_material_selects_the_library_or_table_material() {
+fn plastic_material_selects_the_library_or_table_material() {
     let g = generated();
     let scene = scene_of(&g.glb, "materials");
     let mut bad = Vec::new();
@@ -346,7 +346,7 @@ fn req_vis_004_plastic_material_selects_the_library_or_table_material() {
 /// other way (rz = -90), fail the prism check; `pl_z30` lifted 1 mm fails
 /// the bottom-face check.
 #[test]
-fn req_vis_001_plastic_oracle_rejects_a_lift_and_a_wrong_rotation() {
+fn plastic_oracle_rejects_a_lift_and_a_wrong_rotation() {
     let g = generated();
     let scene = scene_of(&g.glb, "negative");
     let p = part(&g.table, "pl_poly_rot");
@@ -365,11 +365,11 @@ fn req_vis_001_plastic_oracle_rejects_a_lift_and_a_wrong_rotation() {
     assert!((b.lo[2] + 1.0 - 30.0).abs() > EXACT_MM);
 }
 
-/// REQ-VIS-001 (contract 4): plastics bound to an existing element are not
+/// Contract 4: plastics bound to an existing element are not
 /// drawn as standalone parts; the fixture's bound parts (wireform style,
 /// plastic ramps, lamp parts) get no `visual:part:` node.
 #[test]
-fn req_vis_001_bound_parts_get_no_standalone_node() {
+fn bound_parts_get_no_standalone_node() {
     let g = generated();
     let scene = scene_of(&g.glb, "bound");
     for p in g.table.parts.iter().filter(|p| p.bind.is_some()) {

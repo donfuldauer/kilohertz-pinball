@@ -1,4 +1,4 @@
-//! REQ-VIS-001 sim neutrality and R3 determinism (SPEC §7.4, issue #107
+//! Sim neutrality and R3 determinism (issue #107
 //! brief requirements 7 and 8), Independent Tester, black box:
 //!
 //! * On the four shipped tables and the #106 synthetic fixture (the cases
@@ -38,10 +38,10 @@ fn is_drawing(name: &str, t: &TableManifest) -> bool {
     is_mech_drawing(name) || kit3_class(name, t).is_some()
 }
 
-/// REQ-VIS-001 (brief requirement 7): pre-existing nodes and `table.toml`
+/// Brief requirement 7: pre-existing nodes and `table.toml`
 /// are unchanged and come first.
 #[test]
-fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
+fn existing_nodes_and_table_toml_are_unchanged() {
     let golden = golden();
     assert_eq!(golden.len(), 1 + SHIPPED.len(), "golden cases");
     let mut bad = Vec::new();
@@ -149,13 +149,13 @@ fn order_problems(tag: &str, scene: &GltfScene, t: &TableManifest) -> Vec<String
     bad
 }
 
-/// REQ-VIS-001 (contract order): on the fixture (every group present) and
+/// Contract order: on the fixture (every group present) and
 /// the shipped tables, kit III nodes come last, in the contract's order;
 /// their new materials come after the existing ones. On the fixture each
 /// group is non-empty and the lamp and part nodes are those of the lamps
 /// with a position (and, for inserts, a part) and of the standalone parts.
 #[test]
-fn req_vis_001_kit3_nodes_come_last_in_contract_order() {
+fn kit3_nodes_come_last_in_contract_order() {
     let g = generated();
     let scene = scene_of(&g.glb, "order");
     let mut bad = order_problems("fixture", &scene, &g.table);
@@ -217,7 +217,7 @@ fn req_vis_001_kit3_nodes_come_last_in_contract_order() {
 /// moved before a pre-existing node, or two lamp nodes swapped, is
 /// rejected.
 #[test]
-fn req_vis_001_order_oracle_rejects_a_misplaced_node() {
+fn order_oracle_rejects_a_misplaced_node() {
     let g = generated();
     let scene = scene_of(&g.glb, "order_neg");
     assert!(
@@ -251,7 +251,7 @@ fn req_vis_001_order_oracle_rejects_a_misplaced_node() {
 /// R3 (brief requirement 8): `generate` twice gives byte-identical glb and
 /// `table.toml` on the fixture, the #106 fixture and every shipped table.
 #[test]
-fn req_vis_001_generation_is_deterministic() {
+fn generation_is_deterministic() {
     let a = generated();
     let b = generated();
     assert!(a.glb == b.glb, "fixture glb differs between runs");
@@ -268,7 +268,7 @@ fn req_vis_001_generation_is_deterministic() {
 /// writes the fixture's `playfield.glb` and `table.toml` byte-identical to
 /// each other and to the in-process `generate`.
 #[test]
-fn req_vis_001_generation_is_deterministic_across_processes() {
+fn generation_is_deterministic_across_processes() {
     let g = generated();
     let mut outs = Vec::new();
     for k in 0..2 {

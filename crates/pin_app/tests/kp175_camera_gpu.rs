@@ -1,4 +1,4 @@
-//! REQ-CAM-003: drive and read back a real playfield slot on two presets.
+//! Drive and read back a real playfield slot on two presets.
 //! SDL needs the main thread. Follow the app_menu_surfaces lifecycle.
 use pin_app::orchestrator::{CameraPreset, CameraRig, CustomCameraParams, MachineFrame};
 mod support;

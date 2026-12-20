@@ -1,5 +1,5 @@
 #![cfg(all(feature = "lua", feature = "wasmtime"))]
-//! #168 KP-074 black-box spec test, REQ-WEB-005 (D25 amended, SPEC §3.4
+//! #168 KP-074 black-box spec test, (amended
 //! "At most 100 nested C calls", KHZ 33 and KHZ 38): the S2 79-case
 //! adversarial sandbox corpus gives the reference outcome lines, and nested
 //! C calls stop at the KHZ 38 limit with a normal `Runtime` fault.
@@ -24,7 +24,7 @@
 //! * `outcomes_maxccalls200.txt` is the same command from the same tree
 //!   built without the `CFLAGS` (Lua's default limit of 200). Exactly six
 //!   lines differ, all `cstack_*` (KHZ 38 changes their error texts);
-//!   `req_web_005_khz38_changes_exactly_six_cstack_texts` pins that.
+//!   `khz38_changes_exactly_six_cstack_texts` pins that.
 //! * `inject.txt`: the four S2 fault-injection snippets
 //!   (`docs/spikes/web/S2/cases/inject/*.lua`, copied byte for byte to
 //!   `inject/`) appended to a minimal script and run by this file's harness
@@ -276,10 +276,10 @@ fn diff_lines(got: &str, want: &str) -> Vec<String> {
     d
 }
 
-/// REQ-WEB-005, SPEC §3.4 sandbox, KHZ 38: every one of the 79 S2 corpus
+/// Sandbox, KHZ 38: every one of the 79 S2 corpus
 /// cases gives the reference build's outcome line (brief item 2).
 #[test]
-fn req_web_005_sandbox_corpus_79_cases_equal_reference_lines() {
+fn sandbox_corpus_79_cases_equal_reference_lines() {
     assert_eq!(CASES.len(), 79, "the S2 corpus has 79 cases");
     assert_eq!(OUTCOMES.lines().count(), 79, "79 golden lines");
     let mut got = String::new();
@@ -296,12 +296,12 @@ fn req_web_005_sandbox_corpus_79_cases_equal_reference_lines() {
     );
 }
 
-/// REQ-WEB-005, KHZ 38: the two reference builds (limit 100 and Lua's
+/// KHZ 38: the two reference builds (limit 100 and Lua's
 /// default 200) differ in exactly the six `cstack_*` lines whose error texts
 /// change; the other 73 lines (including `cstack_pcall_nest` and
 /// `cstack_pcall_nest_err`) are the same under both limits.
 #[test]
-fn req_web_005_khz38_changes_exactly_six_cstack_texts() {
+fn khz38_changes_exactly_six_cstack_texts() {
     let a: Vec<&str> = OUTCOMES.lines().collect();
     let b: Vec<&str> = OUTCOMES_200.lines().collect();
     assert_eq!(a.len(), 79);
@@ -334,12 +334,12 @@ fn req_web_005_khz38_changes_exactly_six_cstack_texts() {
     }
 }
 
-/// REQ-WEB-005, KHZ 33 (brief item 4a): with `LuaConfig::engine()` the
+/// KHZ 33 (brief item 4a): with `LuaConfig::engine()` the
 /// memory cap of `mem_gradual_keep` (1 KB kept per tick) is reached at the
 /// same callback on every target: 1969 successful callbacks, then
 /// `MemoryLimit`, then a faulted (tilted) script for the remaining ticks.
 #[test]
-fn req_web_005_khz33_mem_gradual_keep_fault_point_is_ok1969_m() {
+fn khz33_mem_gradual_keep_fault_point_is_ok1969_m() {
     let c = CASES
         .iter()
         .find(|c| c.name == "mem_gradual_keep")
@@ -357,12 +357,12 @@ fn req_web_005_khz33_mem_gradual_keep_fault_point_is_ok1969_m() {
     assert!(line.contains("first_msg=\"MemoryLimit\""), "{line}");
 }
 
-/// REQ-WEB-005, D25: the S2 fault-injection snippets (runtime error, budget
+/// The S2 fault-injection snippets (runtime error, budget
 /// kill and memory bomb at tick 20 000, runtime error in the 50th switch
 /// callback) fault exactly as in the reference build and leave a tilted,
 /// non-stalling script.
 #[test]
-fn req_web_005_fault_injection_snippets_equal_reference_lines() {
+fn fault_injection_snippets_equal_reference_lines() {
     let base = "function on_tick() end function on_switch(id, closed) end\n";
     let mut got = String::new();
     for (name, snippet) in INJECT {
@@ -502,14 +502,14 @@ fn describe(e: &ScriptError) -> String {
     }
 }
 
-/// REQ-WEB-005, SPEC §3.4 "At most 100 nested C calls" (KHZ 38): for nested
+/// "At most 100 nested C calls" (KHZ 38): for nested
 /// `pcall`, `__index` functions, `__tostring`, `gsub` callbacks, `table.sort`
 /// comparators, `__lt` and `__concat`, the deepest nesting that succeeds and
 /// the fault of one level more equal the reference build with
 /// `LUAI_MAXCCALLS=100`. One more level is a normal `Runtime` fault carrying
 /// Lua's C-stack-overflow error; the tick does not stall and nothing panics.
 #[test]
-fn req_web_005_khz38_nested_c_calls_stop_at_reference_depths() {
+fn khz38_nested_c_calls_stop_at_reference_depths() {
     let mut got = String::new();
     let mut seen = Vec::new();
     for (kind, body) in KINDS {
@@ -538,12 +538,12 @@ fn req_web_005_khz38_nested_c_calls_stop_at_reference_depths() {
     );
 }
 
-/// REQ-WEB-005, KHZ 38: the limit is the lowered one. Every kind stops
+/// KHZ 38: the limit is the lowered one. Every kind stops
 /// earlier than under Lua's default limit of 200 (reference
 /// `cstack_depths_maxccalls200.txt`), and nested `pcall` succeeds to a depth
 /// in the nineties but not past 100.
 #[test]
-fn req_web_005_khz38_limit_is_lower_than_lua_default() {
+fn khz38_limit_is_lower_than_lua_default() {
     let parse = |text: &str| -> Vec<(String, u32)> {
         text.lines()
             .map(|l| {
@@ -572,7 +572,7 @@ fn req_web_005_khz38_limit_is_lower_than_lua_default() {
     let pcall = max_ok_depth(KINDS[0].1, 1024);
     assert!(
         (90..100).contains(&pcall),
-        "nested pcall depth {pcall}: SPEC §3.4 at most 100 nested C calls"
+        "nested pcall depth {pcall}: at most 100 nested C calls"
     );
     assert!(
         nest(KINDS[0].1, 101).is_some(),

@@ -1,5 +1,4 @@
-//! #177 KP-083 implementer tests: headless replay (REQ-WEB-002, D9,
-//! REQ-WEB-003 fixtures, REQ-WEB-007 rejected bundles).
+//! #177 KP-083 implementer tests: headless replay (fixtures, rejected bundles).
 //!
 //! Every fixture (three tables x {bot60, pat60, mb8}, both backends, the
 //! CI fixture and the generated soak) replays to its committed compact
@@ -46,25 +45,25 @@ fn replay_fixtures_of(t: Table) {
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));
 }
 
-/// REQ-WEB-002, D9: Apex Circuit's three fixtures, Lua and `rules.wasm`.
+/// Apex Circuit's three fixtures, Lua and `rules.wasm`.
 #[test]
-fn apex_circuit_fixtures_equal_goldens_req_web_002() {
+fn apex_circuit_fixtures_equal_goldens() {
     on_big_stack(|| replay_fixtures_of(Table::ApexCircuit));
 }
 
-/// REQ-WEB-002, D9: Sky Deck's three fixtures, Lua and `rules.wasm`.
+/// Sky Deck's three fixtures, Lua and `rules.wasm`.
 #[test]
-fn sky_deck_fixtures_equal_goldens_req_web_002() {
+fn sky_deck_fixtures_equal_goldens() {
     on_big_stack(|| replay_fixtures_of(Table::SkyDeck));
 }
 
-/// REQ-WEB-002, D9: Feature Lab's three fixtures, Lua and `rules.wasm`.
+/// Feature Lab's three fixtures, Lua and `rules.wasm`.
 #[test]
-fn feature_lab_fixtures_equal_goldens_req_web_002() {
+fn feature_lab_fixtures_equal_goldens() {
     on_big_stack(|| replay_fixtures_of(Table::FeatureLab));
 }
 
-/// D9, REQ-WEB-002: the `replay-hash` CI fixture (10 000 ticks of
+/// The `replay-hash` CI fixture (10 000 ticks of
 /// `pin_sim --ticks`'s pattern) replayed through the web loader ends on
 /// `pin_sim`'s committed x86_64 `state_hash` and equals its compact golden.
 #[test]
@@ -87,10 +86,10 @@ fn ci_fixture_equals_pin_sim_golden_d9() {
     });
 }
 
-/// REQ-WEB-002, D9: the generated 600 000-tick soak (Apex Circuit, Lua)
+/// The generated 600 000-tick soak (Apex Circuit, Lua)
 /// equals its compact golden.
 #[test]
-fn soak_equals_golden_req_web_002() {
+fn soak_equals_golden() {
     on_big_stack(|| {
         let b = table(Table::ApexCircuit);
         let hash = fixtures::table_hash(&b.lua_zip).expect("hash");
@@ -172,11 +171,11 @@ fn fixtures_play_balls_and_mb8_reaches_eight() {
     });
 }
 
-/// REQ-WEB-002: `ext_hash` is stable across 10 runs and changes when a
+/// `ext_hash` is stable across 10 runs and changes when a
 /// covered field changes (ball position, velocity, angular velocity,
 /// orientation, layer; the tick; a switch).
 #[test]
-fn ext_hash_stable_and_sensitive_req_web_002() {
+fn ext_hash_stable_and_sensitive() {
     on_big_stack(|| {
         let hash = fixtures::table_hash(ci_zip()).expect("hash");
         let rec = fixtures::pattern_recording(pin_sim::DEFAULT_SEED, hash, 400, false).to_bytes();
@@ -217,10 +216,10 @@ fn ext_hash_stable_and_sensitive_req_web_002() {
     });
 }
 
-/// REQ-WEB-007, R11: a refused bundle leaves nothing behind: a good one
+/// R11: a refused bundle leaves nothing behind: a good one
 /// loads and replays identically afterwards.
 #[test]
-fn rejected_bundle_leaves_engine_usable_req_web_007() {
+fn rejected_bundle_leaves_engine_usable() {
     on_big_stack(|| {
         let hash = fixtures::table_hash(ci_zip()).expect("hash");
         let rec = fixtures::pattern_recording(pin_sim::DEFAULT_SEED, hash, 50, false).to_bytes();

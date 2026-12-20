@@ -1,5 +1,5 @@
 //! #102 KP-022 Implementer tests (GPU-free): `TableVisuals::of` turns a
-//! table's `[[lamps]]` into `LampSource`s (SPEC §7.4 REQ-VIS-004) for the
+//! table's `[[lamps]]` into `LampSource`s for the
 //! grey box with and without inserts, a patched grey box with explicit
 //! positions and bad values, and Apex Circuit.
 
@@ -59,11 +59,11 @@ fn close(a: [f32; 3], b: [f32; 3], tol: f32) -> bool {
     (0..3).all(|k| (a[k] - b[k]).abs() <= tol)
 }
 
-/// REQ-VIS-004: the plain grey box has lamps but none with a position or a
+/// The plain grey box has lamps but none with a position or a
 /// tagged mesh: no lamp sources, no warnings, and its meshes are untouched
 /// (none is lamp-tagged).
 #[test]
-fn req_vis_004_greybox_has_no_lamp_sources() {
+fn greybox_has_no_lamp_sources() {
     let v = visuals_of(greybox_bundle().to_path_buf());
     assert!(v.lamp_sources.is_empty(), "{:?}", v.lamp_sources);
     assert!(v.warnings.is_empty(), "{:?}", v.warnings);
@@ -71,11 +71,11 @@ fn req_vis_004_greybox_has_no_lamp_sources() {
     assert!(v.meshes.iter().all(|m| m.lamp.is_none()));
 }
 
-/// REQ-VIS-004: generated inserts make their lamps light sources at the
+/// Generated inserts make their lamps light sources at the
 /// centroid of the insert meshes raised by `LAMP_INSERT_LIFT_M`, with the
 /// lamp's colour (sRGB to linear) or the flasher default, LED response.
 #[test]
-fn req_vis_004_greybox_inserts_become_lamp_sources() {
+fn greybox_inserts_become_lamp_sources() {
     let v = visuals_of(greybox_inserts_bundle().to_path_buf());
     assert!(v.warnings.is_empty(), "{:?}", v.warnings);
     assert_eq!(v.lamp_sources.len(), 2, "{:?}", v.lamp_sources);
@@ -108,12 +108,12 @@ fn req_vis_004_greybox_inserts_become_lamp_sources() {
     assert!(close(logo.position, [0.38, 0.95, logo.position[2]], 2e-3));
 }
 
-/// REQ-VIS-004 / R11: an explicit `position` (mm) wins and is converted to
+/// R11: an explicit `position` (mm) wins and is converted to
 /// metres; a malformed colour warns and falls back; a flasher's radius (mm)
 /// becomes its reach; an unusable radius or position warns; the response
 /// maps to `incandescent`.
 #[test]
-fn req_vis_004_patched_lamps_positions_colours_radius() {
+fn patched_lamps_positions_colours_radius() {
     let dir = scratch("kp022_impl_patched");
     copy_tree(greybox_inserts_bundle(), &dir);
     let path = dir.join("table.toml");
@@ -176,10 +176,10 @@ fn req_vis_004_patched_lamps_positions_colours_radius() {
     );
 }
 
-/// REQ-VIS-004: Apex Circuit's generated inserts become lamp sources in
+/// Apex Circuit's generated inserts become lamp sources in
 /// lamp-index order, every one at a finite position over the playfield.
 #[test]
-fn req_vis_004_apex_lamp_sources() {
+fn apex_lamp_sources() {
     let v = visuals_of(apex_support::apex_bundle().to_path_buf());
     assert!(v.warnings.is_empty(), "{:?}", v.warnings);
     assert!(!v.lamp_sources.is_empty());
@@ -199,7 +199,7 @@ fn req_vis_004_apex_lamp_sources() {
 /// The generated lenses carry their visual owner in the node name,
 /// without requiring a second explicit lamp field in the glTF.
 #[test]
-fn req_vis_004_generated_bulbs_share_their_light() {
+fn generated_bulbs_share_their_light() {
     let v = visuals_of(apex_support::apex_bundle().to_path_buf());
     for kind in [LampKind::Gi, LampKind::Flasher] {
         let mut seen = false;

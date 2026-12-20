@@ -1,13 +1,13 @@
 //! KP-022 / #102 Independent Tester GPU spec tests: lamp, GI and flasher
 //! point lights and the ball reflection of a lit insert through the app's
-//! `TableRenderer` (REQ-VIS-004, docs/SPEC.md §7.4).
+//! `TableRenderer`.
 //!
 //! Acceptance criteria tested here:
 //! * "The floor near a lamp brightens by the analytic I/(πd²) ratio."
 //! * "A chrome ball beside a lit red insert shows red in the analytic
 //!   reflection region through the table renderer."
 //!
-//! Image checks are analytic first (D30a): pixel positions come from the
+//! Image checks are analytic first: pixel positions come from the
 //! renderer's camera projection, and every expectation is a closed form
 //! (Lambert irradiance with the documented range window, first-order lamp
 //! warm-up, mirror-reflection geometry). No golden snapshot. Every asserted
@@ -18,7 +18,7 @@
 //! radiance times 255, clamped, so `v / 255` decodes it.
 //!
 //! The room lights (key light, ambient) are identical between each lit and
-//! unlit render, so lit-minus-unlit isolates the lamp (REQ-VIEW-004).
+//! unlit render, so lit-minus-unlit isolates the lamp.
 //!
 //! A required GPU target: without an adapter every test FAILS (never
 //! skips); `PIN_REQUIRE_GPU=1` makes `context_for_tests` itself fail.
@@ -258,7 +258,7 @@ fn floor_delta(
     d
 }
 
-/// REQ-VIS-004 acceptance "The floor near a lamp brightens by the analytic
+/// Acceptance "The floor near a lamp brightens by the analytic
 /// I/(πd²) ratio": the radiance delta under the lamp at h1 and h2 is in the
 /// ratio (h2/h1)² (windows included) within 10 %, and its absolute value is
 /// albedo · colour · I · window / (π h²).
@@ -272,7 +272,7 @@ fn floor_delta(
 /// precision (under 0.1 %); 6 % leaves headroom for those without
 /// accepting a wrong law (the next power of d differs by >30 % here).
 #[test]
-fn req_vis_004_floor_brightens_by_i_over_pi_d_squared() {
+fn floor_brightens_by_i_over_pi_d_squared() {
     let albedo = ALBEDO;
     // (kind, intensity, range, radius_m, h1). h1 is chosen so the delta at
     // h1 is about 0.3 (below clipping on the room-lit floor); h2 = 1.6 h1;
@@ -364,11 +364,11 @@ fn level_series(incandescent: bool, seq: &[(u64, f32)], tag: &str) -> (Vec<f64>,
     (out, unlit)
 }
 
-/// REQ-VIS-004 lamp warm-up: an incandescent lamp follows a first-order
+/// Lamp warm-up: an incandescent lamp follows a first-order
 /// response with τ = 4.5 ms (below 50 % at 1 ms, within 2 % at 100 ms,
 /// monotonic); an LED (τ = 0.25 ms) is above 90 % by 5 ms.
 #[test]
-fn req_vis_004_incandescent_lamp_warms_up() {
+fn incandescent_lamp_warms_up() {
     let ticks = [1u64, 5, 20, 100];
     let mut seq = vec![(0u64, 1.0f32)];
     seq.extend(ticks.iter().map(|&t| (t, 1.0)));
@@ -404,7 +404,7 @@ fn req_vis_004_incandescent_lamp_warms_up() {
 }
 
 #[test]
-fn req_vis_004_led_lamp_is_fast() {
+fn led_lamp_is_fast() {
     let (d, _) = level_series(false, &[(0, 1.0), (5, 1.0), (1000, 1.0)], "led");
     let f = d[1] / d[2];
     println!("led deltas {d:?}: {f:.3} at 5 ms");
@@ -415,10 +415,10 @@ fn req_vis_004_led_lamp_is_fast() {
     );
 }
 
-/// REQ-VIS-004: a tick going backwards snaps the level to the commanded
+/// A tick going backwards snaps the level to the commanded
 /// value, both ways.
 #[test]
-fn req_vis_004_backwards_tick_snaps_the_lamp_level() {
+fn backwards_tick_snaps_the_lamp_level() {
     for incandescent in [true, false] {
         // Lit steady, then commanded 0 at an earlier tick: dark at once.
         let (d, _) = level_series(
@@ -492,10 +492,10 @@ fn ring_delta(
     acc.map(|a| a / n as f64)
 }
 
-/// REQ-VIS-004 "GI lamps along the playfield edges": a GI source lights the
+/// "GI lamps along the playfield edges": a GI source lights the
 /// playfield only through the snapshot GI tint (gi.rgb · gi.a).
 #[test]
-fn req_vis_004_gi_light_follows_the_gi_tint() {
+fn gi_light_follows_the_gi_tint() {
     // The delta at gi = [1, 0, 0, 1] is about 0.3 at this height.
     let h =
         (f64::from(ALBEDO) * f64::from(GI_LIGHT_INTENSITY) / (std::f64::consts::PI * 0.3)).sqrt();
@@ -551,10 +551,10 @@ fn req_vis_004_gi_light_follows_the_gi_tint() {
     );
 }
 
-/// REQ-VIS-004 "flashers that light their surroundings": a flasher reaches
+/// "flashers that light their surroundings": a flasher reaches
 /// `radius_m` (or FLASHER_DEFAULT_RANGE_M) and no further.
 #[test]
-fn req_vis_004_flasher_reach_follows_its_radius() {
+fn flasher_reach_follows_its_radius() {
     let h = 0.02;
     for (radius, reach) in [
         (Some(0.1f32), 0.1f64),
@@ -700,7 +700,7 @@ fn ball_region(color: [f32; 3], level: f32, offset: [f64; 2], tag: &str) -> [f64
     m
 }
 
-/// REQ-VIS-004 acceptance "A chrome ball beside a lit red insert shows red in
+/// Acceptance "A chrome ball beside a lit red insert shows red in
 /// the analytic reflection region through the table renderer", for several
 /// ball placements; the colour follows the lamp (green too).
 ///
@@ -708,7 +708,7 @@ fn ball_region(color: [f32; 3], level: f32, offset: [f64; 2], tag: &str) -> [f64
 /// least 10 % of the lit value (the brief's minimum): the lamp, not the room,
 /// has to put the red there.
 #[test]
-fn req_vis_004_chrome_ball_reflects_a_lit_red_insert() {
+fn chrome_ball_reflects_a_lit_red_insert() {
     for (i, off) in [[0.04, 0.0], [-0.04, 0.0], [0.0, 0.04], [0.0283, -0.0283]]
         .iter()
         .enumerate()
@@ -752,10 +752,10 @@ fn req_vis_004_chrome_ball_reflects_a_lit_red_insert() {
 
 // ------------------------------------------------ baseline and many lamps
 
-/// REQ-VIS-004: with no lamp sources, commanding lamps changes only the
+/// With no lamp sources, commanding lamps changes only the
 /// emission of lamp-tagged meshes, never the lighting of the rest.
 #[test]
-fn req_vis_004_no_sources_means_no_lamp_lighting() {
+fn no_sources_means_no_lamp_lighting() {
     let insert_mat = MaterialParams {
         base_color: [0.2, 0.2, 0.2, 1.0],
         ..MaterialKind::LightInsert.params()
@@ -845,10 +845,10 @@ fn sane_source(k: usize, n: usize) -> LampSource {
     }
 }
 
-/// REQ-VIS-004 / R11: more lamp sources than the light list holds (300)
+/// R11: more lamp sources than the light list holds (300)
 /// still render, and the lamps show.
 #[test]
-fn req_vis_004_three_hundred_sources_render() {
+fn three_hundred_sources_render() {
     let mut v = visuals(vec![floor(0.5, 0.3)]);
     let none = {
         let mut r = renderer(&v, SIZE);
@@ -964,14 +964,14 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// R11 / REQ-VIS-004: arbitrary lamp-source data (NaN, inf, huge,
+    /// R11 /: arbitrary lamp-source data (NaN, inf, huge,
     /// negative positions, colours and radii; lamp indices beyond
     /// MAX_LAMPS; up to 300 sources; hostile lamp levels and GI tint) never
     /// panics `TableRenderer::new` or `render_to_image`, and never yields
     /// NaN-derived pixels: lights only add light, so no pixel is darker than
     /// the same scene without sources (a NaN light writes black).
     #[test]
-    fn req_vis_004_r11_hostile_lamp_sources_never_panic_or_nan(
+    fn r11_hostile_lamp_sources_never_panic_or_nan(
         sane in proptest::collection::vec(0usize..300, 0..40),
         hostile in proptest::collection::vec(hostile_source(), 0..260),
         level in prop_oneof![Just(1.0f32), Just(f32::NAN), Just(f32::INFINITY), Just(-3.0f32), 0.0..2.0f32],

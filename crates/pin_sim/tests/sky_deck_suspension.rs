@@ -1,4 +1,4 @@
-//! SPEC §2.5, §4.3 and REQ-VIS-006. Compare the same authored Sky Deck
+//! §4.3. Compare the same authored Sky Deck
 //! triangles under four physical constraints. Only collisions trip falcon_hit.
 #![cfg(feature = "native-backends")]
 mod generation_support;

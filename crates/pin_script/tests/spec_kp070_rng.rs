@@ -1,4 +1,4 @@
-//! REQ-WEB-001, D10, R3: `pin_script::rng` equals a reference model of the
+//! R3: `pin_script::rng` equals a reference model of the
 //! Lua 5.4 `project` algorithm, and (Lua backend on) `math.random`.
 
 use pin_core::{Pcg32, Rng, SeedableRng};
@@ -47,7 +47,7 @@ fn bound() -> impl Strategy<Value = i64> {
 
 proptest! {
     #[test]
-    fn req_web_001_range_matches_reference(seed in any::<u64>(), a in bound(), b in bound()) {
+    fn range_matches_reference(seed in any::<u64>(), a in bound(), b in bound()) {
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
         let mut x = Pcg32::seed_from_u64(seed);
         let mut y = Pcg32::seed_from_u64(seed);
@@ -58,7 +58,7 @@ proptest! {
     }
 
     #[test]
-    fn req_web_001_project_matches_reference(seed in any::<u64>(), ran in any::<u64>(), n in prop_oneof![any::<u64>(), 0u64..70, (0u32..64).prop_map(|k| (1u64 << k).wrapping_sub(1)), (0u32..64).prop_map(|k| 1u64 << k)]) {
+    fn project_matches_reference(seed in any::<u64>(), ran in any::<u64>(), n in prop_oneof![any::<u64>(), 0u64..70, (0u32..64).prop_map(|k| (1u64 << k).wrapping_sub(1)), (0u32..64).prop_map(|k| 1u64 << k)]) {
         let mut x = Pcg32::seed_from_u64(seed);
         let mut y = Pcg32::seed_from_u64(seed);
         let got = rng::project(ran, n, &mut x);
@@ -68,7 +68,7 @@ proptest! {
     }
 
     #[test]
-    fn req_web_001_unit_float_matches_reference(seed in any::<u64>()) {
+    fn unit_float_matches_reference(seed in any::<u64>()) {
         let mut x = Pcg32::seed_from_u64(seed);
         let mut y = Pcg32::seed_from_u64(seed);
         for _ in 0..8 {
@@ -81,7 +81,7 @@ proptest! {
 }
 
 #[test]
-fn req_web_001_edge_ranges() {
+fn edge_ranges() {
     let cases = [
         (0i64, 0i64),
         (5, 5),
@@ -108,7 +108,7 @@ fn req_web_001_edge_ranges() {
 }
 
 #[test]
-fn req_web_001_all_ones_span_consumes_exactly_one_draw() {
+fn all_ones_span_consumes_exactly_one_draw() {
     for k in 0..63u32 {
         let hi = (1i64 << k) - 1;
         let mut x = Pcg32::seed_from_u64(9);
@@ -124,7 +124,7 @@ fn req_web_001_all_ones_span_consumes_exactly_one_draw() {
 }
 
 #[test]
-fn req_web_001_same_seed_same_sequence_different_seed_differs() {
+fn same_seed_same_sequence_different_seed_differs() {
     let seq = |seed: u64| {
         let mut r = Pcg32::seed_from_u64(seed);
         (0..8)
@@ -137,7 +137,7 @@ fn req_web_001_same_seed_same_sequence_different_seed_differs() {
 }
 
 #[test]
-fn req_web_001_unit_float_in_unit_interval_53_bit() {
+fn unit_float_in_unit_interval_53_bit() {
     let mut x = Pcg32::seed_from_u64(2024);
     let mut y = Pcg32::seed_from_u64(2024);
     for _ in 0..10_000 {
@@ -176,9 +176,9 @@ end
             .expect("persist write present")
     }
 
-    /// REQ-WEB-001, D10, R3: Lua `math.random` equals `pin_script::rng`.
+    /// R3: Lua `math.random` equals `pin_script::rng`.
     #[test]
-    fn req_web_001_math_random_matches_rng_module() {
+    fn math_random_matches_rng_module() {
         for seed in [0u64, 1, 42, 0xDEAD_BEEF, u64::MAX] {
             let mut b = match load_backend("parity.lua", SRC, &NameTables::default()) {
                 Ok(b) => b,

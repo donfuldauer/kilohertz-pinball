@@ -1,4 +1,4 @@
--- #365 KP-157 (D45, REQ-WEB-003, REQ-WEB-024): the frame of every Lua per-tick budget mix of
+-- #365 KP-157 (D45): the frame of every Lua per-tick budget mix of
 -- scripts/web/engines/adv/ (adv.py appends the mix's `burn` after this text). Every callback runs
 -- `burn` once and stays below the 100 000-unit per-callback budget, so only the shared
 -- 200 000-unit allowance of a tick can fault. Only the cabinet switches the recording drives

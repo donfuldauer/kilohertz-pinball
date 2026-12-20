@@ -1,4 +1,4 @@
-//! #281 (KP-130), SPEC §7.4 REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-006:
+//! #281 (KP-130):
 //! a layout wall bound to a gate or diverter mech is drawn once, by the
 //! mech's moving node (no static `visual:walls[i]`); a diverter's blade is
 //! the colliders the simulation enables at rest; the validator flags a
@@ -248,13 +248,13 @@ fn assert_gate_wall_drawn_once(scene: &GltfScene, gate_x: f64, what: &str) {
 
 // ------------------------------------------------------------------ generator
 
-/// REQ-VIS-002 (#281 deliverable 1 and 2, Feature-Lab-shaped fixture): the
+/// #281 deliverable 1 and 2, Feature-Lab-shaped fixture: the
 /// gate-bound wall `walls[16]` has no `visual:` node and exactly one drawn
 /// node, the moving `mech:walls[16].flap`; the collider `walls[16]` is
 /// byte-for-byte the one generated without the mech; every other wall
 /// keeps its visual; the bundle validates clean.
 #[test]
-fn req_vis_002_gate_bound_wall_is_drawn_only_by_its_flap() {
+fn gate_bound_wall_is_drawn_only_by_its_flap() {
     let l = layout_with(17);
     let (_, ta, a) = build(&l, vec![bound_mech(16, MechKind::Gate)], "gate");
     let (_, _, b) = build(&l, Vec::new(), "nogate");
@@ -284,23 +284,23 @@ fn req_vis_002_gate_bound_wall_is_drawn_only_by_its_flap() {
     assert!(r.errors.is_empty(), "{}", show(&r.errors));
 }
 
-/// REQ-VIS-002 acceptance on the shipped Feature Lab sources (read-only):
+/// Acceptance on the shipped Feature Lab sources (read-only):
 /// its gate-bound wall `walls[16]` has exactly one drawn node, the gate's
 /// moving flap.
 #[test]
-fn req_vis_002_feature_lab_gate_wall_has_one_drawn_node() {
+fn feature_lab_gate_wall_has_one_drawn_node() {
     let (l, t) = shipped("feature_lab");
     let g = gen_ok(&l, &t);
     let scene = scene_of(&g.glb, "feature_lab");
     assert_gate_wall_drawn_once(&scene, 540.0, "feature_lab");
 }
 
-/// REQ-VIS-001 (#281 deliverable 1 and 3): a diverter whose id is a wall's
+/// #281 deliverable 1 and 3: a diverter whose id is a wall's
 /// (`walls[N]`, only the bare collider: the active state, disabled at
 /// rest) has no static visual and a flush moving `blade`; the bundle
 /// validates clean.
 #[test]
-fn req_vis_001_diverter_bound_wall_has_a_flush_blade() {
+fn diverter_bound_wall_has_a_flush_blade() {
     let l = layout_with(6);
     let (g, t, s) = build(&l, vec![bound_mech(4, MechKind::Diverter)], "div");
     assert!(static_visuals(&s, 4).is_empty(), "{:?}", names(&s));
@@ -358,14 +358,14 @@ fn odd_mech_bindings_never_panic() {
 
 // ------------------------------------------------------------------ validator
 
-/// REQ-VIS-001 / REQ-VIS-002 (#281 deliverable 4a, 4b): a static visual
+/// #281 deliverable 4a, 4b: a static visual
 /// re-added for the gate-bound wall is exactly one ColliderVisualMismatch
 /// (part `walls[16]`, the glb, `meshes[k]` of that node, the message naming
 /// the node, the mech and its kind, "drawn by the mech"), one more for a
 /// detail; without it there is no finding, in particular no
 /// UndrawnCollider for `walls[16]`.
 #[test]
-fn req_vis_001_static_visual_of_a_gate_bound_wall_is_flagged() {
+fn static_visual_of_a_gate_bound_wall_is_flagged() {
     let l = layout_with(17);
     let (_, t, s) = build(&l, vec![bound_mech(16, MechKind::Gate)], "flag");
     let r = validate_visuals(&t, &s);
@@ -407,12 +407,12 @@ fn req_vis_001_static_visual_of_a_gate_bound_wall_is_flagged() {
     );
 }
 
-/// REQ-VIS-001 (#281 deliverable 4a): the same for a diverter (message
+/// #281 deliverable 4a: the same for a diverter (message
 /// names the diverter); an unbound wall without its visual is still an
 /// UndrawnCollider; a bound wall whose mech has no node at all is reported
 /// once, as the mech.
 #[test]
-fn req_vis_001_undrawn_rules_for_bound_and_unbound_walls() {
+fn undrawn_rules_for_bound_and_unbound_walls() {
     let l = layout_with(6);
     let (_, t, s) = build(&l, vec![bound_mech(4, MechKind::Diverter)], "undrawn");
     let mut bad = s.clone();
@@ -449,7 +449,7 @@ fn req_vis_001_undrawn_rules_for_bound_and_unbound_walls() {
 /// (`walls[1]` vs `walls[10]`, `walls[11]`) binds only its own wall, in
 /// the generator and the validator.
 #[test]
-fn req_vis_001_mech_id_prefix_binds_only_its_wall() {
+fn mech_id_prefix_binds_only_its_wall() {
     let l = layout_with(12);
     let (_, t, s) = build(&l, vec![bound_mech(1, MechKind::Gate)], "prefix");
     assert!(static_visuals(&s, 1).is_empty());
@@ -473,11 +473,11 @@ fn req_vis_001_mech_id_prefix_binds_only_its_wall() {
     assert_eq!(r.errors[0].part, "walls[1]");
 }
 
-/// REQ-VIS-006 (#281 deliverable 4d): a deck passing low over a
+/// #281 deliverable 4d: a deck passing low over a
 /// gate-bound wall is still a DrawnPassThrough (the flap draws the wall
 /// at rest), though the wall has no `visual:` node.
 #[test]
-fn req_vis_006_pass_through_still_checks_a_mech_bound_wall() {
+fn pass_through_still_checks_a_mech_bound_wall() {
     let l = layout_with(17);
     let (_, t, s) = build(&l, vec![bound_mech(16, MechKind::Gate)], "pass");
     // A layer-1 deck 5 mm over the 28 mm wall: far below top + one ball.
@@ -547,7 +547,7 @@ fn assignment() -> impl Strategy<Value = (usize, Vec<Option<bool>>)> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
 
-    /// REQ-VIS-001 / REQ-VIS-002 (#281) over random wall counts and
+    /// (#281) over random wall counts and
     /// gate / diverter placements: no bound wall has both a static visual
     /// and its mech's node, every unbound wall keeps its visual, each mech
     /// has exactly one moving node, generation is byte-deterministic and

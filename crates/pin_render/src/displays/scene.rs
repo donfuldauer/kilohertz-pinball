@@ -4,7 +4,7 @@
 //! A scene is a TOML file (`[[scenes]] file` in `table.toml`) of layers drawn
 //! back to front on the score display, DMD or LCD alike. Positions and sizes
 //! are fractions of the display, so one scene fits every display size. See
-//! DECISIONS "5.3 — Display scene format" for the full key list.
+//! for the full key list.
 //!
 //! ```toml
 //! schema_version = 1
@@ -13,7 +13,8 @@
 //! background = "#000000"
 //!
 //! [[layers]]
-//! kind = "text"               # text | rect | image | video | score
+//! kind = "text"               # text | rect | image | video | score | tally
+//!                             # | reels | seven_segment | alphanumeric | score_lamps
 //! text = "JACKPOT {score}"
 //! x = 0.5                     # anchor, fraction of the width
 //! y = 0.5                     # anchor, fraction of the height
@@ -24,9 +25,13 @@
 //! blink_ms = 120              # on/off half period
 //! ```
 
-use super::Instrument;
 use super::faces::Face;
+use super::instrument::{
+    DEFAULT_LAMP_GLOW, DEFAULT_LAMP_PRINT, DEFAULT_LAMP_RADIUS, DEFAULT_LAMP_UNLIT,
+    MAX_LAMP_LABEL_CHARS, MAX_SCORE_LAMPS,
+};
 use super::media::{MediaHardware, SceneAudioCue, validate_audio};
+use super::{Instrument, InstrumentStyle, LampLabel, ReelFont, ScoreLamp, SegmentTechnology};
 use pin_core::SceneId;
 use pin_core::schema::table::SceneDef;
 use pin_core::script::HostCommandQueue;
@@ -50,8 +55,8 @@ pub const MAX_COORD: f32 = 4.0;
 pub const SCORE_SCENE: &str = "scene_score";
 
 /// Placeholder scenes `(id, TOML)`: attract, score view, game over, the A.1
-/// example's `scene_powerball_mania`, ball saved and jackpot (4.6 hand-off,
-/// D32: `display_scenes` commands always have content).
+/// example's `scene_powerball_mania`, ball saved and jackpot (4.6 hand-off: `display_scenes`
+/// commands always have content).
 pub const PLACEHOLDER_SCENES: &[(&str, &str)] = &[
     ("scene_attract", include_str!("scenes/scene_attract.toml")),
     (SCORE_SCENE, include_str!("scenes/scene_score.toml")),
@@ -302,11 +307,12 @@ pub enum LayerKind {
     Image(String),
     /// Indexed KPV1 clip (bundle path).
     Video(String),
-    /// A technology-specific readout on the score panel.
+    /// A technology-specific readout on the score panel (its
+    /// customisation is [`SceneLayer::style`]).
     Instrument {
-        /// Dial, reel, seven-segment or alphanumeric.
+        /// Dial, reel, seven-segment, alphanumeric or score lamps.
         kind: Instrument,
-        /// Number of visible cells (1..24).
+        /// Number of visible cells (1..24); the lamp count for score lamps.
         digits: u8,
         /// An alphanumeric message, numeric persist placeholder or live score.
         text: Option<String>,
@@ -354,6 +360,9 @@ pub struct SceneLayer {
     pub from: Option<[f32; 2]>,
     /// Duration of the move from `start_ms`, ms.
     pub move_ms: u64,
+    /// Customisation of a period score device ([`LayerKind::Instrument`]);
+    /// the default (today's look) for every other layer.
+    pub style: InstrumentStyle,
 }
 
 /// A layer's animated state at one moment.
@@ -475,7 +484,36 @@ enum RawKind {
     Reels,
     SevenSegment,
     Alphanumeric,
+    ScoreLamps,
     Score,
+}
+
+impl RawKind {
+    fn name(self) -> &'static str {
+        match self {
+            RawKind::Text => "text",
+            RawKind::Rect => "rect",
+            RawKind::Image => "image",
+            RawKind::Video => "video",
+            RawKind::Tally => "tally",
+            RawKind::Reels => "reels",
+            RawKind::SevenSegment => "seven_segment",
+            RawKind::Alphanumeric => "alphanumeric",
+            RawKind::ScoreLamps => "score_lamps",
+            RawKind::Score => "score",
+        }
+    }
+}
+
+/// One `[[layers.lamps]]` entry of a `score_lamps` layer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLamp {
+    x: f64,
+    y: f64,
+    value: i64,
+    radius: Option<f64>,
+    label: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -509,6 +547,22 @@ struct RawLayer {
     from: Option<Vec<f32>>,
     #[serde(default)]
     move_ms: u64,
+    // Score-device customisation (validated per kind in `device_style`).
+    face_color: Option<String>,
+    print_color: Option<String>,
+    pointer_color: Option<String>,
+    values_per_division: Option<i64>,
+    number_color: Option<String>,
+    bezel_color: Option<String>,
+    number_font: Option<String>,
+    advance_ms: Option<i64>,
+    technology: Option<String>,
+    ghosting: Option<f64>,
+    glow: Option<f64>,
+    comma_every: Option<i64>,
+    period_after: Option<i64>,
+    unlit_color: Option<String>,
+    lamps: Option<Vec<RawLamp>>,
 }
 
 /// `#rrggbb` (case-insensitive) as bytes.
@@ -601,11 +655,244 @@ impl Scene {
     }
 }
 
+/// A `#rrggbb` field, or the error naming it.
+fn color_field(i: usize, name: &str, v: Option<&str>) -> Result<Option<[u8; 3]>, SceneError> {
+    v.map(|s| parse_color(s).ok_or_else(|| invalid(i, format!("{name} {s:?} is not #rrggbb"))))
+        .transpose()
+}
+
+/// A finite float field within `range`, or the error naming it.
+fn float_field(
+    i: usize,
+    name: &str,
+    v: Option<f64>,
+    range: core::ops::RangeInclusive<f64>,
+) -> Result<Option<f32>, SceneError> {
+    match v {
+        None => Ok(None),
+        Some(v) if v.is_finite() && range.contains(&v) => Ok(Some(v as f32)),
+        Some(v) => Err(invalid(
+            i,
+            format!("{name} = {v} outside {}..={}", range.start(), range.end()),
+        )),
+    }
+}
+
+/// Checks the score-device fields of `l` against its kind (the field
+/// matrix of the authoring guide's "Score devices") and builds the style.
+/// Returns the style and the layer colour override (`face_color`, or the
+/// technology's lit colour when `color` is unset).
+fn device_style(
+    i: usize,
+    l: &RawLayer,
+    digits: u8,
+) -> Result<(InstrumentStyle, Option<[u8; 3]>), SceneError> {
+    use RawKind::{Alphanumeric, Reels, ScoreLamps, SevenSegment, Tally};
+    let fields: [(&str, bool, &[RawKind]); 16] = [
+        (
+            "digits",
+            l.digits.is_some(),
+            &[Tally, Reels, SevenSegment, Alphanumeric],
+        ),
+        ("face_color", l.face_color.is_some(), &[Tally, Reels]),
+        ("print_color", l.print_color.is_some(), &[Tally, ScoreLamps]),
+        ("pointer_color", l.pointer_color.is_some(), &[Tally]),
+        (
+            "values_per_division",
+            l.values_per_division.is_some(),
+            &[Tally],
+        ),
+        ("number_color", l.number_color.is_some(), &[Reels]),
+        ("bezel_color", l.bezel_color.is_some(), &[Reels]),
+        ("number_font", l.number_font.is_some(), &[Reels]),
+        ("advance_ms", l.advance_ms.is_some(), &[Reels]),
+        (
+            "technology",
+            l.technology.is_some(),
+            &[SevenSegment, Alphanumeric],
+        ),
+        (
+            "ghosting",
+            l.ghosting.is_some(),
+            &[SevenSegment, Alphanumeric],
+        ),
+        (
+            "glow",
+            l.glow.is_some(),
+            &[SevenSegment, Alphanumeric, ScoreLamps],
+        ),
+        (
+            "comma_every",
+            l.comma_every.is_some(),
+            &[SevenSegment, Alphanumeric],
+        ),
+        (
+            "period_after",
+            l.period_after.is_some(),
+            &[SevenSegment, Alphanumeric],
+        ),
+        ("unlit_color", l.unlit_color.is_some(), &[ScoreLamps]),
+        ("lamps", l.lamps.is_some(), &[ScoreLamps]),
+    ];
+    for (name, present, kinds) in fields {
+        if present && !kinds.contains(&l.kind) {
+            return Err(invalid(
+                i,
+                format!("{name} is not valid for kind {}", l.kind.name()),
+            ));
+        }
+    }
+    let mut style = InstrumentStyle::default();
+    let mut color = None;
+    match l.kind {
+        Tally | Reels => {
+            color = color_field(i, "face_color", l.face_color.as_deref())?;
+            style.print_color = color_field(i, "print_color", l.print_color.as_deref())?;
+            style.pointer_color = color_field(i, "pointer_color", l.pointer_color.as_deref())?;
+            style.number_color = color_field(i, "number_color", l.number_color.as_deref())?;
+            style.bezel_color = color_field(i, "bezel_color", l.bezel_color.as_deref())?;
+            style.values_per_division = match l.values_per_division {
+                None => 1,
+                Some(v @ (1 | 2 | 5)) => v as u8,
+                Some(v) => {
+                    return Err(invalid(
+                        i,
+                        format!("values_per_division = {v} is not 1, 2 or 5"),
+                    ));
+                }
+            };
+            style.number_font = match l.number_font.as_deref() {
+                None | Some("5x7") => ReelFont::Vector5x7,
+                Some("8x16") => ReelFont::Bitmap8x16,
+                Some(f) => {
+                    return Err(invalid(
+                        i,
+                        format!("number_font {f:?} is not \"5x7\" or \"8x16\""),
+                    ));
+                }
+            };
+            style.advance_ms = match l.advance_ms {
+                None => super::instrument::DEFAULT_ADVANCE_MS,
+                Some(v @ 40..=1000) => v as u16,
+                Some(v) => return Err(invalid(i, format!("advance_ms = {v} outside 40..=1000"))),
+            };
+        }
+        SevenSegment | Alphanumeric => {
+            let kind = if l.kind == SevenSegment {
+                Instrument::SevenSegment
+            } else {
+                Instrument::Alphanumeric
+            };
+            let tech = match l.technology.as_deref() {
+                None => SegmentTechnology::default_for(kind),
+                Some(t) => SegmentTechnology::from_name(t).ok_or_else(|| {
+                    invalid(
+                        i,
+                        format!(
+                            "technology {t:?} is not led_red, plasma_orange, vfd_blue_green or vfd_green"
+                        ),
+                    )
+                })?,
+            };
+            style.technology = Some(tech);
+            style.ghosting =
+                float_field(i, "ghosting", l.ghosting, 0.0..=0.5)?.unwrap_or(tech.ghosting());
+            style.glow = float_field(i, "glow", l.glow, 0.0..=1.0)?.unwrap_or(tech.glow());
+            style.comma_every = match l.comma_every {
+                None => 0,
+                Some(v @ (0 | 2..=6)) => v as u8,
+                Some(v) => {
+                    return Err(invalid(i, format!("comma_every = {v} is not 0 or 2..=6")));
+                }
+            };
+            style.period_after = match l.period_after {
+                None => 0,
+                Some(v) if (0..i64::from(digits)).contains(&v) => v as u8,
+                Some(v) => {
+                    return Err(invalid(
+                        i,
+                        format!("period_after = {v} outside 0..={}", i64::from(digits) - 1),
+                    ));
+                }
+            };
+            if l.color.is_none() {
+                color = Some(tech.lit_color());
+            }
+        }
+        ScoreLamps => {
+            style.print_color = Some(
+                color_field(i, "print_color", l.print_color.as_deref())?
+                    .unwrap_or(DEFAULT_LAMP_PRINT),
+            );
+            style.unlit_color = color_field(i, "unlit_color", l.unlit_color.as_deref())?
+                .unwrap_or(DEFAULT_LAMP_UNLIT);
+            style.glow = float_field(i, "glow", l.glow, 0.0..=1.0)?.unwrap_or(DEFAULT_LAMP_GLOW);
+            let lamps = l
+                .lamps
+                .as_deref()
+                .ok_or_else(|| invalid(i, "kind = \"score_lamps\" needs `lamps`"))?;
+            if lamps.is_empty() || lamps.len() > MAX_SCORE_LAMPS {
+                return Err(invalid(
+                    i,
+                    format!("{} lamps outside 1..={MAX_SCORE_LAMPS}", lamps.len()),
+                ));
+            }
+            style.lamps = lamps
+                .iter()
+                .enumerate()
+                .map(|(j, lamp)| validate_lamp(i, j, lamp))
+                .collect::<Result<_, _>>()?;
+        }
+        _ => {}
+    }
+    Ok((style, color))
+}
+
+fn validate_lamp(i: usize, j: usize, lamp: &RawLamp) -> Result<ScoreLamp, SceneError> {
+    let field =
+        |name: &str, v: Option<f64>, range| float_field(i, &format!("lamps[{j}].{name}"), v, range);
+    let x = field("x", Some(lamp.x), 0.0..=1.0)?.unwrap_or(0.0);
+    let y = field("y", Some(lamp.y), 0.0..=1.0)?.unwrap_or(0.0);
+    let radius = field("radius", lamp.radius, 0.005..=0.25)?.unwrap_or(DEFAULT_LAMP_RADIUS);
+    let value = u64::try_from(lamp.value)
+        .ok()
+        .filter(|&v| ScoreLamp::decade_of(v).is_some())
+        .ok_or_else(|| {
+            invalid(
+                i,
+                format!(
+                    "lamps[{j}].value = {} is not m x 10^k (m 1..=9, k 0..=12)",
+                    lamp.value
+                ),
+            )
+        })?;
+    let label = match lamp.label.as_deref() {
+        None => LampLabel::for_value(value),
+        Some(text) => LampLabel::new(text)
+            .filter(|_| text.len() <= MAX_LAMP_LABEL_CHARS)
+            .ok_or_else(|| {
+                invalid(
+                    i,
+                    format!(
+                        "lamps[{j}].label must be 1..={MAX_LAMP_LABEL_CHARS} printable ASCII characters"
+                    ),
+                )
+            })?,
+    };
+    Ok(ScoreLamp {
+        x,
+        y,
+        value,
+        radius,
+        label,
+    })
+}
+
 fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
     if let Some(text) = l.text.as_deref() {
         match l.kind {
             RawKind::Text | RawKind::Alphanumeric => {}
-            RawKind::Reels | RawKind::Tally | RawKind::SevenSegment
+            RawKind::Reels | RawKind::Tally | RawKind::SevenSegment | RawKind::ScoreLamps
                 if text == "{score}" || super::instrument::numeric_key(text).is_some() => {}
             _ => {
                 return Err(invalid(
@@ -618,24 +905,27 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
     if l.file.is_some() && !matches!(l.kind, RawKind::Image | RawKind::Video) {
         return Err(invalid(i, "`file` is only for images and videos"));
     }
-    if l.digits.is_some()
-        && !matches!(
-            l.kind,
-            RawKind::Tally | RawKind::Reels | RawKind::SevenSegment | RawKind::Alphanumeric
-        )
-    {
-        return Err(invalid(i, "digits requires a score instrument"));
-    }
+    let digits = l.digits.unwrap_or(6);
+    let (style, color_override) = device_style(i, &l, digits)?;
     let kind = match l.kind {
-        RawKind::Tally | RawKind::Reels | RawKind::SevenSegment | RawKind::Alphanumeric => {
+        RawKind::Tally
+        | RawKind::Reels
+        | RawKind::SevenSegment
+        | RawKind::Alphanumeric
+        | RawKind::ScoreLamps => {
             let kind = match l.kind {
                 RawKind::Tally => Instrument::Tally,
                 RawKind::Reels => Instrument::Reels,
                 RawKind::SevenSegment => Instrument::SevenSegment,
+                RawKind::ScoreLamps => Instrument::ScoreLamps,
                 _ => Instrument::Alphanumeric,
             };
-            let digits = l.digits.unwrap_or(6);
-            if !(1..=24).contains(&digits) {
+            let digits = if kind == Instrument::ScoreLamps {
+                style.lamps.len().min(usize::from(u8::MAX)) as u8
+            } else {
+                digits
+            };
+            if !(1..=24).contains(&digits) && kind != Instrument::ScoreLamps {
                 return Err(invalid(i, "digits must be 1..24"));
             }
             if l.text
@@ -747,15 +1037,18 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
             return Err(invalid(i, format!("{name} = {v} > {MAX_TIME_MS}")));
         }
     }
-    let color = match l.color.as_deref() {
-        None => match &kind {
-            LayerKind::Instrument { kind, .. } => kind.tint(),
-            _ => [255, 255, 255],
-        },
-        Some(s) => {
-            parse_color(s).ok_or_else(|| invalid(i, format!("color {s:?} is not #rrggbb")))?
-        }
-    };
+    // `face_color` wins over `color`; a segment technology supplies the lit
+    // colour only when `color` is unset.
+    let authored = color_field(i, "color", l.color.as_deref())?;
+    let color = if l.face_color.is_some() {
+        color_override
+    } else {
+        authored.or(color_override)
+    }
+    .unwrap_or_else(|| match &kind {
+        LayerKind::Instrument { kind, .. } => kind.tint(),
+        _ => [255, 255, 255],
+    });
     Ok(SceneLayer {
         kind,
         x,
@@ -775,6 +1068,7 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
         fade_out_ms: l.fade_out_ms,
         from,
         move_ms: l.move_ms,
+        style,
     })
 }
 

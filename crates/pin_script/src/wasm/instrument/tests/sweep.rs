@@ -1,4 +1,4 @@
-//! Per-operator cost sweep (SPEC §3.4, REQ-WEB-006): for every operator of
+//! Per-operator cost sweep: for every operator of
 //! the proposals the engine enables (wasmparser's `for_each_operator!`, not
 //! a hand-written list), a one-function module running it once must use
 //! exactly native wasmtime's fuel and die at the same budget.
@@ -197,11 +197,11 @@ fn unit_for(op: &OpInfo) -> Option<Vec<u8>> {
     None
 }
 
-/// REQ-WEB-006: instrumented fuel == wasmtime fuel for each single
+/// Instrumented fuel == wasmtime fuel for each single
 /// operator (cost 0 and cost 1 classes alike), at a large budget and at the
 /// kill point.
 #[test]
-fn operator_sweep_req_web_006() {
+fn operator_sweep() {
     let mut missing = Vec::new();
     let mut tested = 0;
     for op in all_ops() {

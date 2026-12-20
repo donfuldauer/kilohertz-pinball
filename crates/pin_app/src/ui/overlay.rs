@@ -1,4 +1,4 @@
-//! The menu painted over the running game (REQ-VIEW-006, Subphase 4.4
+//! The menu painted over the running game (Subphase 4.4
 //! deliverable 1), on the render thread.
 //!
 //! * [`MenuFrames`] (GPU-free): the latest menu state received from the
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(f.frames(), 2);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): an open menu at `ui_scale = 2.0` is laid
+    /// #131: an open menu at `ui_scale = 2.0` is laid
     /// out at 2 pixels per point in the panel `menu_panel_rect_px(size, 2.0)`
     /// and every primitive stays inside it; switching the scale applies on
     /// the next frame.

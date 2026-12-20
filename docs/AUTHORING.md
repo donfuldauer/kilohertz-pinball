@@ -5,7 +5,7 @@ See [Choosing and tuning pinball parts](PARTS.md) for the hardware cross-referen
 See [Customizing a table](CUSTOM_PARTS.md) for import, materials, hit switches,
 levelers and tilt settings. Use [CAD export](CAD.md) to inspect the built geometry.
 
-## `layout.toml` (input to `pin_tablegen`, PLAN.md Appendix A.3)
+## `layout.toml` (input to `pin_tablegen`)
 
 Run `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`. The
 base `table.toml` holds switches, coils, lamps, rules and hand-made splines;
@@ -85,8 +85,7 @@ loader) before shipping.
 
 ## Rules scripts (Lua)
 
-Rules run under the sandbox and budgets below. Each rule names the
-`docs/DECISIONS.md` section it comes from.
+Rules run under the sandbox and budgets below.
 
 - **Use an explicit order.** Never depend on `pairs` order, even for string or
   integer keys. Iterate a dense array in index order or sort keys first.
@@ -105,19 +104,15 @@ Rules run under the sandbox and budgets below. Each rule names the
 - **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
   instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
   stays at 1 M instructions and 16 MiB.
-  (DECISIONS.md "4.2 — fix round 3 (review B10–B14, N9, N10)")
 - **Strings over 64 KiB.** Creating a string longer than 64 KiB raises a Lua
   error (a `Runtime` fault, not a memory abort). The cap bounds the cost of
   `..`, `==`, `string.rep`, `upper`, `find` and every other per-byte operation.
-  (DECISIONS.md "4.2 — fix round 1 (review B1–B6, N1–N4)")
 - **Memory guidance.** Under the engine config a script that keeps more than
   about 1.2 MB live while allocating about 1.6 MB of garbage per tick faults
   (a full collection costs heap/64), and 60 strings of 65 KB in one callback
-  exceed the instruction budget. This figure comes from the 4.2 review note in
-  `docs/HUMAN_QUEUE.md` (moved to issue #127); `docs/DECISIONS.md` holds no
-  section with the 1.2 MB and 1.6 MB figures, so the measurements that are in
-  it follow.
-  (HUMAN_QUEUE.md "[4.2 review, non-blocking] Table authors", no DECISIONS.md section)
+  exceed the instruction budget. This figure comes from the 4.2 review note (moved to
+  issue #127), which holds no section with the 1.2 MB and 1.6 MB
+  figures, so the measurements that are in it follow.
 - **Measured heap behaviour.** In real allocator bytes, a script that fills
   tables per tick had a live heap of 1 419 345 B after 14 000 tables and
   1 579 451 B after 16 000, which is 517 701 B below the 2 MiB cap, and jumped
@@ -125,16 +120,13 @@ Rules run under the sandbox and budgets below. Each rule names the
   that makes every collection an emergency one faulted with `BudgetExceeded`
   from a live heap of about 1.1 MB up, and ran clean at about 0.65 MB and
   below and on an empty heap.
-  (DECISIONS.md "KP-068 — emergency_gc_is_charged sizing after KHZ 34")
 - **What the cap counts.** The cap counts logical LP64 sizes (`Table` 56 bytes,
   `CallInfo` 64, `TString` header 24, and so on), the same on every target,
   not the real allocator bytes of the measurement above; the host's own
   bookkeeping words are not charged.
-  (DECISIONS.md "#168 KP-074 — Logical size table and where each allocation is accounted")
 - **Allocation inside the Lua VM.** The Lua VM allocates inside its capped
   arena during a tick; this is an accepted exemption to the "no allocation on
   the sim thread" rule for Lua only. Wasm rules are not exempt.
-  (DECISIONS.md "2.5 — allocation guard and the Lua arena")
 
 ## Rules modules (Wasm)
 
@@ -150,21 +142,18 @@ is compiled; a module over any limit is a load error naming the limit.
 - **Build guests in release.** Rules must be built in release. The headroom
   figures below were measured on a release and an `opt-level=s` build of a
   realistic guest.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Accepted proposals.** Wasm 1.0 plus mutable globals, sign extension,
   saturating float-to-int, multi-value, bulk memory and reference types.
   SIMD (`+simd128`), relaxed SIMD, tail calls and extended-const are rejected,
   as is everything else that is off. A guest built for `wasm32` with rustc
   uses bulk memory (`memory.fill` for `memset`) and reference types
   (`call_indirect` table-index encoding) by default, so both stay enabled.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Compile-cost limits.** Each operator is charged by cost class (weight 1
   for plain operators, 8 for calls, 64 for `call_indirect`, table access, bulk
   and library operators). Limits: `MAX_OPERATOR_COST` 131 072 (sum of
   weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29 (per function, the
   sum of the squares of the weights inside loops), `MAX_NESTING` 512 nested
   blocks, loops nested at most 32 deep.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Other size limits.** Binary at most 1 MiB; WAT text at most 4 MiB; at most
   2 048 functions; function body at most 256 KiB; locals 1 024 per function and
   65 536 in all; operators 65 536 per function; 4 096 blocks, loops and ifs in
@@ -174,26 +163,21 @@ is compiled; a module over any limit is a load error naming the limit.
   elements in all; 1 024 element items in all; merge work 65 536, branch work
   2 097 152 and pressure work 8 388 608. Round 3 replaced the operator and
   nesting rows of this table (above); the other rows stand.
-  (DECISIONS.md "4.5 — fix round 2 (review B1 compile cost, N7)")
 - **Stack.** Recursion deeper than 256 KiB of Wasm stack (`MAX_WASM_STACK_BYTES`)
   traps and is a normal fault; the host thread that calls a Wasm backend needs
   at least 2 MiB of stack (`MIN_HOST_STACK_BYTES`).
-  (DECISIONS.md "4.5 — fix round 1 (review B1, N1–N5)")
 - **Memory, tables and state.** `memory.grow` past the memory cap returns -1 to
   the guest (no trap); a declared initial memory above the cap is a load
   error; at most 4 tables of at most 65 536 elements each; a save-state blob
   over 64 KiB means "no state".
-  (DECISIONS.md "4.5 — Wasm backend: sandbox, state protocol and load-time rules")
 - **Headroom of a realistic guest** (release / `opt-level=s`): merge work
   7.0 % / 4.0 % of its limit (the closest), branch work 3.4 % / 1.5 %,
   operator cost 2.9 % / 2.3 %, nesting 33 / 37 of 512, imports 17 of 64,
   everything else below 10 %.
-  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
 - **Not the same feature set as the browser build.** The audit module of the
   browser build of the Lua VM is validated against a different list that
   allows `+simd128` and Wasm exception handling. That list does not apply to
   rules modules, which may not use SIMD.
-  (DECISIONS.md "KP-072 — Independent Tester: the pinned Wasm feature list of the module audit")
 
 ## Bundles
 
@@ -210,8 +194,7 @@ inside. The player does not need the build scripts.
   looks at exactly one end record, so a comment that contains the signature
   does not confuse it. To repair a file that has data in front of the
   archive, run `zip -A <file>` (this repair advice comes from
-  `docs/HUMAN_QUEUE.md`, moved to issue #127).
-  (DECISIONS.md "4.1 — fix task H, review round 1 (B1–B4 and follow-ups)")
+  a review note, moved to issue #127).
 - **A collider's physics material comes from its glTF material name.** Every
   collider node (extras `collider: true`) gets the physics material named by
   its glTF PBR material: one of `steel`, `ceramic`, `plastic`, `resin`,
@@ -219,7 +202,6 @@ inside. The player does not need the build scripts.
   not one of those seven (`Paint`, `Rubber`, `Material.001`), the collider is
   silently wood. The playfield mesh and the backbox colliders use the same
   rule.
-  (DECISIONS.md "w7pre-backbox-colliders — backbox colliders in the runtime world (2026-11-17)")
 - **The `material` node extra overrides the name rule.** A node (or its mesh)
   may carry extras `material`: a string equal to one of the seven names above,
   in lower case. It sets the collider's physics material whatever the glTF
@@ -237,12 +219,10 @@ inside. The player does not need the build scripts.
   { "collider": true, "collision_layer": 2, "material": "rubber" }
   ```
 
-  (DECISIONS.md "#127 — Authoring rules and the `material` glTF extra")
 - **Generated tables already agree.** `pin_tablegen` writes each collider's
   extras `material` equal to its glTF material name (`Material::name()`), so
   the extra and the name rule give the same material and generated tables load
   as before.
-  (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
 
 ## Tuning pop bumpers
 
@@ -376,17 +356,14 @@ For independent buttons, keep `DedicatedButton` with `left_upper` or
   rolling floor from abutting cuboids: a ball hops at the seam of two flush
   cuboids. Generated tables use triangle meshes, where the welded-edge rule
   applies.
-  (DECISIONS.md "Orchestrator — 2.2 review round 1 rulings")
 - **Flippers on inverted playfield planes use exactly -Z.** A flipper's angle 0
   is world +X carried along by the shortest rotation taking world +Z to the
   mounting normal, and +angles are counter-clockwise seen from the tip of the
   normal; the one normal with no shortest rotation, -Z, uses the half turn about
   +X. So mount an inverted flipper with the normal exactly (0, 0, -1).
-  (DECISIONS.md "2.3 — Flipper solver (standard, upper, zipper, Thing Flip)")
 - **Normals near -Z.** Normals with z below -0.999999 (up to about 0.08 degrees
   off -Z) use a fixed frame instead of the shortest-rotation one. Use exactly -Z
   rather than a nearly -Z normal.
-  (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
 
 ## Higher-resolution playfield prints
 
@@ -701,6 +678,262 @@ At elapsed layer time `t` in milliseconds, frame selection is the integer floor 
   web 64 MiB audio budget. The web archive limits in “Rules modules” still apply.
   A browser may wait for the first user gesture before starting sound.
 
+## Score devices
+
+A display scene (`display/*.toml`, listed under `[[scenes]]` in `table.toml`)
+is a list of layers drawn back to front. Positions and sizes are fractions of
+the score display, so one scene fits any display size. The score view of an
+LCD score display is the scene named `scene_score`. Its period score devices
+are the layer kinds `tally`, `reels`, `seven_segment`, `alphanumeric` and
+`score_lamps`. Every field in this section is optional unless marked
+*required*. An unknown field, a field on a kind it does not belong to
+(`<field> is not valid for kind <kind>`) and an out-of-range or malformed value
+all fail the table load with a message naming the layer. Without any of the
+customisation fields every device looks exactly as it did before they
+existed.
+
+Dot-matrix and LCD/video displays are not customised here: their look is the
+table's own design (images, video, text and colour layers) and display logic.
+
+### Scene fields
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `schema_version` | *required*, `1` | — |
+| `hardware` | `em`, `dmd`, `modern` (see “Hardware behavior”) | `modern` |
+| `duration_ms` | 0–3,600,000; 0 = until another scene replaces it | 0 |
+| `repeat` | `true` loops the timeline; needs `duration_ms > 0` | `false` |
+| `background` | `#rrggbb` | `#000000` |
+| `[[audio]]` | up to 16 cues (see “Sound and video scenes”) | none |
+| `[[layers]]` | up to 64 layers | none |
+
+The file is at most 64 KiB.
+
+### Fields of every layer
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `kind` | *required*: `text`, `rect`, `image`, `video`, `score`, `tally`, `reels`, `seven_segment`, `alphanumeric`, `score_lamps` | — |
+| `x`, `y` | anchor, finite, −4 to 4 (display fractions) | 0.5 for `text`, else 0 |
+| `w`, `h` | box size, 0 to 4 | 1 (`image`: `h = 0` keeps the image aspect) |
+| `align` | `left`, `center`, `right` | `center` for `text`, else `left` |
+| `valign` | `top`, `middle`, `bottom` | `middle` for `text`, else `top` |
+| `color` | `#rrggbb` | white; per device below |
+| `alpha` | 0 to 1 | 1 |
+| `start_ms`, `end_ms` | 0–3,600,000; `end_ms = 0` = end of the scene | 0 |
+| `blink_ms` | on/off half period, 0–3,600,000; 0 = steady | 0 |
+| `fade_in_ms`, `fade_out_ms` | 0–3,600,000 | 0 |
+| `from` | `[x, y]` start of a linear move, each −4 to 4 | none |
+| `move_ms` | duration of the move, 0–3,600,000 | 0 |
+
+### Layer kinds
+
+| Kind | Draws | Own fields |
+| --- | --- | --- |
+| `text` | one line of text | `text` (*required*, up to 256 characters; placeholders `{score}`, `{score1}`–`{score4}`, `{player}`, `{ball}`, `{credits}`, `{persist:<key>}`), `size` (glyph height, above 0 up to 4, default 0.5), `font` (dot-matrix only: `auto`, `5x7`, `8x16`, default `auto`) |
+| `rect` | a filled rectangle | none |
+| `image` | a bundle image | `file` (*required*, 1–256 bytes) |
+| `video` | a KPV1 clip (at most two per scene) | `file` (*required*, a safe relative bundle path) |
+| `score` | the built-in score view in the layer box | none |
+| `tally` | brass pointers over printed decade dials | see below |
+| `reels` | number wheels behind windows | see below |
+| `seven_segment` | a seven-segment numeric display | see below |
+| `alphanumeric` | a fourteen-segment display | see below |
+| `score_lamps` | lamps behind printed values on the backglass | see below |
+
+The four cell devices split the layer box into `digits` equal cells.
+`digits` is 1–24 (default 6). Their `text` is optional: absent or `"{score}"`
+shows the current player's score, `"{persist:<key>}"` a named persistent value.
+An `alphanumeric` layer also accepts any message text (up to 256 characters).
+`score_lamps` accepts only the two score forms and has no `digits`.
+
+### Pointer tally (`tally`)
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `color` | scale face colour | `#ffefc8` |
+| `face_color` | scale face colour; wins over `color` | `color` |
+| `print_color` | printed scale and numeral ink | the stock dark brown ink (about `#140e0b`) |
+| `pointer_color` | pointer colour | the stock red pointer (about `#d11308`) |
+| `values_per_division` | 1, 2 or 5: the dial has 10, 5 or 2 tick marks | 1 |
+
+The pointer position for each digit is unchanged by `values_per_division`.
+
+```toml kp259-example:tally
+schema_version = 1
+hardware = "em"
+background = "#2a1a0c"
+
+[[layers]]
+kind = "tally"
+x = 0.05
+y = 0.2
+w = 0.9
+h = 0.6
+digits = 4
+face_color = "#f4e6c4"
+print_color = "#1c140c"
+pointer_color = "#1a3fb0"
+values_per_division = 2
+```
+
+### Score reels (`reels`)
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `color` | reel face colour | `#ffefc8` |
+| `face_color` | reel face colour; wins over `color` | `color` |
+| `number_color` | numeral colour | the stock dark brown ink (about `#140e0b`) |
+| `bezel_color` | window bezel colour | the stock dark rim (about `#281b10`) |
+| `number_font` | `"5x7"` (vector numerals) or `"8x16"` (the bundle's `font_dmd_8x16` sheet, else the kit font) | `"5x7"` |
+| `advance_ms` | 40–1000: how long one decade takes to roll | 145 |
+
+On a carry the rightmost decade rolls first and each decade to its left
+starts 22 ms later.
+
+```toml kp259-example:reels
+schema_version = 1
+hardware = "em"
+background = "#0b3025"
+
+[[layers]]
+kind = "reels"
+x = 0.1
+y = 0.25
+w = 0.8
+h = 0.5
+digits = 5
+face_color = "#fdf3dc"
+number_color = "#8a1010"
+bezel_color = "#3a2a14"
+number_font = "8x16"
+advance_ms = 220
+```
+
+### Segment displays (`seven_segment`, `alphanumeric`)
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `technology` | `led_red`, `plasma_orange`, `vfd_blue_green`, `vfd_green` | `led_red` for `seven_segment`, `plasma_orange` for `alphanumeric` |
+| `color` | custom lit colour; replaces only the preset's lit colour | the preset's lit colour |
+| `ghosting` | 0 to 0.5: brightness of an unlit segment relative to a lit one | the preset's |
+| `glow` | 0 to 1: halo around lit segments | the preset's |
+| `comma_every` | 0 (off) or 2–6: a comma after every n digits | 0 |
+| `period_after` | 0 (off) to `digits − 1`: a period after the n-th digit from the right | 0 |
+
+| Preset | Lit colour | Ghosting | Glow |
+| --- | --- | --- | --- |
+| `led_red` (red LED) | `#ff270e` | 0.065 | 0.35 |
+| `plasma_orange` (orange gas plasma) | `#ff9a27` | 0.065 | 0.35 |
+| `vfd_blue_green` (blue-green vacuum fluorescent) | `#5fffd7` | 0.12 | 0.55 |
+| `vfd_green` (green vacuum fluorescent) | `#7dff5a` | 0.12 | 0.55 |
+
+Commas and periods sit at the bottom right of their digit and glow at the
+ghosting level when off. A comma is shown only beside a digit, never on a
+blank leading cell. With `period_after = n` the n digits to the right of the
+period, and the digit before it, are always shown (zero padded). Both apply to
+numeric readouts only; a free-text `alphanumeric` message ignores them.
+
+```toml kp259-example:seven_segment
+schema_version = 1
+hardware = "dmd"
+
+[[layers]]
+kind = "seven_segment"
+x = 0.05
+y = 0.3
+w = 0.9
+h = 0.4
+digits = 7
+technology = "vfd_green"
+comma_every = 3
+```
+
+```toml kp259-example:alphanumeric
+schema_version = 1
+hardware = "dmd"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.05
+y = 0.15
+w = 0.9
+h = 0.3
+digits = 12
+text = "{score}"
+technology = "vfd_blue_green"
+ghosting = 0.08
+glow = 0.45
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.05
+y = 0.55
+w = 0.9
+h = 0.3
+digits = 12
+text = "SHOOT AGAIN"
+```
+
+### Score lamps (`score_lamps`)
+
+Before score reels, a score was shown by lighting lamps behind printed values
+on the backglass: one row per decade (1–9 × 10, 1–9 × 100, …) and optional
+lamps such as “100,000”. Declare each lamp's position and value; the engine
+lights the lamp whose value matches each digit of the score.
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `color` | lit lamp colour | `#ffd678` |
+| `unlit_color` | unlit lamp colour | `#3a2c18` |
+| `print_color` | colour of the printed value on each lamp | `#101010` |
+| `glow` | 0 to 1: halo of lit lamps; 0 = no light outside the lamp | 0.5 |
+| `text` | `"{score}"` or `"{persist:<key>}"` | the current player's score |
+| `lamps` | *required*, 1–128 lamp tables | — |
+
+Each `[[layers.lamps]]` table (or inline table in `lamps = [...]`) has:
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `x`, `y` | *required*, 0 to 1: lamp centre as a fraction of the layer box | — |
+| `value` | *required*, m × 10^k with m 1–9 and k 0–12 (1–9, 10–90, … up to 9,000,000,000,000) | — |
+| `radius` | 0.005 to 0.25, a fraction of the layer box **height** | 0.04 |
+| `label` | 1–12 printable ASCII characters printed on the lamp | the value with comma grouping, such as `100,000` |
+
+A lamp is lit when the score's digit at its decade equals its multiplier: the
+score 4,050 lights the 4,000 and 50 lamps. Digits above the highest decade
+with a lamp are ignored, so the panel rolls over. Negative scores light
+nothing. Lamps switch instantly. Lamps at the same place draw in file order,
+and the same value may appear more than once. Like the other devices, the
+layer reads the current player's score, so a per-player bank of score lamps
+follows the player up.
+
+```toml kp259-example:score_lamps
+schema_version = 1
+hardware = "em"
+background = "#120c06"
+
+[[layers]]
+kind = "score_lamps"
+x = 0.05
+y = 0.1
+w = 0.9
+h = 0.8
+color = "#ffd678"
+unlit_color = "#3a2c18"
+print_color = "#101010"
+glow = 0.6
+lamps = [
+  { x = 0.1, y = 0.75, value = 1000 },
+  { x = 0.3, y = 0.75, value = 2000 },
+  { x = 0.5, y = 0.75, value = 3000 },
+  { x = 0.1, y = 0.25, value = 100 },
+  { x = 0.3, y = 0.25, value = 200 },
+  { x = 0.5, y = 0.25, value = 300 },
+  { x = 0.85, y = 0.5, value = 10000, radius = 0.12, label = "10,000" },
+]
+```
+
 ## Choosing a generation
 
 Start from the machine whose controls and score presentation fit your game. The
@@ -772,8 +1005,28 @@ GENERATION_BUNDLES="$PWD/target/eras" cargo test -p pin_sim --test generations -
 
 Copy [Deep Current's motor manifest](../tables/generations/deep_current/motors.toml)
 to the bundle root. Remove any unwanted assembly. The file may contain up to eight
-motors and must fit in 64 KiB. See [SPEC A.3b](SPEC.md#a3b-motorstoml-optional-bundle-file-cr-021-and-cr-022)
-for limits and orientation conventions.
+motors and must fit in 64 KiB. The limits and orientation conventions:
+
+- `schema_version = 1`. Both arrays, `[[discs]]` and `[[indexed_targets]]`, are
+  optional; a missing file adds no bodies, switches or slots.
+- Each body has a unique `id`, a declared `coil`, a `position` in mm (absolute
+  coordinate limit 5000 mm) and an optional collision `layer` (0–7, default 0).
+  Drive it with the existing coil pulse and hold commands.
+- A disc's centre lies on the playing surface. `radius` is 10–125 mm, the `rpm`
+  magnitude 1–360 about +Z, and `spin_up_ms` (spin-up and run-down) 10–10,000 ms.
+- An indexed target pivots around its base centre. Its square is 12–150 mm wide
+  (`width`) and 10–200 mm tall (`height`). The live face points at `angle_deg`
+  in −360..360, measured counter-clockwise from +X. A rising coil edge at rest
+  starts a 90° positive rotation lasting `step_ms`, 80–5000 ms. Only the
+  presented face scores at a detent. The four `switches` are distinct, listed in
+  activation order. A player cannot skip a detent by holding the coil on.
+- Both mechanisms need clearance for their entire swept volumes.
+- Dynamic snapshot slots after the ordinary mechs hold the discs, then the
+  targets, in declaration order; a manifest whose slots exceed the snapshot
+  capacity is rejected. Each published position is the absolute pivot in metres,
+  and its quaternion rotates local +X around +Z. The target's first face is local
+  +X, the next local −Y. The initial angle is included in the published target
+  orientation.
 
 1. Set each pivot in millimetres at its deck surface and match the collision
    layer. Leave room for the disc radius or the square bank's half diagonal

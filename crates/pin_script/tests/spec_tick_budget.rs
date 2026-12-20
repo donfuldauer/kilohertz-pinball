@@ -1,8 +1,7 @@
 #![cfg(all(feature = "lua", feature = "wasmtime"))]
-//! #169 KP-075 independent spec tests: the per-tick script budget (D45, SPEC
-//! §0 and §3.4; REQ-WEB-005 for Lua, REQ-WEB-006 for Wasm).
+//! #169 KP-075 independent spec tests: the per-tick script budget (and §3.4; for Lua, for Wasm).
 //!
-//! D45: 200 000 units per tick (Lua: exact instructions plus KHZ charges;
+//! 200 000 units per tick (Lua: exact instructions plus KHZ charges;
 //! Wasm: wasmtime fuel) are shared by the `on_switch_edge` calls and the
 //! `on_tick` of one sim tick (one `HostView::tick`). Each callback runs with
 //! `min(per-callback budget, units left this tick)` and what it used is
@@ -18,22 +17,20 @@
 //!   the start function); what it uses (what the pool loses) is measured
 //!   through the pool and is its need plus a constant tail (see `WasmCal`).
 //!   The guest's work function is built so that its need is `base + n` fuel
-//!   for a work amount `n` (checked, not assumed). DECISIONS "#169 KP-075 —
-//!   Wasm "exactly 200 000 fuel" in the spec tests".
+//!   for a work amount `n` (checked, not assumed).exactly 200 000 fuel" in the spec tests".
 //! * Lua: a callback's units are `base + k` for a `for i = 1, k do end` loop
 //!   (one `FORLOOP` per iteration). A lone callback under a per-callback budget
 //!   `G` does not stop exactly at `G` units: the kill lands on the count-hook
 //!   granularity of the vendored Lua (the S8 overshoot). So the observable rule
 //!   is: a callback granted `G` units passes iff its units are at most `K(G)`,
 //!   where `K(G) >= G` is measured on a lone callback with
-//!   `instruction_budget = G`. D45 then says a callback that finds `left` units
+//!   `instruction_budget = G`. then says a callback that finds `left` units
 //!   in the pool behaves exactly like a lone callback with
 //!   `instruction_budget = left` when `left` is at least one hook interval
 //!   (`pin_script::lua::HOOK_INTERVAL`); a smaller grant keeps the backend's
 //!   interval, so it behaves like a lone callback with `instruction_budget` =
 //!   one interval whose first hook kills (`lua_pool_allowed`); the per-kind `base` is recovered from the
-//!   step of `K` (see `lua_base`). DECISIONS "#169 KP-075 — Lua per-tick
-//!   boundary in the spec tests" records this reading of the brief.
+//!   step of `K` (see `lua_base`). records this reading of the brief.
 
 mod spec_support;
 
@@ -49,7 +46,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::{Mutex, OnceLock};
 
-/// D45: the per-tick allowance in units.
+/// The per-tick allowance in units.
 const POOL: u64 = 200_000;
 /// A per-callback budget high enough that only the pool binds.
 const BIG: u32 = 1_000_000;
@@ -202,7 +199,7 @@ impl Faults for WasmScriptBackend {
     }
 }
 
-/// Asserts the D45 fault state: one `BudgetExceeded` fault.
+/// Asserts the fault state: one `BudgetExceeded` fault.
 fn assert_budget_fault(b: &dyn Faults, what: &str) {
     assert!(b.faulted(), "{what}: must fault");
     assert_eq!(b.faults(), 1, "{what}: exactly one fault");
@@ -258,10 +255,10 @@ fn budget_u32(units: u64) -> u32 {
 // ---------------------------------------------------------------------------
 // Expected outcome model and queue check (both backends).
 
-/// Where the D45 model says a run faults: `(tick index, call index)`.
+/// Where the model says a run faults: `(tick index, call index)`.
 type FaultAt = Option<(usize, usize)>;
 
-/// D45 reference model over several sim ticks (per-callback budget above the
+/// Reference model over several sim ticks (per-callback budget above the
 /// pool). `units(c)` is the exact cost of a call; `allowed(c, left)` is the
 /// largest unit count a call granted `left` units completes with (`>= left`).
 /// A call that completes above its grant leaves 0 (the subtraction
@@ -533,8 +530,7 @@ fn lua_allowed(cal: &LuaCal, c: Call, left: u64) -> u64 {
 /// is killed only at its first hook, whatever the grant: it behaves like a
 /// lone callback with `instruction_budget` = one interval whose first hook
 /// kills, and its boundary is the same for every grant in
-/// `LUA_MIN_GRANT..HOOK_INTERVAL` (DECISIONS "#169 KP-075 — pool-model
-/// yardstick for a grant below one hook interval"). That boundary is measured
+/// `LUA_MIN_GRANT..HOOK_INTERVAL`. That boundary is measured
 /// through the pool with 500 units left (memoised per kind).
 fn lua_pool_allowed(cal: &LuaCal, c: Call, left: u64) -> u64 {
     if left >= u64::from(HOOK_INTERVAL) {
@@ -585,7 +581,7 @@ fn lua_base(first: Call) -> u64 {
     POOL - k_max - g_lo
 }
 
-/// Calibrates the Lua guest once (D45 black-box calibration).
+/// Calibrates the Lua guest once (black-box calibration).
 fn lua_cal() -> LuaCal {
     static CAL: OnceLock<LuaCal> = OnceLock::new();
     *CAL.get_or_init(|| {
@@ -762,7 +758,7 @@ fn wasm_used(cal_need: &[u64; 3], first: Call) -> u64 {
     POOL - (cal_need[0] + k)
 }
 
-/// Calibrates the Wasm guest once (REQ-WEB-006 calibration) and checks that
+/// Calibrates the Wasm guest once (calibration) and checks that
 /// the need is `base + n` fuel and the use `need + tail` for every kind and
 /// work amount sampled (exact accounting: what a call uses does not depend on
 /// its position or on how much fuel it was granted).
@@ -798,16 +794,16 @@ fn wasm_cal() -> WasmCal {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Lua: exact sharing (D45, REQ-WEB-005).
+// 1. Lua: exact sharing.
 
-/// D45, REQ-WEB-005: one `on_tick` alone is bounded by the pool exactly as by
+/// One `on_tick` alone is bounded by the pool exactly as by
 /// a per-callback budget of 200 000 units: with `instruction_budget`
 /// 1 000 000 its largest loop count is that of a lone callback with
 /// `instruction_budget = 200 000`, and one more iteration faults with
 /// `BudgetExceeded`. The pool never kills inside 200 000 units, and the
 /// overshoot is below 2 100 units (S8).
 #[test]
-fn d45_req_web_005_lua_single_on_tick_boundary_is_the_pool() {
+fn d45_lua_single_on_tick_boundary_is_the_pool() {
     let cal = lua_cal();
     let n1 = max_pass(400_000, |n| lua_pass(&[Call::Tick { work: n }], BIG))
         .expect("an empty tick passes");
@@ -822,13 +818,13 @@ fn d45_req_web_005_lua_single_on_tick_boundary_is_the_pool() {
     assert!(q[0].is_empty(), "the faulting on_tick is rolled back");
 }
 
-/// D45, REQ-WEB-005: additivity with exact accounting and linear cost. After
+/// Additivity with exact accounting and linear cost. After
 /// one edge of `k` iterations (`base + k` units), the next `on_tick` behaves
 /// exactly like a lone `on_tick` with `instruction_budget = 200 000 - base -
 /// k`, for `k` across many hook intervals and both edge kinds: the pool
 /// subtracts the edge's exact units, one unit per loop iteration.
 #[test]
-fn d45_req_web_005_lua_pool_subtracts_exact_units() {
+fn d45_lua_pool_subtracts_exact_units() {
     let cal = lua_cal();
     for k in [
         0u64, 1, 2, 3, 499, 998, 999, 1_000, 1_001, 1_007, 12_345, 99_999, 150_000, 198_000,
@@ -866,7 +862,7 @@ fn split(total: u64, parts: usize, seed: u64) -> Vec<u64> {
     w
 }
 
-/// D45, REQ-WEB-005: 512 edges plus `on_tick` share one pool. With the 512
+/// 512 edges plus `on_tick` share one pool. With the 512
 /// edges using exactly 100 000 units, the `on_tick` boundary equals a lone
 /// callback's under a 100 000 budget, and the total work at the boundary is
 /// the same as a single `on_tick`'s (one pool, not one per callback). One more
@@ -876,7 +872,7 @@ fn split(total: u64, parts: usize, seed: u64) -> Vec<u64> {
 /// callback in the same tick faults, while it passes when its own units are
 /// left.
 #[test]
-fn d45_req_web_005_lua_513_callbacks_share_one_pool() {
+fn d45_lua_513_callbacks_share_one_pool() {
     let cal = lua_cal();
     let n1 = max_pass(400_000, |n| lua_pass(&[Call::Tick { work: n }], BIG)).expect("passes");
     let ks = split(100_000 - 512 * cal.open, 512, 0x0169);
@@ -951,9 +947,9 @@ fn d45_req_web_005_lua_513_callbacks_share_one_pool() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Lua adversarial tick (D45, S8).
+// 2. Lua adversarial tick (S8).
 
-/// D45 (S8 adversarial tick): 512 closed edges plus `on_tick`, each 99 % of
+/// S8 adversarial tick: 512 closed edges plus `on_tick`, each 99 % of
 /// the engine's 100 000 per-callback budget, under `LuaConfig::engine()`.
 /// Two callbacks complete (their pulses and holds are kept), the third is
 /// killed when the pool runs out (its commands are rolled back, both held
@@ -1010,7 +1006,7 @@ fn d45_lua_adversarial_tick_faults_on_the_third_callback() {
     assert_budget_fault(&b, "after the rest of the tick");
 
     // The allowance: callbacks 1 and 2 use exactly 2u; the third may use up
-    // to K(200 000 - 2u) (measured on a lone callback, D45 grant rule).
+    // to K(200 000 - 2u) (measured on a lone callback, grant rule).
     let left = POOL - 2 * u;
     let k3 = max_pass(99_000, |k3| {
         lua_pass(&[big, big, Call::closed(k3)], engine.instruction_budget)
@@ -1029,16 +1025,16 @@ fn d45_lua_adversarial_tick_faults_on_the_third_callback() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Wasm: exact fuel sharing (D45, REQ-WEB-006).
+// 3. Wasm: exact fuel sharing.
 
-/// D45, REQ-WEB-006: with `fuel_per_callback` 1 000 000, callbacks that each
+/// With `fuel_per_callback` 1 000 000, callbacks that each
 /// use `c` fuel pass while the fuel the next one needs is left, i.e. `k`
 /// callbacks pass for the largest `k` with `(k - 1) * c + need <= 200 000`;
 /// the next one faults with `BudgetExceeded` (it needs more than is left, or
 /// finds nothing left), its commands are rolled back and the coils held by the
 /// earlier ones are released.
 #[test]
-fn d45_req_web_006_wasm_callbacks_pass_until_the_pool_is_crossed() {
+fn d45_wasm_callbacks_pass_until_the_pool_is_crossed() {
     let cal = wasm_cal();
     for c in [13_400u64, 20_000, 40_000, 50_000, 66_667, 100_000, 200_000] {
         let edge = cal.costing(Call::closed(0), c);
@@ -1056,14 +1052,14 @@ fn d45_req_web_006_wasm_callbacks_pass_until_the_pool_is_crossed() {
     }
 }
 
-/// D45, REQ-WEB-006 ("513 callbacks use exactly 200 000 fuel, then fault"):
+/// "513 callbacks use exactly 200 000 fuel, then fault":
 /// 512 edges plus `on_tick` using exactly 200 000 fuel in total pass, and a
 /// 514th callback in the same tick finds nothing left and faults. At the
 /// boundary (the 512 edges' use plus what `on_tick` needs is exactly
 /// 200 000) all 513 pass; one more fuel unit in any edge or in `on_tick` makes
 /// `on_tick` (the last one) fault with its scene rolled back.
 #[test]
-fn d45_req_web_006_wasm_513_callbacks_use_exactly_the_pool() {
+fn d45_wasm_513_callbacks_use_exactly_the_pool() {
     let cal = wasm_cal();
     let tick = Call::Tick { work: 0 };
     let tick_use = 3_333;
@@ -1107,14 +1103,14 @@ fn d45_req_web_006_wasm_513_callbacks_use_exactly_the_pool() {
     }
 }
 
-/// D45, REQ-WEB-006 (S8 Wasm tick): under `WasmConfig::engine()` (100 000
+/// S8 Wasm tick: under `WasmConfig::engine()` (100 000
 /// fuel per callback), 512 closed edges and an `on_tick` using 99 000 fuel
 /// each: two complete, the third faults with its commands rolled back and the
 /// held coils released. The third is granted exactly the 2 000 left (a third
 /// callback needing 2 000 passes there, one needing 2 001 faults), so the
 /// tick's allowance is exactly 200 000 fuel.
 #[test]
-fn d45_req_web_006_wasm_adversarial_tick_uses_exactly_the_pool() {
+fn d45_wasm_adversarial_tick_uses_exactly_the_pool() {
     let cal = wasm_cal();
     let engine = WasmConfig::engine();
     assert_eq!(engine.fuel_per_callback, 100_000);
@@ -1135,7 +1131,7 @@ fn d45_req_web_006_wasm_adversarial_tick_uses_exactly_the_pool() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Cheap edges (D45).
+// 4. Cheap edges.
 
 /// 100 sim ticks of 512 cheap open edges plus `on_tick`.
 fn cheap_ticks() -> Vec<Vec<Call>> {
@@ -1157,12 +1153,12 @@ fn run_cheap(b: &mut dyn TableScriptBackend, same_tick: bool) -> usize {
     done
 }
 
-/// D45, REQ-WEB-005: 512 cheap edges plus `on_tick` per tick are not refused
+/// 512 cheap edges plus `on_tick` per tick are not refused
 /// and not faulted, for 100 consecutive ticks (the allowance resets every
 /// tick); the same load in a single tick exceeds the pool and faults with
-/// `BudgetExceeded`, in the group the D45 model predicts.
+/// `BudgetExceeded`, in the group the model predicts.
 #[test]
-fn d45_req_web_005_lua_cheap_edges_reset_every_tick() {
+fn d45_lua_cheap_edges_reset_every_tick() {
     let cal = lua_cal();
     let ticks = cheap_ticks();
     let mut b = lua_backend(&ticks, 0, lua_cfg(BIG));
@@ -1188,10 +1184,10 @@ fn d45_req_web_005_lua_cheap_edges_reset_every_tick() {
     assert_budget_fault(&b, "100 ticks of cheap edges in one tick");
 }
 
-/// D45, REQ-WEB-006: the Wasm twin of the cheap-edge test, under
+/// The Wasm twin of the cheap-edge test, under
 /// `WasmConfig::engine()`.
 #[test]
-fn d45_req_web_006_wasm_cheap_edges_reset_every_tick() {
+fn d45_wasm_cheap_edges_reset_every_tick() {
     let cal = wasm_cal();
     let mut b = wasm_backend(WasmConfig::engine());
     assert_eq!(run_cheap(&mut b, false), 100, "every on_tick ran");
@@ -1210,7 +1206,7 @@ fn d45_req_web_006_wasm_cheap_edges_reset_every_tick() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Reset key (D45).
+// 5. Reset key.
 
 /// The reset-key scenarios: `(view.tick of each call, call)` and whether the
 /// sequence faults. Each call costs 150 000 units, so two can share a pool
@@ -1237,11 +1233,11 @@ fn run_reset(b: &mut dyn Faults, seq: &[(u64, Call)]) {
     }
 }
 
-/// D45, REQ-WEB-005: the Lua allowance is keyed on `view.tick`: callbacks
+/// The Lua allowance is keyed on `view.tick`: callbacks
 /// with the same tick share it (whatever their number or kind), a different
 /// tick (later or earlier) refills it.
 #[test]
-fn d45_req_web_005_lua_allowance_resets_when_view_tick_changes() {
+fn d45_lua_allowance_resets_when_view_tick_changes() {
     let cal = lua_cal();
     let edge = Call::open(150_000 - cal.open);
     let tick = Call::Tick {
@@ -1259,9 +1255,9 @@ fn d45_req_web_005_lua_allowance_resets_when_view_tick_changes() {
     }
 }
 
-/// D45, REQ-WEB-006: the Wasm allowance is keyed on `view.tick` the same way.
+/// The Wasm allowance is keyed on `view.tick` the same way.
 #[test]
-fn d45_req_web_006_wasm_allowance_resets_when_view_tick_changes() {
+fn d45_wasm_allowance_resets_when_view_tick_changes() {
     let cal = wasm_cal();
     let edge = cal.costing(Call::open(0), 150_000);
     let tick = cal.costing(Call::Tick { work: 0 }, 150_000);
@@ -1277,14 +1273,14 @@ fn d45_req_web_006_wasm_allowance_resets_when_view_tick_changes() {
 }
 
 // ---------------------------------------------------------------------------
-// 6. on_init is uncounted (D45).
+// 6. on_init is uncounted.
 
-/// D45, REQ-WEB-005: a Lua `on_init` of 300 000 iterations runs without a
+/// A Lua `on_init` of 300 000 iterations runs without a
 /// fault (it is not bounded by the pool), and the first tick, with the same
 /// `view.tick`, still has the full allowance: the single-`on_tick` boundary
 /// passes and one more iteration faults.
 #[test]
-fn d45_req_web_005_lua_on_init_is_uncounted() {
+fn d45_lua_on_init_is_uncounted() {
     let n1 = lua_tick_max(POOL);
     for (n, faults) in [(n1, false), (n1 + 1, true)] {
         let ticks = vec![vec![Call::Tick { work: n }]];
@@ -1303,12 +1299,12 @@ fn d45_req_web_005_lua_on_init_is_uncounted() {
     assert_budget_fault(&b, "on_init of 300 000 under a 200 000 budget");
 }
 
-/// D45, REQ-WEB-006: a Wasm start function and an `on_init` of more than
+/// A Wasm start function and an `on_init` of more than
 /// 200 000 fuel each run without a fault, and the first tick (same
 /// `view.tick`) still has exactly 200 000 fuel: an `on_tick` of 200 000 passes,
 /// of 200 001 faults.
 #[test]
-fn d45_req_web_006_wasm_start_and_on_init_are_uncounted() {
+fn d45_wasm_start_and_on_init_are_uncounted() {
     let cal = wasm_cal();
     for (units, faults) in [(POOL, false), (POOL + 1, true)] {
         let mut b = WasmScriptBackend::new(
@@ -1344,7 +1340,7 @@ fn d45_req_web_006_wasm_start_and_on_init_are_uncounted() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Fault semantics (D45, SPEC §3.4).
+// 7. Fault semantics.
 
 /// Tick 1 holds coil 1, tick 2 runs a 250 000-iteration `on_tick`, tick 3
 /// would hold coil 2 and show a scene.
@@ -1356,14 +1352,14 @@ fn fault_ticks() -> Vec<Vec<Call>> {
     ]
 }
 
-/// D45, SPEC §3.4, REQ-WEB-005: a pool fault is indistinguishable from a
+/// A pool fault is indistinguishable from a
 /// per-callback kill. The same Lua guest runs `fault_ticks` under a 1 000 000
 /// budget (the pool kills tick 2's `on_tick`) and under a 100 000 budget (the
 /// per-callback budget kills it): same queues (scene rolled back, coil 1
 /// released, tick 3 ignored), same error and count. After `apply_reload` with
 /// a valid source a new tick has the full allowance again.
 #[test]
-fn d45_req_web_005_lua_pool_fault_is_a_budget_kill_and_reload_restores_service() {
+fn d45_lua_pool_fault_is_a_budget_kill_and_reload_restores_service() {
     let ticks = fault_ticks();
     let mut seen = Vec::new();
     for budget in [BIG, 100_000] {
@@ -1395,12 +1391,12 @@ fn d45_req_web_005_lua_pool_fault_is_a_budget_kill_and_reload_restores_service()
     assert_eq!(q.display_scenes.len(), 1);
 }
 
-/// D45, SPEC §3.4, REQ-WEB-006: the Wasm twin: a pool fault (`on_tick` above
+/// The Wasm twin: a pool fault (`on_tick` above
 /// 200 000 fuel with 1 000 000 per callback) and a per-callback kill (100 000
 /// per callback) give the same queues, error and count; after `apply_reload`
 /// an `on_tick` of exactly 200 000 fuel passes.
 #[test]
-fn d45_req_web_006_wasm_pool_fault_is_a_budget_kill_and_reload_restores_service() {
+fn d45_wasm_pool_fault_is_a_budget_kill_and_reload_restores_service() {
     let cal = wasm_cal();
     let ticks = fault_ticks();
     let mut seen = Vec::new();
@@ -1433,7 +1429,7 @@ fn d45_req_web_006_wasm_pool_fault_is_a_budget_kill_and_reload_restores_service(
 }
 
 // ---------------------------------------------------------------------------
-// 8. Production-shaped no-op (D45).
+// 8. Production-shaped no-op.
 
 const SPEC_RULES_LUA: &[u8] = include_bytes!("fixtures/spec_rules.lua");
 const PARITY_RULES_LUA: &[u8] = include_bytes!("fixtures/wasm/rules.lua");
@@ -1489,12 +1485,12 @@ fn production_digest(b: &mut dyn Faults, switches: &[u16]) -> u64 {
     h
 }
 
-/// D45, REQ-WEB-005: realistic Lua rules (both Lua rules fixtures) run 1 000
+/// Realistic Lua rules (both Lua rules fixtures) run 1 000
 /// ticks, with 512-edge bursts, under `LuaConfig::engine()` without a fault,
 /// and the command stream equals the run with a per-callback budget of
 /// 1 000 000.
 #[test]
-fn d45_req_web_005_lua_production_rules_never_fault_and_are_unchanged() {
+fn d45_lua_production_rules_never_fault_and_are_unchanged() {
     let fixtures: [(&[u8], NameTables, &[u16]); 2] = [
         (
             SPEC_RULES_LUA,
@@ -1517,11 +1513,11 @@ fn d45_req_web_005_lua_production_rules_never_fault_and_are_unchanged() {
     }
 }
 
-/// D45, REQ-WEB-006: the Wasm rules fixture runs 1 000 ticks with 512-edge
+/// The Wasm rules fixture runs 1 000 ticks with 512-edge
 /// bursts under `WasmConfig::engine()` without a fault, and its command stream
 /// equals the run with `fuel_per_callback` 1 000 000.
 #[test]
-fn d45_req_web_006_wasm_production_rules_never_fault_and_are_unchanged() {
+fn d45_wasm_production_rules_never_fault_and_are_unchanged() {
     let engine = WasmConfig::engine();
     let off = WasmConfig {
         fuel_per_callback: 1_000_000,
@@ -1536,7 +1532,7 @@ fn d45_req_web_006_wasm_production_rules_never_fault_and_are_unchanged() {
 }
 
 // ---------------------------------------------------------------------------
-// 9. Property tests (D45, R10, R11).
+// 9. Property tests (R10, R11).
 
 /// Random sim ticks: up to 600 edges (at most four closed per tick) and an
 /// `on_tick`, with per-callback work drawn so tick totals straddle the pool.
@@ -1568,7 +1564,7 @@ fn ticks_strategy(max_work: u64) -> impl Strategy<Value = Vec<Vec<Call>>> {
     proptest::collection::vec(tick, 1..=3)
 }
 
-/// D45, REQ-WEB-005, R10: a pooled callback granted fewer units than one hook
+/// R10: a pooled callback granted fewer units than one hook
 /// interval keeps the backend's interval, so its pass boundary is the same for
 /// every grant from `LUA_MIN_GRANT` to one interval below `HOOK_INTERVAL`, never
 /// more than one interval above the lone `K(1 000)` and never below it by more
@@ -1576,7 +1572,7 @@ fn ticks_strategy(max_work: u64) -> impl Strategy<Value = Vec<Vec<Call>>> {
 /// model says (the shape of the pinned seed: edges, then a last `on_tick`
 /// crossing a grant of 64..1 000 units).
 #[test]
-fn d45_req_web_005_lua_grant_below_one_hook_interval_has_one_boundary() {
+fn d45_lua_grant_below_one_hook_interval_has_one_boundary() {
     let cal = lua_cal();
     let hook = u64::from(HOOK_INTERVAL);
     for c in [Call::open(0), Call::closed(0), Call::Tick { work: 0 }] {
@@ -1624,8 +1620,8 @@ fn d45_req_web_005_lua_grant_below_one_hook_interval_has_one_boundary() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
-    /// D45, REQ-WEB-005, R10: for random ticks, the Lua guest faults exactly
-    /// where the D45 model says: a tick whose callbacks total at most 200 000
+    /// R10: for random ticks, the Lua guest faults exactly
+    /// where the model says: a tick whose callbacks total at most 200 000
     /// units never faults; otherwise the first callback that overruns its
     /// grant (the units left, judged by the lone-callback rule `K(left)`, or
     /// for a grant below one hook interval by the first-hook rule, see
@@ -1634,7 +1630,7 @@ proptest! {
     /// rolled back, held coils are released, and no later callback (in that
     /// tick or later ones) changes the queue.
     #[test]
-    fn d45_req_web_005_lua_random_ticks_follow_the_pool_model(
+    fn d45_lua_random_ticks_follow_the_pool_model(
         ticks in ticks_strategy(800),
     ) {
         let cal = lua_cal();
@@ -1674,13 +1670,13 @@ proptest! {
         }
     }
 
-    /// D45, REQ-WEB-006, R10: for random ticks, the Wasm guest faults exactly
-    /// where the exact-fuel D45 model says: no fault while a tick uses at most
+    /// R10: for random ticks, the Wasm guest faults exactly
+    /// where the exact-fuel model says: no fault while a tick uses at most
     /// 200 000 fuel; the first callback that needs more than is left (or finds
     /// nothing left) faults with `BudgetExceeded`, its commands are rolled
     /// back, held coils are released, and nothing after it changes the queue.
     #[test]
-    fn d45_req_web_006_wasm_random_ticks_follow_the_pool_model(
+    fn d45_wasm_random_ticks_follow_the_pool_model(
         ticks in ticks_strategy(800),
     ) {
         let cal = wasm_cal();

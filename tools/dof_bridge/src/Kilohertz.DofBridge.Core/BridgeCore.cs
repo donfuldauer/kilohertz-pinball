@@ -36,7 +36,7 @@ public readonly record struct BridgeStats
 /// <summary>
 /// The bridge's translation core: fed telemetry datagrams with their receive timestamps, it keeps a
 /// mirror of every mapped element and calls the <see cref="IDofSink"/> for each change. Single-threaded
-/// and allocation-free per datagram. Rules: DECISIONS.md "3.5 — DOF bridge public API".
+/// and allocation-free per datagram. Rules:.
 /// </summary>
 public sealed class BridgeCore
 {

@@ -2,7 +2,7 @@
 //! over 60 000 ticks with a script loaded (Lua, and the Wasm fixture).
 //!
 //! Allocations the Lua VM makes inside the simulation's exempt scope (its
-//! capped arena, PLAN.md §2.3 rule 4) are counted apart and reported; every
+//! capped arena) are counted apart and reported; every
 //! other allocation fails the run. Wasm calls are not exempt.
 
 mod sim_support;

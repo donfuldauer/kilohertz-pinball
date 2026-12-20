@@ -1,5 +1,5 @@
-//! Subphase 2.8 property sweeps over ball diameters 15.88–79.4 mm (PLAN
-//! 2.8 deliverables 1 and 3): no tunnelling through thin walls (zero-
+//! Subphase 2.8 property sweeps over ball diameters 15.88–79.4 mm (and 3): no tunnelling through
+//! thin walls (zero-
 //! thickness meshes, 1 mm plates, guide walls) at up to 100 m/s, stable
 //! resting contact, momentum conservation between any two sizes, and a
 //! flipper strike on any size. The CCD and broad-phase margins are
@@ -219,7 +219,7 @@ fn sized_flipper_rig(d: f32, torque: f32) -> flip::Rig {
     rig
 }
 
-/// One flipper strike on a resting ball of diameter `d` (SPEC §4 2.8 "a
+/// One flipper strike on a resting ball of diameter `d` ("a
 /// flipper strike on any size", 2.3 "no tunnelling through the bat"): a
 /// flip of `torque` into a ball resting `gap` off the bat at `fraction` of
 /// its length. Checks, every tick, that the ball is never inside the bat
@@ -242,8 +242,7 @@ fn flipper_strike_case(d: f32, torque: f32, fraction: f32, gap: f32) -> Result<f
             .closest_point(0, 0.0, rig.ball(h).position)
             .unwrap();
         // Tick-end overlap within 5 % of the radius (the spec bound;
-        // fix round 1 removed the radius-dependent causes, see
-        // DECISIONS "2.8 — large balls: …"); the side check below is
+        // fix round 1 removed the radius-dependent causes); the side check below is
         // the tunnelling test.
         prop_assert!(
             cp.distance > 0.95 * r,
@@ -254,7 +253,7 @@ fn flipper_strike_case(d: f32, torque: f32, fraction: f32, gap: f32) -> Result<f
         let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
         let along = p.dot(bat);
         // Anywhere along the straight span (pivot to tip) the centre must
-        // stay on the struck side of the bat (SPEC §4 2.3).
+        // stay on the struck side of the bat.
         if along > 0.0 && along <= flip::BAT_LEN {
             prop_assert!(p.dot(Vec3::Z.cross(bat)) > 0.0, "d {d}: through the bat");
         }
@@ -265,7 +264,7 @@ fn flipper_strike_case(d: f32, torque: f32, fraction: f32, gap: f32) -> Result<f
     // weak coil may not get a 2 kg ball past the end-stop line, so compare
     // with the bat itself). Past the tip, the side of the bat's line through
     // the pivot means nothing (the bat can stop ahead of a ball pushed off
-    // the tip cap, DECISIONS "2.8 — flipper strike end-side check …"), so
+    // the tip cap), so
     // there the ball must be heading to the struck side.
     let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
     let normal = Vec3::Z.cross(bat);
@@ -289,7 +288,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// A strong flip into a resting ball of any size: never inside the bat,
-    /// struck, and leaving on its own side (SPEC §4 2.8, 2.3).
+    /// struck, and leaving on its own side.
     #[test]
     fn flipper_strike_never_tunnels_any_size(
         d in D_MIN..=D_MAX,
@@ -301,7 +300,7 @@ proptest! {
     }
 }
 
-/// KP-150 regression (SPEC §4 2.8): the minimal failing input from CI. A
+/// KP-150 regression: the minimal failing input from CI. A
 /// weak flip pushes the 78 mm ball off the tip cap; it must pass the strike
 /// checks and end past the tip, so this keeps covering that path.
 #[test]

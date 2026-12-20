@@ -1,5 +1,5 @@
 //! Flush and check placement over control flow, calls, host charges,
-//! traps and unreachable code (SPEC §3.4, REQ-WEB-006): every case must
+//! traps and unreachable code: every case must
 //! match native wasmtime's fuel and kill point exactly.
 
 use super::harness::{Kind, Pair, wat};
@@ -37,9 +37,9 @@ fn parity(name: &str, body: &str, args: &[Val]) {
     pair.assert_parity("run", args, BIG, name);
 }
 
-/// REQ-WEB-006: straight-line code, function entry and exit.
+/// Straight-line code, function entry and exit.
 #[test]
-fn straight_line_req_web_006() {
+fn straight_line() {
     parity(
         "straight",
         r#"(func (export "run") (result i32)
@@ -50,9 +50,9 @@ fn straight_line_req_web_006() {
     parity("empty", r#"(func (export "run"))"#, &[]);
 }
 
-/// REQ-WEB-006: if/else with both arms, an if without else, nested.
+/// if/else with both arms, an if without else, nested.
 #[test]
-fn if_else_req_web_006() {
+fn if_else() {
     for arg in [0, 1] {
         parity(
             "if-else",
@@ -70,10 +70,10 @@ fn if_else_req_web_006() {
     }
 }
 
-/// REQ-WEB-006: nested block/loop with br, br_if and br_table, counted
+/// Nested block/loop with br, br_if and br_table, counted
 /// loops calling the host.
 #[test]
-fn branches_and_loops_req_web_006() {
+fn branches_and_loops() {
     parity(
         "loop-br_if",
         r#"(func (export "run") (param i32) (result i32) (local i32)
@@ -131,10 +131,10 @@ fn branches_and_loops_req_web_006() {
     );
 }
 
-/// REQ-WEB-006: direct, indirect, multi-value and host calls (the host
+/// Direct, indirect, multi-value and host calls (the host
 /// charge goes through the exported fuel global).
 #[test]
-fn calls_req_web_006() {
+fn direct_indirect_and_host_calls_keep_parity() {
     for (i, arg) in [0, 1, 5].into_iter().enumerate() {
         parity(
             &format!("calls {i}"),
@@ -172,10 +172,10 @@ fn calls_req_web_006() {
     }
 }
 
-/// REQ-WEB-006: multi-value function results through the wrapper block,
+/// Multi-value function results through the wrapper block,
 /// with early return.
 #[test]
-fn multi_value_and_return_req_web_006() {
+fn multi_value_and_return() {
     parity(
         "multi",
         r#"(func (export "run") (param i32) (result i32 i64)
@@ -199,10 +199,10 @@ fn multi_value_and_return_req_web_006() {
     );
 }
 
-/// SPEC §3.4: code after `br`, `return` and `unreachable` is not charged
+/// Code after `br`, `return` and `unreachable` is not charged
 /// (and the block end after it is reachable only through branches).
 #[test]
-fn unreachable_code_not_charged_req_web_006() {
+fn unreachable_code_not_charged() {
     parity(
         "after-br",
         r#"(func (export "run") (result i32)
@@ -263,7 +263,7 @@ fn unreachable_code_not_charged_req_web_006() {
 /// The kill point of an endless loop calling the host: the number of host
 /// calls before the fuel trap is identical.
 #[test]
-fn endless_loop_kill_point_req_web_006() {
+fn endless_loop_kill_point() {
     let pair = Pair::new(&module(
         r#"(func (export "run")
              loop call $random drop br 0 end)"#,
@@ -283,7 +283,7 @@ fn endless_loop_kill_point_req_web_006() {
 /// Dynamic traps (division by zero, out-of-bounds memory) leave the fuel
 /// global at wasmtime's last stored value.
 #[test]
-fn dynamic_traps_req_web_006() {
+fn dynamic_traps() {
     parity(
         "div0",
         r#"(func (export "run") (param i32) (result i32)
@@ -304,7 +304,7 @@ fn dynamic_traps_req_web_006() {
 /// The start function runs instrumented from `start_fuel` (S4-4: exported,
 /// called by the host after instantiation).
 #[test]
-fn start_function_req_web_006() {
+fn start_function() {
     let bin = wat(r#"(module
              (global $g (export "g") (mut i32) (i32.const 0))
              (func $s (local i32)

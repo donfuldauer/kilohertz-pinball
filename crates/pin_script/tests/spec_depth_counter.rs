@@ -1,7 +1,7 @@
 //! #172 KP-078 spec tests: the instrumented module's weighted call-depth
-//! counter (REQ-WEB-006, SPEC §3.4 instrumented-module rule, D10).
+//! counter (instrumented-module rule).
 //!
-//! SPEC §3.4: every Wasm rules module is rewritten at load time with fuel and
+//! Every Wasm rules module is rewritten at load time with fuel and
 //! a weighted call-depth counter (limit: 256 KiB of estimated frame bytes;
 //! frame weight `16 × (params + locals + max operand stack) + 64`, spike
 //! decision S4-3). Checked black-box:
@@ -18,8 +18,7 @@
 //! * properties: a deeper n never succeeds where a shallower failed, and
 //!   the bisected limit follows the published frame weights for any limit.
 //!
-//! Counting convention found (DECISIONS "#172 KP-078 (tester) — depth
-//! counting convention"): n is the recursion argument (the switch id); a
+//! Counting convention found: n is the recursion argument (the switch id); a
 //! completing call holds n + 1 frames of `$r` plus the `on_switch_edge`
 //! frame, and the call traps when the frames in use would exceed the limit.
 
@@ -100,7 +99,7 @@ fn ok(r: &mut Runner, n: u32) -> bool {
     match run(r, n) {
         Outcome::Ok(_) => true,
         Outcome::Stack(Kill::Depth) => false,
-        o => panic!("SPEC §3.4: recursion n={n} neither completed nor hit the depth limit: {o:?}"),
+        o => panic!("recursion n={n} neither completed nor hit the depth limit: {o:?}"),
     }
 }
 
@@ -125,7 +124,7 @@ fn max_ok(r: &mut Runner) -> Option<u32> {
     Some(lo)
 }
 
-/// SPEC §3.4, REQ-WEB-006, S4-3: the default limit is 256 KiB of estimated
+/// S4-3: the default limit is 256 KiB of estimated
 /// frame bytes.
 #[test]
 fn default_depth_limit_is_256_kib_spec_3_4() {
@@ -133,7 +132,7 @@ fn default_depth_limit_is_256_kib_spec_3_4() {
     assert_eq!(WHY_DEPTH, 2);
 }
 
-/// SPEC §3.4, S4-3: `frame_weights` lists every defined function's weight,
+/// S4-3: `frame_weights` lists every defined function's weight,
 /// `16 × (params + locals + max operand stack) + 64`, imports excluded.
 #[test]
 fn frame_weights_follow_the_published_formula_spec_3_4() {
@@ -144,17 +143,17 @@ fn frame_weights_follow_the_published_formula_spec_3_4() {
         assert_eq!(
             out.frame_weights,
             vec![16 * (1 + l + 2) + 64, 64, 64, 16 * (2 + 1) + 64],
-            "SPEC §3.4 frame weights for L = {l}"
+            "frame weights for L = {l}"
         );
     }
 }
 
-/// SPEC §3.4, REQ-WEB-006 (issue #172 acceptance): the recursion module
+/// Issue #172 acceptance: the recursion module
 /// completes for exactly n ≤ 2 338 / 711 / 229 / 78 / 15 with L = 0 / 16 /
 /// 64 / 200 / 1 000; the next n traps with `why == WHY_DEPTH`; the next
 /// `begin` clears `why` and the depth global, and a small n completes.
 #[test]
-fn recursion_limit_matches_the_spike_frame_counts_req_web_006() {
+fn recursion_limit_matches_the_spike_frame_counts() {
     let mut seen = Vec::new();
     for (l, want) in EXPECTED {
         let (mut r, _) = probe(l, None);
@@ -163,7 +162,7 @@ fn recursion_limit_matches_the_spike_frame_counts_req_web_006() {
         assert_eq!(
             got,
             Some(want),
-            "SPEC §3.4 / REQ-WEB-006: largest completing depth for L = {l} (all so far: {seen:?})"
+            "largest completing depth for L = {l} (all so far: {seen:?})"
         );
         // The kill point.
         let o = run(&mut r, want + 1);
@@ -182,10 +181,10 @@ fn recursion_limit_matches_the_spike_frame_counts_req_web_006() {
     eprintln!("observed max_ok_depth per L: {seen:?}");
 }
 
-/// REQ-WEB-006 (fuel unchanged by depth instrumentation): completing
+/// Fuel unchanged by depth instrumentation: completing
 /// recursions use exactly the fuel native wasmtime charges the original.
 #[test]
-fn depth_counter_leaves_fuel_equal_to_wasmtime_req_web_006() {
+fn depth_counter_leaves_fuel_equal_to_wasmtime() {
     for (l, _) in EXPECTED {
         let bin = recursion_module(l);
         let mut nat = Runner::native(&bin, 1).expect("native");
@@ -194,12 +193,12 @@ fn depth_counter_leaves_fuel_equal_to_wasmtime_req_web_006() {
             let a = run(&mut nat, n);
             let b = run(&mut ins, n);
             assert!(matches!(a, Outcome::Ok(_)), "native L={l} n={n}: {a:?}");
-            assert_eq!(b, a, "REQ-WEB-006 fuel used, L = {l}, n = {n}");
+            assert_eq!(b, a, "fuel used, L = {l}, n = {n}");
         }
     }
 }
 
-/// SPEC §3.4 (production modules stay within 4 calls): each committed
+/// Production modules stay within 4 calls: each committed
 /// production `rules.wasm`, instrumented with the default limit, runs
 /// `on_init` and seeded game-like traffic with every callback completing
 /// and `why` 0; the peak weighted depth (the smallest limit with no depth
@@ -272,12 +271,9 @@ fn production_modules_stay_within_four_calls_spec_3_4() {
         );
         assert!(
             peak <= 4 * max_w,
-            "SPEC §3.4: {table} peak {peak} > 4 calls of {max_w}"
+            "{table} peak {peak} > 4 calls of {max_w}"
         );
-        assert!(
-            peak <= 2_048,
-            "SPEC §3.4: {table} peak {peak} > 2 048 bytes"
-        );
+        assert!(peak <= 2_048, "{table} peak {peak} > 2 048 bytes");
     }
 }
 
@@ -288,7 +284,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// SPEC §3.4 (depth monotonicity): for the recursion shape, a deeper n
+    /// Depth monotonicity: for the recursion shape, a deeper n
     /// never completes where a shallower one hit the depth limit.
     #[test]
     fn deeper_never_succeeds_where_shallower_failed(
@@ -304,7 +300,7 @@ proptest! {
         prop_assert!(!(ok_b && !ok_a), "L={l} limit={limit}: n={b} ok but n={a} failed");
     }
 
-    /// SPEC §3.4, S4-3: for any limit, the largest completing n is the
+    /// S4-3: for any limit, the largest completing n is the
     /// largest n whose frames (`on_switch_edge` + (n + 1) × `$r`, weights
     /// from `frame_weights`) fit within the limit.
     #[test]

@@ -1,4 +1,4 @@
-//! The Lua sandbox corpora (REQ-WEB-005, D25, D45), run through
+//! The Lua sandbox corpora, run through
 //! `pin_script`'s public API by the same code natively and in the module,
 //! so the Node check can compare the lines with native.
 //!
@@ -12,8 +12,7 @@
 //!   transcript (per-callback outcomes, command digest, faults, host RNG,
 //!   accounted heap) and, for `b_memstep_engine`, the length and FNV-1a 64
 //!   of its heap trace after every callback ([`audit_line`]). The probe
-//!   directory has 14 probes (the spike's documents say 13; DECISIONS
-//!   "#177 KP-083 — corpus line formats").
+//!   directory has 14 probes (the spike's documents say 13).
 //! * [`budget_edge`]: one line with the per-callback budget edge `n_max`
 //!   of the eight KP-072 operations.
 #![forbid(unsafe_code)]

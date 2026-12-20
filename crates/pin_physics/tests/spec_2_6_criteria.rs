@@ -1,6 +1,6 @@
 //! Subphase 2.6 spec tests (Independent Tester): the four verification
 //! criteria of the brief on a CurvedBanana bat driven through the public
-//! solver API, on the 2.3 rig (Appendix C defaults, standard_steel, 6.5°
+//! solver API, on the 2.3 rig (defaults, standard_steel, 6.5°
 //! playfield, 1 ms ticks).
 //!
 //! 1. Contacts at 25 / 50 / 85 % along the arc give monotonically changing

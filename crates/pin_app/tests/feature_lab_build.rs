@@ -465,7 +465,7 @@ fn vuk_eject_bits_are_platform_independent() {
     assert_eq!(kick.to_bits(), 0x3ED8A09F, "kick {kick}");
 }
 
-/// Appendix E / REQ-CAB-006 and Appendix F.1 / REQ-TBL-001. Read the built
+/// Read the built
 /// bundle since omitting the preset from the copy silently selects another
 /// cabinet. The generated table also has to carry both slings and the theme.
 #[test]
@@ -516,7 +516,7 @@ fn widebody_with_both_returns_and_backbox() {
     assert!(bundle().join("backbox.glb").is_file());
 }
 
-/// REQ-VIS-002. The open and closed slots supplied to the renderer use
+/// The open and closed slots supplied to the renderer use
 /// the same hinge as the collider tested by feature_lab_a2_gate: the slot
 /// turns the flap about the simulated pin and axis by the simulated flap
 /// angle, which the coil lifts open during the pulse.

@@ -1,23 +1,23 @@
 //! #118 KP-037: the Apex Circuit v2 bundle against the bundle validator,
-//! the cabinet and the static parts of SPEC Appendix F.1.
+//! the cabinet and the static parts.
 //!
-//! * REQ-VIS-001, REQ-VIS-006: `pin_tablegen validate`'s two validators
+//! * `pin_tablegen validate`'s two validators
 //!   (clearances and what-you-see) report nothing for the built bundle.
-//! * REQ-CAB-006, REQ-CAB-008, REQ-CAB-005: `cabinet.toml` is the shipped
+//! * `cabinet.toml` is the shipped
 //!   `classic_standard` preset with nothing overridden; its derived pitch is
 //!   `meta.pitch_deg` (6.5 degrees) within 0.05 degrees; the 514 x 1070 mm
 //!   playfield, the glass and the tallest part fit the cabinet.
-//! * SPEC A.5, Appendix F.3: the table has a `[theme]`.
-//! * REQ-VIS-006: every wall, post and guide inside the cabinet is drawn and
+//! * the table has a `[theme]`.
+//! * every wall, post and guide inside the cabinet is drawn and
 //!   collided at its authored height (35 mm, 65 mm around the ramp). Only the
 //!   cabinet's outer wall rises to the glass, and no ramp, wireform or deck
 //!   passes over a layer-0 wall (the minimum clearance over every wall under
 //!   one, which must be at least a ball diameter, is reported); the glass
 //!   clears the tallest geometry.
-//! * REQ-TBL-002, Appendix F.1 item 4: the plunge path never comes within
+//! * the plunge path never comes within
 //!   the magnet's range plus a ball radius of it, and the magnet has a
 //!   visible cap and a lit insert beside it.
-//! * Appendix F.1 items 1, 3 and 5: two 76 mm lower flippers with the 48 mm
+//! * two 76 mm lower flippers with the 48 mm
 //!   open tip gap, an inlane and an outlane each side separated by a post,
 //!   shot entrances at least 40 mm wide, and a lit arrow insert in front of
 //!   every shot on the line from a flipper.
@@ -71,11 +71,11 @@ fn node_tops(keep: impl Fn(&str) -> bool) -> Vec<(String, f32)> {
         .collect()
 }
 
-/// REQ-VIS-001, REQ-VIS-006: both validators `pin_tablegen validate` runs
+/// Both validators `pin_tablegen validate` runs
 /// are clean on the built bundle (no clearance error or warning, no
 /// undrawn collider, collider/visual mismatch or drawn pass-through).
 #[test]
-fn req_vis_001_006_validator_clean() {
+fn both_validators_are_clean_on_the_built_bundle() {
     let vfs = Vfs::open(apex_bundle()).unwrap();
     let clearance = pin_tablegen::clearance::validate_bundle(&vfs).unwrap();
     assert!(clearance.errors.is_empty(), "{:?}", clearance.errors);
@@ -90,11 +90,11 @@ fn req_vis_001_006_validator_clean() {
     assert!(out.contains("clearance ok (0 warnings)"), "{out}");
 }
 
-/// REQ-CAB-006, REQ-CAB-008, REQ-CAB-005: the classic_standard cabinet with
+/// The classic_standard cabinet with
 /// nothing overridden, the derived pitch equal to `meta.pitch_deg`, the
 /// playfield size of the body style, and the table inside the cabinet.
 #[test]
-fn req_cab_006_classic_standard_cabinet() {
+fn classic_standard_cabinet() {
     let text = std::fs::read_to_string(apex_bundle().join("cabinet.toml")).expect("in bundle");
     assert_eq!(
         text,
@@ -130,7 +130,7 @@ fn req_cab_006_classic_standard_cabinet() {
     .unwrap();
 }
 
-/// SPEC A.5, Appendix F.3: the art theme (title, palette, motif), and
+/// The art theme (title, palette, motif), and
 /// `build.sh` passes the same title and palette to `pin_assetgen`.
 #[test]
 fn table_has_a_theme() {
@@ -146,11 +146,11 @@ fn table_has_a_theme() {
     assert!(build.contains("\"$src/cabinet.toml\""));
 }
 
-/// REQ-VIS-006: check the style of every wall and post down to 0.01 mm.
+/// Check the style of every wall and post down to 0.01 mm.
 /// Only the perimeter reaches the glass. A lofted steel ball cannot
 /// fit through the gap between the ramp enclosure and the glass.
 #[test]
-fn req_vis_006_real_wall_heights() {
+fn real_wall_heights() {
     let l = layout();
     assert_eq!(l.playfield.wall_height, 35.0);
     let glass = glass_mm();
@@ -230,14 +230,14 @@ fn inside(p: [f32; 2], poly: &[[f32; 2]]) -> bool {
 /// z (mm), plan half-width (mm).
 type Upper = (String, [f32; 2], [f32; 2], f32, f32);
 
-/// REQ-VIS-006: no ramp, wireform or deck passes over a layer-0 wall with
+/// No ramp, wireform or deck passes over a layer-0 wall with
 /// less than a ball diameter above the wall's top. Every wall is sampled
 /// every 1 mm; a sample under a deck outline, or under a wireform rail's
 /// tube or a ramp guide's ribbon (along their points), gives a
 /// clearance (part bottom minus wall top). The minimum must be at least
 /// 27 mm; in v2 no such part is above any wall at all.
 #[test]
-fn req_vis_006_ramp_and_deck_clearance() {
+fn ramp_and_deck_clearance() {
     let l = layout();
     let t = table();
     // (id, plan segment, bottom z, plan half-width): a wireform rail's tube
@@ -330,12 +330,12 @@ const PLUNGE_PATH: [[f32; 2]; 5] = [
     [85.0, 615.0],
 ];
 
-/// REQ-TBL-002, Appendix F.1 item 4: the magnet is far off the plunge path
+/// The magnet is far off the plunge path
 /// (more than its range plus a ball radius from every point of it), it has
 /// a visible cap in the playfield mesh, and its insert (`magnet_lamp`, an
 /// insert lamp) is beside it.
 #[test]
-fn req_tbl_002_magnet_off_the_plunge_path_and_marked() {
+fn magnet_off_the_plunge_path_and_marked() {
     let t = table();
     assert_eq!(t.magnets.len(), 1);
     let m = &t.magnets[0];
@@ -368,7 +368,7 @@ fn req_tbl_002_magnet_off_the_plunge_path_and_marked() {
     eprintln!("magnet at {p:?}: {near:.0} mm from the plunge path, insert {d:.0} mm away");
 }
 
-/// Appendix F.1 items 1 and 3: two 76 mm lower flippers 48 mm apart at the
+/// Two 76 mm lower flippers 48 mm apart at the
 /// tips, an inlane and an outlane each side separated by a post, shot
 /// entrances at least 40 mm wide.
 #[test]
@@ -413,7 +413,7 @@ fn f1_flippers_lanes_and_entrances() {
     assert!(corridor >= 40.0);
 }
 
-/// Appendix F.1 item 5: every declared shot has an arrow insert with an
+/// Every declared shot has an arrow insert with an
 /// insert lamp, in front of the shot: on the line from a lower flipper's
 /// pivot to the shot's entrance, within 40 mm of it and between 60 % and
 /// 100 % of the way.

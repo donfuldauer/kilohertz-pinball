@@ -10,8 +10,7 @@
 //!
 //! Tolerance: 1 µm (as in `spline_closest_point_roots.rs`), several f32
 //! ulps at the 2 m bound on the query coordinates. The release-mode sweeps
-//! recorded in docs/DECISIONS.md ("closest_point depth-limit bound") found
-//! at most 0.46 µm, all f32 rounding.
+//! found at most 0.46 µm, all f32 rounding.
 
 use glam::Vec3;
 use pin_core::fmath::{max_f32, max_f64, min_f32, min_f64};

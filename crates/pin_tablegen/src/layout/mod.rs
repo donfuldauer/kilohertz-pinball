@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 4.3.
 //!
-//! [`generate`] turns a declarative [`LayoutManifest`] (PLAN.md Appendix A.3)
+//! [`generate`] turns a declarative [`LayoutManifest`]
 //! and a hand-written base [`TableManifest`] (switches, coils, lamps, rules,
 //! splines) into a bundle's `playfield.glb` and the matching `table.toml`;
 //! [`write_bundle`] writes both into a bundle folder. The same inputs always
@@ -28,7 +28,7 @@
 //!
 //! Walls and posts take their height from their resolved part style
 //! (`TableManifest::all_parts`; unset means `wall_height`), for the
-//! collider and its visual alike (REQ-VIS-006).
+//! collider and its visual alike.
 //!
 //! Collider nodes are their own collision geometry (a two-sided triangle
 //! mesh): extras `collider: true`, `collision_layer`, and `material` (the
@@ -53,7 +53,7 @@
 //! base) drops them first, so they are replaced, never duplicated.
 //! `meta.playfield_mesh` is set to `playfield.glb`.
 //!
-//! [`generate_with_art`] (#109 KP-028, REQ-VIS-003) gives the same nodes
+//! [`generate_with_art`] (#109 KP-028) gives the same nodes
 //! and `table.toml`, but its glb maps the playfield art
 //! ([`PLAYFIELD_ART_FILE`], `pin_assetgen`'s `img_playfield`) onto the
 //! floor with planar UVs (decks get the UVs too) and an appended
@@ -122,7 +122,7 @@ pub const PLAYFIELD_FILE: &str = "playfield.glb";
 /// File name of the generated manifest.
 pub const TABLE_FILE: &str = "table.toml";
 /// Bundle path of the playfield art [`generate_with_art`] maps onto the
-/// floor: `pin_assetgen`'s stable asset `img_playfield` (D32).
+/// floor: `pin_assetgen`'s stable asset `img_playfield`.
 pub const PLAYFIELD_ART_FILE: &str = "art/playfield.png";
 /// Largest coordinate (absolute, mm) of any layout point, and largest
 /// playfield width or length.
@@ -524,8 +524,8 @@ fn generate_with_limits(
     generate_inner(layout, base, limits, true, false)
 }
 
-/// [`generate`] with the playfield art mapped onto the floor (#109 KP-028,
-/// REQ-VIS-003): the same nodes (names, geometry, extras), splines,
+/// [`generate`] with the playfield art mapped onto the floor (#109 KP-028): the same nodes (names,
+/// geometry, extras), splines,
 /// warnings and byte-identical `table_toml`, but `playfield.glb` gives the
 /// floor and every deck planar `TEXCOORD_0` (`u = x / width`,
 /// `v = 1 - y / length`) and appends a material `playfield_art` whose base
@@ -722,7 +722,7 @@ impl Builder<'_> {
     }
 
     /// Height (m) of the wall or post `element`: its resolved part's
-    /// style height, else `playfield.wall_height` (REQ-VIS-006).
+    /// style height, else `playfield.wall_height`.
     fn part_height_m(&self, element: &str) -> Result<f32, GenError> {
         match self.part(element).and_then(|p| p.fields.height) {
             Some(h) => {
@@ -904,7 +904,7 @@ impl Builder<'_> {
     }
 
     /// `visual:<spline id>` for every guide spline of the merged table, at
-    /// the playfield wall height (DECISIONS 4.3).
+    /// the playfield wall height (4.3).
     fn guide_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
         let base = self.base;
         let layout = self.layout;
@@ -1221,7 +1221,7 @@ impl Builder<'_> {
         };
         let mat = self.materials.physical(w.material);
         // A wall a gate or diverter binds is drawn by the mech's moving
-        // node only (#281, REQ-VIS-002): a static copy would show the
+        // node only (#281): a static copy would show the
         // closed wall while the mech is open.
         if !self.mech_bound(&e) {
             self.stage_visual(&e, 0, mesh.clone(), w.material, Vec::new());
@@ -1731,8 +1731,7 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod art_tests {
-    //! #109 KP-028: the playfield art on the generated playfield
-    //! (REQ-VIS-003, REQ-CAB-002, Appendix F.3), and `generate` unchanged.
+    //! #109 KP-028: the playfield art on the generated playfield, and `generate` unchanged.
 
     use super::*;
     use pin_assetgen::TableMeta;
@@ -1742,9 +1741,8 @@ mod art_tests {
 
     /// SHA-256 of `generate`'s glb and `table_toml` for the shipped tables,
     /// recorded from origin/main 18d6ef8 before #109 changed the writer.
-    /// Recomputed for the layouts at 2694c433 with authored finishes
-    /// (DECISIONS.md, "Common part finishes") and Sky Deck's falcon_hit.
-    /// The unmodified generator at 166b04d39dff reproduced the prior
+    /// Recomputed for the layouts at 2694c433 with authored finishes and Sky
+    /// Deck's falcon_hit. The unmodified generator at 166b04d39dff reproduced the prior
     /// digests. For the new hanging gates it generated the GLB with
     /// the bracket at deck level and the manifest with the pivot at
     /// 64 mm. Both runs used the new guide layouts.
@@ -1848,7 +1846,7 @@ mod art_tests {
         }
     }
 
-    /// REQ-VIS-003 and acceptance "Asset hashes stable; IDs resolve": the art
+    /// And acceptance "Asset hashes stable; IDs resolve": the art
     /// bundle has the same nodes, extras, splines and table.toml as
     /// `generate`; two builds are byte-identical; `img_playfield` is
     /// `art/playfield.png`, the glb's image uri; the `playfield_art`
@@ -1856,7 +1854,7 @@ mod art_tests {
     /// that material (#427 KP-181), and every other node keeps `generate`'s
     /// material.
     #[test]
-    fn req_vis_003_generate_with_art_matches_generate() {
+    fn generate_with_art_matches_generate() {
         for t in SHIPPED {
             let (dir, g, scene, layout, base) = art_bundle(t);
             let plain = generate(&layout, &base).unwrap();

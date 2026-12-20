@@ -89,7 +89,7 @@ pub struct BallSolverConfig {
     /// steel–steel row is a steel ball on a steel wire or guide, a much
     /// less elastic contact than two hardened balls.
     pub ball_pairs: Vec<MaterialPair>,
-    /// Rolling resistance coefficient (dimensionless, Appendix C).
+    /// Rolling resistance coefficient (dimensionless).
     pub rolling_resistance: f32,
     /// Safety cap on the CCD sub-steps of one ball per tick.
     pub max_substeps: u32,
@@ -152,7 +152,7 @@ pub const DEFAULT_BALL_PAIRS: [MaterialPair; 10] = {
     ]
 };
 
-/// An electromagnet (PLAN.md §3.2):
+/// An electromagnet:
 /// `F = c · P · K_coil · d̂ / max(d³, d_min³)` within `range`.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Magnet {
@@ -197,7 +197,7 @@ impl MagnetState {
     /// `K_coil · d̂ / max(d³, d_min³)` (N per unit `c·P`) toward the pole for a
     /// ball centred at `position`, zero outside the range (layers are not
     /// checked). The solver's magnet force is `c · P ·` this; the remanence
-    /// force of PLAN.md §3.2 is `c · ρ · M ·` this.
+    /// force is `c · ρ · M ·` this.
     #[must_use]
     pub fn pull(&self, position: Vec3) -> Vec3 {
         let m = &self.magnet;
@@ -215,7 +215,7 @@ impl MagnetState {
 /// What a [`Sensor`] detects.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SensorKind {
-    /// Eddy-current sensor: closes only for conductive balls (D12).
+    /// Eddy-current sensor: closes only for conductive balls.
     Eddy,
     /// Opto or rollover: closes for every ball.
     Opto,

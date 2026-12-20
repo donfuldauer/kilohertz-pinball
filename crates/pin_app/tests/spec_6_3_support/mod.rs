@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Tables and bundles
 // ---------------------------------------------------------------------------
 
-/// The three tables with Wasm ports (PLAN 6.3).
+/// The three tables with Wasm ports.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Table {
     /// `tables/apex_circuit`.
@@ -987,5 +987,5 @@ pub fn run_parity(t: Table, seed: u64, game: &Game) -> ParityReport {
     }
 }
 
-/// The sim seeds every parity game runs with (≥ 3, PLAN 6.3 brief item 3).
+/// The sim seeds every parity game runs with (≥ 3, brief item 3).
 pub const SEEDS: [u64; 3] = [pin_sim::DEFAULT_SEED, 1, 0x5eed_63c0_ffee];

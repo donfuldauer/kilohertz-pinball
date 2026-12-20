@@ -1,5 +1,4 @@
-//! Shared helpers of the Parts kit III spec tests (issue #107, KP-026,
-//! SPEC §7.4 REQ-VIS-001 / REQ-VIS-004 / REQ-VIS-006), written by the
+//! Shared helpers of the Parts kit III spec tests (issue #107, KP-026), written by the
 //! Independent Tester from the brief and the published APIs alone: the
 //! kit III node-naming contract, the wireform rail oracle built from
 //! `pin_physics::world` exactly as the loader builds it, plan-view
@@ -25,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// SPEC §7.4 REQ-VIS-001: visual and collision surfaces agree within 0.5 mm.
+/// Visual and collision surfaces agree within 0.5 mm.
 pub const TOL_MM: f64 = 0.5;
 /// `FLUSH_MM` of the parts contract: a flush piece is at most this high
 /// above its playfield, mm.
@@ -37,7 +36,7 @@ pub const BOUNDS_MM: f64 = 0.1;
 pub const EXACT_MM: f64 = 0.001;
 /// The standard ball's diameter, mm (27 mm steel ball).
 pub const BALL_DIAMETER_MM: f64 = 27.0;
-/// Default wire tube radius, mm (SPEC A.5 built-in `wireform` style).
+/// Default wire tube radius, mm (built-in `wireform` style).
 pub const WIRE_RADIUS_MM: f64 = 1.5;
 /// Brief requirement 9: the vertex budget of one owner part.
 pub const MAX_OWNER_VERTICES: usize = 3000;
@@ -697,7 +696,7 @@ pub fn rename_in_place(glb: &[u8], name: &str) -> Vec<u8> {
 
 // ------------------------------------------------------------------ styles
 
-/// The plastic ramp style a wireform is bound to (SPEC A.5 built-in
+/// The plastic ramp style a wireform is bound to (built-in
 /// `plastic_ramp`: width 60, height 25, thickness 3,
 /// `plastic_translucent`; overrides and the part's `material` win).
 #[derive(Clone, Debug, PartialEq)]
@@ -918,7 +917,7 @@ pub fn frame_coords(p: V3, s: &[RailSample]) -> (usize, f64, f64) {
     (i, dot(d, s[i].binormal), dot(d, s[i].normal))
 }
 
-/// The three REQ-VIS-001 tube checks of brief requirement 1 on the
+/// The three tube checks of brief requirement 1 on the
 /// vertices and triangles of `visual:<id>` against the physics rails
 /// (`radius` mm):
 ///
@@ -1358,7 +1357,7 @@ pub fn mech_kit_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mech_kit")
 }
 
-/// The Appendix A example bundle of pin_assets (read-only).
+/// The example bundle of pin_assets (read-only).
 pub fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")
 }
@@ -1562,7 +1561,7 @@ impl std::fmt::Debug for LegacyExtras<'_> {
     }
 }
 
-/// D25 / SPEC §4.1: the `material` extra of a node, when present, is the
+/// The `material` extra of a node, when present, is the
 /// physics material named like the node's glTF material; when that name is
 /// not a physics material name the extra must be absent. Returns whether the
 /// extra was `Some`, or the problem found.

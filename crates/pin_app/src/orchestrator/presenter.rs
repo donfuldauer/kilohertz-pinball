@@ -1,5 +1,5 @@
-//! The presenter thread of a backglass / score surface (PR #21 round 4,
-//! D19: "a separate presenter if only FIFO is available").
+//! The presenter thread of a backglass / score surface (PR #21 round 4: "a separate presenter if
+//! only FIFO is available").
 //!
 //! The render thread draws the surface's table frame into an offscreen
 //! texture ([`offscreen_frame_texture`], of the surface format without its
@@ -12,7 +12,7 @@
 //! the surface allows `COPY_DST`, otherwise a fullscreen-triangle blit) and
 //! presents.
 //!
-//! # The `gpu_lock` (D19, #312)
+//! # The `gpu_lock` (#312)
 //!
 //! One `gpu_lock` per device serialises every call that uses the device's
 //! queue or waits for the whole device, on the render thread and on every
@@ -27,8 +27,7 @@
 //! joins every presenter thread before any surface drops) rather than by
 //! dropping it (`threads.rs`). The render thread's own present of a direct
 //! surface now runs under `gpu_lock`, and `AppSurfaces` retires its
-//! presenters before its surfaces drop (`present.rs`, #430; DECISIONS
-//! "#312 KP-141 — gpu_lock note superseded by #430").
+//! presenters before its surfaces drop (`present.rs`, #430).
 //!
 //! Lock rule: `gpu_lock` is a leaf. While holding it, take no other
 //! application lock (hand-off, hand-back slot, stats) and never block on a
@@ -512,8 +511,7 @@ pub(crate) fn frame_still_current(frame_size: (u32, u32), current: (u32, u32)) -
 /// rebuild can configure it on the new device
 /// ([`AppSurfaces::into_sources`](super::AppSurfaces::into_sources)). Only
 /// the surface comes back: the device, queue and copy pipeline belong to
-/// the device being replaced (DECISIONS "#232 KP-110 — presenter hands back
-/// its surface only"). A panic drops the surface while unwinding, inside the
+/// the device being replaced. A panic drops the surface while unwinding, inside the
 /// thread body, so it still goes before the window guard.
 pub(crate) fn run_presenter(
     h: &Handoff<wgpu::Texture>,
@@ -634,7 +632,7 @@ mod tests {
     use super::*;
     use wgpu::TextureUsages as U;
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#312): a presenter
+    /// #312: a presenter
     /// thread's submit and present both run with `gpu_lock` held, in that
     /// order, and the lock is free again afterwards.
     #[test]
@@ -658,7 +656,7 @@ mod tests {
         assert!(lock.try_lock().is_ok(), "gpu_lock still held");
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#312): every configure
+    /// #312: every configure
     /// attempt (and the device wait between attempts) runs with `gpu_lock`
     /// held; retries stop at the first success and give up after the
     /// attempt budget.
@@ -682,7 +680,7 @@ mod tests {
         assert!(lock.try_lock().is_ok(), "gpu_lock still held");
     }
 
-    /// D19 (#312): while another thread holds `gpu_lock` (a configure that
+    /// #312: while another thread holds `gpu_lock` (a configure that
     /// waits for the device), a presenter's submit and present cannot run;
     /// they run once it is released. Synchronised with channels only (R6).
     #[test]

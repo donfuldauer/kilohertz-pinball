@@ -1,6 +1,5 @@
 //! Unit tests of the instrumentation (#171 KP-077 fuel; #172 KP-078 call
-//! depth, caps, NaN canonicalisation, start export, renaming; SPEC §3.4,
-//! D10, REQ-WEB-006).
+//! depth, caps, NaN canonicalisation, start export, renaming).
 //!
 //! `neutral` needs no engine. The rest compare the instrumented module
 //! (run on wasmtime without engine fuel, and on wasmi with the `wasmi`

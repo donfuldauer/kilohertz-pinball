@@ -2,7 +2,7 @@
 //! bundle with the same loaders the simulation uses ([`load_table`] and the
 //! optional `layout.toml`).
 //!
-//! Everything here is setup-time data in SI units (D17): flipper geometry
+//! Everything here is setup-time data in SI units: flipper geometry
 //! and buttons for the bot, switch kinds and positions for coverage and the
 //! stuck-ball exemptions, shots and modes for coverage, and the named
 //! features (switches, mechs, magnets, dispensers, flipper pivots, the
@@ -23,7 +23,7 @@ use crate::SimError;
 
 /// Prefix of the `[persist]` key a script increments each time a mode
 /// starts: a mode `id` is observed started when the value of key
-/// `mode:<id>` increases (DECISIONS.md "2.9 — mode-start signal").
+/// `mode:<id>` increases.
 pub const MODE_PERSIST_PREFIX: &str = "mode:";
 
 /// Default bat length when a flipper's geometry is unknown, m.

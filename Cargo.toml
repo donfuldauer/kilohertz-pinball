@@ -1,4 +1,4 @@
-# Kilohertz Pinball workspace (PLAN.md §2.1). Created by Subphase 1.1.
+# Kilohertz Pinball workspace. Created by Subphase 1.1.
 # spikes/ is a separate workspace (Subphase 0.1) and is excluded here.
 [workspace]
 resolver = "3"
@@ -53,7 +53,7 @@ epaint_default_fonts = "=0.37.0" # #185: only the browser menu's faces on wasm32
 egui-wgpu = { version = "=0.37.0", default-features = false }
 libm = "=0.2.16"
 
-# Wave 3 additions (Orchestrator; DECISIONS.md "Orchestrator — Wave 3 brief decisions").
+# Wave 3 additions (Orchestrator).
 # Not in versions.toml: its [crates] must match the spikes lockfile (0.1 spike test).
 zip = { version = "=9.5.1", default-features = false, features = ["deflate"] }
 hound = "=3.5.1"
@@ -70,7 +70,7 @@ ogg = "=0.8.0"            # 3.3: packet reader for the vendored lewton
 naga = { version = "=31.0.0", features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out", "glsl-out"] }  # 5.1: the version wgpu 31.0.0 uses; shader validation tests
 
 # #164 KP-070 additions (web engine: pin_script backend features; also in versions.toml [crates]).
-wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "auto-dispatch", "deterministic"] }  # the web Wasm backend (D10)
+wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "auto-dispatch", "deterministic"] }  # the web Wasm backend
 wasmparser = "=0.261.0"         # engine-neutral pre-scan; the version wasmtime 50.0.1 resolves
 wasm-encoder = "=0.261.0"       # load-time instrumentation (later units); same wasm-tools family
 wasm-smith = "=0.261.0"         # dev-dependency: random valid modules for differential tests
@@ -92,14 +92,14 @@ opt-level = 1
 
 # proptest 1.12.0 has a wrong-sign debug_assert in FloatUniform::sample (negative split step)
 # that panics about once per 3e6 f32 range samples; its clamp is correct. Turn off only
-# proptest's own debug assertions (DECISIONS "w7pre-proptest-f32"). Re-enable on a fixed release.
+# proptest's own debug assertions. Re-enable on a fixed release.
 [profile.dev.package.proptest]
 debug-assertions = false
 
 [profile.test.package.proptest]
 debug-assertions = false
 
-# Subphase 4.2 review (DECISIONS.md "Orchestrator — 4.2 review: patched vendored Lua"):
+# Subphase 4.2 review:
 # Lua 5.4 is built from a patched copy of lua-src (third_party/lua-src/KHZ_PATCHES.md).
 # sdl3-sys links SDL3 from checkout paths with spaces (third_party/sdl3-sys/KHZ_PATCHES.md).
 [patch.crates-io]

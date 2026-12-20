@@ -1,7 +1,7 @@
 //! Subphase 3.5 spec tests (Independent Tester): `[dof]` validation, the
 //! resolved id → DOF element map, and the engine-side launcher API
 //! (`pin_app::dof`), written from the brief and the published contract
-//! ("3.5 — DOF bridge public API" in docs/DECISIONS.md) only.
+//! ("3.5 — DOF bridge public API") only.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -69,7 +69,7 @@ fn apex_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")
 }
 
-/// The Appendix A reference `table.toml` with its `[dof]` section (the last
+/// The reference `table.toml` with its `[dof]` section (the last
 /// section of the file) replaced by `tail`.
 fn table_toml(tail: &str) -> String {
     let text = std::fs::read_to_string(apex_dir().join("table.toml")).expect("apex table.toml");
@@ -1066,7 +1066,7 @@ exit 0
 
     /// `stop` and `drop` hand the child to a reaper and return at once: with a
     /// bridge that never exits and a grace period far beyond the bound, they
-    /// must come back long before the grace period ends (D5: never blocks the
+    /// must come back long before the grace period ends (never blocks the
     /// sim or render thread).
     #[test]
     fn stop_and_drop_do_not_wait_for_the_child() {

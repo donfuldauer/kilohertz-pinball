@@ -1,5 +1,5 @@
 //! Subphase 2.7 implementer tests: Magnus effect and magnetic remanence
-//! through the 2.2-S force hooks (PLAN.md §3.2, verification 1–3).
+//! through the 2.2-S force hooks (verification 1–3).
 
 #[path = "ball_util.rs"]
 mod util;
@@ -814,7 +814,7 @@ const GRAVITIES: [Vec3; 4] = [
     Vec3::new(29.4, 0.0, -0.5),
 ];
 
-/// SPEC §4 Subphase 2.7 / 2.2-S, KP-053: `Magnus::force_in` rotates the
+/// -S, KP-053: `Magnus::force_in` rotates the
 /// sub-step midpoint velocity `v − g·h/2` with `g = ctx.gravity`, bit for
 /// bit `magnus_step_force` of that velocity, for zero, default, moon and
 /// sideways gravity and several sub-step lengths.
@@ -899,7 +899,7 @@ fn recorder(s: &mut BallSolver) -> std::sync::Arc<std::sync::Mutex<Vec<GravityCa
     log
 }
 
-/// SPEC §4 Subphase 2.7 / 2.2-S, KP-053: gravity changed by
+/// -S, KP-053: gravity changed by
 /// `BallSolver::set_gravity` after `register_all` is what the hooks see in
 /// `ForceContext::gravity` (nothing is captured at registration), and the
 /// Magnus hook registered by `register_all` then acts exactly like a plain
@@ -946,7 +946,7 @@ fn set_gravity_after_register_all_reaches_the_hooks() {
     }
 }
 
-/// SPEC §4 Subphase 2.7 / 2.2-S, KP-053: in every sub-step, including
+/// -S, KP-053: in every sub-step, including
 /// ticks split into many sub-steps, `ForceContext::gravity` equals
 /// `config().gravity`, also when the gravity changes between ticks.
 #[test]

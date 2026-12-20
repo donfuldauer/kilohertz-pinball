@@ -1,10 +1,9 @@
 //! The cabinet's backbox (`cabinet.backbox.*`) and the inside art blades
 //! (`cabinet.blade.*`) as millimetre meshes in the cabinet frame with `z`
-//! above the floor (REQ-CAB-001, REQ-CAB-003).
+//! above the floor.
 //!
 //! Every size and position comes from `[backbox]`, `[body]` and `[mount]`;
-//! the only constants are the design values below (docs/DECISIONS.md
-//! "#111 KP-030 — Backbox model: nodes, materials and design values").
+//! the only constants are the design values below.
 //! Not to be confused with `crate::backbox`, the Subphase 5.5 mini
 //! playfield.
 //!

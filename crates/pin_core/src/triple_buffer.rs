@@ -1,4 +1,4 @@
-//! Lock-free triple buffer for the sim → render snapshot hand-off (D7).
+//! Lock-free triple buffer for the sim → render snapshot hand-off.
 //!
 //! Three slots rotate between a single writer and a single reader. The writer
 //! always owns one slot, the reader owns another, and the third ("back") slot is

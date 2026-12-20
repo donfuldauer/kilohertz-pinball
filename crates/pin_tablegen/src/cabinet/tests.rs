@@ -1,5 +1,4 @@
-//! Unit tests of the cabinet generator (REQ-CAB-001, REQ-CAB-003,
-//! REQ-CAB-007): mesh orientation, sections, styles, materials and the
+//! Unit tests of the cabinet generator: mesh orientation, sections, styles, materials and the
 //! error keys.
 
 use super::mesh::{Axis, MeshMm, ccw_profile};
@@ -90,7 +89,7 @@ fn style_variants() -> Vec<CabinetGeometry> {
     out
 }
 
-/// REQ-CAB-001: every part of every style is closed with outward,
+/// Every part of every style is closed with outward,
 /// counter-clockwise faces (positive enclosed volume, winding agrees with
 /// the stored normal) and unit normals.
 #[test]
@@ -175,7 +174,7 @@ fn degenerate_polygons_and_lofts_are_skipped() {
     assert!(glb.uvs.iter().flatten().all(|&u| u == 0.5));
 }
 
-/// D32 art surfaces: UVs cover each body side's (and the front's) outer
+/// Art surfaces: UVs cover each body side's (and the front's) outer
 /// face 0..1 and stay in [0, 1] everywhere.
 #[test]
 fn side_outer_face_uvs_cover_unit_square() {
@@ -203,7 +202,7 @@ fn side_outer_face_uvs_cover_unit_square() {
     }
 }
 
-/// REQ-CAB-007: the shaft's section follows shape and surface; ribs keep
+/// The shaft's section follows shape and surface; ribs keep
 /// the outer size; a tapered leg narrows from `top` to `bottom`.
 #[test]
 fn leg_sections_follow_shape_and_surface() {
@@ -241,7 +240,7 @@ fn leg_sections_follow_shape_and_surface() {
     assert!((tp_b - bottom).abs() < 1e-9);
 }
 
-/// REQ-CAB-007: bracket geometry differs per bracket and bolt style.
+/// Bracket geometry differs per bracket and bolt style.
 #[test]
 fn bracket_geometry_differs_per_style() {
     let base = preset("classic_standard");
@@ -258,7 +257,7 @@ fn bracket_geometry_differs_per_style() {
     }
 }
 
-/// REQ-CAB-007: each foot shape stands on z = 0 and the leveler reaches
+/// Each foot shape stands on z = 0 and the leveler reaches
 /// the shaft bottom; the shapes differ.
 #[test]
 fn leveler_feet_stand_on_the_floor() {
@@ -288,7 +287,7 @@ fn leveler_feet_stand_on_the_floor() {
     }
 }
 
-/// REQ-CAB-007: sRGB to linear (IEC 61966-2-1) and the finish factors.
+/// sRGB to linear (IEC 61966-2-1) and the finish factors.
 #[test]
 fn colours_and_finishes() {
     assert_eq!(
@@ -316,7 +315,7 @@ fn colours_and_finishes() {
     assert_eq!(travel_text(2.5), "2.5");
 }
 
-/// REQ-CAB-007: wood legs are never metallic; the others follow the
+/// Wood legs are never metallic; the others follow the
 /// finish; the 24 materials are in the documented order.
 #[test]
 fn wood_legs_are_not_metallic() {
@@ -516,7 +515,7 @@ fn backbox_parts(g: &CabinetGeometry) -> Vec<(&'static str, Part)> {
     ]
 }
 
-/// REQ-CAB-001: every closed backbox part and both blades, for every
+/// Every closed backbox part and both blades, for every
 /// preset and every front and top profile, face outward with
 /// counter-clockwise windings and unit normals; the display quad faces
 /// the player.
@@ -543,7 +542,7 @@ fn backbox_parts_face_outward_counter_clockwise() {
     }
 }
 
-/// REQ-CAB-003: the face helpers agree: `p` and `uv_of` invert each other,
+/// The face helpers agree: `p` and `uv_of` invert each other,
 /// `v_top` lands on the top surface on every plane, `v_at_z` at its height,
 /// and the front top edge is at `zb + H` (the arch's crown at `u = 0`).
 #[test]
@@ -571,7 +570,7 @@ fn face_helpers_are_consistent() {
     }
 }
 
-/// D32 texture slots: explicit UVs replace the box projection and are
+/// Texture slots: explicit UVs replace the box projection and are
 /// clamped to [0, 1]; a mesh whose UVs no longer match its vertex count
 /// falls back to the box projection.
 #[test]
@@ -595,7 +594,7 @@ fn explicit_uvs_are_clamped_and_used() {
     assert_ne!(glb.uvs[0], [0.0, 0.25]);
 }
 
-/// REQ-CAB-001 section F: the seven backbox and blade materials follow the
+/// Section F: the seven backbox and blade materials follow the
 /// 17 earlier ones, in order, with the documented factors; the grille
 /// follows `trim.metal_finish`.
 #[test]
@@ -626,7 +625,7 @@ fn backbox_materials_follow_the_contract() {
     assert_eq!(NODE_NAMES[N_GRILLES], "cabinet.backbox.grilles");
 }
 
-/// REQ-CAB-001 / G: with no grilles the grilles part is empty and the node
+/// G: with no grilles the grilles part is empty and the node
 /// is written without a mesh; every other node keeps its mesh.
 #[test]
 fn zero_grilles_write_a_mesh_less_node() {
@@ -641,7 +640,7 @@ fn zero_grilles_write_a_mesh_less_node() {
     assert!(json.contains("{\"name\":\"cabinet.backbox.hinge\",\"mesh\":33}"));
 }
 
-/// REQ-CAB-003: a window or an opening that leaves its plate with nothing
+/// A window or an opening that leaves its plate with nothing
 /// is an error naming the key, not an empty node.
 #[test]
 fn a_hole_covering_its_whole_plate_is_an_error() {
@@ -668,7 +667,7 @@ fn a_hole_covering_its_whole_plate_is_an_error() {
     );
 }
 
-/// REQ-CAB-001 (stable list): the first 28 nodes and 17 materials are the
+/// Stable list: the first 28 nodes and 17 materials are the
 /// #110 model byte for byte: written alone they give the FNV-1a hashes
 /// pinned for the three presets before the backbox was added (#110's
 /// `cabinet_bundle.rs` goldens).

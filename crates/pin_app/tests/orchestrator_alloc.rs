@@ -1,4 +1,4 @@
-//! Verification criterion 4 (D5): `SimLoop::run_ticks` does not allocate,
+//! Verification criterion 4: `SimLoop::run_ticks` does not allocate,
 //! checked with a counting global allocator armed only on this thread.
 
 use pin_app::orchestrator::{IdleSim, SimLoop};

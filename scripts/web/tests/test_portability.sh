@@ -1,5 +1,5 @@
 #!/bin/bash
-# #178 KP-084 AC2 (REQ-WEB-026) and the unsupported-host part of AC1 (D43): shell portability of
+# #178 KP-084 AC2 and the unsupported-host part of AC1: shell portability of
 # every scripts/web/*.sh (rewritten from spike S11's test_portability.sh for this repository).
 #   - static: every scripts/web/*.sh starts with #!/bin/sh; no bashism ([[, arrays, `local`,
 #     `echo -e`, `source`, $'..', process substitution, `function`, ==, pipefail); ShellCheck
@@ -362,7 +362,7 @@ for name in $SHELL_LIST; do
     else
       t_row "$name" "build_web.sh --dry-run on Linux" FAIL "rc=$rc $(printf '%s\n' "$out" | tail -n 2)"
     fi
-    # REQ-WEB-012. Only the font pipeline uses compact code on both.
+    # Only the font pipeline uses compact code on both.
     font_args=
     for package in harfrust read-fonts skrifa; do
       knob="profile.release.package.$package.opt-level=\"z\""

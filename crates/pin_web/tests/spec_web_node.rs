@@ -1,6 +1,5 @@
 //! #177 KP-083 Independent Tester: the Node parity check of the real wasm32
-//! engine module (REQ-WEB-002, REQ-WEB-003, REQ-WEB-005, REQ-WEB-006,
-//! REQ-WEB-007; D43; acceptance "20/20 per-tick parity in Node").
+//! engine module (acceptance "20/20 per-tick parity in Node").
 //!
 //! This wrapper generates everything natively into a scratch folder (the
 //! included bundles with `rules.lua` and `rules.wasm`, per table a 60 000-tick
@@ -256,14 +255,14 @@ fn prepare(dir: &Path) -> PathBuf {
     p
 }
 
-/// REQ-WEB-002/003/005/006/007 in Node: 20/20 per-tick parity (3 tables ×
+/// In Node: 20/20 per-tick parity (3 tables ×
 /// {bot60, pat60, mb8} × {Lua, rules.wasm}, the CI fixture, the 600 000-tick
 /// soak), the committed recordings, `alloc_check` allocs=0 for 3 tables × 2
 /// backends over 60 000 ticks, the Lua stream check, the four corpora line
 /// for line, `zip_check` on the hostile set, and a corrupt recording giving
 /// an `ERR` string with the module still usable.
 #[test]
-fn req_web_002_node_parity_20_of_20_and_module_corpora() {
+fn node_parity_20_of_20_and_module_corpora() {
     let require = std::env::var("PIN_REQUIRE_NODE").is_ok_and(|v| v == "1");
     let pkg = match pkg_dir() {
         Ok(p) => p,
@@ -272,7 +271,7 @@ fn req_web_002_node_parity_20_of_20_and_module_corpora() {
                 !require,
                 "PIN_REQUIRE_NODE=1 but the Node check cannot run: {why}"
             );
-            eprintln!("SKIP req_web_002_node_parity (Node parity NOT run): {why}");
+            eprintln!("SKIP node_parity (Node parity NOT run): {why}");
             return;
         }
     };

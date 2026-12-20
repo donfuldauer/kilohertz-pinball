@@ -79,7 +79,7 @@ public sealed class LogDofSink : IDofSink
 /// Hosts the user's installed DirectOutput Framework by reflection: <c>DirectOutput.Pinball</c>
 /// from <c>DirectOutput.dll</c>, driven through <c>Setup(globalConfig, tableName, romName)</c>,
 /// <c>Init()</c>, <c>ReceiveData(char, int, int)</c> and <c>Finish()</c>.
-/// <para><b>Unverified on hardware</b> (D33): CI has no DOF install; only a stand-in assembly with
+/// <para><b>Unverified on hardware</b>: CI has no DOF install; only a stand-in assembly with
 /// the same shape is exercised.</para>
 /// </summary>
 public sealed class ReflectionDofSink : IDofSink
@@ -156,8 +156,8 @@ public sealed class ReflectionDofSink : IDofSink
 
     /// <summary>Calls DOF <c>Setup(globalConfig, SanitizeTableFileName(tableName), romName)</c> and
     /// <c>Init()</c>. DOF treats the table argument as a table <i>file name</i> (it looks for
-    /// table-specific config next to it), and the name comes from the untrusted <c>[meta].name</c>
-    /// (D25), so it is reduced to a bare file name first.</summary>
+    /// table-specific config next to it), and the name comes from the untrusted
+    /// <c>[meta].name</c>, so it is reduced to a bare file name first.</summary>
     /// <param name="romName">ROM name DOF configs key on.</param>
     /// <param name="tableName">Table display name.</param>
     public void Init(string romName, string tableName)

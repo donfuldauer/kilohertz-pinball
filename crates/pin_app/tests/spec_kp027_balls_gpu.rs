@@ -1,10 +1,9 @@
 //! #108 KP-027 Independent Tester GPU spec tests: balls, held balls, the
-//! deck and the backbox (SPEC §7.4 REQ-VIS-001, REQ-VIS-002, REQ-VIS-007;
-//! SPEC Subphase 5.5), brief items 4 (ball orientation), 5 (held balls
+//! deck and the backbox, brief items 4 (ball orientation), 5 (held balls
 //! hidden), 7 (backbox) and the drawn deck that item 1 counts on.
 //!
 //! Every frame goes through `TableRenderer::render_to_image` with the post
-//! chain neutral (no bloom, no motion blur). D30 order: analytic region
+//! chain neutral (no bloom, no motion blur). order: analytic region
 //! assertions (region means and changed-pixel fractions, luminance
 //! variance) first, then luma regression snapshots (`KP027_BLESS=1` on
 //! lavapipe stores them, only after the analytic checks pass). Images are
@@ -78,7 +77,7 @@ fn ball_disc(r: &pin_app::orchestrator::TableRenderer, p: V3, rad: f64) -> Mask 
     Mask::disc(w, h, c, rad * px_per_m(r, p, [1.0, 0.0, 0.0]))
 }
 
-/// Item 4 (REQ-VIS-002, balls): the ball is drawn with its orientation.
+/// Item 4 (balls): the ball is drawn with its orientation.
 /// For every built-in profile, a ball at rest on the Apex Circuit
 /// playfield is rendered with the identity, a 90° turn about table `x`, a
 /// 360° turn, a zero and a non-finite quaternion. Over the ball's disc
@@ -89,7 +88,7 @@ fn ball_disc(r: &pin_app::orchestrator::TableRenderer, p: V3, rad: f64) -> Mask 
 /// ball out (its mean luma at least half the identity's): no non-finite
 /// value reaches the frame.
 #[test]
-fn req_vis_002_ball_orientation_is_drawn() {
+fn ball_orientation_is_drawn() {
     let ctx = gpu();
     let t = Shipped::Apex;
     let v = visuals(t);
@@ -195,7 +194,7 @@ fn req_vis_002_ball_orientation_is_drawn() {
     }
 }
 
-/// Items 5 (acceptance criterion 2, REQ-VIS-007): a ball held in a VUK or
+/// Items 5 (acceptance criterion 2): a ball held in a VUK or
 /// scoop is hidden below the playfield. From bot games of Apex Circuit,
 /// Sky Deck and the grey box, the first capture of each (the snapshot
 /// [`games::HOLD_KEEP_TICKS`] ticks after the ball came to rest in the
@@ -207,7 +206,7 @@ fn req_vis_002_ball_orientation_is_drawn() {
 /// seen (at least half the pixels change, counted over the pixels that are
 /// not clipped white in both the control and the no-ball frame).
 #[test]
-fn req_vis_007_held_ball_is_hidden() {
+fn held_ball_is_hidden() {
     let ctx = gpu();
     let mut failures = Vec::new();
     let mut found = 0;
@@ -289,7 +288,7 @@ fn req_vis_007_held_ball_is_hidden() {
         // pixel clipped to white (every channel above 255 − CHANGE_THR) in
         // both the no-ball frame and the control cannot change by more than
         // CHANGE_THR, whatever is drawn there. The playfield's art under its
-        // clear coat and inserts (REQ-VIS-003) is clipped white around some
+        // clear coat and inserts is clipped white around some
         // holes, where a steel ball's highlight is white too (#427 KP-181).
         let observable = region.minus(&clipped_white(&b).and(&clipped_white(&c)));
         let seen = frac(&observable, &changed(&c, &b, CHANGE_THR));
@@ -363,7 +362,7 @@ fn without_backbox(text: &str) -> String {
     out
 }
 
-/// Item 7 (Subphase 5.5 deliverable 5, REQ-VIS-001): on Feature Lab the
+/// Item 7 (Subphase 5.5 deliverable 5): on Feature Lab the
 /// backglass route shows the backbox scene composited: over the backglass
 /// viewport the luminance variance is higher than with the backbox scene
 /// removed (`[backbox]` deleted from `backglass.toml` in a scratch copy).

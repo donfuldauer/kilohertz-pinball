@@ -6,11 +6,9 @@ two slingshots, three pop bumpers, a left orbit, a layer-2 wireform ramp onto
 an upper deck (layer 1), a VUK that feeds the deck, a magnet with an eddy
 sensor (Powerball detector), a Newton ball, a drop target, a plunger in a
 shooter lane served by a ball dispenser (steel balls and one ceramic
-Powerball), a two-switch trough and the tilt switch. Design notes:
-`docs/DECISIONS.md` "6.0 — grey-box table layout".
+Powerball), a two-switch trough and the tilt switch.
 
-Gate A1 geometry (`docs/DECISIONS.md` "6.0 fix — Gate A1 grey-box
-geometry") places the inlane ends behind the flipper pivots. The right
+Gate A1 geometry places the inlane ends behind the flipper pivots. The right
 inlane now splits from a 31 mm outlane at y 334. Shots outside this divider
 reach the floor below the right flipper and roll to the trough at x 325.
 The left return stays open for balls fed by the launch orbit. The drop
@@ -24,8 +22,7 @@ it return a stray ball to layer 0, and covers at z 80 mm hold a fast ball on
 the wire's level end. The upper deck is at z 50 mm and the Newton ball at
 (330, 450).
 
-Gate A1 play length (`docs/DECISIONS.md` "6.0 fix — grey-box play length
-(Gate A1 median), iteration 3"): the orbit's lower end bends right and ends
+Gate A1 play length (Gate A1 median, iteration 3): the orbit's lower end bends right and ends
 at (85, 615) above the upper-left flipper, so the plunge (which rides the
 orbit top first) comes out in mid-field instead of onto the left inlane;
 `orbit_entry` sits in the orbit's left leg at (38, 700). A guide wall below
@@ -33,7 +30,7 @@ the upper deck's edge drops balls onto `bumper_2`, a short wall closes the
 alcove right of the ramp lane, walls are 90 mm tall and both trough zones
 have radius 36 mm.
 
-REQ-VIS-006 clearance (`docs/DECISIONS.md` "#279 — …" sections): no
+Clearance (#279): no
 layer-0 wall passes under the ramp, its covers or the upper deck. The ramp
 lane has no roof (its top is open under the ramp) and its left wall runs on
 up beside the ramp to y 799. The side rails and the layer-2 floor sit
@@ -54,7 +51,7 @@ committed.
 | File | What |
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout: walls, orbit lane, ramp, upper deck |
-| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm walls; DECISIONS "a1-glass-height — grey-box walls to the glass") |
+| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm walls) |
 | `cabinet.toml` | the cabinet: preset `classic_standard`, no overrides |
 | `table.toml` | base manifest: switches, coils, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes |
 | `rules.lua` | rules (integer only): attract → 3-ball game → game over |

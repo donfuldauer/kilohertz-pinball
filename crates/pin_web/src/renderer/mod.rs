@@ -302,7 +302,7 @@ impl BrowserRenderer {
     }
 }
 
-/// D30 capture on a separate canvas, so an active game and its display state
+/// Capture on a separate canvas, so an active game and its display state
 /// remain untouched. The bundle still goes through the web and clearance limits.
 #[allow(unsafe_code)] // wasm-bindgen export only
 #[wasm_bindgen::prelude::wasm_bindgen]

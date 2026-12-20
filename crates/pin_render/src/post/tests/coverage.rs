@@ -18,7 +18,7 @@ fn camera() -> PbrCamera {
 }
 
 #[test]
-fn req_vis_005_magnification_preserves_a_dark_edge_next_to_a_glint() {
+fn magnification_preserves_a_dark_edge_next_to_a_glint() {
     let Some(ctx) = shared_context_for_tests("magnified glint") else {
         return;
     };

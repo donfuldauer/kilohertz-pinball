@@ -1,29 +1,29 @@
-//! #118 KP-037: SPEC Appendix F.1 on the Apex Circuit v2, judged by the
+//! #118 KP-037: on the Apex Circuit v2, judged by the
 //! expert autoplay bot over 100-game soaks (seed 1, and seeds 2 and 3 for
 //! the exits).
 //!
-//! * `expert_soak_is_clean_and_makes_every_shot` (REQ-TBL-001, F.1 items
-//!   2 and 6): `pin_sim::autoplay::run_soak`, 100 Expert games (seed 1): no
+//! * `expert_soak_is_clean_and_makes_every_shot`: `pin_sim::autoplay::run_soak`, 100 Expert games
+//!   (seed 1): no
 //!   stuck, endless, escaped or non-finite ball, no script error or queue
 //!   overflow, every switch hit, every shot made and both modes started.
 //! * `expert_games_observed` replays the same 100 games tick by tick
 //!   (`apex_support::flow::observe_games`, checked against the soak's final
 //!   state hashes) and checks what the soak report cannot see:
-//!   - F.1 item 2: every declared shot is made from a flipper at least once
+//!   - every declared shot is made from a flipper at least once
 //!     (a flipper touched the ball within `FROM_FLIPPER_MS` before the
 //!     shot's first switch closed);
-//!   - F.1 item 2: of the ramp, orbit and right-orbit exits (`orbit_top`,
+//!   - of the ramp, orbit and right-orbit exits (`orbit_top`,
 //!     `magnet_opto` after `right_orbit_entry`, `ramp_made`, the deck's
 //!     `deck_exit`) none goes down the centre, and every one (100 %, an
-//!     equality, REQ-TBL-001 / F.1 item 2: "every ramp and orbit returns the
+//!     equality: "every ramp and orbit returns the
 //!     ball to an inlane or a flipper") is followed by a flipper touch or an
 //!     inlane rollover before the ball drains: none reaches an outlane, the
 //!     drain or "other" (the counts per outcome are printed; a failure lists
 //!     each offending exit with its game, tick and outcome);
-//!   - REQ-TBL-002: the magnet is energised only while its insert
+//!   - the magnet is energised only while its insert
 //!     (`magnet_lamp`) is lit, and never while a ball is on the plunge path
 //!     (the shooter lane);
-//!   - REQ-VIS-006: no playfield (layer-0) ball is ever under the wire ramp
+//!   - no playfield (layer-0) ball is ever under the wire ramp
 //!     or the upper deck with its top above them (never drawn through them).
 //! * `expert_seed_2_exits` and `expert_seed_3_exits`: the same exit, shot,
 //!   magnet and ramp checks, and a soak with no finding, on the 100-game
@@ -64,7 +64,7 @@ fn run_seed_soak(c: &SoakConfig) -> SoakReport {
     on_big_stack(move || run_soak(&dir, &c).expect("soak runs"))
 }
 
-/// The soak has no failing finding (REQ-TBL-001, F.1 item 6: no
+/// The soak has no failing finding (no
 /// resting places; Gate A2's stuck and endless-ball checks).
 fn assert_clean_soak(r: &SoakReport, seed: u64) {
     for f in &r.findings {
@@ -107,7 +107,7 @@ fn assert_clean_soak(r: &SoakReport, seed: u64) {
     assert_eq!(r.counters.balls_escaped, 0, "seed {seed}: escaped balls");
 }
 
-/// REQ-TBL-001, SPEC Appendix F.1 items 2 and 6 (Gate A2 stuck-ball check):
+/// Gate A2 stuck-ball check:
 /// the 100-game Expert soak ends naturally and covers every
 /// switch, shot and mode.
 #[test]
@@ -141,8 +141,8 @@ fn expert_soak_is_clean_and_makes_every_shot() {
     );
 }
 
-/// The observed-game checks of SPEC Appendix F.1 item 2 (REQ-TBL-001),
-/// REQ-TBL-002 and REQ-VIS-006 on the games of `report` (see the module
+/// The observed-game checks,
+/// on the games of `report` (see the module
 /// docs).
 fn check_observed(seed: u64, report: &SoakReport, stats: &Stats) {
     stats.print(&format!("seed {seed}"));
@@ -197,7 +197,7 @@ fn check_observed(seed: u64, report: &SoakReport, stats: &Stats) {
     );
 }
 
-/// SPEC Appendix F.1 item 2 (REQ-TBL-001), REQ-TBL-002 and REQ-VIS-006 on
+/// On
 /// the seed-1 soak's 100 Expert games (see the module docs).
 #[test]
 fn expert_games_observed() {
@@ -206,7 +206,7 @@ fn expert_games_observed() {
     check_observed(1, report, &stats);
 }
 
-/// SPEC Appendix F.1 items 2 and 6 (REQ-TBL-001) on the 100-game Expert
+/// On the 100-game Expert
 /// soak of `seed`: no finding, and every exit reaches an inlane or a
 /// flipper (the same checks as `expert_games_observed`).
 fn seed_exits(seed: u64) {
@@ -217,13 +217,13 @@ fn seed_exits(seed: u64) {
     check_observed(seed, &report, &stats);
 }
 
-/// REQ-TBL-001 / F.1 item 2: 100 % of exits on the seed-2 soak.
+/// 100 % of exits on the seed-2 soak.
 #[test]
 fn expert_seed_2_exits() {
     seed_exits(2);
 }
 
-/// REQ-TBL-001 / F.1 item 2: 100 % of exits on the seed-3 soak.
+/// 100 % of exits on the seed-3 soak.
 #[test]
 fn expert_seed_3_exits() {
     seed_exits(3);
@@ -383,7 +383,7 @@ fn airborne_powerball_returns_from_the_launch_corner() {
     });
 }
 
-/// REQ-VIS-006. Lofted steel balls reached the playfield *inside* the
+/// Lofted steel balls reached the playfield *inside* the
 /// wireform without passing through the entry zone. Cover both recorded
 /// approaches, the far side of the shooter lane and the other two walls.
 #[test]

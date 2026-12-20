@@ -1,6 +1,6 @@
 //! `pin_audio`: Audio mixer, SSF channel mixer and UDP telemetry output.
 //!
-//! Module directories are pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); each
+//! Module directories are pre-stubbed by Subphase 1.1; each
 //! module names the subphase that owns it.
 //!
 //! * [`mixer`] (Subphase 3.3): three-bus real-time mixer with voice limiting,

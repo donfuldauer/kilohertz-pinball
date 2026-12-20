@@ -1,5 +1,5 @@
 //! `pin_web_audio`: `pin_audio::Mixer` inside a browser AudioWorklet
-//! (REQ-WEB-022, D43, SPEC §2.2 web build).
+//! (web build).
 //!
 //! The crate builds as a `wasm32-unknown-unknown` cdylib with no imports that
 //! exports `memory` and the `pwa_*` C ABI ([`ffi`]), and as an rlib so the

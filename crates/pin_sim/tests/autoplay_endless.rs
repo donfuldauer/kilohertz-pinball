@@ -367,7 +367,7 @@ fn greybox() -> std::path::PathBuf {
 /// original 2.9 bot: press at the prediction, late-only reaction draw).
 /// fix-2.9-bot-timing changed the shared default timing, which replays a
 /// different game for every seed; the legacy settings keep the pinned trap
-/// games reproducible (docs/decisions/2026-11-18-fix-2.9-bot-timing.md).
+/// games reproducible.
 fn greybox_game(
     bundle: &std::path::Path,
     game: u32,
@@ -409,14 +409,14 @@ fn greybox_game(
 /// and 756 are named: the bumper loop as EndlessBall at the 300 s default age
 /// limit (before the cap), the sling pocket as StuckBall through the
 /// displacement test. Game 6 now pins the VUK eject scatter breaking the
-/// VUK <-> deck loop (user ruling A3; DECISIONS "w7pre-vuk-scatter"). The #211
+/// VUK <-> deck loop (user ruling A3). The #211
 /// Newton end-stop rest rule moved game 6's end tick 82_935 -> 84_586 and the
 /// sling pocket from game 763 to 756 (the old game 763 now drains to game_over
 /// at tick 46_037 with no findings). The KP-147 in-skin guide cast step
 /// bound (#330) moved game 6's end tick 84_586 -> 53_534, the bumper loop
 /// from game 82 to 21 and the sling pocket from game 756 to 29 (the old
-/// games 82 and 756 now end game_over with no findings; DECISIONS.md
-/// "KP-147"). With the calibrated flipper stroke (#277), games 21 and
+/// games 82 and 756 now end game_over with no findings). With the calibrated flipper stroke
+/// (#277), games 21 and
 /// 29 drain at ticks 45_734 and 81_631. In the same seed-1 legacy soak,
 /// game 76 repeats the bumper loop and game 186 wedges in the sling.
 /// The single-stroke pop and resting-leaf sensor (#499) let all three
@@ -465,8 +465,8 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 // 82_935 before the #211 Newton end-stop rest rule, 84_586
                 // before the KP-147 in-skin guide cast step bound and 53_534
                 // before the #277 coil retune, then 97_843 before #499.
-                // Changed by user ruling A3 (VUK eject scatter, DECISIONS
-                // "w7pre-vuk-scatter"). Before the scatter, every eject was
+                // Changed by user ruling A3 (VUK eject scatter). Before the scatter, every eject
+                // was
                 // identical, the steel ball looped VUK <-> deck to the cap
                 // (MaxTicks) and was named as one EndlessBall ("vuk_sw x").
                 // With the scatter the same seed's ejects differ, the loop

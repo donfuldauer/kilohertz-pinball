@@ -1,4 +1,4 @@
-//! #467 / KP-199, SPEC §§5.1–5.2. Public submit hooks and capture lifetimes.
+//! #467 / KP-199. Public submit hooks and capture lifetimes.
 use super::*;
 use pin_render::pbr::{KeyLight, MAX_LIGHTS, ShadowSettings, ShadowSphere};
 

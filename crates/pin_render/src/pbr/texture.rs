@@ -1,4 +1,4 @@
-//! Material textures (#93 KP-013, REQ-VIS-003, REQ-CAB-002): the image and
+//! Material textures (#93 KP-013): the image and
 //! id types of the textured 3D pass and the GPU-free mip-chain generator.
 //!
 //! Images are tightly packed RGBA8, row 0 = the top row; RGB is
@@ -11,7 +11,7 @@ use crate::gpu::GpuError;
 
 /// Largest side of a material texture accepted by [`generate_mips`] and
 /// [`PbrRenderer::create_material_textures`](super::PbrRenderer::create_material_textures)
-/// whatever the device allows (D25: bundle images are limited to 16384 px).
+/// whatever the device allows (bundle images are limited to 16384 px).
 pub(crate) const MAX_TEXTURE_SIDE: u32 = 16_384;
 
 /// Sampler address mode of a material texture (both axes).
@@ -62,7 +62,7 @@ pub struct MipLevel {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialTexturesId(pub(crate) u32);
 
-/// The full texture set of one textured material (REQ-VIS-004; #94
+/// The full texture set of one textured material (#94
 /// KP-014), for
 /// [`PbrRenderer::create_material_textures_pbr`](super::PbrRenderer::create_material_textures_pbr).
 ///
@@ -72,7 +72,9 @@ pub struct MaterialTexturesId(pub(crate) u32);
 /// `(0, 0)` = the top-left corner, v down as in glTF) and carry their own
 /// [`TextureWrap`]. Each gets a full mip chain ([`generate_mips`]) and a
 /// trilinear sampler (linear magnification, minification and mip filter,
-/// 16x anisotropic filtering).
+/// anisotropy per
+/// [`PbrRenderer::set_anisotropy`](super::PbrRenderer::set_anisotropy),
+/// default none).
 ///
 /// Colour textures (`base_color`, `emissive`) are display-encoded sRGB:
 /// uploaded as `Rgba8UnormSrgb`, mips averaged in linear light. Data
@@ -320,7 +322,7 @@ fn downsample(prev: &MipLevel, srgb: bool, decode: &[f64; 256]) -> MipLevel {
     }
 }
 
-/// The full mip chain of an RGBA8 image (REQ-VIS-003, REQ-CAB-002), on the
+/// The full mip chain of an RGBA8 image, on the
 /// CPU (no adapter needed).
 ///
 /// Level 0 is a copy of the input; level `k` is `max(1, ⌊w / 2^k⌋)` ×
@@ -371,7 +373,7 @@ pub fn generate_mips(
 
 #[cfg(test)]
 mod tests {
-    //! `generate_mips` (REQ-VIS-003, REQ-CAB-002; #93 acceptance 7e).
+    //! `generate_mips` (#93 acceptance 7e).
 
     #[test]
     fn review497_linear_channels_round_half_up() {
@@ -408,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_chain_lengths_and_sizes() {
+    fn chain_lengths_and_sizes() {
         let sizes = |w: u32, h: u32| -> Vec<(u32, u32)> {
             generate_mips(&solid(w, h, [1, 2, 3, 4]), w, h, true)
                 .unwrap()
@@ -430,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_level_zero_is_a_copy() {
+    fn level_zero_is_a_copy() {
         let data: Vec<u8> = (0..3 * 2 * 4).map(|i| i as u8 * 7).collect();
         let chain = generate_mips(&data, 3, 2, true).unwrap();
         assert_eq!(chain[0].rgba8, data);
@@ -438,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_value_space_box_average_exact() {
+    fn value_space_box_average_exact() {
         // 2x2 -> 1x1: plain mean of four texels, rounded half up.
         let data = [
             0, 10, 100, 0, //
@@ -454,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_odd_side_box_footprint() {
+    fn odd_side_box_footprint() {
         // 3x1 -> 1x1: the child covers all three texels equally (nothing
         // dropped).
         let data = [30, 0, 0, 255, 60, 0, 0, 255, 90, 0, 0, 0];
@@ -474,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_one_wide_axis_clamps_to_edge() {
+    fn one_wide_axis_clamps_to_edge() {
         // 1x2 -> 1x1: the single column is reused (clamp to edge).
         let data = [100, 0, 0, 0, 200, 0, 0, 100];
         let chain = generate_mips(&data, 1, 2, false).unwrap();
@@ -482,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_srgb_checker_averages_in_linear_light() {
+    fn srgb_checker_averages_in_linear_light() {
         // 1-pixel black / white checker: linear mean 0.5 -> byte 188, not 127.
         for size in [2u32, 4, 16, 64] {
             let mut data = Vec::new();
@@ -504,14 +506,14 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_srgb_alpha_is_value_space() {
+    fn srgb_alpha_is_value_space() {
         let data = [0, 0, 0, 0, 255, 255, 255, 255];
         let chain = generate_mips(&data, 2, 1, true).unwrap();
         assert_eq!(chain[1].rgba8, vec![188, 188, 188, 128]);
     }
 
     #[test]
-    fn req_vis_003_srgb_hand_computed_value() {
+    fn srgb_hand_computed_value() {
         // 50 and 200: mean of the decoded values, re-encoded.
         let data = [50, 50, 50, 255, 200, 200, 200, 255];
         let chain = generate_mips(&data, 2, 1, true).unwrap();
@@ -521,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_transfer_functions_round_trip() {
+    fn transfer_functions_round_trip() {
         for b in 0..=255u8 {
             assert_eq!(to_byte(linear_to_srgb(decode(b)) * 255.0), b);
         }
@@ -532,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn req_cab_002_invalid_images_are_errors() {
+    fn invalid_images_are_errors() {
         let err = |r: Result<Vec<MipLevel>, GpuError>| {
             assert!(matches!(r, Err(GpuError::InvalidArgument(_))), "{r:?}");
         };
@@ -548,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_003_footprint_weights_sum_to_parent_side() {
+    fn footprint_weights_sum_to_parent_side() {
         for n in 1..64u32 {
             let c = (n / 2).max(1);
             let taps = axis_taps(n, c);
@@ -567,10 +569,10 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004: `MaterialTextureSet::default()` is the empty set with
+    /// `MaterialTextureSet::default()` is the empty set with
     /// unit scales.
     #[test]
-    fn req_vis_004_material_texture_set_default() {
+    fn material_texture_set_default() {
         let d = MaterialTextureSet::default();
         assert!(d.base_color.is_none());
         assert!(d.emissive.is_none());
@@ -583,9 +585,9 @@ mod tests {
         assert!(validate_set_scalars(&d).is_ok());
     }
 
-    /// REQ-VIS-004 (deliverable 8): bad scalars are `InvalidArgument`.
+    /// Deliverable 8: bad scalars are `InvalidArgument`.
     #[test]
-    fn req_vis_004_set_scalars_are_validated() {
+    fn set_scalars_are_validated() {
         let bad = |set: MaterialTextureSet<'_>| {
             let r = validate_set_scalars(&set);
             assert!(matches!(r, Err(GpuError::InvalidArgument(_))), "{set:?}");
@@ -618,11 +620,11 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004 (deliverable 4): byte 128 decodes to exactly 0, 255 to
+    /// Deliverable 4: byte 128 decodes to exactly 0, 255 to
     /// exactly 1, 0 to −1 (clamped); the identity texel is exactly
     /// (0, 0, 1); the scale applies to x and y only.
     #[test]
-    fn req_vis_004_normal_decode_exact_points() {
+    fn normal_decode_exact_points() {
         assert_eq!(decode_normal_texel([128, 128, 255], 1.0), [0.0, 0.0, 1.0]);
         assert_eq!(decode_normal_texel([128, 128, 255], 7.0), [0.0, 0.0, 1.0]);
         assert_eq!(decode_normal_texel([255, 128, 128], 1.0), [1.0, 0.0, 0.0]);
@@ -641,10 +643,10 @@ mod tests {
         assert!((n[0] / n[2] - 2.0).abs() < 1e-6);
     }
 
-    /// REQ-VIS-004: the WGSL `decode_normal` matches the CPU mirror's
+    /// The WGSL `decode_normal` matches the CPU mirror's
     /// formula (the constants appear verbatim in the shader).
     #[test]
-    fn req_vis_004_shader_decode_uses_byte_128_zero() {
+    fn shader_decode_uses_byte_128_zero() {
         let src = include_str!("shaders/forward.wgsl");
         assert!(src.contains("c.xy * 255.0 - vec2<f32>(128.0)"));
         assert!(src.contains("(c.z * 255.0 - 128.0) / 127.0"));
@@ -656,9 +658,9 @@ mod tests {
 
         /// Random sizes and bytes (bounded): never panics; valid inputs give
         /// a well-formed chain whose 1x1 level of a constant image is that
-        /// constant (REQ-CAB-002: untrusted art, R11).
+        /// constant (untrusted art, R11).
         #[test]
-        fn req_cab_002_random_inputs_never_panic(
+        fn random_inputs_never_panic(
             w in 0u32..40,
             h in 0u32..40,
             bytes in proptest::collection::vec(any::<u8>(), 0..7000),
@@ -682,7 +684,7 @@ mod tests {
         }
 
         #[test]
-        fn req_vis_003_constant_image_stays_constant(
+        fn constant_image_stays_constant(
             w in 1u32..50,
             h in 1u32..50,
             px in any::<[u8; 4]>(),
@@ -696,10 +698,10 @@ mod tests {
             }
         }
 
-        /// REQ-VIS-004: the decoded normal is unit length, has z >= 0, is
+        /// The decoded normal is unit length, has z >= 0, is
         /// monotonic in each of r and g, and odd about byte 128.
         #[test]
-        fn req_vis_004_normal_decode_properties(
+        fn normal_decode_properties(
             r in any::<u8>(),
             g in any::<u8>(),
             b in any::<u8>(),
@@ -735,8 +737,8 @@ mod tests {
 
 #[cfg(all(test, feature = "gpu-tests"))]
 mod gpu_tests {
-    //! The textured 3D pass on a real adapter (REQ-VIS-003, REQ-CAB-002;
-    //! #93 acceptance 7a–7d, 7f), D30 order: analytic pixel assertions,
+    //! The textured 3D pass on a real adapter (#93 acceptance 7a–7d, 7f), order: analytic pixel
+    //! assertions,
     //! then sample images for the visual checklist (written to the cargo
     //! target directory, never the repository). SKIP without an adapter
     //! unless PIN_REQUIRE_GPU=1.
@@ -908,13 +910,13 @@ mod gpu_tests {
         path
     }
 
-    /// 7a (REQ-VIS-003): a 2×2 sRGB colour checker (64² texels, flat
+    /// 7a: a 2×2 sRGB colour checker (64² texels, flat
     /// blocks) on a face-on quad under one light: each quadrant's interior
     /// mean = decoded albedo × I / (π d²) within 3 %; texel block (0, 0)
     /// appears top-left. Repeated with MSAA ×4.
     #[test]
-    fn req_vis_003_checker_quadrants_match_analytic_lighting() {
-        let Some(ctx) = gpu("req_vis_003_checker_quadrants_match_analytic_lighting") else {
+    fn checker_quadrants_match_analytic_lighting() {
+        let Some(ctx) = gpu("checker_quadrants_match_analytic_lighting") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -962,13 +964,13 @@ mod gpu_tests {
         }
     }
 
-    /// 7b (REQ-VIS-003, REQ-CAB-002): an emissive texture, black
+    /// 7b: an emissive texture, black
     /// environment, no lights, draw emissive 0, scale s: every interior
     /// pixel = decoded value × s (1 % plus f16 rounding); with a draw
     /// emissive e as well, every interior pixel = e + decoded × s.
     #[test]
-    fn req_vis_003_emissive_texture_adds_decoded_value_times_scale() {
-        let Some(ctx) = gpu("req_vis_003_emissive_texture_adds_decoded_value_times_scale") else {
+    fn emissive_texture_adds_decoded_value_times_scale() {
+        let Some(ctx) = gpu("emissive_texture_adds_decoded_value_times_scale") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1027,15 +1029,17 @@ mod gpu_tests {
     /// compressed direction. Green is solid to catch sampling dropouts.
     /// The plain sampled path (no cabinet lighting) blurs the strokes to
     /// 0.5 with isotropic trilinear filtering; on a GPU adapter the
-    /// material sampler's 16x hardware anisotropy resolves them instead
-    /// (each pixel shows its own stroke: 0 or 1). The cabinet path keeps
-    /// its own filter.
+    /// table renderers' anisotropy ([`adapter_anisotropy`](super::super::adapter_anisotropy): 16x hardware
+    /// anisotropy) resolves them instead (each pixel shows its own stroke:
+    /// 0 or 1). The cabinet path keeps its own filter.
     #[test]
-    fn req_vis_003_oblique_print_keeps_detail_on_the_short_axis() {
+    fn oblique_print_keeps_detail_on_the_short_axis() {
         let Some(ctx) = gpu("oblique_print") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
+        let level = super::super::adapter_anisotropy(&ctx.adapter_info());
+        assert_eq!(r.set_anisotropy(u32::from(level)), level);
         let mesh = upload_uv_quad(&mut r, 1.0);
         let cam = camera_at(0.5 * SIZE as f32 / (64. * (FOV_DEG.to_radians() * 0.5).tan()));
         let data: Vec<_> = (0..512_u32)
@@ -1080,13 +1084,13 @@ mod gpu_tests {
         }
     }
 
-    /// 7c (REQ-VIS-003): a minified 1-pixel black / white checker (512²
+    /// 7c: a minified 1-pixel black / white checker (512²
     /// texels on 16×16 pixels, 32 texels per pixel), as emissive
     /// and as lit base colour: region mean 0.5 ± 2 % of the decoded-white
     /// expectation and every 4×4 sub-block within 2 % of the mean.
     #[test]
-    fn req_vis_003_minified_checker_is_uniform_mid_grey() {
-        let Some(ctx) = gpu("req_vis_003_minified_checker_is_uniform_mid_grey") else {
+    fn minified_checker_is_uniform_mid_grey() {
+        let Some(ctx) = gpu("minified_checker_is_uniform_mid_grey") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1159,11 +1163,11 @@ mod gpu_tests {
         COLOURS[usize::from(u >= 0.5) + 2 * usize::from(v >= 0.5)]
     }
 
-    /// 7d (REQ-VIS-003, REQ-CAB-002): UVs over `[0, 2]²`: Repeat shows 2×2
+    /// 7d: UVs over `[0, 2]²`: Repeat shows 2×2
     /// tiles, Clamp one tile and the edge texels past 1.
     #[test]
-    fn req_cab_002_repeat_tiles_and_clamp_extends_edges() {
-        let Some(ctx) = gpu("req_cab_002_repeat_tiles_and_clamp_extends_edges") else {
+    fn repeat_tiles_and_clamp_extends_edges() {
+        let Some(ctx) = gpu("repeat_tiles_and_clamp_extends_edges") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1207,15 +1211,15 @@ mod gpu_tests {
         }
     }
 
-    /// Deliverable 3 (REQ-VIS-003): the material sampler magnifies
+    /// Deliverable 3: the material sampler magnifies
     /// linearly in linear light. A 2×2 sRGB texture (Clamp) stretched over
     /// the quad: the corner regions (UV < 0.25 or > 0.75 on both axes) are
     /// flat at the decoded texel, the quad centre is the mean of the four
     /// decoded texels (filtering after the sRGB decode), and the rest of a
     /// quadrant is a ramp, not flat.
     #[test]
-    fn req_vis_003_linear_magnification_of_a_2x2_texture() {
-        let Some(ctx) = gpu("req_vis_003_linear_magnification_of_a_2x2_texture") else {
+    fn linear_magnification_of_a_2x2_texture() {
+        let Some(ctx) = gpu("linear_magnification_of_a_2x2_texture") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1264,13 +1268,13 @@ mod gpu_tests {
         save(&img, "kp013_magnified_2x2.png", 1.0);
     }
 
-    /// 7f (REQ-VIS-003): with no textures bound, `render_textured_to_image`
+    /// 7f: with no textures bound, `render_textured_to_image`
     /// with all `None` is bit for bit `render_to_image` (24-byte and UV
     /// meshes, opaque, double-sided, mirrored, transparent), also after
     /// material textures exist and with MSAA.
     #[test]
-    fn req_vis_003_untextured_output_is_byte_identical() {
-        let Some(ctx) = gpu("req_vis_003_untextured_output_is_byte_identical") else {
+    fn untextured_output_is_byte_identical() {
+        let Some(ctx) = gpu("untextured_output_is_byte_identical") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1336,8 +1340,8 @@ mod gpu_tests {
     /// pipelines families), and a default material (no images, scale 0)
     /// renders like the untextured draw within f16 rounding.
     #[test]
-    fn req_vis_003_textured_draw_variants_render() {
-        let Some(ctx) = gpu("req_vis_003_textured_draw_variants_render") else {
+    fn textured_draw_variants_render() {
+        let Some(ctx) = gpu("textured_draw_variants_render") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
@@ -1398,10 +1402,10 @@ mod gpu_tests {
     }
 
     /// Creation and encode errors are `InvalidArgument`, never a panic, and
-    /// nothing is recorded (REQ-CAB-002: untrusted bundle art, R11).
+    /// nothing is recorded (untrusted bundle art, R11).
     #[test]
-    fn req_cab_002_invalid_inputs_are_errors() {
-        let Some(ctx) = gpu("req_cab_002_invalid_inputs_are_errors") else {
+    fn invalid_inputs_are_errors() {
+        let Some(ctx) = gpu("invalid_inputs_are_errors") else {
             return;
         };
         let mut r = PbrRenderer::new(ctx, 16, 16).unwrap();

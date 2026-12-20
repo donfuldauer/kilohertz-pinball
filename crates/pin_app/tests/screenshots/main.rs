@@ -1,4 +1,4 @@
-//! REQ-GATE-001, Appendix F.4. The screenshot is copied from the SDL swapchain
+//! The screenshot is copied from the SDL swapchain
 //! texture that is presented, before presentation hands it to the compositor.
 //!
 //! Linux captures run on X11 (Xvfb) with lavapipe; Windows captures run on

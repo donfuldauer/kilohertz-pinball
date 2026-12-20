@@ -1,12 +1,12 @@
-# Built-in part styles and rubber-ring sizes shipped with the engine (SPEC Appendix A.5,
-# REQ-BUILD-003). Units: mm.
+# Built-in part styles and rubber-ring sizes shipped with the engine (the [[part_styles]]
+# schema). Units: mm.
 #
 # Every kind has a default style whose id is the kind's name and which has no `base`; every
 # other style of that kind starts from it. A table's [[part_styles]] entry with the same id
 # overrides a style here field by field.
 #
-# The defaults reproduce what the table generator does today (docs/DECISIONS.md "#90 KP-010 —
-# Built-in library and style names"): posts, walls and lane guides leave `height` unset, which
+# The defaults reproduce what the table generator does today (#90 KP-010, the built-in
+# library and style names): posts, walls and lane guides leave `height` unset, which
 # means the playfield's `wall_height`; post material `steel` (a layout post with
 # `rubber = true` plays as `rubber`, its own key wins); lane guides and wireforms `steel`, a
 # wireform tube 1.5 mm in radius with 8 sides; walls `wood` and decks `acrylic` (a layout

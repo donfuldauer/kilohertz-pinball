@@ -1,6 +1,6 @@
 //! #96 KP-016 independent spec tests (GPU): analytic image checks of ball
 //! contact shadows and the PCF shadow map of the room key light
-//! (REQ-VIS-004, docs/SPEC.md §7.4: "shadows from the room key light and the
+//! ("shadows from the room key light and the
 //! GI onto the playfield (the ball casts a visible contact shadow)").
 //!
 //! Issue acceptance (verbatim):
@@ -10,7 +10,7 @@
 //!   lies within 2 px of the analytic projection at 1080p."
 //! - "Shadows off is byte-identical to today."
 //!
-//! Image policy D30 step (a) only: analytic pixel assertions (region means,
+//! Image policy step (a) only: analytic pixel assertions (region means,
 //! luminance ratios, edge positions computed from the camera maths); no
 //! stored snapshots.
 //!
@@ -375,14 +375,14 @@ fn render_ball(sc: &mut BallScene, ctx: &GpuContext, view: &View, s: ShadowSetti
     render(ctx, &mut sc.renderer, view, &draws, &[], Environment::BLACK)
 }
 
-/// REQ-VIS-004, issue acceptance 1 (brief test 4): a white ball resting on
+/// Issue acceptance 1 (brief test 4): a white ball resting on
 /// a white floor, key light straight down (irradiance 3), shadows and
 /// contact shadows on: the floor directly under the ball is at least 30 %
 /// darker than a reference region 5 ball radii away. With shadows disabled
 /// (key light still set) the two regions are equal within 1 %, and the
 /// reference matches the analytic E / pi of a white Lambert floor.
 #[test]
-fn req_vis_004_ball_contact_shadow_is_at_least_30_percent_darker() {
+fn ball_contact_shadow_is_at_least_30_percent_darker() {
     let ctx = need_gpu!();
     let view = ball_view();
     let mut sc = ball_scene(ctx, view.w, view.h);
@@ -428,14 +428,14 @@ fn req_vis_004_ball_contact_shadow_is_at_least_30_percent_darker() {
     );
 }
 
-/// REQ-VIS-004, issue acceptance 1 "with a smooth falloff" (brief test 5):
+/// Issue acceptance 1 "with a smooth falloff" (brief test 5):
 /// along the floor ray from the shadow under the ball outward (the image
 /// column through x = 0, walking toward the camera), luminance is
 /// non-decreasing within 1 % noise, no adjacent pixel step exceeds 15 % of
 /// the unshadowed luminance, and it reaches 98 % of the reference
 /// luminance within 6 ball radii.
 #[test]
-fn req_vis_004_ball_contact_shadow_falls_off_smoothly() {
+fn ball_contact_shadow_falls_off_smoothly() {
     let ctx = need_gpu!();
     let view = ball_view();
     let mut sc = ball_scene(ctx, view.w, view.h);
@@ -497,13 +497,13 @@ fn req_vis_004_ball_contact_shadow_falls_off_smoothly() {
     }
 }
 
-/// REQ-VIS-004 (brief test 11): the contact term has finite reach: a ball
+/// Brief test 11: the contact term has finite reach: a ball
 /// 8 radii away from the measured floor region (key light vertical) leaves
 /// that region within 1 % of the no-ball render. Run under
 /// `Environment::BLACK` and under `Environment::STUDIO` (so the ambient
 /// contact-occlusion term is exercised too).
 #[test]
-fn req_vis_004_far_ball_does_not_darken() {
+fn far_ball_does_not_darken() {
     let ctx = need_gpu!();
     let view = View::new(
         [0.0, 0.0, 0.3],
@@ -708,14 +708,14 @@ fn analytic_edge(view: &View) -> (f32, f32) {
     (c, c1 - c)
 }
 
-/// REQ-VIS-004, issue acceptance 2 (brief test 6): at 1920 x 1080 a 0.20 x
+/// Issue acceptance 2 (brief test 6): at 1920 x 1080 a 0.20 x
 /// 0.20 x 0.10 m box on a white floor, key light travelling along
 /// normalise([0.5, 0, -1]) (map 4096, footprint radius 0.5 m centred on the
 /// box), casts a shadow whose 50 % edge lies within 2.0 px of the analytic
 /// projection x = 0.10 + 0.10 * 0.5 = 0.15 m, for Hard, Pcf3x3 and Pcf5x5.
 /// The shadow is dark and the lit floor matches E cos(theta) / pi.
 #[test]
-fn req_vis_004_box_shadow_edge_within_2px_of_analytic_at_1080p() {
+fn box_shadow_edge_within_2px_of_analytic_at_1080p() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -758,13 +758,13 @@ fn req_vis_004_box_shadow_edge_within_2px_of_analytic_at_1080p() {
     }
 }
 
-/// REQ-VIS-004 (brief test 7): PCF softens the edge without moving it: the
+/// Brief test 7: PCF softens the edge without moving it: the
 /// 10 %-90 % edge width satisfies Hard < Pcf3x3 < Pcf5x5, and the 50 %
 /// crossing moves by at most 0.25 px between the three filters (map texel
 /// no larger than 1 px: 4096 texels over 1 m is 0.244 mm, under 1 px of
 /// about 0.28 mm).
 #[test]
-fn req_vis_004_pcf_widens_edge_without_moving_it() {
+fn pcf_widens_edge_without_moving_it() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -797,10 +797,10 @@ fn req_vis_004_pcf_widens_edge_without_moving_it() {
     }
 }
 
-/// REQ-VIS-004 (brief test 8): the map_size knob: with Pcf3x3 and a 0.5 m
+/// Brief test 8: the map_size knob: with Pcf3x3 and a 0.5 m
 /// footprint radius, the edge is wider at map_size 256 than at 2048.
 #[test]
-fn req_vis_004_smaller_map_gives_wider_edge() {
+fn smaller_map_gives_wider_edge() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -836,12 +836,12 @@ fn req_vis_004_smaller_map_gives_wider_edge() {
     );
 }
 
-/// REQ-VIS-004 (brief test 9): the off switch: `ShadowSettings::OFF` with
+/// Brief test 9: the off switch: `ShadowSettings::OFF` with
 /// the key light set casts no shadow: the floor columns through the box's
 /// shadow position are uniform within 0.5 % and equal (within 0.5 %) the
 /// lit floor of a floor-only render, which matches E cos(theta) / pi.
 #[test]
-fn req_vis_004_off_switch_casts_no_shadow() {
+fn off_switch_casts_no_shadow() {
     let ctx = need_gpu!();
     let view = box_view();
     let mut sc = box_scene(ctx);
@@ -889,13 +889,13 @@ fn top_view(n: u32) -> View {
     )
 }
 
-/// REQ-VIS-004 (brief test 10): no shadow acne: a flat floor only, key
+/// Brief test 10: no shadow acne: a flat floor only, key
 /// light at 45 degrees elevation, map 2048, footprint radius 0.5 m, default
 /// biases (`ShadowSettings::OFF` with `enabled: true`): a 200 x 200 pixel
 /// patch has relative standard deviation below 1 %, no pixel below 90 % of
 /// the mean, and the mean within 1 % of the same render with shadows off.
 #[test]
-fn req_vis_004_flat_floor_has_no_acne() {
+fn flat_floor_has_no_acne() {
     let ctx = need_gpu!();
     let view = top_view(512);
     let mut renderer = PbrRenderer::new(ctx, view.w, view.h).expect("renderer");
@@ -1001,7 +1001,7 @@ fn assert_bit_equal(a: &HdrImage, b: &HdrImage, what: &str) {
     }
 }
 
-/// REQ-VIS-004, issue acceptance 3 "Shadows off is byte-identical to today"
+/// Issue acceptance 3 "Shadows off is byte-identical to today"
 /// (brief test 12): a fixed scene (opaque and transparent draws, point
 /// lights, default environment) rendered by a renderer that was never
 /// configured is bit-identical (every f32 `to_bits`) to fresh renderers
@@ -1009,7 +1009,7 @@ fn assert_bit_equal(a: &HdrImage, b: &HdrImage, what: &str) {
 /// light and no spheres; and a key light whose direction is zero or
 /// non-finite (ignored), with shadows off and on.
 #[test]
-fn req_vis_004_shadows_off_is_byte_identical() {
+fn shadows_off_is_byte_identical() {
     let ctx = need_gpu!();
     let (mut base_r, draws) = byte_scene(ctx);
     let base = byte_render(ctx, &mut base_r, &draws);
@@ -1078,11 +1078,11 @@ fn req_vis_004_shadows_off_is_byte_identical() {
     }
 }
 
-/// REQ-VIS-004 (brief test 13): settings round-trip: a fresh renderer
+/// Brief test 13: settings round-trip: a fresh renderer
 /// reports `ShadowSettings::OFF`; `set_shadow_settings(s)` then
 /// `shadow_settings() == s.clamped()` for in-range and out-of-range values.
 #[test]
-fn req_vis_004_settings_round_trip_through_renderer() {
+fn settings_round_trip_through_renderer() {
     let ctx = need_gpu!();
     let mut r = PbrRenderer::new(ctx, 16, 16).expect("renderer");
     assert_eq!(r.shadow_settings(), ShadowSettings::OFF);
@@ -1122,13 +1122,13 @@ fn req_vis_004_settings_round_trip_through_renderer() {
     }
 }
 
-/// REQ-VIS-004 (brief test 14): passing more than `MAX_SHADOW_SPHERES`
+/// Brief test 14: passing more than `MAX_SHADOW_SPHERES`
 /// spheres does not panic and renders bit-identically to passing exactly
 /// the first `MAX_SHADOW_SPHERES`. The first 16 lie far outside the view;
 /// the 4 extra ones sit on the visible floor, and on their own they do
 /// darken it (so dropping them is observable).
 #[test]
-fn req_vis_004_spheres_beyond_cap_are_ignored() {
+fn spheres_beyond_cap_are_ignored() {
     let ctx = need_gpu!();
     let view = View::new(
         [0.0, 0.0, 0.3],

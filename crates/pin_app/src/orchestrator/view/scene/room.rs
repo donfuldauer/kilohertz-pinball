@@ -459,7 +459,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn req_view_004_fixtures_are_clear_and_lamp_pools_are_local() {
+    fn fixtures_are_clear_and_lamp_pools_are_local() {
         let f = fixtures(0., 2.);
         let again = fixtures(0., 2.);
         assert_eq!(f.dark, again.dark);

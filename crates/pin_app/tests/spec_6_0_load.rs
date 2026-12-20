@@ -89,7 +89,7 @@ fn run_headless_with_runs_the_real_sim() {
     let sim = load_validated(&fixture("fits"), SimConfig::default()).expect("loads");
     assert_eq!(run_headless_with(sim, 1), Ok(1));
     let sim = load_validated(&fixture("fits"), SimConfig::default()).expect("loads");
-    // 60 s of simulated time returns without real-time pacing (D8: no
+    // 60 s of simulated time returns without real-time pacing (no
     // wall-clock assertion; a paced loop shows up as a hung test).
     assert_eq!(run_headless_with(sim, 60_000), Ok(60_000));
 }

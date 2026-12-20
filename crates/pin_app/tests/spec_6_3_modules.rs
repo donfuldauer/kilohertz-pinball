@@ -630,7 +630,7 @@ fn the_workflow_reader_needs_a_real_cmp_of_the_rebuilt_file() {
 }
 
 /// Where a rebuild put its module: `out` itself when it is a file, else
-/// `out/rules.wasm` (see docs/decisions/2026-11-19-6.3-tester.md).
+/// `out/rules.wasm`.
 fn rebuilt_module(out: &Path) -> PathBuf {
     if out.is_dir() {
         out.join("rules.wasm")

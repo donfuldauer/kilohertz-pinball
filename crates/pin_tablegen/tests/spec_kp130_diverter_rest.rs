@@ -1,4 +1,4 @@
-//! REQ-VIS-002 / REQ-VIS-006 (SPEC §7.4, issue #281, KP-130), Independent
+//! (issue #281, KP-130), Independent
 //! Tester, black box. O2: `mech_visual` draws a diverter's blade at rest
 //! where the simulation has it: equal to the union of the `<id>.off`
 //! colliders (enabled at rest); with only `<id>.on` or bare `<id>`
@@ -104,9 +104,9 @@ fn assert_nothing_in_the_way(nodes: &[MechNode], rs: &[&Ribbon], z: f64, what: &
     }
 }
 
-/// REQ-VIS-002: `.off` colliders only: the blade equals their union.
+/// `.off` colliders only: the blade equals their union.
 #[test]
-fn req_vis_002_diverter_blade_equals_the_off_colliders() {
+fn diverter_blade_equals_the_off_colliders() {
     for a in ANG {
         for count in [1usize, 2, 3] {
             let off: Vec<Ribbon> = (0..count)
@@ -125,10 +125,10 @@ fn req_vis_002_diverter_blade_equals_the_off_colliders() {
     }
 }
 
-/// REQ-VIS-006: `.on` only, bare `<id>` only, and `.on` + bare: the blade
+/// `.on` only, bare `<id>` only, and `.on` + bare: the blade
 /// exists and is moving but nothing of the mech stands in the ball's path.
 #[test]
-fn req_vis_006_diverter_with_only_on_or_bare_colliders_draws_nothing_in_the_path() {
+fn diverter_with_only_on_or_bare_colliders_draws_nothing_in_the_path() {
     for a in ANG {
         for names in [
             vec![format!("{ID}.on")],
@@ -150,10 +150,10 @@ fn req_vis_006_diverter_with_only_on_or_bare_colliders_draws_nothing_in_the_path
     }
 }
 
-/// REQ-VIS-002: `.on` and `.off` together: the blade equals the `.off` set
+/// `.on` and `.off` together: the blade equals the `.off` set
 /// only, not the union with `.on`.
 #[test]
-fn req_vis_002_diverter_with_on_and_off_draws_the_off_set_only() {
+fn diverter_with_on_and_off_draws_the_off_set_only() {
     for a in ANG {
         let on = ribbon(&format!("{ID}.on"), 0, -60.0, a);
         let off = ribbon(&format!("{ID}.off"), 1, 40.0, a + 40.0);
@@ -177,10 +177,10 @@ fn req_vis_002_diverter_with_on_and_off_draws_the_off_set_only() {
     }
 }
 
-/// REQ-VIS-002: no bound collider: a flush plate whose width follows the
+/// No bound collider: a flush plate whose width follows the
 /// mech's `length` (default 40 mm), moving.
 #[test]
-fn req_vis_002_diverter_without_colliders_is_a_flush_plate_of_length() {
+fn diverter_without_colliders_is_a_flush_plate_of_length() {
     for a in [0.0, 90.0] {
         let extent = |length: Option<f32>| {
             let mut d = def(MechKind::Diverter, a);
@@ -215,10 +215,10 @@ fn req_vis_002_diverter_without_colliders_is_a_flush_plate_of_length() {
     }
 }
 
-/// REQ-VIS-002: a gate draws the union of its `<id>` and `<id>.on`
+/// A gate draws the union of its `<id>` and `<id>.on`
 /// colliders and ignores `<id>.off`.
 #[test]
-fn req_vis_002_gate_flap_is_the_union_of_bare_and_on_and_ignores_off() {
+fn gate_flap_is_the_union_of_bare_and_on_and_ignores_off() {
     for a in ANG {
         let bare = ribbon(ID, 0, -50.0, a);
         let on = ribbon(&format!("{ID}.on"), 1, 30.0, a + 25.0);

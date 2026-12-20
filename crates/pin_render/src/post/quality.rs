@@ -1,4 +1,4 @@
-//! Shared render budgets for native and browser players (REQ-VIS-005).
+//! Shared render budgets for native and browser players.
 
 use super::{AaMode, PostConfig};
 use crate::pbr::{ShadowDetail, ShadowFilter, ShadowSettings};
@@ -58,7 +58,7 @@ impl RenderQuality {
                 (512, ShadowFilter::Hard, 1024, 256)
             }
             Self::Medium => {
-                post.aa = AaMode::Fxaa;
+                post.aa = AaMode::PostAa;
                 post.bloom.max_levels = 4;
                 post.motion_blur.samples = 8;
                 (1024, ShadowFilter::Pcf3x3, 2048, 512)
@@ -99,7 +99,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn req_vis_005_quality_budgets() {
+    fn quality_budgets() {
         let [low, medium, high] = RenderQuality::ALL.map(RenderQuality::settings);
         let lean = crate::gpu::LeanQuality::lean();
         assert_eq!(low.render_scale, lean.render_scale);
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(high.post.aa.samples(), 4);
         // The automatic preset on real GPUs gets the post filter (one PBR
         // sample); Low stays without anti-aliasing.
-        assert_eq!(medium.post.aa, AaMode::Fxaa);
+        assert_eq!(medium.post.aa, AaMode::PostAa);
         assert_eq!(medium.post.aa.samples(), 1);
         assert_eq!(low.post.aa, AaMode::Off);
         // Playfield shadow detail on Medium and High only.

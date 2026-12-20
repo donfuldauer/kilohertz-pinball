@@ -1,5 +1,5 @@
 #![cfg(feature = "lua")]
-//! KP-072 (#166) black-box spec test, REQ-WEB-005: the `luaL_Buffer` growth
+//! KP-072 (#166) black-box spec test: the `luaL_Buffer` growth
 //! charge (KHZ patch 20, new size / 64) must be platform independent, which
 //! needs `LUAL_BUFFERSIZE` = 1024 on every target. Two behaviours whose budget
 //! edge depends on that charge are pinned to the native reference: a
@@ -29,10 +29,10 @@ fn faults_after(setup: &str, body: &str, n: u64) -> bool {
     faulted
 }
 
-/// REQ-WEB-005: `table.concat` of a 700-byte string runs 2091 iterations and
+/// `table.concat` of a 700-byte string runs 2091 iterations and
 /// faults (budget exceeded) at 2092.
 #[test]
-fn req_web_005_table_concat_700_faults_between_2091_and_2092() {
+fn table_concat_700_faults_between_2091_and_2092() {
     let setup = "local s=string.rep('x',700) local t={s}";
     let body = "local r=table.concat(t)";
     assert!(!faults_after(setup, body, 2091), "2091 iterations must fit");
@@ -42,9 +42,9 @@ fn req_web_005_table_concat_700_faults_between_2091_and_2092() {
     );
 }
 
-/// REQ-WEB-005: `string.rep('y', 900)` runs 1483 iterations and faults at 1484.
+/// `string.rep('y', 900)` runs 1483 iterations and faults at 1484.
 #[test]
-fn req_web_005_string_rep_900_faults_between_1483_and_1484() {
+fn string_rep_900_faults_between_1483_and_1484() {
     let body = "local r=string.rep('y', 900)";
     assert!(!faults_after("", body, 1483), "1483 iterations must fit");
     assert!(faults_after("", body, 1484), "1484 iterations must fault");

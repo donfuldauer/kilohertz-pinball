@@ -1,4 +1,4 @@
-//! Bundle and circuit checks for driven mechanisms (SPEC A.3b).
+//! Bundle and circuit checks for driven mechanisms.
 use super::{LoadedTable, SwitchKind};
 use crate::Vfs;
 use pin_core::schema::motors::{MOTORS_FILE, MotorManifest};

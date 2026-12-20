@@ -1,4 +1,4 @@
-//! REQ-WEB-022: the `pwa_*` C ABI, called as plain Rust: every return code,
+//! The `pwa_*` C ABI, called as plain Rust: every return code,
 //! the statistics, the scheduling rules and native parity of the S6 script.
 
 use std::sync::Arc;
@@ -77,9 +77,9 @@ fn submit(e: *mut Engine, bytes: &[u8]) -> u32 {
     unsafe { pwa_submit(e, n as u32) }
 }
 
-/// REQ-WEB-022: `pwa_new` range checks.
+/// `pwa_new` range checks.
 #[test]
-fn req_web_022_new_ranges() {
+fn new_ranges() {
     assert!(pwa_new(7_999, 128, 64, 64).is_null());
     assert!(pwa_new(384_001, 128, 64, 64).is_null());
     assert!(pwa_new(48_000, 0, 64, 64).is_null());
@@ -93,9 +93,9 @@ fn req_web_022_new_ranges() {
     unsafe { pwa_free(std::ptr::null_mut()) };
 }
 
-/// REQ-WEB-022: a null engine never crashes.
+/// A null engine never crashes.
 #[test]
-fn req_web_022_null_engine() {
+fn null_engine() {
     let n = std::ptr::null_mut();
     unsafe {
         assert!(pwa_stage(n, 4).is_null());
@@ -108,9 +108,9 @@ fn req_web_022_null_engine() {
     }
 }
 
-/// REQ-WEB-022 / D25: every `pwa_register` code and exact budget accounting.
+/// Every `pwa_register` code and exact budget accounting.
 #[test]
-fn req_web_022_register_codes_and_budget() {
+fn register_codes_and_budget() {
     let g = new(48_000, 128, 64, 1); // 1 MiB budget
     let e = g.0;
     assert_eq!(unsafe { pwa_stat(e, 7) }, (1u64 << 20) as f64);
@@ -162,9 +162,9 @@ fn req_web_022_register_codes_and_budget() {
     assert_eq!(&out[40..], &[0.0; 24]);
 }
 
-/// REQ-WEB-022: `pwa_render` null cases and the stats it advances.
+/// `pwa_render` null cases and the stats it advances.
 #[test]
-fn req_web_022_render_and_stats() {
+fn render_and_stats() {
     let g = new(48_000, 64, 4, 1);
     let e = g.0;
     unsafe {
@@ -200,10 +200,10 @@ fn req_web_022_render_and_stats() {
     }
 }
 
-/// REQ-WEB-022: command records: rejects, trailing partial, the 4096 clamp,
+/// Command records: rejects, trailing partial, the 4096 clamp,
 /// a full pending list, and scheduling at past/future/next quanta.
 #[test]
-fn req_web_022_submit_rules() {
+fn submit_rules() {
     let g = new(48_000, 128, 256, 1);
     let e = g.0;
     stage(e, &[1.0; 4]);
@@ -283,11 +283,11 @@ fn native_digest() -> u64 {
     h
 }
 
-/// REQ-WEB-022: the ABI driven like the worklet (PCM staged, every trigger
+/// The ABI driven like the worklet (PCM staged, every trigger
 /// scheduled up front with `at`) equals native `Mixer::render` bit for bit,
 /// and so does the immediate `pwa_trigger` path.
 #[test]
-fn req_web_022_abi_parity_with_native() {
+fn abi_parity_with_native() {
     let native = native_digest();
     for scheduled in [true, false] {
         let g = new(48_000, 128, 64, (DecodeBudget::WEB_BYTES >> 20) as u32);
@@ -327,9 +327,9 @@ fn req_web_022_abi_parity_with_native() {
     println!("native S6 digest: {native:016x}");
 }
 
-/// REQ-WEB-022: the safe wrapper exposes the same engine.
+/// The safe wrapper exposes the same engine.
 #[test]
-fn req_web_022_web_mixer_wrapper() {
+fn web_mixer_wrapper() {
     assert!(WebMixer::new(48_000, 128, 0, 1).is_none());
     let mut m = WebMixer::new(48_000, 128, 8, 1).unwrap();
     assert!(format!("{m:?}").contains("WebMixer"));

@@ -1,10 +1,10 @@
 //! SDL3 platform shell: subsystems, display topology, windows and the
-//! main-thread event pump (PLAN §2.2, §4 Subphase 1.3).
+//! main-thread event pump (§4 Subphase 1.3).
 //!
 //! The main thread owns [`Platform`]. Each iteration it calls
 //! [`Platform::pump`], which blocks in `SDL_WaitEventTimeout` (1 ms by
 //! default), then drains the SDL queue completely (stopping early leaves SDL3's
-//! poll sentinel queued, see DECISIONS 0.1) and hands every event to an
+//! poll sentinel queued) and hands every event to an
 //! [`EventForwarder`]. Cabinet inputs go into the input ring (→ sim thread)
 //! with SDL's nanosecond timestamp; window events go into the window ring
 //! (→ render thread).
@@ -50,7 +50,7 @@ use sdl3::{
     SensorSubsystem, VideoSubsystem,
 };
 
-/// Default timeout of the main-thread wait (PLAN §2.2).
+/// Default timeout of the main-thread wait.
 pub const PUMP_TIMEOUT: Duration = Duration::from_millis(1);
 
 /// Default input ring capacity (events between two sim ticks are few; this
@@ -226,7 +226,7 @@ impl Platform {
         &self.audio
     }
 
-    /// The joystick subsystem (also used to attach virtual cabinets, D31).
+    /// The joystick subsystem (also used to attach virtual cabinets).
     pub fn joystick(&self) -> &JoystickSubsystem {
         &self.joystick
     }

@@ -10,7 +10,7 @@
 //! `release_source(source) -> ArrayVec<CabinetInput, 8>`; at least 256
 //! distinct sources; no allocation after `new()`.
 //!
-//! Spec choices (DECISIONS "6.0-T — HeldInputs spec reading"): source ids
+//! Spec choices: source ids
 //! are arbitrary `u32` values (the capacity is a number of distinct ids, not
 //! an id range); `release_source` returns exactly the inputs whose aggregate
 //! state went from held to released (the release edges to forward), compared
@@ -225,7 +225,7 @@ fn capacity_of_256_distinct_sources() {
 }
 
 // ---------------------------------------------------------------------------
-// Allocation (D5): nothing after `new()`
+// Allocation: nothing after `new()`
 // ---------------------------------------------------------------------------
 
 #[test]

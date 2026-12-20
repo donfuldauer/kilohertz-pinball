@@ -1,10 +1,9 @@
 //! KP-020 / #100 Implementer integration tests: the camera presets on the
-//! four shipped tables (SPEC §7.2 REQ-CAM-001, REQ-CAM-003, REQ-CAM-004,
-//! REQ-CAM-007).
+//! four shipped tables.
 //!
 //! Every check is analytic: keep-set points are projected through the
 //! camera's `view_proj` in `f64` and must land inside NDC `|x|, |y| <= 0.98`
-//! with clip `w > 0` (the 2 % margin of REQ-CAM-007). The keep-sets are
+//! with clip `w > 0` (the 2 % margin). The keep-sets are
 //! built here from the public [`MachineFrame`] fields as the brief defines
 //! them, not from the rig's internals.
 #![allow(clippy::needless_range_loop)]
@@ -29,7 +28,7 @@ use std::sync::OnceLock;
 
 type Mat4 = [[f32; 4]; 4];
 
-/// The five aspects of REQ-CAM-007.
+/// The five aspects.
 const ASPECTS: [(f32, &str); 5] = [
     (16.0 / 9.0, "16:9"),
     (16.0 / 10.0, "16:10"),
@@ -38,7 +37,7 @@ const ASPECTS: [(f32, &str); 5] = [
     (9.0 / 16.0, "9:16"),
 ];
 
-/// REQ-CAM-007 margin: `|NDC| <= 1 - 0.02`.
+/// Margin: `|NDC| <= 1 - 0.02`.
 const LIMIT: f64 = 0.98;
 
 /// A shipped table's plan bounds and pitch (from its validated bundle).
@@ -160,7 +159,7 @@ fn playfield(f: &MachineFrame) -> Vec<[f64; 3]> {
     strip(f, y0, y1)
 }
 
-/// The REQ-CAM-001 keep-set of a static preset (room frame).
+/// The keep-set of a static preset (room frame).
 fn static_keep(f: &MachineFrame, p: CameraPreset) -> Vec<[f64; 3]> {
     let mut k = Vec::new();
     let bb = corners(f.backbox_box).to_vec();
@@ -198,7 +197,7 @@ fn static_keep(f: &MachineFrame, p: CameraPreset) -> Vec<[f64; 3]> {
     k
 }
 
-/// The REQ-CAM-001 keep-set of a following preset with the tracked ball at
+/// The keep-set of a following preset with the tracked ball at
 /// table `ball` (the settled state: follow point = ball).
 fn follow_keep(f: &MachineFrame, p: CameraPreset, ball: [f64; 3]) -> Vec<[f64; 3]> {
     let (y0, y1, l) = plan_len(f);
@@ -368,11 +367,11 @@ fn backbox_out_preset(p: CameraPreset) -> bool {
 
 // ------------------------------------------------------------------ tests
 
-/// REQ-CAM-001: twelve desktop presets in the table's order with its names;
+/// Twelve desktop presets in the table's order with its names;
 /// Custom and Cabinet are not in the desktop cycle; the following presets
 /// are #7, #8, #9.
 #[test]
-fn req_cam_001_desktop_order_and_names() {
+fn desktop_order_and_names() {
     let names: Vec<&str> = CameraPreset::DESKTOP.iter().map(|p| p.name()).collect();
     assert_eq!(
         names,
@@ -405,10 +404,10 @@ fn req_cam_001_desktop_order_and_names() {
     assert!(!CameraPreset::Custom.is_following() && !CameraPreset::Cabinet.is_following());
 }
 
-/// REQ-CAM-001: each of the twelve presets is a distinct view (different
+/// Each of the twelve presets is a distinct view (different
 /// eye, view direction or field of view) on every table at 16:9.
 #[test]
-fn req_cam_001_twelve_distinct_views() {
+fn twelve_distinct_views() {
     for t in tables() {
         let f = frame_of(t);
         let cams: Vec<PbrCamera> = CameraPreset::DESKTOP
@@ -434,13 +433,13 @@ fn req_cam_001_twelve_distinct_views() {
     }
 }
 
-/// REQ-CAM-007 / REQ-CAM-001: every static preset keeps its keep-set inside
+/// Every static preset keeps its keep-set inside
 /// the 2 % margin at the five aspects on the four tables; the near plane
 /// never cuts machine geometry; no NaN; "backbox out of frame" presets keep
 /// the backbox's intrusion within 5 % of the frame height with its
 /// front-face centre outside.
 #[test]
-fn req_cam_007_static_presets_keep_in_frame_on_all_tables_and_aspects() {
+fn static_presets_keep_in_frame_on_all_tables_and_aspects() {
     for t in tables() {
         let f = frame_of(t);
         for p in CameraPreset::DESKTOP.iter().filter(|p| !p.is_following()) {
@@ -467,7 +466,7 @@ fn req_cam_007_static_presets_keep_in_frame_on_all_tables_and_aspects() {
 /// of the print visible. Test the sphere against the top frustum plane
 /// at the orbit, the raised return and the high rollback off the ramp.
 #[test]
-fn req_cam_007_playfield_views_keep_the_raised_ball_in_frame() {
+fn playfield_views_keep_the_raised_ball_in_frame() {
     let f = frame_of(tables().iter().find(|t| t.name == "sky_deck").unwrap());
     for preset in [
         CameraPreset::HighOverhead,
@@ -497,11 +496,11 @@ fn req_cam_007_playfield_views_keep_the_raised_ball_in_frame() {
     }
 }
 
-/// REQ-CAM-001 #6 Close Playfield: where the plan is height-limited it
+/// #6 Close Playfield: where the plan is height-limited it
 /// spans at least 90 % of the frame height, otherwise at least 90 % of the
 /// width.
 #[test]
-fn req_cam_001_close_playfield_fills_the_frame() {
+fn close_playfield_fills_the_frame() {
     for t in tables() {
         let f = frame_of(t);
         for (aspect, an) in ASPECTS {
@@ -522,10 +521,10 @@ fn req_cam_001_close_playfield_fills_the_frame() {
     }
 }
 
-/// REQ-CAM-001 #10 / #11: the three-quarter views look from the named side
+/// #10 / #11: the three-quarter views look from the named side
 /// (the eye is on that side of the playfield centreline).
 #[test]
-fn req_cam_001_three_quarter_views_from_their_side() {
+fn three_quarter_views_from_their_side() {
     for t in tables() {
         let f = frame_of(t);
         let l = CameraRig::static_camera(&f, CameraPreset::LeftThreeQuarter, 16.0 / 9.0);
@@ -535,9 +534,9 @@ fn req_cam_001_three_quarter_views_from_their_side() {
     }
 }
 
-/// REQ-CAM-001 #5: Top-Down looks along the playfield normal.
+/// #5: Top-Down looks along the playfield normal.
 #[test]
-fn req_cam_001_top_down_along_the_normal() {
+fn top_down_along_the_normal() {
     for t in tables() {
         let f = frame_of(t);
         let cam = CameraRig::static_camera(&f, CameraPreset::TopDown, 16.0 / 9.0);
@@ -557,13 +556,13 @@ fn req_cam_001_top_down_along_the_normal() {
     }
 }
 
-/// REQ-CAM-007 for the following presets: settled with the ball at
+/// For the following presets: settled with the ball at
 /// positions across the table, each keeps its keep-set (ball, flipper zone,
 /// 300 mm ring, half playfield and the backbox's lower front edge in the
 /// top third) inside the 2 % margin at the five aspects on the four
 /// tables; near plane clean; Follow Close keeps the backbox out.
 #[test]
-fn req_cam_007_following_presets_keep_in_frame() {
+fn following_presets_keep_in_frame() {
     for t in tables() {
         let f = frame_of(t);
         for p in CameraPreset::DESKTOP.iter().filter(|p| p.is_following()) {
@@ -589,7 +588,7 @@ fn req_cam_007_following_presets_keep_in_frame() {
     }
 }
 
-/// REQ-CAM-001 #8 / REQ-CAM-005 / REQ-CAM-007 (#100 fix 1): the Follow
+/// #8 / (#100 fix 1): the Follow
 /// Close framing (portrait-aware follow window, lowering bounded by the
 /// follow point's height in the frame, dolly in for the rest of the backbox
 /// exclusion) on the four tables, with the ball settled on a 5 × 9 grid
@@ -600,7 +599,7 @@ fn req_cam_007_following_presets_keep_in_frame() {
 /// clean, and (from 9:16 up) the settled ball inside the central 50 %
 /// (|NDC| ≤ 0.5).
 #[test]
-fn req_cam_001_follow_close_framing_sweep() {
+fn follow_close_framing_sweep() {
     let mut aspects: Vec<(f32, String)> =
         ASPECTS.iter().map(|(a, n)| (*a, n.to_string())).collect();
     for i in 0..=10 {
@@ -644,10 +643,10 @@ fn req_cam_001_follow_close_framing_sweep() {
     }
 }
 
-/// REQ-CAM-007: the fit holds at any aspect, not only the five listed
+/// The fit holds at any aspect, not only the five listed
 /// (no per-aspect special case): a sweep of aspects 0.3 .. 4.0.
 #[test]
-fn req_cam_007_aspect_sweep() {
+fn aspect_sweep() {
     let t = &tables()[0];
     let f = frame_of(t);
     for i in 0..=37 {
@@ -663,13 +662,13 @@ fn req_cam_007_aspect_sweep() {
     }
 }
 
-// ------------------------------------------------------------- REQ-CAM-003
+// -------------------------------------------------------------
 
-/// REQ-CAM-003: Custom maps distance, height, pitch, fov and lateral offset
+/// Custom maps distance, height, pitch, fov and lateral offset
 /// as specified (eye at playfield-centre x + offset, front-edge y −
 /// distance, z = height; view pitched down toward +y, no yaw).
 #[test]
-fn req_cam_003_custom_maps_its_parameters() {
+fn custom_maps_its_parameters() {
     for t in tables() {
         let f = frame_of(t);
         let front = room(
@@ -722,10 +721,10 @@ fn req_cam_003_custom_maps_its_parameters() {
     }
 }
 
-/// REQ-CAM-003: out-of-range values are clamped to the documented range;
+/// Out-of-range values are clamped to the documented range;
 /// non-finite values give the default; no input produces a NaN camera.
 #[test]
-fn req_cam_003_custom_clamps_and_rejects_non_finite() {
+fn custom_clamps_and_rejects_non_finite() {
     let f = frame_of(&tables()[0]);
     let d = CustomCameraParams::default();
     let huge = CustomCameraParams {
@@ -772,7 +771,7 @@ fn req_cam_003_custom_clamps_and_rejects_non_finite() {
     assert_keep(&rig.camera(), &playfield(&f), "custom default");
 }
 
-// ------------------------------------------------------------- REQ-CAM-004
+// -------------------------------------------------------------
 
 const ROTATIONS: [ScreenRotation; 4] = [
     ScreenRotation::Deg0,
@@ -800,11 +799,11 @@ fn eyes(f: &MachineFrame) -> Vec<[f32; 3]> {
     ]
 }
 
-/// REQ-CAM-004: the Cabinet preset maps the plan rectangle inside the
+/// The Cabinet preset maps the plan rectangle inside the
 /// frame with the 2 % margin at the five aspects and all four rotations;
 /// the fit is tight on one axis (≥ 95 % of the frame) and centred.
 #[test]
-fn req_cam_004_cabinet_plan_inside_with_margin() {
+fn cabinet_plan_inside_with_margin() {
     for t in tables() {
         let f = frame_of(t);
         for eye in eyes(&f) {
@@ -859,12 +858,12 @@ fn assert_near_clean_plan(cam: &PbrCamera, f: &MachineFrame, ctx: &str) {
     }
 }
 
-/// REQ-CAM-004: a ball above the playfield plane shows parallax from the
+/// A ball above the playfield plane shows parallax from the
 /// eye point: it projects where the ray from the eye through it meets the
 /// plane, not over the point beneath it; a point on the plane projects
 /// exactly at its plan position.
 #[test]
-fn req_cam_004_cabinet_parallax() {
+fn cabinet_parallax() {
     let f = frame_of(&tables()[0]);
     let eye = [0.26f32, -0.25, 0.65];
     let cam = cabinet_cam(&f, eye, ScreenRotation::Deg0, 16.0 / 9.0);
@@ -896,11 +895,11 @@ fn req_cam_004_cabinet_parallax() {
     assert!((n1[0] - 0.5 * (n0[0] + n2[0])).abs() < 1e-5);
 }
 
-/// REQ-CAM-004: the frustum is off-axis (asymmetric) when the eye is not
+/// The frustum is off-axis (asymmetric) when the eye is not
 /// over the plan centre and symmetric when it is; `fov_y` is the
 /// equivalent vertical field of view of the window on the plane.
 #[test]
-fn req_cam_004_cabinet_off_axis_frustum() {
+fn cabinet_off_axis_frustum() {
     let f = frame_of(&tables()[0]);
     let (lo, hi) = f.plan;
     let centre = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.8];
@@ -924,10 +923,10 @@ fn req_cam_004_cabinet_off_axis_frustum() {
     }
 }
 
-/// REQ-CAM-004: Deg90 at aspect 1/a is the Deg0 picture at aspect a turned
+/// Deg90 at aspect 1/a is the Deg0 picture at aspect a turned
 /// 90° clockwise (`(x, y)` → `(y, −x)`); Deg180 turns it by 180°.
 #[test]
-fn req_cam_004_cabinet_rotation_turns_the_picture() {
+fn cabinet_rotation_turns_the_picture() {
     let f = frame_of(&tables()[0]);
     let eye = [0.3f32, -0.2, 0.7];
     for a in [16.0f32 / 9.0, 4.0 / 3.0, 9.0 / 16.0] {
@@ -956,10 +955,10 @@ fn req_cam_004_cabinet_rotation_turns_the_picture() {
     }
 }
 
-/// REQ-CAM-004: a non-finite eye or one at or below the plane is replaced
+/// A non-finite eye or one at or below the plane is replaced
 /// by the default; Cabinet is never in the desktop cycle.
 #[test]
-fn req_cam_004_cabinet_sanitises_the_eye() {
+fn cabinet_sanitises_the_eye() {
     let f = frame_of(&tables()[0]);
     let d = CabinetCameraParams::default();
     for bad in [
@@ -987,7 +986,7 @@ fn req_cam_004_cabinet_sanitises_the_eye() {
 /// R11 / item 9: an unusable pitch, non-finite or degenerate plan bounds
 /// and absurd aspects never produce a NaN camera for any preset.
 #[test]
-fn req_cam_007_untrusted_inputs_never_nan() {
+fn untrusted_inputs_never_nan() {
     let cab = cabinet();
     let plans = [
         ([f32::NAN, 0.0], [0.5, f32::INFINITY]),

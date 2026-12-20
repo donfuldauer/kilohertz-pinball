@@ -6,7 +6,7 @@ use super::RgbaImage;
 use super::faces::{Face, face_font, face_style};
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
-use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, LAST_CHAR};
+use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, FONT_8X16, LAST_CHAR};
 use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
@@ -191,13 +191,24 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         c = in.color * cov;
     } else if (mode >= 4) {
         let tint = in.color.rgb / max(0.00001, in.color.a);
-        var rgb = vec3<f32>(0.0);
-        if (mode < 6) {
-            rgb = mechanical(in.uv,tint,in.params,edge);
+        // Instrument code: kind in the low four bits, 16 added for a
+        // customised cell whose look is in its style texture (`image`).
+        // Without it the unchanged constant path below runs.
+        let code = u32(max(in.params.x, 0.0) + 0.5);
+        let kind = code & 15u;
+        if (kind == 8u) {
+            c = score_lamp(in.uv, in.color, in.params);
         } else {
-            rgb = segmented(in.uv,tint,in.params);
+            var rgb = vec3<f32>(0.0);
+            if (code >= 16u) {
+                rgb = custom_instrument(in.uv,tint,kind,in.params,edge);
+            } else if (mode < 6) {
+                rgb = mechanical(in.uv,tint,in.params,edge);
+            } else {
+                rgb = segmented(in.uv,tint,in.params);
+            }
+            c = vec4<f32>(rgb*in.color.a,in.color.a);
         }
-        c = vec4<f32>(rgb*in.color.a,in.color.a);
     }
     return encode_output(c, globals.srgb);
 }
@@ -253,8 +264,7 @@ impl QuadDraw {
 
 /// Slots of a [`UniformPool`]: distinct uniform contents (viewports /
 /// target sizes) one renderer can draw within one submit before the pool is
-/// replaced by a fresh buffer (DECISIONS "#132 — Persistent display
-/// buffers").
+/// replaced by a fresh buffer.
 pub(super) const UNIFORM_SLOTS: usize = 16;
 
 /// Persistent uniform storage for one renderer: one buffer of
@@ -352,7 +362,7 @@ pub(super) const RING_MAX: usize = 16_384;
 /// this many initialised [`QuadInstance`]s (the real ones, then padding
 /// that is never drawn).
 ///
-/// Why (#312 / #430 KP-183, SPEC §4 Subphase 1.4 deliverable 1, D19): the
+/// Why (#312 / #430 KP-183): the
 /// Khronos validation layer 1.3.275 (synchronization validation) sizes the
 /// read of an instance-rate binding as `vertexCount × stride` from the
 /// binding offset (here `6 ×` the instance stride, the quad's six
@@ -512,7 +522,7 @@ impl RingCursor {
 /// at increasing offsets (`queue.write_buffer`), so the encodes between two
 /// submits each keep their own region. It grows (up to [`RING_MAX`]) until
 /// it holds at least four encodes of the largest draw list seen; a list of
-/// more than `RING_MAX / 4` instances (untrusted scene content, D25) uses a
+/// more than `RING_MAX / 4` instances (untrusted scene content) uses a
 /// per-encode buffer. An encode whose instances equal the previous one's
 /// reuses that region without writing. Every region (and an owned buffer)
 /// holds at least [`MIN_BOUND_INSTANCES`] initialised instances.
@@ -609,34 +619,62 @@ pub(super) struct QuadRenderer {
     scratch: Vec<QuadInstance>,
 }
 
-/// Atlas row of each face's glyphs (faces stacked top to bottom in
-/// [`Face::ALL`] order; the default face first, at row 0).
+/// First atlas row of the 8×16 reel numerals.
+pub(super) const DIGITS_8X16_ROW: u32 = 7;
+
+/// First atlas row of the styled display faces: below the default face
+/// (rows 0..7) and the 8×16 reel numerals.
+const FIRST_FACE_ROW: u32 = DIGITS_8X16_ROW + 16;
+
+/// Atlas row of each face's glyphs: the default face first, at row 0; the
+/// styled faces stacked top to bottom in [`Face::ALL`] order from
+/// [`FIRST_FACE_ROW`].
 pub(super) fn face_rows() -> [(u32, u32, u32); Face::ALL.len()] {
     let mut out = [(5, 7, 0); Face::ALL.len()];
-    let mut y = 0;
+    let mut y = FIRST_FACE_ROW;
     for (i, &f) in Face::ALL.iter().enumerate() {
-        let (w, h) = face_font(f).map_or((5, 7), |ff| (ff.width(), ff.height()));
-        out[i] = (w, h, y);
-        y += h;
+        let Some(ff) = face_font(f) else {
+            // The default face: rows 0..7.
+            out[i] = (5, 7, 0);
+            continue;
+        };
+        out[i] = (ff.width(), ff.height(), y);
+        y += ff.height();
     }
     out
 }
 
 /// The vector-font atlas: `(width, height, RGBA8)`. Rows 0..7 hold `font`'s
 /// glyph bits (the default face: a bundle's 5×7 or the kit's), one 5 × 7
-/// slot per glyph (ASCII 32–126, then the fallback), exactly as before the
-/// faces existed; each styled face follows in its own rows, one
-/// `width × height` slot per glyph. Pixels outside a font's cell read as
-/// unlit, so any cell size is safe.
-pub(super) fn font_atlas(font: &BitmapFont) -> (u32, u32, Vec<u8>) {
+/// slot per glyph (ASCII 32–126, then the fallback); then the digits
+/// `0`–`9` of `digits` as 8 × 16 cells from row [`DIGITS_8X16_ROW`] (score
+/// reels with `number_font = "8x16"`); each styled face follows from
+/// [`FIRST_FACE_ROW`] in its own rows, one `width × height` slot per glyph.
+/// Pixels outside a font's cell read as unlit, so any cell size is safe.
+pub(super) fn font_atlas(font: &BitmapFont, digits: &BitmapFont) -> (u32, u32, Vec<u8>) {
     let rows = face_rows();
-    let aw = GLYPH_SLOTS * rows.iter().map(|r| r.0).max().unwrap_or(5);
-    let ah = rows.iter().map(|r| r.2 + r.1).max().unwrap_or(7);
+    let aw = (GLYPH_SLOTS * rows.iter().map(|r| r.0).max().unwrap_or(5)).max(10 * 8);
+    let ah = rows
+        .iter()
+        .map(|r| r.2 + r.1)
+        .max()
+        .unwrap_or(7)
+        .max(FIRST_FACE_ROW);
     let mut atlas = vec![0u8; (aw * ah * 4) as usize];
     let mut set = |x: u32, y: u32| {
         let o = ((y * aw + x) * 4) as usize;
         atlas[o..o + 4].copy_from_slice(&[255; 4]);
     };
+    for d in 0..10u32 {
+        let g = digits.glyph_or_fallback(char::from_digit(d, 10).unwrap_or('0'));
+        for y in 0..16 {
+            for x in 0..8 {
+                if g.pixel(x, y) {
+                    set(d * 8 + x, DIGITS_8X16_ROW + y);
+                }
+            }
+        }
+    }
     for slot in 0..GLYPH_SLOTS {
         let c = char::from_u32(FIRST_CHAR + slot).unwrap_or(' ');
         let g = if slot == GLYPH_SLOTS - 1 {
@@ -1016,9 +1054,9 @@ impl QuadRenderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        // Font atlas: the 5×7 glyph bits, one 5-column slot per glyph, then
-        // the display faces.
-        let (aw, ah, atlas) = font_atlas(FONT_5X7);
+        // Font atlas: the 5×7 glyph bits, one 5-column slot per glyph, the
+        // 8×16 reel numerals, then the display faces.
+        let (aw, ah, atlas) = font_atlas(FONT_5X7, FONT_8X16);
         let font = upload_rgba8(device, ctx.queue(), "display font atlas", aw, ah, &atlas);
         let font_view = font.create_view(&Default::default());
         let white = upload_rgba8(device, ctx.queue(), "display white", 1, 1, &[255; 4]);
@@ -1069,9 +1107,10 @@ impl QuadRenderer {
     }
 
     /// Replaces the vector-font atlas with the glyphs of `font` (the
-    /// table's 5×7 font, D32). The upload uses the renderer's own queue.
-    pub(super) fn set_font(&mut self, font: &BitmapFont) {
-        let (aw, ah, atlas) = font_atlas(font);
+    /// table's 5×7 font) and the reel digits of `digits` (its 8×16 font).
+    /// The upload uses the renderer's own queue.
+    pub(super) fn set_fonts(&mut self, font: &BitmapFont, digits: &BitmapFont) {
+        let (aw, ah, atlas) = font_atlas(font, digits);
         let tex = upload_rgba8(
             &self.device,
             &self.queue,
@@ -1317,7 +1356,7 @@ mod tests {
         assert!(c.capacity() as u64 * SIZE - a >= 6 * SIZE);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): every list reserves
+    /// #430: every list reserves
     /// `max(n, 6)` slots: 0, 1, 5 → 6; 6 → 6; 7 → 7.
     #[test]
     fn reserved_slots_pad_short_lists_to_six() {
@@ -1327,7 +1366,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): slot byte ranges
+    /// #430: slot byte ranges
     /// are whole instances from the slot offset.
     #[test]
     fn slot_bytes_are_instance_strides() {
@@ -1336,7 +1375,7 @@ mod tests {
         assert_eq!(slot_bytes(10, 7), (640, 17 * 64));
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a short list is
+    /// #430: a short list is
     /// written as six instances, the real ones first and zeroed padding
     /// after; a list of six or more needs no block.
     #[test]
@@ -1352,7 +1391,7 @@ mod tests {
         assert!(short_list_block(&list(7)).is_none());
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): an owned buffer's
+    /// #430: an owned buffer's
     /// contents hold at least six instances (the real ones unchanged, then
     /// zeroes); a long list is used as it is, without a copy.
     #[test]
@@ -1370,7 +1409,7 @@ mod tests {
         ));
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): consecutive writes
+    /// #430: consecutive writes
     /// of 0/1/5/6/7 instances reserve `max(n, 6)` slots each, back to back
     /// from slot 0, every region binding at least six instances.
     #[test]
@@ -1389,7 +1428,7 @@ mod tests {
         assert_eq!(c.capacity(), RING_INITIAL, "capacity unchanged");
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a list that would
+    /// #430: a list that would
     /// leave fewer than six slots before the buffer's end wraps to slot 0,
     /// so no region (short or long) ends past the buffer.
     #[test]
@@ -1413,7 +1452,7 @@ mod tests {
         assert_bound_six(&c, (at, slots), 1);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the same list again
+    /// #430: the same list again
     /// reuses its region without a write, still binding six slots, for
     /// every length 0/1/5/6/7, including a region that ends at the buffer's
     /// end.
@@ -1455,7 +1494,7 @@ mod tests {
         assert!(matches!(c.plan(&list(3)), RingPlan::Write { .. }));
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): capacity grows as
+    /// #430: capacity grows as
     /// before (four lists of `n`, power of two, at most `RING_MAX`),
     /// restarting at slot 0 in a fresh buffer; more than `RING_MAX / 4`
     /// instances take an owned buffer and leave the ring unchanged.

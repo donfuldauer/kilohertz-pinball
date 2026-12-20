@@ -1,11 +1,11 @@
-# Apex Circuit v2 (#118, KP-037): pin_tablegen layout to SPEC Appendix F.1.
+# Apex Circuit v2 (#118, KP-037): pin_tablegen layout.
 # Build the bundle with tables/apex_circuit/build.sh (see README.md).
 # Units mm, x across (0 = left), y up the table (0 = bottom).
 #
 # The lower flippers, slingshots, left orbit, bumpers, drop bank and lock
 # scoop keep the Subphase 6.1 geometry (the grey box's Gate A1 geometry and
-# the "a1-endless-table" fixes, docs/DECISIONS.md). New in v2
-# (docs/DECISIONS.md "#118 KP-037 — ..."): real wall heights (35 mm by default, only
+# the "a1-endless-table" fixes). New in v2
+# (#118 KP-037): real wall heights (35 mm by default, only
 # the cabinet's outer wall rises to the glass), an outlane beside each inlane
 # behind a rubber post (with a lip that turns a ball rolling down the side
 # wall into the inlane), the ramp moved 20 mm right into a walled enclosure
@@ -13,8 +13,8 @@
 # under them), the right orbit running up beside it to the top, the top
 # lanes 20 mm left, lit arrow inserts in front of every shot and the magnet
 # off the plunge path in front of the lock scoop. Fix round 2
-# (docs/DECISIONS.md "#118 KP-037 — Upper-playfield redesign for 100 %
-# exits (fix round 2)"): a closed top. A roof over the top lanes (walls[19]),
+# (#118 KP-037, the upper-playfield redesign for 100 %
+# exits, fix round 2): a closed top. A roof over the top lanes (walls[19]),
 # the right orbit's one-way gate (walls[24], table.toml `walls[24]`) and the
 # enclosure's top (walls[11]) form one floor sloping down from the left
 # orbit's mouth to the shooter lane, so a ball that stalls at the top (a
@@ -24,7 +24,7 @@
 # guide (walls[22]) runs down to the right inlane's mouth.
 schema_version = 1
 
-# The default 35 mm exceeds 1.2 ball diameters (REQ-VIS-006). The
+# The default 35 mm exceeds 1.2 ball diameters. The
 # ramp enclosure (walls[9..11]) uses the 65 mm style in table.toml.
 # Only the cabinet's outer wall (walls[0]) rises to the glass.
 [playfield]
@@ -66,7 +66,7 @@ material = "wood"
 
 # walls[3], walls[4] Inlane guides onto the flipper pivots. Each ends on the
 # back of the pivot cap (11 mm radius): no V-pocket between wall end and
-# cap; the open tip gap is 48 mm (the PLAN 2.3 Zipper criterion). v2: each
+# cap; the open tip gap is 48 mm (the Zipper criterion). v2: each
 # guide starts lower down its old line, at the rubber post between the
 # inlane and the outlane (posts[0], posts[1]); the outlane runs down outside
 # it.
@@ -112,7 +112,7 @@ width = 40.0
 # the upper deck, closed at the top (walls[11]) above the deck: the wire and
 # the deck lie inside the enclosure, which no layer-0 ball enters except
 # through the mouth (where the entry zone lifts it onto the wire), so no ball
-# is ever drawn passing under the wire or the deck (REQ-VIS-006), and no
+# is ever drawn passing under the wire or the deck, and no
 # ramp, wire or deck passes over a wall.
 [[ramps]]
 spline = "ramp_wire"
@@ -165,7 +165,7 @@ material = "acrylic"
 # enclosure, railed on three sides (table.toml `deck_rail_*`): the ball
 # stops on it and rolls back over its lower edge onto the wire (table.toml
 # `deck_exit`, layer 1 -> 2), down the ramp and out of its mouth into the
-# right inlane (Appendix F.1 item 2). It passes over no wall (REQ-VIS-006).
+# right inlane. It passes over no wall.
 [[decks]]
 layer = 1
 z = 30.0
@@ -323,7 +323,7 @@ position = [150.0, 520.0]
 shape = "circle"
 size = 18.0
 
-# inserts[4..8] Shot arrows (Appendix F.1 item 5), each in front of its
+# inserts[4..8] Shot arrows, each in front of its
 # shot on the line from a flipper; the rules light the shots that are live.
 [[inserts]]
 lamp = "arrow_left_orbit"
@@ -356,7 +356,7 @@ shape = "arrow"
 size = 22.0
 
 # inserts[9] The Apex Magnet's insert, beside its cap in front of the lock
-# scoop: lit while the rules have the magnet armed (REQ-TBL-002).
+# scoop: lit while the rules have the magnet armed.
 [[inserts]]
 lamp = "magnet_lamp"
 position = [226.0, 568.0]

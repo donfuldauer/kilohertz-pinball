@@ -13,7 +13,7 @@
 fn run(args: &[String]) -> Result<String, String> {
     use pin_web::fixtures;
     match args {
-        // REQ-TBL-004 / REQ-WEB-002. Record the release archive itself, using
+        // Record the release archive itself, using
         // cabinet input only (Start at 20 ms, Launch at 2 s, then flippers).
         [flag, bundle, output] if matches!(flag.as_str(),"--record-release" | "--record-dive") => {
             let bytes = std::fs::read(bundle).map_err(|e| format!("{bundle}: {e}"))?;
@@ -72,7 +72,7 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
-// REQ-TBL-005. Confirm that real switch input sends the only ball below
+// Confirm that real switch input sends the only ball below
 // the main field, scores, closes the lift switch and returns to the top.
 // Run on the packaged bytes, so the browser digest also covers the motors.
 #[cfg(not(target_arch = "wasm32"))]

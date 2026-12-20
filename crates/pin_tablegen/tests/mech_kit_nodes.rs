@@ -1,4 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 (SPEC §7.4, issue #106),
+//! (issue #106),
 //! Independent Tester, black box: the generator draws every `MechKind`
 //! (VUK scoops and saucers included) and every magnet under the naming
 //! contract of the brief (`mech:<id>.<part>` moving pieces on the mech's
@@ -83,14 +83,14 @@ fn check_mech_nodes(
     bad
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 (brief requirement 1): every mech of the
+/// Brief requirement 1: every mech of the
 /// fixture (one of each of the ten kinds, a scoop and a saucer) has all its
 /// required moving and static nodes, named exactly, with `collider: false`,
 /// the mech's layer on moving pieces and `visual_of = mech:<id>`; the
 /// magnet has `visual:magnet:<id>#cap` (no collider, `visual_of =
 /// magnet:<id>`) and no moving slot node.
 #[test]
-fn req_vis_001_002_every_mech_kind_is_drawn_with_its_named_parts() {
+fn every_mech_kind_is_drawn_with_its_named_parts() {
     let g = generated();
     let base = base_table();
     let kinds: BTreeSet<String> = base.mechs.iter().map(|m| format!("{:?}", m.kind)).collect();
@@ -134,12 +134,12 @@ fn req_vis_001_002_every_mech_kind_is_drawn_with_its_named_parts() {
     assert!(bad.is_empty(), "naming contract:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (brief requirement 1): the mech and magnet drawings are
+/// Brief requirement 1: the mech and magnet drawings are
 /// appended after every pre-existing node, in `[[mechs]]` order then
 /// `[[magnets]]` order; every drawing node belongs to exactly one mech or
 /// magnet of the table; two mechs never share a node name.
 #[test]
-fn req_vis_001_mech_nodes_follow_existing_nodes_in_mechs_then_magnets_order() {
+fn mech_nodes_follow_existing_nodes_in_mechs_then_magnets_order() {
     let g = generated();
     let base = base_table();
     let order = raw_nodes(&g.glb);
@@ -195,12 +195,12 @@ fn req_vis_001_mech_nodes_follow_existing_nodes_in_mechs_then_magnets_order() {
     assert_eq!(seen, all, "every mech and magnet is drawn");
 }
 
-/// REQ-VIS-002 (brief requirement 5, Appendix A slot convention): the
+/// Brief requirement 5, slot convention: the
 /// generated manifest keeps `[[mechs]]` in base order (slot `i` = the i-th
 /// entry, at most 64 slots); every mech with a moving part has all its
 /// moving nodes, named after the slot's own id; ids are distinct.
 #[test]
-fn req_vis_002_dynamic_slots_follow_mechs_order() {
+fn dynamic_slots_follow_mechs_order() {
     let g = generated();
     let base = base_table();
     let ids: Vec<&str> = g.table.mechs.iter().map(|m| m.id.as_str()).collect();
@@ -261,14 +261,14 @@ fn vuk_sweep() -> Vec<MechDef> {
     v
 }
 
-/// REQ-VIS-007 (brief requirement 4): a VUK's `cup` lies below the
+/// Brief requirement 4: a VUK's `cup` lies below the
 /// playfield (top at most 0.1 mm above the mech's playfield z), reaches at
 /// least 27 mm below it, and its hole radius (largest plan distance of the
 /// cup from the VUK position) is the capture radius (default 12 mm) within
 /// 0.1 mm: on the fixture's scoop and saucer and across a radius, position
 /// and layer sweep.
 #[test]
-fn req_vis_007_vuk_cup_sinks_below_the_playfield_at_the_capture_radius() {
+fn vuk_cup_sinks_below_the_playfield_at_the_capture_radius() {
     let cases = [(base_table().mechs, generated().glb), {
         let t = table_with(vuk_sweep(), vec![]);
         let g = gen_ok(&sweep_layout(), &t);
@@ -315,11 +315,11 @@ fn req_vis_007_vuk_cup_sinks_below_the_playfield_at_the_capture_radius() {
     assert!(bad.is_empty(), "VUK cups:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-006 as applied (brief requirement 3): VUKs (rim and cup), magnet
+/// As applied (brief requirement 3): VUKs (rim and cup), magnet
 /// caps and the Newton ball's rail are never more than 0.5 mm above the
 /// playfield z of their mech (nothing a ball could roll into).
 #[test]
-fn req_vis_006_vuk_magnet_and_newton_rail_stay_flush() {
+fn vuk_magnet_and_newton_rail_stay_flush() {
     let g = generated();
     let base = base_table();
     let scene = scene_of(&g.glb, "flush");

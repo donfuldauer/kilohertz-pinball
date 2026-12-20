@@ -153,7 +153,7 @@ fn faults_over_ticks(setup: &str, body: &str, ticks: u32, budget: u32) -> Option
 
 /// The 200 000 absent-key lookups of `plain` (600 032 units in one
 /// callback) are spread over 5 ticks of 40 000 (about 120 000 units each),
-/// because D45 (SPEC §3.4) caps one tick's callbacks at 200 000 units (#169
+/// because caps one tick's callbacks at 200 000 units (#169
 /// KP-075; the lookups and their total are unchanged). The control: the
 /// same chunk on the colliding table still faults, in its first tick.
 #[test]

@@ -22,7 +22,7 @@ impl Path {
         let [vx, vy, vz] = ball.velocity_m_s;
         let along = (x - sx) * u + (y - sy) * v;
         let across = (x - sx) * v - (y - sy) * u;
-        // REQ-CAM-005 replay tolerances. Match the finite, one-way
+        // Replay tolerances. Match the finite, one-way
         // segment, its layer and tangent, including the ball at rest.
         ball.layer == self.layer
             && (z - sz).abs() <= 0.003
@@ -35,7 +35,7 @@ impl Path {
     }
 }
 
-/// Immutable path data for the ball-following camera (REQ-CAM-005).
+/// Immutable path data for the ball-following camera.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CameraFeed(Vec<Path>);
 

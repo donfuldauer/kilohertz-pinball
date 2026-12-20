@@ -1,11 +1,9 @@
 name: release
 
-# Subphase 7.2: release packaging (PLAN 7.2). Three trigger modes:
-#   * pull_request (paths below): the `dry-run` job only, on Linux (D40). It runs the
-#     Python and browser benchmark script tests, checks docs/HUMAN_ACCEPTANCE.md is current (a stale
-#     file is a warning annotation, never a failure; the Orchestrator regenerates it after
-#     the last run-log row), and runs scripts/package.py --dry-run for Linux with real
-#     bundles from release table builders. Nothing is uploaded.
+# Subphase 7.2: release packaging. Three trigger modes:
+#   * pull_request (paths below): the `dry-run` job only, on Linux. It runs the
+#     Python and browser benchmark script tests and runs scripts/package.py --dry-run for
+#     Linux with real bundles from release table builders. Nothing is uploaded.
 #   * workflow_dispatch (optional `version` input): `verify` builds and tests the whole
 #     workspace in release with zero warnings on Windows x64, Linux x64, macOS arm64 and
 #     macOS x86_64 (the Intel slice is cross-built and tested under Rosetta 2 on the arm64
@@ -14,18 +12,17 @@ name: release
 #     That is the end of the pipeline: artifacts only. `web-dist` also runs (it needs only
 #     `version`, not `verify`): it builds both browser (WebAssembly) artifacts on Linux x64
 #     and keeps `kilohertz-web-<version>.zip` (the static site, `serve.cjs` and a readme) as
-#     the workflow artifact `kilohertz-web` (14 days), artifact only as well (D43, REQ-WEB-025).
-#   * push of a `v*` tag (the owner pushes tags; agents never do, D39): the same as
+#     the workflow artifact `kilohertz-web` (14 days), artifact only as well.
+#   * push of a `v*` tag (the owner pushes tags; agents never do): the same as
 #     dispatch, then `draft-release` attaches the artifacts, the web zip and SHA256SUMS
 #     (which lists the zip too) to a DRAFT prerelease for that tag. A person reviews and publishes it by hand after Phase 8.
 # Nothing here publishes a release, signs with a real identity, notarizes, or pushes
 # commits or tags. The artifacts are unsigned (macOS gets only an ad-hoc signature,
-# made by scripts/package.py) and the Windows DOF bridge is unverified on hardware (D33).
+# made by scripts/package.py) and the Windows DOF bridge is unverified on hardware.
 on:
   pull_request:
     paths:
       - "scripts/package.py"
-      - "scripts/human_acceptance.py"
       - "scripts/tests/**"
       - "scripts/real_shots/**"
       - "scripts/windows_gpu/**"
@@ -37,10 +34,6 @@ on:
       - "crates/pin_sim/tests/generation_support/**"
       - "crates/pin_sim/tests/deep_current.rs"
       - ".github/workflows/release.yml"
-      - "docs/HUMAN_ACCEPTANCE.md"
-      - "docs/HUMAN_QUEUE.md"
-      - "docs/DECISIONS.md"
-      - "docs/RUN_LOG.md"
   workflow_dispatch:
     inputs:
       version:
@@ -117,17 +110,6 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s scripts/tests -p '*_test.py'
 
-      # Stale is a warning, never a failure (decision 2026-11-20-7.2): every PR that adds a
-      # queue or decision line changes the rendering; the Orchestrator regenerates the file.
-      - name: docs/HUMAN_ACCEPTANCE.md is current (warning only)
-        continue-on-error: true
-        shell: bash
-        run: |
-          if ! python3 scripts/human_acceptance.py --check; then
-            echo "::warning title=HUMAN_ACCEPTANCE.md stale::run python3 scripts/human_acceptance.py and commit docs/HUMAN_ACCEPTANCE.md (the Orchestrator regenerates it after the last run-log row)"
-            exit 1
-          fi
-
       # Real bundles from release table builders (run by package.py); the engine executable is a
       # placeholder here, since the release build of pin_app runs in `verify` and `package`
       # (decision 2026-11-20-7.2, "PR dry-run uses a placeholder executable").
@@ -164,7 +146,7 @@ jobs:
   # Plan verification for 7.2 (criterion 5): release build and tests of the whole workspace
   # with zero warnings on every target: Windows x64, Linux x64, macOS arm64 and macOS x86_64
   # (the Intel slice is cross-built and tested under Rosetta 2 on the arm64 macos-latest
-  # runner). Not on pull requests (D40).
+  # runner). Not on pull requests.
   verify:
     name: verify (${{ matrix.target }})
     if: github.event_name != 'pull_request'
@@ -253,7 +235,7 @@ jobs:
         shell: bash
         run: cargo test --release --workspace ${{ matrix.cargo_args }}
 
-      # D9 (KP-069): the x86_64-apple-darwin pin_sim, run under Rosetta 2, must reproduce the
+      # KP-069: the x86_64-apple-darwin pin_sim, run under Rosetta 2, must reproduce the
       # committed x86_64-linux replay-hash golden (record, 10 replays, assert). The build below
       # is a no-op after the workspace build above (same target, profile and RUSTFLAGS).
       - name: replay-hash x86_64-apple-darwin under Rosetta 2 (assert the golden)
@@ -429,7 +411,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Browser version (D43, REQ-WEB-025): both web artifacts built on Linux x64 from the pinned
+  # Browser version: both web artifacts built on Linux x64 from the pinned
   # tools (scripts/web), packed as kilohertz-web-<version>.zip, unzipped and served like a user
   # would, then uploaded as the workflow artifact `kilohertz-web`. The artifact name is kept
   # outside the `kilohertz-pinball-*` pattern so draft-release's three-.sha256 check is untouched.
@@ -603,5 +585,5 @@ jobs:
           cat assets/SHA256SUMS
           notes="Kilohertz Pinball $VERSION (draft prerelease built by the release workflow).
 
-          These artifacts are unsigned: no Authenticode, no macOS Developer ID and no notarization (the macOS app has an ad-hoc signature only). The Windows DOF bridge is unverified on hardware (D33). Ray-query reflections are off by default. The web zip is the unsigned static site plus serve.cjs, to be served locally. Verify downloads against SHA256SUMS. Publish this draft by hand after Phase 8 acceptance (docs/HUMAN_ACCEPTANCE.md)."
+          These artifacts are unsigned: no Authenticode, no macOS Developer ID and no notarization (the macOS app has an ad-hoc signature only). The Windows DOF bridge is unverified on hardware (D33). Ray-query reflections are off by default. The web zip is the unsigned static site plus serve.cjs, to be served locally. Verify downloads against SHA256SUMS. Publish this draft by hand after the release checks."
           gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --repo "$GITHUB_REPOSITORY" --title "Kilohertz Pinball $VERSION (draft, unsigned)" --notes "$notes" assets/*

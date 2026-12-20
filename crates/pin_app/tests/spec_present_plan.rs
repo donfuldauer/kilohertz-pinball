@@ -2,7 +2,7 @@
 //! the table path the render thread never acquires or presents a
 //! blocking-mode backglass / score surface itself; such a surface (or any
 //! backglass / score surface with `force_presenter_thread`) is retained and
-//! presented by its own presenter thread instead of being dropped (D19).
+//! presented by its own presenter thread instead of being dropped.
 //! Pure, GPU-free and display-free checks of the public presentation plan
 //! (`plan_surface`, `slot_decision`, `table_set_accepted`).
 

@@ -1,6 +1,5 @@
 //! #173 KP-079 spec tests (Independent Tester): the native
-//! `WasmScriptBackend` runs the load-time instrumented module (REQ-WEB-006,
-//! SPEC §0 D10 and D25 amended, SPEC §3.4 Lua and Wasm sandbox, D45).
+//! `WasmScriptBackend` runs the load-time instrumented module (Lua and Wasm sandbox).
 //!
 //! Black-box: only the public `pin_script::wasm` API, `NameTables` and the
 //! `pin_core` scripting contract are used, so this file compiles on the
@@ -13,13 +12,13 @@
 //!   boundaries, recreated from the browser spike's S4 corpus) equals the
 //!   golden except two documented differences: the stack kill point lines, which
 //!   follow the depth counter (S4 §5), and `feat_reference_types`, a load
-//!   refusal naming `externref` (DECISIONS #171/#173); E = 79, C = 1, D = 1
+//!   refusal naming `externref` (#171/#173); E = 79, C = 1, D = 1
 //!   stack + 1 refusal.
 //! * The counter's recursion limits 2 338 / 711 / 229 / 78 / 15 are what the
 //!   backend enforces.
 //! * Production fuel per callback, queues, RNG and memory are unchanged.
-//! * The per-tick budget (D45) and the per-callback budget are unchanged.
-//! * Properties of the instrumented-module rule (SPEC §3.4, D25), a
+//! * The per-tick budget and the per-callback budget are unchanged.
+//! * Properties of the instrumented-module rule, a
 //!   differential proptest against raw wasmtime on the original module, and
 //!   bounded random-bytes runs (R11).
 
@@ -49,7 +48,7 @@ use std::fmt::Write as _;
 /// Hang guard for the long tests (bisections replay many runs).
 const LONG: u64 = 3_600;
 
-/// The documented externref refusal line (DECISIONS "#171 KP-077" and
+/// The documented externref refusal line (and
 /// "#173 KP-079 — externref refusal is a documented corpus difference").
 const EXTERNREF_LINE: &str = "feat_reference_types";
 
@@ -68,7 +67,7 @@ const STACK_LINES: [&str; 4] = [
     "recursion_depth_n",
 ];
 
-/// The depth counter's binding numbers (DECISIONS #172 KP-078): live i32
+/// The depth counter's binding numbers (#172 KP-078): live i32
 /// locals per frame → largest recursion depth n that completes.
 const DEPTH_LIMITS: [(u32, u16); 5] = [(0, 2_338), (16, 711), (64, 229), (200, 78), (1_000, 15)];
 
@@ -117,13 +116,13 @@ fn frame_weights(bin: &[u8]) -> Vec<u32> {
 // ---------------------------------------------------------------------------
 // Item 1: the corpus.
 
-/// REQ-WEB-006: the corpus has the spike's 79 modules (unique names) plus 3
+/// The corpus has the spike's 79 modules (unique names) plus 3
 /// bisected fuel boundaries = 82 lines, and every one of the brief's groups
 /// is present.
 #[test]
-fn corpus_has_82_lines_req_web_006() {
+fn corpus_has_82_lines() {
     let cases = the_corpus();
-    assert_eq!(cases.len(), 79, "REQ-WEB-006: 79 corpus modules");
+    assert_eq!(cases.len(), 79, "79 corpus modules");
     let mut names: Vec<&str> = cases.iter().map(|c| c.name).collect();
     names.sort_unstable();
     names.dedup();
@@ -145,7 +144,7 @@ fn corpus_has_82_lines_req_web_006() {
 // Items 2-4: the corpus against the base-commit golden.
 
 /// The explicit expectation for a stack kill point line on the final tree
-/// (SPEC §3.4: the depth counter decides every kill point). `golden` is
+/// (the depth counter decides every kill point). `golden` is
 /// the base line. Panics with the reason when the line does not meet it.
 fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
     let recs = &run.recs;
@@ -165,7 +164,7 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
             assert_eq!(recs[0].outcome, "ok");
             assert!(
                 is_stack_runtime(recs[1].err.as_ref()),
-                "SPEC §3.4: {} faults with a Runtime stack error, got {:?}",
+                "{} faults with a Runtime stack error, got {:?}",
                 c.name,
                 recs[1].err
             );
@@ -179,7 +178,7 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
                 assert_eq!(r.outcome, "skipped", "{}: quiet after the fault", c.name);
             }
             // Frames that fit under the limit: on_tick's own frame plus k
-            // frames of $r (DECISIONS #172 KP-078 convention).
+            // frames of $r (#172 KP-078 convention).
             let w = frame_weights(&c.bytes);
             let (w_r, w_tick) = (w[0], w[2]);
             let k = ((DEPTH_LIMIT_BYTES - w_tick) / w_r) as usize;
@@ -193,7 +192,7 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
             assert_eq!(
                 recs[1].rng,
                 rng_after_draws(SEED, draws, 0, 9),
-                "SPEC §3.4: {} drew exactly {draws} random values before the kill at depth {k}",
+                "{} drew exactly {draws} random values before the kill at depth {k}",
                 c.name
             );
         }
@@ -207,7 +206,7 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
             );
             assert!(
                 is_stack_runtime(recs[3].err.as_ref()),
-                "SPEC §3.4: recursion n = 5 000 faults with a Runtime stack error, got {:?}",
+                "recursion n = 5 000 faults with a Runtime stack error, got {:?}",
                 recs[3].err
             );
             assert_eq!(recs[3].queue, HostCommandQueue::default());
@@ -219,15 +218,15 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
     }
 }
 
-/// REQ-WEB-006, SPEC §3.4, D10, D25: every corpus line (load class,
+/// Every corpus line (load class,
 /// per-call outcome, fuel per completed or budget-exhausted call verified
 /// with F and F - 1, queue, RNG, memory size, scores) equals the base
 /// commit's golden except the stack kill point lines, which meet the
 /// counter's explicit expectation (S4 §5), and the `feat_reference_types`
-/// line, a load refusal naming `externref` (DECISIONS #171 / #173: no
+/// line, a load refusal naming `externref` (#171 / #173: no
 /// un-instrumented path). E = 79, C = 1, D = 1 stack + 1 refusal.
 #[test]
-fn adversarial_corpus_matches_base_golden_except_stack_lines_req_web_006() {
+fn adversarial_corpus_matches_base_golden_except_stack_lines() {
     watchdog("corpus", LONG, corpus_vs_golden);
 }
 
@@ -309,11 +308,11 @@ fn corpus_vs_golden() {
     );
     assert!(
         stack_failures.is_empty(),
-        "SPEC §3.4: stack lines not killed by the depth counter: {stack_failures:?}"
+        "stack lines not killed by the depth counter: {stack_failures:?}"
     );
     assert!(
         externref_failures.is_empty(),
-        "DECISIONS #171/#173: {EXTERNREF_LINE} must be a load refusal naming externref, got \
+        "{EXTERNREF_LINE} must be a load refusal naming externref, got \
          {externref_failures:?}"
     );
     assert!(
@@ -327,15 +326,15 @@ fn corpus_vs_golden() {
         .collect();
     assert!(
         beyond.is_empty(),
-        "REQ-WEB-006: lines differ from today's native results beyond the two documented differences (stack kill points, S4 §5; externref \
-         refusal, DECISIONS #171/#173): \
+        "lines differ from today's native results beyond the two documented differences (stack kill points, S4 §5; externref \
+         refusal, #171/#173): \
          {beyond:?}\n{report}"
     );
     assert_eq!(e.len() + cls.len() + d.len(), 82);
     assert_eq!(
         (e.len(), cls.len(), d.len()),
         (79, 1, 2),
-        "REQ-WEB-006 / S4 §5: E = 79, C = 1, D = 1 stack + 1 externref refusal\n{report}"
+        "S4 §5: E = 79, C = 1, D = 1 stack + 1 externref refusal\n{report}"
     );
     assert_eq!(cls, ["deep_recursion_random_each_level"]);
     let mut d_sorted = d.clone();
@@ -343,7 +342,7 @@ fn corpus_vs_golden() {
     assert_eq!(d_sorted, [EXTERNREF_LINE, "recursion_depth_n"]);
 }
 
-/// SPEC §3.4, REQ-WEB-006 (DECISIONS #172 KP-078): through the public
+/// #172 KP-078: through the public
 /// backend, the spike's recursion module completes for exactly n ≤ 2 338 /
 /// 711 / 229 / 78 / 15 with 0 / 16 / 64 / 200 / 1 000 live locals per frame,
 /// and n + 1 faults with a Runtime stack error (fuel never decides: 10^6
@@ -395,7 +394,7 @@ fn recursion_limits_are_the_depth_counter_spec_3_4() {
             }
             assert_eq!(
                 lo, want,
-                "SPEC §3.4: largest completing recursion depth with {locals} live locals"
+                "largest completing recursion depth with {locals} live locals"
             );
             // The published formula: n + 1 frames of $r plus the edge frame.
             let fits = |n: u32| w[3] + w[0] * (n + 1) <= DEPTH_LIMIT_BYTES;
@@ -466,8 +465,7 @@ fn production_text(table: &str) -> String {
             script[i].tick, script[i].call, r.outcome, r.q, r.rng, r.mem, r.scores
         );
     }
-    // Per-callback fuel through the public API (DECISIONS "#173 KP-079
-    // (tester) — per-callback fuel through the public API"): (1) the
+    // Per-callback fuel through the public API: (1) the
     // records of the run (the step function of the threshold: on_init and
     // every callback needing more than all before it, which includes the
     // maximum), (2) the same for the run without on_init. Each value is
@@ -495,14 +493,14 @@ fn production_text(table: &str) -> String {
     out
 }
 
-/// REQ-WEB-006 (acceptance 2): for the production modules of apex_circuit
+/// Acceptance 2: for the production modules of apex_circuit
 /// and sky_deck, a 200-tick seeded run with `WasmConfig::engine()` gives the
 /// base commit's per-callback fuel as far as the public API exposes it
 /// (every fuel record of the run with and without `on_init`, including the
 /// maximum, verified with F and F - 1), and identical outcomes,
 /// queues, RNG and memory sizes for every callback.
 #[test]
-fn production_fuel_per_callback_unchanged_req_web_006() {
+fn production_fuel_per_callback_unchanged() {
     watchdog("production", LONG, || {
         for table in ["apex_circuit", "sky_deck"] {
             let file = format!("production_{table}.txt");
@@ -521,7 +519,7 @@ fn production_fuel_per_callback_unchanged_req_web_006() {
                     .map(|(a, b)| format!("golden: {a}\nnow:    {b}"))
                     .collect();
                 panic!(
-                    "REQ-WEB-006: production run of {table} differs from the base commit:\n{}",
+                    "production run of {table} differs from the base commit:\n{}",
                     diff.join("\n")
                 );
             }
@@ -537,7 +535,7 @@ fn production_fuel_per_callback_unchanged_req_web_006() {
 }
 
 // ---------------------------------------------------------------------------
-// Item 6: the per-tick budget (D45).
+// Item 6: the per-tick budget.
 
 /// A module whose callbacks burn fuel by drawing `random(0, 1023)` (one
 /// host RNG value each) in a counted loop: `on_switch_edge(n, _)` n times,
@@ -659,7 +657,7 @@ fn tick_budget_text() -> String {
             let r = run(module, &names, &s, s.len(), ENGINE_FUEL, SEED);
             assert!(r.load.is_ok());
             for (i, rec) in r.recs[..prefix.len()].iter().enumerate() {
-                assert_eq!(rec.outcome, "ok", "D45 {name}: callback {i} completes");
+                assert_eq!(rec.outcome, "ok", "{name}: callback {i} completes");
             }
             r
         };
@@ -678,18 +676,18 @@ fn tick_budget_text() -> String {
         let nstar = lo;
         assert!(
             2 * fk + f_n(nstar) <= TICK_BUDGET,
-            "D45 {name}: a tick's callbacks never use more than 200 000"
+            "{name}: a tick's callbacks never use more than 200 000"
         );
         assert!(
             2 * fk + f_n(nstar + 1) + 2 * d > TICK_BUDGET,
-            "D45 {name}: the third callback is stopped only when the allowance is gone"
+            "{name}: the third callback is stopped only when the allowance is gone"
         );
         let killed = third(nstar + 1);
         let last = killed.recs.len() - 1;
         assert_eq!(
             killed.recs[last].err,
             Some(ScriptError::BudgetExceeded),
-            "D45 {name}: the third callback is killed with BudgetExceeded"
+            "{name}: the third callback is killed with BudgetExceeded"
         );
         let c = draws_in(&killed, last, before);
         let _ = writeln!(out, "tick_budget {name} nstar={nstar} kill_draws={c}");
@@ -708,12 +706,12 @@ fn tick_budget_text() -> String {
             assert_eq!(
                 draws_in(&alone, 1, 0),
                 c,
-                "D45 {name}: killed where a per-callback budget of {b} kills"
+                "{name}: killed where a per-callback budget of {b} kills"
             );
         }
         // on_init not counted, and a new tick has the full allowance: the
         // same n* in every scenario.
-        assert_eq!(*seen.get_or_insert(nstar), nstar, "D45 {name}: same n*");
+        assert_eq!(*seen.get_or_insert(nstar), nstar, "{name}: same n*");
     }
     // on_tick shares the allowance: two edges then on_tick (k iterations).
     let r = run(
@@ -734,14 +732,14 @@ fn tick_budget_text() -> String {
     assert_eq!(
         r.recs[3].err,
         Some(ScriptError::BudgetExceeded),
-        "D45: on_tick shares the tick's allowance with the edges"
+        "on_tick shares the tick's allowance with the edges"
     );
     let c = draws_in(&r, 3, init_n as usize + 2 * usize::from(k));
     let _ = writeln!(out, "tick_budget on_tick_third kill_draws={c}");
     out
 }
 
-/// D45, SPEC §3.4: with `WasmConfig::engine()`, callbacks burning ~70 000
+/// With `WasmConfig::engine()`, callbacks burning ~70 000
 /// fuel each run two in a tick and the third is killed with
 /// `BudgetExceeded` exactly where the 200 000 allowance is gone (the same
 /// RNG draws as a per-callback budget of what was left); `on_init` is not
@@ -859,7 +857,7 @@ fn scores_of(q: &HostCommandQueue) -> Vec<(u8, i64)> {
     q.scores.to_vec()
 }
 
-/// SPEC §3.4 instrumented-module rule, D25 (properties a, e): a module that
+/// Instrumented-module rule, (properties a, e): a module that
 /// exports mutable globals named `__khz_fuel`, `__khz_why`, `__khz_depth`
 /// loads and runs; its own globals keep their values across callbacks and
 /// across `apply_reload` with `save_state`/`restore_state`; overwriting
@@ -875,7 +873,7 @@ fn guest_khz_globals_are_the_guests_own_spec_3_4() {
         // Hot reload to a module with other initial values: the state blob
         // carries the old values over (property e).
         b.apply_reload(&khz_globals_module([-1, -1, -1]))
-            .expect("SPEC §3.4: hot reload with save_state/restore_state");
+            .expect("hot reload with save_state/restore_state");
         assert!(!b.is_faulted());
         assert_eq!(scores_of(&h.tick(&mut b)), [(0, 8), (1, 36), (2, 307)]);
         // The guest's "__khz_fuel" = i64::MAX and "__khz_why" = 0 do not
@@ -930,7 +928,7 @@ fn load_err(bin: &[u8], fuel: u64) -> Option<ScriptError> {
     WasmScriptBackend::new(bin, &corpus_names(), cfg(fuel)).err()
 }
 
-/// SPEC §3.4, D25 (property b): the start function runs on the
+/// Property b: the start function runs on the
 /// per-callback budget: with its threshold S it loads, with S - 1 the load
 /// fails with `BudgetExceeded`, and one more fuel unit in the start
 /// function moves the threshold by exactly one; a trap in the start
@@ -965,7 +963,7 @@ fn start_function_budget_is_exact_spec_3_4() {
     });
 }
 
-/// SPEC §3.4 (`id_of` costs one fuel unit per name byte plus one), D25
+/// (`id_of` costs one fuel unit per name byte plus one)
 /// (property c): the fuel of `id_of(0, 0, L)` grows by exactly the length
 /// difference (bisected for L = 0, 10, 1 000, 60 000), the thresholds equal
 /// the base commit's, and the 60 000-byte
@@ -993,7 +991,7 @@ fn id_of_charges_length_plus_one_spec_3_4() {
             assert_eq!(
                 fs[i] - fs[0],
                 u64::from(l),
-                "SPEC §3.4: id_of fuel grows by exactly the name length (L = {l})"
+                "id_of fuel grows by exactly the name length (L = {l})"
             );
             let _ = writeln!(text, "id_of L={l} F={}", fs[i]);
         }
@@ -1017,7 +1015,7 @@ fn id_of_charges_length_plus_one_spec_3_4() {
     });
 }
 
-/// SPEC §3.4 faults ("tilt"), D25 (property d): after a trap the backend
+/// Faults ("tilt"), (property d): after a trap the backend
 /// is faulted, the commands of the trapping callback are dropped, the
 /// coils it holds are released exactly once, later callbacks are quiet,
 /// and a successful `apply_reload` clears the fault.
@@ -1074,7 +1072,7 @@ fn fault_drains_releases_once_and_reload_clears_spec_3_4() {
     });
 }
 
-/// D25 memory and table caps (property f): `memory.grow` past 2 MiB
+/// Memory and table caps (property f): `memory.grow` past 2 MiB
 /// returns -1 (no trap) for constant and run-time deltas, a declared
 /// initial memory above the cap is `MemoryLimit`, and `table.grow` past
 /// 65 536 elements returns -1.
@@ -1115,7 +1113,7 @@ fn memory_and_table_caps_hold_d25() {
     });
 }
 
-/// D25, SPEC §3.4 (property f, other caps): the memory cap is
+/// Property f, other caps: the memory cap is
 /// `WasmConfig::memory_limit_bytes`, not a fixed size: for 2, 4 and 16 MiB
 /// a declared initial memory of exactly the cap loads and one page more is
 /// `MemoryLimit`, and `memory.grow` one page at a time stops (returns -1)
@@ -1161,14 +1159,14 @@ fn memory_cap_follows_the_config_d25() {
             assert_eq!(
                 q.scores.first().map(|s| s.1),
                 Some(i64::from(cap_pages)),
-                "D25: memory.grow stops at the configured cap"
+                "memory.grow stops at the configured cap"
             );
             assert_eq!(b.memory_size(), cap_pages as usize * 65_536);
         }
     });
 }
 
-/// SPEC §3.4 / D9 NaN canonicalisation (property g): the NaN result of
+/// NaN canonicalisation (property g): the NaN result of
 /// every canonicalised float operator (add, sub, mul, div, min, max, sqrt,
 /// ceil, floor, trunc, nearest, demote, promote, both widths) is the
 /// canonical bit pattern 0x7fc00000 / 0x7ff8000000000000, whatever the
@@ -1233,7 +1231,7 @@ fn nan_results_are_canonical_spec_3_4() {
             assert_eq!(
                 q.scores.first().map(|s| s.1),
                 Some(want),
-                "SPEC §3.4: {e} gives the canonical NaN"
+                "{e} gives the canonical NaN"
             );
         }
         // neg is not canonicalised: the payload survives.
@@ -1416,13 +1414,13 @@ fn native_reference(bin: &[u8], ns: &[u16]) -> Vec<(String, u64, Vec<i64>, Optio
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// SPEC §3.4 instrumented-module rule, D10, REQ-WEB-006 (property h):
+    /// Instrumented-module rule, (property h):
     /// for random straight-line and loop modules (integer ops, loops
     /// counted by the switch id, memory ops, host random draws) the
     /// backend's outcome class, kill point (host RNG draws), scores and
     /// per-call fuel equal raw wasmtime fuel on the original module.
     #[test]
-    fn backend_matches_raw_wasmtime_req_web_006(
+    fn backend_matches_raw_wasmtime(
         ops in prop::collection::vec(op_strategy(), 1..10),
         ns in prop::collection::vec(0u16..4_000, 1..3),
     ) {
@@ -1463,7 +1461,7 @@ proptest! {
 // ---------------------------------------------------------------------------
 // Item 8: random bytes.
 
-/// R11, D25: bounded random byte mutations of the production modules
+/// R11: bounded random byte mutations of the production modules
 /// (bit flips, byte overwrites, truncations, insertions) and random byte
 /// strings never panic or hang in `WasmScriptBackend::new`, also with a
 /// small `fuel_per_callback`; modules that load run a few callbacks.

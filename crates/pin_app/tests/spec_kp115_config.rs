@@ -1,5 +1,5 @@
 //! #115 KP-034 spec tests (Independent Tester), GPU-free: the `show_pip`
-//! setting (SPEC §7.1 REQ-VIEW-002: "The picture-in-picture layout of
+//! setting ("The picture-in-picture layout of
 //! Subphase 1.3 stays available as an option and is off by default"; issue:
 //! "PiP option in the Display panel, default off in single-window mode").
 //!
@@ -45,9 +45,9 @@ fn show_pip_warnings(w: &[ConfigWarning]) -> usize {
         .count()
 }
 
-/// REQ-VIEW-002 (deliverable 9): PiP is off by default.
+/// Deliverable 9: PiP is off by default.
 #[test]
-fn req_view_002_show_pip_defaults_to_off() {
+fn show_pip_defaults_to_off() {
     assert!(!AppConfig::default().show_pip);
     let r = AppConfig::from_toml_str("");
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
@@ -57,11 +57,11 @@ fn req_view_002_show_pip_defaults_to_off() {
     assert!(r.config.wireframe);
 }
 
-/// REQ-VIEW-002 (deliverable 9): `show_pip = true` and `false` round-trip
+/// Deliverable 9: `show_pip = true` and `false` round-trip
 /// through the TOML writer and reader (string and file, `save` / `load`),
 /// written under the key `show_pip`.
 #[test]
-fn req_view_002_show_pip_round_trips() {
+fn show_pip_round_trips() {
     let dir = scratch("roundtrip");
     let path = dir.join("config.toml");
     for v in [true, false] {
@@ -90,11 +90,11 @@ fn req_view_002_show_pip_round_trips() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// REQ-VIEW-002 (deliverable 9): a wrong type (`"yes"`, `1`, `1.5`, a
+/// Deliverable 9: a wrong type (`"yes"`, `1`, `1.5`, a
 /// table) falls back to false with exactly one `InvalidValue` warning
 /// naming `show_pip`, and the other keys of the file still apply.
 #[test]
-fn req_view_002_show_pip_wrong_type_falls_back_alone() {
+fn show_pip_wrong_type_falls_back_alone() {
     for bad in ["\"yes\"", "1", "1.5", "[1]", "{ a = 1 }"] {
         let text = format!(
             "wireframe = true\ncamera_preset = \"top_down\"\nshow_pip = {bad}\n\
@@ -124,11 +124,11 @@ fn req_view_002_show_pip_wrong_type_falls_back_alone() {
     }
 }
 
-/// REQ-VIEW-002 (deliverable 9): unknown keys are kept next to `show_pip`
+/// Deliverable 9: unknown keys are kept next to `show_pip`
 /// (in memory and through a save), and `[backglass_pip]` / `[score_pip]`
 /// read the same with and without `show_pip`.
 #[test]
-fn req_view_002_show_pip_keeps_unknown_keys_and_pip_tables() {
+fn show_pip_keeps_unknown_keys_and_pip_tables() {
     let pip = "[backglass_pip]\ncorner = \"top_left\"\nwidth_fraction = 0.3\n\
                [score_pip]\ncorner = \"bottom_left\"\nwidth_fraction = 0.2\n";
     let with = AppConfig::from_toml_str(&format!("show_pip = true\nfuture_setting = 7\n{pip}"));
@@ -185,11 +185,11 @@ fn focused_on_show_pip(cfg: AppConfig) -> MenuState {
     m
 }
 
-/// REQ-VIEW-002 (deliverable 10): `SettingRow::ShowPip` is a Display-panel
+/// Deliverable 10: `SettingRow::ShowPip` is a Display-panel
 /// row immediately before `SettingRow::BackglassPipCorner`, and only there
 /// (not on the input panel).
 #[test]
-fn req_view_002_show_pip_row_sits_before_backglass_pip_corner() {
+fn show_pip_row_sits_before_backglass_pip_corner() {
     let sp = display_index(SettingRow::ShowPip).expect("ShowPip in SettingRow::DISPLAY");
     let bp = display_index(SettingRow::BackglassPipCorner).expect("BackglassPipCorner");
     assert_eq!(sp + 1, bp, "DISPLAY = {:?}", SettingRow::DISPLAY);
@@ -212,13 +212,13 @@ fn req_view_002_show_pip_row_sits_before_backglass_pip_corner() {
     );
 }
 
-/// REQ-VIEW-002 (deliverable 10): Select on `SettingRow::ShowPip` flips
+/// Deliverable 10: Select on `SettingRow::ShowPip` flips
 /// `AppConfig::show_pip` (like `Wireframe`; the cabinet Start button too),
 /// each flip is one `ConfigChanged` carrying the new config, and the app
 /// applies the change live (`changed_settings` lists it, every listed
 /// setting `ApplyTiming::Live`).
 #[test]
-fn req_view_002_show_pip_row_toggles_and_applies_live() {
+fn show_pip_row_toggles_and_applies_live() {
     for start in [false, true] {
         let mut cfg = AppConfig::default();
         cfg.show_pip = start;
@@ -256,11 +256,11 @@ fn req_view_002_show_pip_row_toggles_and_applies_live() {
     }
 }
 
-/// REQ-VIEW-002 (deliverable 10): toggling the row through the
+/// Deliverable 10: toggling the row through the
 /// `MenuController` saves `show_pip` to config.toml, and a new controller
 /// loads it; the display mode is untouched (single-window by default).
 #[test]
-fn req_view_002_show_pip_row_persists() {
+fn show_pip_row_persists() {
     let dir = scratch("menu_persist");
     let path = dir.join("config.toml");
     let (mut c, w) = MenuController::load(&path);

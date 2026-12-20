@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(ends, [7, 7]);
     }
     #[test]
-    fn req_tbl_001_static_scenery_stays_in_the_cabinet() {
+    fn static_scenery_stays_in_the_cabinet() {
         macro_rules! manifest {
             ($id:literal) => {
                 TableManifest::from_toml_str(include_str!(concat!(

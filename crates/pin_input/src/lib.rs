@@ -1,6 +1,6 @@
 //! `pin_input`: Input ingestion, flipper staging, device profiles, calibration and haptics.
 //!
-//! Module directories are pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); each
+//! Module directories are pre-stubbed by Subphase 1.1; each
 //! module names the subphase that owns it.
 
 pub mod calibration;

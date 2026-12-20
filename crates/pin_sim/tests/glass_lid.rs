@@ -9,8 +9,7 @@
 //! **No-lid baseline.** `SimConfig` has no switch to leave the glass out,
 //! so the baseline is the same bundle with one extra dispenser whose exit
 //! is 3 m above the playfield (`[[dispensers]] glass_lid_raise`) and no
-//! `glass.toml` (the grey box ships one, DECISIONS "a1-glass-height —
-//! grey-box walls to the glass"). Dispenser
+//! `glass.toml` (the grey box ships one). Dispenser
 //! exits feed the table bounds, so that bundle's glass sits above 3 m, out
 //! of reach of every ball of the sweep (a 6 m/s launch rises < 1.9 m); the
 //! dispenser is never used.
@@ -29,7 +28,7 @@
 //! The grey box's walls are 90 mm tall under a glass at 112 mm (a 22 mm gap,
 //! under one ball diameter), so they seal against the glass; earlier
 //! grey boxes with lower walls lost balls sideways, which are not the
-//! glass's to stop (DECISIONS "a1-glass — playfield glass"). The sweep
+//! glass's to stop. The sweep
 //! checks that the glass never adds a loss and saves some.
 
 use pin_core::fmath::max_f32;

@@ -125,7 +125,7 @@ name = "profiler_debug_view_window"
 harness = false
 required-features = ["gpu-tests"]
 
-# REQ-VIEW-006: AppSurfaces menu overlay on a real window (SDL main thread).
+# AppSurfaces menu overlay on a real window (SDL main thread).
 [[test]]
 name = "app_menu_surfaces"
 harness = false
@@ -141,7 +141,7 @@ name = "device_removal_present"
 harness = false
 required-features = ["gpu-tests"]
 
-# REQ-CAM-003. SDL creates a real playfield on the main thread.
+# SDL creates a real playfield on the main thread.
 [[test]]
 name = "kp175_camera_gpu"
 harness = false

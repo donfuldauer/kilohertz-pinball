@@ -29,7 +29,7 @@ fn legacy_source(i: usize) -> &'static str {
 }
 
 #[test]
-fn req_build_005_greybox_changes_only_the_discharge_guide_and_wire_visual() {
+fn greybox_changes_only_the_discharge_guide_and_wire_visual() {
     let (t, l) = load(0);
     assert!(t.theme.is_none() && t.materials.is_empty());
     assert_eq!(t.part_styles.len(), 1);
@@ -60,10 +60,10 @@ fn req_build_005_greybox_changes_only_the_discharge_guide_and_wire_visual() {
     }
 }
 
-/// REQ-BUILD-005: the legacy tables parse, round-trip equal, and none of the new keys is
+/// The legacy tables parse, round-trip equal, and none of the new keys is
 /// present.
 #[test]
-fn req_build_005_legacy_tables_parse_and_round_trip_without_new_keys() {
+fn legacy_tables_parse_and_round_trip_without_new_keys() {
     for i in LEGACY {
         let (name, _, l_src) = &TABLES[i];
         let t_src = legacy_source(i);
@@ -87,10 +87,10 @@ fn req_build_005_legacy_tables_parse_and_round_trip_without_new_keys() {
     }
 }
 
-/// REQ-BUILD-005: with no `[theme]` the effective theme of a legacy table is `meta.name` and
+/// With no `[theme]` the effective theme of a legacy table is `meta.name` and
 /// `meta.palette`.
 #[test]
-fn req_build_005_legacy_tables_keep_title_and_palette() {
+fn legacy_tables_keep_title_and_palette() {
     for i in LEGACY {
         let (t, _) = load(i);
         let th = t.effective_theme();
@@ -197,10 +197,10 @@ fn check_layout_elements(
     parts
 }
 
-/// REQ-BUILD-005, REQ-BUILD-004: every element of a legacy table resolves to the generator's
+/// Every element of a legacy table resolves to the generator's
 /// values, and the table has no other part.
 #[test]
-fn req_build_005_legacy_tables_resolve_to_generator_values() {
+fn legacy_tables_resolve_to_generator_values() {
     for i in LEGACY {
         let (name, _, _) = TABLES[i];
         let t = TableManifest::from_toml_str(legacy_source(i)).unwrap();
@@ -216,10 +216,10 @@ fn req_build_005_legacy_tables_resolve_to_generator_values() {
     }
 }
 
-/// REQ-BUILD-005, SPEC Appendix A.5, REQ-TBL-001: the redesigned Apex Circuit parses and
+/// The redesigned Apex Circuit parses and
 /// round-trips equal, and its effective theme is its `[theme]`, not `meta`.
 #[test]
-fn req_build_005_apex_circuit_parses_with_its_own_theme() {
+fn apex_circuit_parses_with_its_own_theme() {
     let (_, t_src, _) = TABLES[APEX];
     let (t, l) = load(APEX);
     let t_text = t.to_toml_string().unwrap();
@@ -240,14 +240,14 @@ fn req_build_005_apex_circuit_parses_with_its_own_theme() {
     assert_ne!(th.motif, pin_core::schema::parts::DEFAULT_MOTIF);
 }
 
-/// REQ-BUILD-005, REQ-BUILD-004, SPEC Appendix A.5: every Apex Circuit layout element has
+/// Every Apex Circuit layout element has
 /// exactly one resolved part (`walls[k]` and so on) with the generator rule's physical
 /// material; the cabinet wall (`walls[0]`) rises to the 90 mm glass height from its part
 /// style and every other wall, post and lane guide is the 35 mm `wall_height`. The only other
 /// parts are 6 mech-bound flipper parts and 12 visual-only parts (6 GI bulbs, 2 flasher domes,
 /// 4 plastics), 18 in all, so a future change is noticed.
 #[test]
-fn req_build_005_apex_circuit_resolves_layout_elements_plus_visual_parts() {
+fn apex_circuit_resolves_layout_elements_plus_visual_parts() {
     let (name, _, _) = TABLES[APEX];
     let (t, l) = load(APEX);
     assert_eq!(l.playfield.wall_height, 35.0);
@@ -293,27 +293,18 @@ fn req_build_005_apex_circuit_resolves_layout_elements_plus_visual_parts() {
     }
 }
 
-/// REQ-BUILD-005: the A.1 / A.3 fixtures stay verbatim in SPEC.md and unchanged, and the A.3
-/// layout resolves against the A.1 table.
+/// The A.3 layout fixture resolves against the A.1 table fixture.
 #[test]
-fn req_build_005_appendix_fixtures_unchanged() {
-    let spec = include_str!("../../../docs/SPEC.md");
-    for f in [
-        include_str!("../fixtures/table.toml"),
-        include_str!("../fixtures/layout.toml"),
-        include_str!("../fixtures/backglass.toml"),
-    ] {
-        assert!(spec.contains(f));
-    }
+fn appendix_fixtures_resolve() {
     let t = TableManifest::from_toml_str(include_str!("../fixtures/table.toml")).unwrap();
     let parts = t.all_parts(&layout()).unwrap();
     assert_eq!(parts.len(), 6);
 }
 
-/// REQ-BUILD-005, REQ-TBL-001. Sky Deck (#120) and Feature Lab (#122) now
+/// Sky Deck (#120) and Feature Lab (#122) now
 /// opt into styling while keeping their authored collision materials.
 #[test]
-fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
+fn sky_and_lab_round_trip_and_resolve_their_parts() {
     for (i, motif, height, wall_height, bulbs, bats) in [
         (2, "dots", 122.0, 35.0, 7, 3),
         (3, "atomic", 112.0, 29.0, 6, 0),

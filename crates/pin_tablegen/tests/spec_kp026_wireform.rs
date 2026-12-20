@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #107 brief requirement 1), Independent
+//! (issue #107 brief requirement 1), Independent
 //! Tester, black box: the `visual:<id>` tubes of every wireform spline (the
 //! four shipped tables, the fixture and a synthetic sweep of 2 to 30
 //! points, curved and rolled, gauge 14 to 40 mm, tube radius and sides from
@@ -109,11 +109,11 @@ fn check_names(
     bad
 }
 
-/// REQ-VIS-001 (brief requirement 1a): on each shipped table, every
+/// Brief requirement 1a: on each shipped table, every
 /// wireform's `visual:<id>` tubes follow the physics rails (checks i-iii,
 /// 1.5 mm default tube) and its nodes follow the naming contract.
 #[test]
-fn req_vis_001_shipped_wireform_tubes_follow_the_physics_rails() {
+fn shipped_wireform_tubes_follow_the_physics_rails() {
     let mut bad = Vec::new();
     let mut wires = 0;
     for name in SHIPPED {
@@ -129,11 +129,11 @@ fn req_vis_001_shipped_wireform_tubes_follow_the_physics_rails() {
     assert!(bad.is_empty(), "shipped wireforms:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (brief requirement 1b): the fixture's four wireforms (a
+/// Brief requirement 1b: the fixture's four wireforms (a
 /// bound `wireform` style with a 2 mm tube, two plastic ramps, an unbound
 /// layer-2 wire) are drawn on the physics rails with their tube radius.
 #[test]
-fn req_vis_001_fixture_wireform_tubes_follow_the_physics_rails() {
+fn fixture_wireform_tubes_follow_the_physics_rails() {
     let g = generated();
     let scene = scene_of(&g.glb, "fixture");
     let l = layout();
@@ -144,11 +144,11 @@ fn req_vis_001_fixture_wireform_tubes_follow_the_physics_rails() {
     assert!(bad.is_empty(), "fixture wireforms:\n{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (contract 1 "Material: the part's material, else `chrome`
-/// for wires"): the bound `wire_a` tubes use the part's `brushed_steel`,
+/// Contract 1 "Material: the part's material, else `chrome`
+/// for wires": the bound `wire_a` tubes use the part's `brushed_steel`,
 /// the unbound `wire_d` tubes `chrome`.
 #[test]
-fn req_vis_001_wireform_tube_material() {
+fn wireform_tube_material() {
     let g = generated();
     let scene = scene_of(&g.glb, "material");
     for (node, want) in [
@@ -230,14 +230,14 @@ pub fn wire_part(id: &str, radius: Option<f32>, sides: Option<u32>) -> PartDef {
     }
 }
 
-/// REQ-VIS-001 (brief requirement 1b): a deterministic sweep of synthetic
+/// Brief requirement 1b: a deterministic sweep of synthetic
 /// wireforms, 2 to 30 points, straight and curved, rolled and not, gauge
 /// 14 to 40 mm, default and overridden tube radius (0.8 to 4 mm) and sides
 /// (3 to 64; 64 sides on a short wire, within the 3000-vertex budget of
 /// brief requirement 9): checks i-iii and the naming contract hold for
 /// each.
 #[test]
-fn req_vis_001_synthetic_wireform_sweep_follows_the_physics_rails() {
+fn synthetic_wireform_sweep_follows_the_physics_rails() {
     /// (points, gauge, curl, roll, tube radius, tube sides).
     type Case = (usize, f32, f32, Option<f32>, Option<f32>, Option<u32>);
     let cases: [Case; 11] = [
@@ -288,7 +288,7 @@ fn req_vis_001_synthetic_wireform_sweep_follows_the_physics_rails() {
 /// the same tubes shifted 1 mm along z (or along x) fail (i) and (ii);
 /// half the tube removed fails (iii).
 #[test]
-fn req_vis_001_tube_oracle_accepts_the_rails_and_rejects_a_1mm_shift() {
+fn tube_oracle_accepts_the_rails_and_rejects_a_1mm_shift() {
     let g = generated();
     let scene = scene_of(&g.glb, "oracle");
     let l = layout();
@@ -334,7 +334,7 @@ fn req_vis_001_tube_oracle_accepts_the_rails_and_rejects_a_1mm_shift() {
 /// error naming the spline (`splines[0]`), not a panic and not an
 /// over-budget drawing.
 #[test]
-fn req_vis_001_over_budget_wireform_is_a_generator_error() {
+fn over_budget_wireform_is_a_generator_error() {
     let id = "syn_big";
     let t = table_with(
         vec![synthetic(id, 12, 33.0, 8.0, None)],

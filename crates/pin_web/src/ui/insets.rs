@@ -1,4 +1,4 @@
-//! REQ-WEB-023. Keep the backglass and score between the header and the
+//! Keep the backglass and score between the header and the
 //! launch/flipper controls. Work in canvas pixels, independent of device DPR.
 
 #[derive(Clone, Copy, Debug)]
@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn req_web_023_insets_clear_controls_and_each_other() {
+    fn insets_clear_controls_and_each_other() {
         for (w, h) in [
             (390, 844),
             (412, 915),
@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn req_web_023_fit_score_device_inside_the_safe_band() {
+    fn fit_score_device_inside_the_safe_band() {
         for (width, height) in [
             (1200, 800),
             (1920, 1080),

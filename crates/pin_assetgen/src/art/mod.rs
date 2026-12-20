@@ -1,6 +1,6 @@
 //! Procedural placeholder art derived from table metadata (4.6 deliverable 4):
 //! the backglass translite (base, lit title layer and its lamp mask, matching
-//! the Appendix A.2 layer layout), playfield art, insert labels and the DMD
+//! the layer layout), playfield art, insert labels and the DMD
 //! font sheets. Everything is integer drawing in a fixed order from the kit's
 //! own PCG; images are written by the deterministic [`png`] encoder.
 //!
@@ -8,7 +8,7 @@
 //! ([`playfield_from_layout`]); [`playfield`] is the generic art for a kit
 //! without a layout.
 //!
-//! [`cabinet`] draws the cabinet and backbox surfaces of REQ-CAB-002 other
+//! [`cabinet`] draws the cabinet and backbox surfaces of other
 //! than the translite and playfield ([`cabinet_art`]): cabinet sides and
 //! front, backbox sides and speaker panel, coin door, inside art blades and
 //! the two apron cards, one stable id each ([`CABINET_ART`]), in the theme
@@ -33,13 +33,13 @@ pub use layout::{
 };
 pub use png::{ColorType, encode_png};
 
-/// Palette used when the table gives none (the Appendix A example colours).
+/// Palette used when the table gives none (the example colours).
 pub const DEFAULT_PALETTE: [[u8; 3]; 3] =
     [[0x0b, 0x1d, 0x3a], [0xf2, 0xa9, 0x00], [0xe6, 0x39, 0x46]];
 
 /// Translite (backglass) size in pixels.
 pub const TRANSLITE_SIZE: (u32, u32) = (512, 384);
-/// Playfield art size in pixels: 1 px per mm of the Appendix A.3 playfield.
+/// Playfield art size in pixels: 1 px per mm of the playfield.
 pub const PLAYFIELD_SIZE: (u32, u32) = (514, 1070);
 /// Insert label size in pixels.
 pub const INSERT_LABEL_SIZE: (u32, u32) = (96, 48);

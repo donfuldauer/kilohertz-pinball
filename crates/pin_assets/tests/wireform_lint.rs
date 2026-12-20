@@ -1,4 +1,4 @@
-//! KP-056 (issue #137), SPEC §4 Subphase 4.1 (validation) and §2.1 (wireform
+//! KP-056 (issue #137), (validation) and §2.1 (wireform
 //! frames): `load_table` warns, never errors, about a wireform whose
 //! uniformly parametrized natural cubic centerline nearly stops (or reverses)
 //! within a segment, and stays quiet about normal wireforms and guides.
@@ -23,7 +23,7 @@ fn load_text(table: &str) -> LoadedTable {
     load_table(&vfs).unwrap_or_else(|e| panic!("lint must be a warning, not an error: {e}"))
 }
 
-/// The Appendix A table with its wireform replaced by one through `points`
+/// The table with its wireform replaced by one through `points`
 /// (mm); `kind` is `wireform` or `guide`.
 fn table_with(points: &[[f64; 3]], kind: &str) -> String {
     let list: Vec<String> = points
@@ -71,7 +71,7 @@ fn arc(n: usize, r: f64, step: f64) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// SPEC 4.1 / 2.1 (kp056 acceptance: a near-cusp wireform fixture warns).
+/// (kp056 acceptance: a near-cusp wireform fixture warns).
 #[test]
 fn kp056_near_cusp_wireforms_warn_at_the_spline() {
     let fixtures: [&[[f64; 3]]; 2] = [
@@ -103,7 +103,7 @@ fn kp056_near_cusp_wireforms_warn_at_the_spline() {
     }
 }
 
-/// SPEC 4.1 / 2.1: the warning's path indexes the wireform in `[[splines]]`.
+/// The warning's path indexes the wireform in `[[splines]]`.
 #[test]
 fn kp056_near_cusp_warning_path_is_the_wireform_index() {
     let text = table_with(
@@ -126,7 +126,7 @@ fn kp056_near_cusp_warning_path_is_the_wireform_index() {
     assert_eq!(w[0].path, format!("splines[{idx}]"));
 }
 
-/// SPEC 4.1 / 2.1 (kp056 acceptance): normal wireforms stay quiet, across a
+/// Kp056 acceptance: normal wireforms stay quiet, across a
 /// sweep of arcs of 4..8 points and spacings.
 #[test]
 fn kp056_normal_wireforms_do_not_warn() {
@@ -155,12 +155,12 @@ fn kp056_normal_wireforms_do_not_warn() {
             loaded.warnings
         );
     }
-    // The untouched Appendix A table.
+    // The untouched table.
     let loaded = load_text(&table_text());
     assert!(cusp_warnings(&loaded).is_empty(), "{:#?}", loaded.warnings);
 }
 
-/// SPEC 4.1 (human ruling: guide lints are warnings only): the same points
+/// Human ruling: guide lints are warnings only: the same points
 /// declared as a guide never draw the near-cusp warning.
 #[test]
 fn kp056_guides_never_draw_the_near_cusp_warning() {

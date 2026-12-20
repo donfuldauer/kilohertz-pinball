@@ -1,5 +1,5 @@
-//! KP-007 (#87) independent spec tests, REQ-FEEL-001 (SPEC §7.4a): the
-//! flipper coil rise and fall time constants are Appendix C tunables with
+//! KP-007 (#87) independent spec tests: the
+//! flipper coil rise and fall time constants are tunables with
 //! bounds (CR-014), additive (old files and `[physics]` sections without
 //! them still parse and resolve to the documented defaults), overridable per
 //! table, converted to `FlipperTuning` seconds and reaching the solver.
@@ -22,7 +22,7 @@ use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use support::{left_cfg, left_stroke_ms, shipped, unloaded_stroke, with_coil};
 
-/// CR-014 documented values (brief, Appendix C addition).
+/// CR-014 documented values (brief, addition).
 const RISE_DEFAULT: f32 = 10.2;
 const RISE_MIN: f32 = 4.0;
 const RISE_MAX: f32 = 40.0;
@@ -91,10 +91,10 @@ fn assert_coil(p: &PhysicsParams, rise: f32, fall: f32, what: &str) {
 
 // --- 1a: the tunables and their bounds ----------------------------------
 
-/// REQ-FEEL-001 (CR-014): `builtin()` exposes `flipper_coil_rise_ms`
+/// CR-014: `builtin()` exposes `flipper_coil_rise_ms`
 /// 10.2 ms (4–40) and `flipper_coil_fall_ms` 2 ms (0.5–8), min ≤ default ≤ max.
 #[test]
-fn req_feel_001_builtin_has_coil_tunables_with_bounds() {
+fn builtin_has_coil_tunables_with_bounds() {
     let t = PhysicsDefaults::builtin().tunables;
     let r = t.flipper_coil_rise_ms;
     let f = t.flipper_coil_fall_ms;
@@ -119,10 +119,10 @@ fn req_feel_001_builtin_has_coil_tunables_with_bounds() {
 
 // --- 1b: parsing with and without the keys -------------------------------
 
-/// REQ-FEEL-001 (R2 additive rule): the shipped text parses; the same text
+/// R2 additive rule: the shipped text parses; the same text
 /// without the two coil lines still parses and resolves to 16 / 2 ms.
 #[test]
-fn req_feel_001_old_file_without_coil_keys_parses_to_defaults() {
+fn old_file_without_coil_keys_parses_to_defaults() {
     let shipped_file = PhysicsDefaults::from_toml_str(DEFAULT_PHYSICS_TOML)
         .unwrap_or_else(|e| panic!("shipped physics_defaults.toml: {e:?}"));
     assert_eq!(shipped_file, PhysicsDefaults::builtin());
@@ -151,10 +151,10 @@ fn req_feel_001_old_file_without_coil_keys_parses_to_defaults() {
     assert_eq!(a, b);
 }
 
-/// REQ-FEEL-001: a misspelled coil key or an unknown `[tunables]` key is an
+/// A misspelled coil key or an unknown `[tunables]` key is an
 /// error (`deny_unknown_fields`).
 #[test]
-fn req_feel_001_misspelled_or_unknown_tunable_is_an_error() {
+fn misspelled_or_unknown_tunable_is_an_error() {
     for (key, bad) in [
         ("flipper_coil_rise_ms", "flipper_coil_rize_ms"),
         ("flipper_coil_fall_ms", "flipper_coil_fal_ms"),
@@ -183,10 +183,10 @@ fn req_feel_001_misspelled_or_unknown_tunable_is_an_error() {
 
 // --- 1c: resolution and per-table overrides ------------------------------
 
-/// REQ-FEEL-001: `resolve(None)` gives 10.2 / 2 ms; overriding one coil key
+/// `resolve(None)` gives 10.2 / 2 ms; overriding one coil key
 /// changes only that field.
 #[test]
-fn req_feel_001_resolve_overrides_change_only_the_coil_field() {
+fn resolve_overrides_change_only_the_coil_field() {
     let base = shipped();
     assert_coil(&base, RISE_DEFAULT, FALL_DEFAULT, "resolve(None)");
 
@@ -214,11 +214,11 @@ fn manifest_with_physics(lines: &str) -> TableManifest {
     TableManifest::from_toml_str(&text).unwrap_or_else(|e| panic!("table.toml: {e:?}"))
 }
 
-/// REQ-FEEL-001: a table `[physics]` section overriding the coil keys is
+/// A table `[physics]` section overriding the coil keys is
 /// carried into `table.physics` and resolves to them; a section without
 /// them (an old table) resolves to the defaults.
 #[test]
-fn req_feel_001_table_physics_section_carries_coil_overrides() {
+fn table_physics_section_carries_coil_overrides() {
     let m = manifest_with_physics("flipper_coil_rise_ms = 8.0\nflipper_coil_fall_ms = 4.0");
     let o = m.physics.expect("[physics] parsed");
     assert_eq!(o.flipper_coil_rise_ms, Some(8.0));
@@ -270,12 +270,11 @@ const CONVERSIONS: [(f32, f32); 5] = [
     (16.0, 2.0),
 ];
 
-/// REQ-FEEL-001 (CR-014): `from_params` converts milliseconds to seconds,
+/// CR-014: `from_params` converts milliseconds to seconds,
 /// `coil_rise_s == rise_ms / 1000` and `coil_fall_s == fall_ms / 1000`
-/// within 1e-9 relative (the reference is the f32 quotient `ms / 1000.0`;
-/// DECISIONS "#87 KP-007 tester — ms → s conversion reference").
+/// within 1e-9 relative (the reference is the f32 quotient `ms / 1000.0`).
 #[test]
-fn req_feel_001_from_params_converts_ms_to_seconds() {
+fn from_params_converts_ms_to_seconds() {
     let mut bad = Vec::new();
     for (rise, fall) in CONVERSIONS {
         let t = FlipperTuning::from_params(&with_coil(Some(rise), Some(fall)));
@@ -292,12 +291,12 @@ fn req_feel_001_from_params_converts_ms_to_seconds() {
     assert!(bad.is_empty(), "from_params ms → s: {bad:?}");
 }
 
-/// REQ-FEEL-001: `from_params` keeps the other model constants of
+/// `from_params` keeps the other model constants of
 /// `FlipperTuning::default()`; `default()` carries the shipped file's coil
 /// constants (so `FlipperSet::new` rigs follow the file); and
 /// `with_tuning(.., from_params(..)).tuning()` returns that tuning.
 #[test]
-fn req_feel_001_from_params_keeps_model_constants_and_round_trips() {
+fn from_params_keeps_model_constants_and_round_trips() {
     let def = FlipperTuning::default();
     for (rise, fall) in CONVERSIONS {
         let t = FlipperTuning::from_params(&with_coil(Some(rise), Some(fall)));
@@ -318,12 +317,12 @@ fn req_feel_001_from_params_keeps_model_constants_and_round_trips() {
 
 // --- 1e: behaviour in the solver ------------------------------------------
 
-/// REQ-FEEL-001: in the unloaded-stroke rig a slower coil rise never
+/// In the unloaded-stroke rig a slower coil rise never
 /// shortens the stroke and a faster one never lengthens it (4 ms ≤ shipped
 /// ≤ 40 ms, 40 ms strictly slower than 4 ms); every in-bound value gives a
 /// finite, positive stroke.
 #[test]
-fn req_feel_001_coil_rise_orders_the_stroke_time() {
+fn coil_rise_orders_the_stroke_time() {
     let fast = left_stroke_ms(&with_coil(Some(RISE_MIN), None)).expect("4 ms stroke");
     let ship = left_stroke_ms(&shipped()).expect("shipped stroke");
     let slow = left_stroke_ms(&with_coil(Some(RISE_MAX), None)).expect("40 ms stroke");
@@ -365,11 +364,11 @@ fn bad_tunings(bad: f32) -> [(&'static str, FlipperTuning); 2] {
 
 const BAD_VALUES: [f32; 3] = [-1.0e-3, -f32::MIN_POSITIVE, f32::NAN];
 
-/// REQ-FEEL-001: `coil_rise_s = coil_fall_s = 0` ("0 = instant") builds and
+/// `coil_rise_s = coil_fall_s = 0` ("0 = instant") builds and
 /// strokes no slower than the shipped coil; negative or NaN coil constants
 /// are rejected, naming the `tuning.*` field.
 #[test]
-fn req_feel_001_instant_coil_accepted_negative_or_nan_rejected() {
+fn instant_coil_accepted_negative_or_nan_rejected() {
     let cfg = [left_cfg([0.0, 0.0, 0.0])];
     let instant = FlipperTuning {
         coil_rise_s: 0.0,
@@ -392,13 +391,13 @@ fn req_feel_001_instant_coil_accepted_negative_or_nan_rejected() {
     }
 }
 
-/// REQ-FEEL-001: a bad coil constant is rejected by kind (brief B2
+/// A bad coil constant is rejected by kind (brief B2
 /// deliverable 1e, "negative or NaN values are rejected"; `FlipperError`
 /// docs): NaN is `FlipperError::NonFinite`, a negative value is
 /// `FlipperError::OutOfRange`, and the field names the offending constant
 /// (`tuning.coil_rise_s` or `tuning.coil_fall_s`).
 #[test]
-fn req_feel_001_bad_coil_constant_is_rejected_by_kind() {
+fn bad_coil_constant_is_rejected_by_kind() {
     let cfg = [left_cfg([0.0, 0.0, 0.0])];
     let mut wrong = Vec::new();
     for bad in BAD_VALUES {
@@ -420,11 +419,11 @@ fn req_feel_001_bad_coil_constant_is_rejected_by_kind() {
 
 // --- 1f: property test ----------------------------------------------------
 
-/// REQ-FEEL-001 (R3): for random in-bound coil constants, two unloaded
+/// R3: for random in-bound coil constants, two unloaded
 /// strokes are bit-identical and finite, and the stroke time is
 /// non-decreasing in the coil rise (pairs at one fall, tolerance 0 ticks).
 #[test]
-fn req_feel_001_prop_stroke_deterministic_and_monotonic_in_rise() {
+fn prop_stroke_deterministic_and_monotonic_in_rise() {
     let mut runner = runner(0x87, 64);
     let strat = (RISE_MIN..RISE_MAX, RISE_MIN..RISE_MAX, FALL_MIN..FALL_MAX);
     let cfg = [left_cfg([0.0, 0.0, 0.0])];
@@ -455,10 +454,10 @@ fn req_feel_001_prop_stroke_deterministic_and_monotonic_in_rise() {
 
 // --- R11: the physics_defaults.toml parser survives random bytes ----------
 
-/// REQ-FEEL-001 (R11): arbitrary bytes and single-byte mutations of the
+/// R11: arbitrary bytes and single-byte mutations of the
 /// shipped `physics_defaults.toml` never panic `from_toml_str` (Ok or Err).
 #[test]
-fn req_feel_001_physics_defaults_parser_survives_random_bytes() {
+fn physics_defaults_parser_survives_random_bytes() {
     use proptest::collection::vec;
     use proptest::prelude::any;
     let mut runner = runner(0x07, 128);

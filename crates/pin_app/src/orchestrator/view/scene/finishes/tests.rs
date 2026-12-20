@@ -1,4 +1,4 @@
-//! REQ-VIS-001/002/003, F.4a: compare the contact surface and footprint
+//! Compare the contact surface and footprint
 //! with the stock kit. Check the image samples used by the actual UVs.
 use super::*;
 use pin_assets::gltf::GltfScene;
@@ -72,7 +72,7 @@ fn ink(image: &ImageData, [u, v]: [f32; 2]) -> Ink {
 }
 
 #[test]
-fn req_vis_006_only_matching_unadorned_layout_rails_yield_to_the_kit() {
+fn only_matching_unadorned_layout_rails_yield_to_the_kit() {
     use super::super::wires;
     for (table, scene) in [generated!("apex_circuit"), generated!("sky_deck")] {
         let kit = wires::replacement(&table, &scene).unwrap();
@@ -102,7 +102,7 @@ fn req_vis_006_only_matching_unadorned_layout_rails_yield_to_the_kit() {
 }
 
 #[test]
-fn req_vis_007_stock_cup_keeps_the_lip_and_bottom_at_their_original_depths() {
+fn stock_cup_keeps_the_lip_and_bottom_at_their_original_depths() {
     let (table, scene) = generated!("sky_deck");
     let mut kit = Finishes::for_table(&table, None);
     let (cup, g) = part(&scene, "visual:mech:vuk#cup");
@@ -132,7 +132,7 @@ fn req_vis_007_stock_cup_keeps_the_lip_and_bottom_at_their_original_depths() {
 }
 
 #[test]
-fn req_vis_003_tinted_stock_guides_share_bare_crowns_and_painted_webs() {
+fn tinted_stock_guides_share_bare_crowns_and_painted_webs() {
     let (table, scene) = generated!("sky_deck");
     let mut kit = Finishes::for_table(&table, None);
     let mut images = vec![];
@@ -184,7 +184,7 @@ fn req_vis_003_tinted_stock_guides_share_bare_crowns_and_painted_webs() {
 }
 
 #[test]
-fn req_vis_001_rolled_bends_share_a_cut_plane() {
+fn rolled_bends_share_a_cut_plane() {
     for p in [[0.1, 0.1, 0.035], [0.05, -0.1, 0.035], [0.12, 0., 0.035]] {
         let mut m = mesh("visual:walls[2]", PartMesh::default());
         let a = [0., 0., 0.035];
@@ -207,7 +207,7 @@ fn req_vis_001_rolled_bends_share_a_cut_plane() {
 }
 
 #[test]
-fn req_vis_002_formed_parts_keep_the_generated_moving_faces() {
+fn formed_parts_keep_the_generated_moving_faces() {
     let (table, scene) = generated!("apex_circuit");
     let mut kit = Finishes::for_table(&table, None);
     let mut images = vec![];
@@ -288,7 +288,7 @@ fn req_vis_002_formed_parts_keep_the_generated_moving_faces() {
 }
 
 #[test]
-fn req_vis_002_post_seat_and_screw_clear_the_rolling_ball() {
+fn post_seat_and_screw_clear_the_rolling_ball() {
     let (mut table, scene) = generated!("sky_deck");
     let mut kit = Finishes::for_table(&table, None);
     let mut images = vec![];
@@ -349,7 +349,7 @@ fn req_vis_002_post_seat_and_screw_clear_the_rolling_ball() {
 }
 
 #[test]
-fn req_vis_001_ramp_wires_and_bridge_clips_meet_their_mounts() {
+fn ramp_wires_and_bridge_clips_meet_their_mounts() {
     let (table, scene) = generated!("sky_deck");
     let mut parts = vec![part(&scene, "decks[0]").0];
     super::super::dressing::append(&table, &mut parts, |_| None);
@@ -405,7 +405,7 @@ fn req_vis_001_ramp_wires_and_bridge_clips_meet_their_mounts() {
 }
 
 #[test]
-fn req_vis_002_short_posts_keep_their_height_and_draw_budget() {
+fn short_posts_keep_their_height_and_draw_budget() {
     let (table, scene) = generated!("feature_lab");
     let mut kit = Finishes::for_table(&table, None);
     let mut images = vec![];
@@ -430,7 +430,7 @@ fn req_vis_002_short_posts_keep_their_height_and_draw_budget() {
 }
 
 #[test]
-fn req_vis_003_moulding_preserves_the_authored_rubber() {
+fn moulding_preserves_the_authored_rubber() {
     let (table, scene) = generated!("sky_deck");
     let mut kit = Finishes::for_table(&table, None);
     let mut images = vec![];

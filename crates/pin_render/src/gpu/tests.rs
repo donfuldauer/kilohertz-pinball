@@ -262,7 +262,7 @@ fn pacing_requires_a_presented_playfield() {
     assert!(!paced_by([Playfield], &[]));
 }
 
-/// N5 / D30: the presenter-thread blit copies its source exactly (analytic
+/// N5 /: the presenter-thread blit copies its source exactly (analytic
 /// readback, no surface needed).
 #[cfg(feature = "gpu-tests")]
 #[test]
@@ -349,7 +349,7 @@ fn blit_copies_source_pixels_exactly() {
     }
 }
 
-/// 5.1 review N6 / SPEC §4 Subphase 5.4 (#319): waiting for a map result is
+/// 5.1 review N6 / (#319): waiting for a map result is
 /// bounded and reports a callback that never runs; a callback dropped
 /// without a result is resolved from the buffer's map state (`mapped()`,
 /// asked only on that path): mapped gives `Ok(())`, not mapped gives a
@@ -422,7 +422,7 @@ fn filled_map_buffer(device: &wgpu::Device, queue: &wgpu::Queue, words: u32) -> 
     dst
 }
 
-/// SPEC §4 Subphase 5.4 / #319 deliverable 1: a `map_async` callback that
+/// #319 deliverable 1: a `map_async` callback that
 /// is dropped without sending (as wgpu-core 30's failed `configure_surface`
 /// drops the callbacks it collected) still gives a successful readback:
 /// `finish_map` finds the buffer mapped and its data is readable. No
@@ -461,7 +461,7 @@ fn dropped_map_callback_on_a_mapped_buffer_is_ok() {
     buf.unmap();
 }
 
-/// SPEC §4 Subphase 5.4 / #319 deliverable 1: a disconnected channel for a
+/// #319 deliverable 1: a disconnected channel for a
 /// buffer that was never mapped is a `Readback` error that says the
 /// callback was dropped (and the buffer is not mapped); nothing is faked.
 #[cfg(feature = "gpu-tests")]
@@ -860,10 +860,10 @@ mod debug_frame_gpu {
     }
 }
 
-/// REQ-WEB-013. A device with fewer than two fragment storage bindings
+/// A device with fewer than two fragment storage bindings
 /// cannot address the clustered tables. Keep the actual display resolution.
 #[test]
-fn req_web_013_downlevel_limits_preserve_resolution() {
+fn downlevel_limits_preserve_resolution() {
     for (storage, fragment, vertex, expected) in [
         (0, 0, 0, 0),
         (1, 1, 1, 0),

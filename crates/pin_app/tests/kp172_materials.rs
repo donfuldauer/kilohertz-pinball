@@ -1,5 +1,5 @@
-//! Material overrides are local to the validated bundle (REQ-BUILD-004,
-//! REQ-VIS-004). Exercise the load boundary, including a malformed entry.
+//! Material overrides are local to the validated bundle. Exercise the load boundary, including a
+//! malformed entry.
 mod support;
 
 use pin_app::orchestrator::{TableVisuals, validate_table};

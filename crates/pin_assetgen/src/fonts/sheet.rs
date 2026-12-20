@@ -1,4 +1,4 @@
-//! Reading a bundle's DMD font sheet (SPEC §4 4.6 deliverable 5, D32: real
+//! Reading a bundle's DMD font sheet (real
 //! assets replace the placeholders by id).
 //!
 //! The sheet format is the one the kit writes (`art::font_sheet`): a
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// 4.6 / D32: the kit's own sheet reads back as the built-in font, from
+    /// 4.6 /: the kit's own sheet reads back as the built-in font, from
     /// grey pixels and from its PNG bytes.
     #[test]
     fn spec_4_6_d32_sheet_round_trip_both_fonts() {
@@ -219,7 +219,7 @@ mod tests {
         }
     }
 
-    /// 4.6 / D32: a sheet with one cell changed yields exactly that glyph
+    /// 4.6 /: a sheet with one cell changed yields exactly that glyph
     /// changed; the gap pixels are ignored; the fallback is cell 95.
     #[test]
     fn spec_4_6_one_changed_cell_changes_one_glyph() {

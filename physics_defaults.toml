@@ -1,4 +1,4 @@
-# Global physics tunables (PLAN.md Appendix C: provisional physics defaults).
+# Global physics tunables (provisional physics defaults).
 #
 # Engineering starting points, not measurements. Gate A1 holds the analytic
 # checks fixed and may search within [min, max]; final acceptance may retune.

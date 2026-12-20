@@ -1,5 +1,4 @@
-//! Lua 5.4 backend, sandbox and hot reload (PLAN.md §3.4, §4 Subphase 4.2,
-//! D10, D11, D25). Also owns [`crate::load_backend`].
+//! Lua 5.4 backend, sandbox and hot reload (§4 Subphase 4.2). Also owns [`crate::load_backend`].
 //!
 //! # Script interface
 //!
@@ -18,8 +17,8 @@
 //! host's fixed GC step after `on_tick` each get a fresh
 //! [`LuaConfig::instruction_budget`]. The `on_switch` calls and the `on_tick`
 //! of one sim tick (the same [`pin_core::HostView::tick`]) also share the
-//! per-tick allowance of [`crate::budget::TICK_BUDGET_UNITS`] units (D45,
-//! SPEC §3.4): each runs with the smaller of its own budget and what is left
+//! per-tick allowance of [`crate::budget::TICK_BUDGET_UNITS`] units: each runs with the smaller of
+//! its own budget and what is left
 //! this tick, and what it used, exactly (the instructions the count hook
 //! charged, the KHZ charges and the instructions since the last hook call),
 //! is subtracted. A callback that runs out, or that finds nothing left (it is
@@ -132,7 +131,7 @@ pub struct LuaScriptBackend {
     bridge: Rc<Bridge>,
     names: NameTables,
     cfg: LuaConfig,
-    /// The per-tick allowance shared by a tick's callbacks (D45).
+    /// The per-tick allowance shared by a tick's callbacks.
     tick_budget: TickBudget,
     faulted: bool,
     fault_count: u32,
@@ -224,7 +223,7 @@ impl QueueMark {
     }
 }
 
-/// Exact units one callback used (D45): the budget the count hook and the
+/// Exact units one callback used: the budget the count hook and the
 /// KHZ charges took (`budget - left`, at least 0) plus the instructions run
 /// since the last hook call (`base - hook_left`, clamped to `0..=base`).
 ///
@@ -305,7 +304,7 @@ impl LuaScriptBackend {
     /// Bytes currently used by the Lua heap, in logical (LP64) sizes.
     ///
     /// This is the heap the memory cap ([`LuaConfig::memory_limit_bytes`])
-    /// and the garbage collector's pacing count (KHZ 33, D25): every Lua
+    /// and the garbage collector's pacing count (KHZ 33): every Lua
     /// object is accounted at the size it has in an x86_64 build of Lua
     /// 5.4.9, so the number is identical on every target (x86_64, aarch64,
     /// wasm32) for the same script and inputs. On 64-bit targets it equals
@@ -375,7 +374,7 @@ impl LuaScriptBackend {
             Entry::Switch => &keys.on_switch,
         };
         let per_callback = self.cfg.instruction_budget;
-        // D45: `on_switch` and `on_tick` share the tick's allowance;
+        // `on_switch` and `on_tick` share the tick's allowance;
         // `on_init` is not counted.
         let counted = !matches!(entry, Entry::Init);
         let mut budget = per_callback;
@@ -492,7 +491,7 @@ impl TableScriptBackend for LuaScriptBackend {
         drop(std::mem::replace(&mut self.vm, new_vm));
         self.faulted = false;
         // The new script starts with a full allowance, also when the swap
-        // happens inside a tick whose allowance the old one used up (D45).
+        // happens inside a tick whose allowance the old one used up.
         self.tick_budget = TickBudget::new();
         Ok(())
     }
@@ -574,7 +573,7 @@ mod tests {
         assert_eq!(q.scores.len(), 1);
     }
 
-    // ---- D45 per-tick budget (#169 KP-075, REQ-WEB-005) ----
+    // ---- per-tick budget (#169 KP-075) ----
 
     use crate::budget::TICK_BUDGET_UNITS;
     use pin_core::ids::SwitchId;
@@ -649,7 +648,7 @@ mod tests {
         TICK_BUDGET_UNITS - b.tick_budget.left()
     }
 
-    /// D45: the exact-units arithmetic, including the final partial hook
+    /// The exact-units arithmetic, including the final partial hook
     /// interval and the cases where the budget ran out.
     #[test]
     fn d45_exact_units_arithmetic() {
@@ -673,12 +672,12 @@ mod tests {
         );
     }
 
-    /// D45, REQ-WEB-005: units are exact instructions, including the final
+    /// Units are exact instructions, including the final
     /// partial hook interval: one more loop iteration costs exactly one more
     /// unit, across hook boundaries, and the count does not depend on what
     /// earlier callbacks did.
     #[test]
-    fn d45_units_are_exact_instructions_req_web_005() {
+    fn d45_units_are_exact_instructions() {
         let mut b = cost_backend(LuaConfig::engine());
         let base = units_of(&mut b, 1, 1);
         assert!(base > 1 && base < 100, "{base}");
@@ -696,10 +695,10 @@ mod tests {
         assert_eq!(before - b.tick_budget.left(), base + 1233);
     }
 
-    /// D45 (a), REQ-WEB-005: 512 cheap edges plus `on_tick` in one tick are
+    /// 512 cheap edges plus `on_tick` in one tick are
     /// not refused, and the allowance resets on the next tick.
     #[test]
-    fn d45_cheap_tick_is_not_refused_and_resets_req_web_005() {
+    fn d45_cheap_tick_is_not_refused_and_resets() {
         let mut b = cost_backend(LuaConfig::engine());
         for tick in [10u64, 11, 12] {
             for i in 0..512u16 {
@@ -719,12 +718,12 @@ mod tests {
         assert_eq!(b.fault_count(), 0);
     }
 
-    /// D45 (b), REQ-WEB-005: callbacks whose total passes 200 000 fault on
+    /// Callbacks whose total passes 200 000 fault on
     /// the first one that crosses it: its commands are rolled back, held
     /// coils are released, and the tick's later callbacks are ignored
     /// without touching the allowance.
     #[test]
-    fn d45_crossing_callback_faults_with_rollback_req_web_005() {
+    fn d45_crossing_callback_faults_with_rollback() {
         let mut b = cost_backend(LuaConfig::engine());
         let u = units_of(&mut b, 1, 60_000);
         assert!(u > 60_000 && u < 61_000);
@@ -765,11 +764,11 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D45 (c), REQ-WEB-005: `on_init` is not counted. An `on_init` above
+    /// `on_init` is not counted. An `on_init` above
     /// 200 000 units that fits the per-callback budget loads, and the same
     /// tick's `on_tick` and edges still get the full allowance.
     #[test]
-    fn d45_on_init_is_not_counted_req_web_005() {
+    fn d45_on_init_is_not_counted() {
         let src = format!("{COST} init = 300000");
         let mut b =
             LuaScriptBackend::new(src.as_bytes(), &NameTables::default(), LuaConfig::default())
@@ -787,10 +786,10 @@ mod tests {
         assert_eq!(global(&b, "t"), 1);
     }
 
-    /// D45 (d), REQ-WEB-005: a callback that finds the allowance at exactly
+    /// A callback that finds the allowance at exactly
     /// 0 faults without running.
     #[test]
-    fn d45_zero_allowance_faults_without_running_req_web_005() {
+    fn d45_zero_allowance_faults_without_running() {
         let mut b = cost_backend(LuaConfig::engine());
         let base = units_of(&mut b, 1, 1) - 1;
         // Four edges of exactly 50 000 units each use the whole allowance.
@@ -814,11 +813,11 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D45 (e), REQ-WEB-005: a budget fault in tick N followed by a
+    /// A budget fault in tick N followed by a
     /// successful `apply_reload` restores service; the reload refills the
     /// allowance and the next tick has a full one.
     #[test]
-    fn d45_reload_after_budget_fault_restores_service_req_web_005() {
+    fn d45_reload_after_budget_fault_restores_service() {
         let mut b = cost_backend(LuaConfig::engine());
         for _ in 0..4 {
             edge(&mut b, 7, 60_000, false);
@@ -842,11 +841,11 @@ mod tests {
         assert_eq!(b.fault_count(), 1);
     }
 
-    /// D45, REQ-WEB-005: the adversarial tick (callbacks of 99 % of the
+    /// The adversarial tick (callbacks of 99 % of the
     /// engine's per-callback budget) stops after the third callback, which
     /// runs with what is left and is killed; about 200 000 units ran.
     #[test]
-    fn d45_adversarial_tick_stops_after_three_callbacks_req_web_005() {
+    fn d45_adversarial_tick_stops_after_three_callbacks() {
         let mut b = cost_backend(LuaConfig::engine());
         let base = units_of(&mut b, 1, 1) - 1;
         let id = u16::try_from(99_000 - base - 40_000).unwrap();
@@ -890,13 +889,13 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(24))]
 
-        /// D45, REQ-WEB-005: over random sequences of (callback cost, tick
+        /// Over random sequences of (callback cost, tick
         /// advance), each callback runs with min(per-callback budget, left),
         /// is killed exactly as the hook model says, the units the tick's
         /// callbacks ran never exceed 200 000 plus one hook interval, and a
         /// new tick restores the full allowance.
         #[test]
-        fn d45_tick_allowance_model_req_web_005(
+        fn d45_tick_allowance_model(
             ops in proptest::collection::vec((0u16..=60_000, proptest::bool::weighted(0.2)), 1..40)
         ) {
             let mut b = cost_backend(LuaConfig::engine());

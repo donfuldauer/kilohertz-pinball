@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate A2 runner (PLAN Gate A2, table soak). For every table it builds the
+# Gate A2 runner (table soak). For every table it builds the
 # bundle, soaks it at novice, standard and expert with `pin_sim soak`, runs the
 # replay checks and the deferred Sky Deck readiness tests, and prints a
 # per-criterion PASS/FAIL/REPORT/SKIPPED table. The verdict is computed from
@@ -35,8 +35,7 @@
 # are defaulted; CARGO_TARGET_DIR comes from the caller.
 #
 # Only a run with GAMES>=1000, REPLAYS>=20 and no DRY can print "GATE A2: PASS".
-# Decisions: docs/DECISIONS.md "gate-a2-runner — where thresholds are judged" and the
-# other "gate-a2-runner — …" sections after it.
+# Thresholds are judged in gate_a2_verdict.py, not in this runner.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -151,7 +150,7 @@ if [ -z "${TABLES:-}" ]; then
     if [ -f "tables/generations/$t/build.sh" ]; then TABLES="$TABLES $t"; fi
   done
 fi
-# Fixed order (D9): sorted, unique.
+# Fixed order: sorted, unique.
 # shellcheck disable=SC2086 # word splitting of the table list is intended
 TABLES="$(printf '%s\n' $TABLES | LC_ALL=C sort -u | tr '\n' ' ')"
 TABLES="${TABLES% }"

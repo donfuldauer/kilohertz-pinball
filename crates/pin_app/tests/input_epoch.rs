@@ -1,22 +1,22 @@
 //! Issue #81 (KP-001): flipper input epoch. Independent acceptance tests of
-//! SPEC §7.5 REQ-LAT-004 and REQ-LAT-005 (SPEC §2.2 tick step 1), written
+//! (tick step 1), written
 //! from the brief alone (black box).
 //!
-//! REQ-LAT-004: an input is applied in the first executed tick that has
+//! An input is applied in the first executed tick that has
 //! received it and whose end is not before its timestamp, inside a stall,
 //! inside dropped time and when forwarded late; neither the time between
 //! process start and simulation start (the sim loop's epoch) nor dropped
 //! ticks delay it.
 //!
-//! REQ-LAT-005: the profiler's input latency runs from the raw SDL timestamp
+//! The profiler's input latency runs from the raw SDL timestamp
 //! to the SDL clock at the start of the tick in which the input took effect,
 //! also for a stamp before the sim loop's epoch.
 //!
 //! The sim thread's sequence is mirrored headlessly on simulated time
 //! (`SimClock::new(start)`, `set_epoch_ns(start)`, then per wake-up
 //! `skip_ticks(newly dropped)` before `run_ticks(due)`); headless tests never
-//! sleep and never read a wall clock (R6). The thread tests (REQ-LAT-004
-//! thread test, REQ-LAT-005 thread path) run the real threads on a
+//! sleep and never read a wall clock (R6). The thread tests (thread test, thread path) run the
+//! real threads on a
 //! test-controlled input clock that moves only when the test moves it, one
 //! tick at a time (or one injected leap), waiting for the sim thread to
 //! publish each tick; ticks and latencies are a function of those moves
@@ -59,7 +59,7 @@ const SECOND_NS: u64 = 1_000_000_000;
 /// The epochs of the headless sweeps: none, 1 s and 10 s of startup.
 const EPOCHS: [u64; 3] = [0, SECOND_NS, 10 * SECOND_NS];
 
-/// REQ-LAT-005's input-latency target: p99 at most 1.5 ms.
+/// 's input-latency target: p99 at most 1.5 ms.
 const INPUT_P99_TARGET_NS: u64 = 1_500_000;
 
 /// Headless tests share this lock for reading; the thread tests take it for
@@ -220,7 +220,7 @@ fn wake<S: SimStep>(clock: &mut SimClock, lp: &mut SimLoop<S>, now: u64) -> (u32
 // 7. Control
 // ---------------------------------------------------------------------------
 
-/// REQ-LAT-004 control (issue #81): with a 1 s startup epoch and no dropped
+/// Control (issue #81): with a 1 s startup epoch and no dropped
 /// ticks, a left-flipper press stamped mid tick 501 energises the coil in
 /// tick 501, not in tick 1501 (the defect gates the same stamp against the
 /// sim loop's epoch and the simulation's epoch 0, adding the epoch).
@@ -242,7 +242,7 @@ fn control_epoch_1s_press_is_energised_in_tick_501_not_1501() {
     assert_eq!(
         energised,
         Some(501),
-        "REQ-LAT-004: epoch 1 s, no drops: press mid tick 501 must energise in tick 501 \
+        "epoch 1 s, no drops: press mid tick 501 must energise in tick 501 \
          (1501 is the epoch-mismatch defect)"
     );
 }
@@ -254,7 +254,7 @@ fn control_epoch_1s_press_is_energised_in_tick_501_not_1501() {
 /// The tick the drops are applied after (well before the press).
 const DROP_AFTER_TICK: u64 = 100;
 
-/// Runs the REQ-LAT-004 press scenario for `(epoch, drops)` and returns the
+/// Runs the press scenario for `(epoch, drops)` and returns the
 /// failures (empty when it holds).
 fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
     let mut fails = Vec::new();
@@ -293,7 +293,7 @@ fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
     let first_on = p.first(Side::Left, true, 1);
     if first_on != Some(501) {
         fails.push(format!(
-            "{tag}: REQ-LAT-004 coil first energised in tick {first_on:?}, expected 501 \
+            "{tag}: coil first energised in tick {first_on:?}, expected 501 \
              (the delivering tick)"
         ));
         return fails;
@@ -301,13 +301,13 @@ fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
     let (o500, o501) = (p.at(500), p.at(501));
     if o500.on[0] || !o501.on[0] {
         fails.push(format!(
-            "{tag}: REQ-LAT-004 energised 500={} 501={}",
+            "{tag}: energised 500={} 501={}",
             o500.on[0], o501.on[0]
         ));
     }
     if !(o501.vel[0] != 0.0 || o501.angle[0] != o500.angle[0]) {
         fails.push(format!(
-            "{tag}: REQ-LAT-004 bat does not move in tick 501: {o500:?} -> {o501:?}"
+            "{tag}: bat does not move in tick 501: {o500:?} -> {o501:?}"
         ));
     }
     // Full sweep: the bat resting on its end stop after holding to tick 800.
@@ -324,7 +324,7 @@ fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
             .fold(f32::MIN, f32::max);
         if best < 0.9 {
             fails.push(format!(
-                "{tag}: REQ-LAT-004 bat reached only {:.1} % of its sweep ({full} rad) \
+                "{tag}: bat reached only {:.1} % of its sweep ({full} rad) \
                  by tick 520",
                 best * 100.0
             ));
@@ -333,7 +333,7 @@ fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
     let (o539, o540) = (p.at(539), p.at(540));
     if !o539.on[0] || o540.on[0] {
         fails.push(format!(
-            "{tag}: REQ-LAT-004 release mid tick 540 must de-energise in tick 540: \
+            "{tag}: release mid tick 540 must de-energise in tick 540: \
              energised 539={} 540={}",
             o539.on[0], o540.on[0]
         ));
@@ -341,7 +341,7 @@ fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
     let second = p.first(Side::Left, true, 541);
     if second != Some(600) {
         fails.push(format!(
-            "{tag}: REQ-LAT-004 second press mid tick 600 energised in {second:?}"
+            "{tag}: second press mid tick 600 energised in {second:?}"
         ));
     }
     if p.first(Side::Right, true, 1).is_some() {
@@ -350,7 +350,7 @@ fn press_scenario(epoch: u64, drops: u64) -> Vec<String> {
     fails
 }
 
-/// REQ-LAT-004 headless regression (issue #81 acceptance 1): Apex Circuit
+/// Headless regression (issue #81 acceptance 1): Apex Circuit
 /// behind `SimLoop`, epoch in {0, 1 s, 10 s} x dropped ticks in
 /// {0, 120, 5000} before the press. A left-flipper press stamped mid tick 501
 /// is energised in tick 501 (not 500), its bat moves in tick 501, reaches
@@ -368,7 +368,7 @@ fn press_mid_tick_501_is_applied_in_tick_501_for_every_epoch_and_drop_count() {
         }
         fails
     });
-    assert!(fails.is_empty(), "REQ-LAT-004:\n{}", fails.join("\n"));
+    assert!(fails.is_empty(), "\n{}", fails.join("\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -411,7 +411,7 @@ fn delivery_tick(epoch: u64, stamp: u64) -> u64 {
     (stamp - epoch).div_ceil(TICK_NS)
 }
 
-/// REQ-LAT-004 property (issue #81 acceptance 2), stub sim with the
+/// Property (issue #81 acceptance 2), stub sim with the
 /// simulation's epoch-0 gate: over epoch 0..=10 s, drops 0..=5000 (applied
 /// at a tick before the press), press tick 1..=2000, a stamp anywhere in the
 /// press tick's window and either flipper, the event is received and applied
@@ -452,34 +452,34 @@ fn prop_stub_event_applied_in_delivery_tick() {
             tx.push(InputEvent::button(stamp, input, true)).unwrap();
             lp.run_ticks(u32::try_from(press - drop_at + 5).unwrap());
             let s = lp.sim();
-            prop_assert_eq!(s.received, 1, "REQ-LAT-004: event received once");
-            prop_assert_eq!(s.applied.len(), 1, "REQ-LAT-004: event applied");
+            prop_assert_eq!(s.received, 1, "event received once");
+            prop_assert_eq!(s.applied.len(), 1, "event applied");
             let (rx, ev, at) = s.applied[0];
             prop_assert_eq!(
                 rx,
                 press,
-                "REQ-LAT-004: received in the delivery tick (epoch {}, drops {})",
+                "received in the delivery tick (epoch {}, drops {})",
                 epoch,
                 drops
             );
             prop_assert_eq!(
                 at,
                 press,
-                "REQ-LAT-004: applied in the delivery tick (epoch {}, drops {})",
+                "applied in the delivery tick (epoch {}, drops {})",
                 epoch,
                 drops
             );
             prop_assert_eq!(
                 ev.timestamp_ns,
                 stamp - (epoch + drops * TICK_NS),
-                "REQ-LAT-004: handed on the tick clock"
+                "handed on the tick clock"
             );
             Ok(())
         })
         .unwrap();
 }
 
-/// REQ-LAT-004 property (issue #81 acceptance 2), real Apex Circuit
+/// Property (issue #81 acceptance 2), real Apex Circuit
 /// flippers, fewer cases (24: each loads the table): over epoch 0..=10 s,
 /// drops 0..=5000, press tick 1..=2000 and either flipper, the coil is
 /// first energised in the delivery tick.
@@ -517,7 +517,7 @@ fn prop_real_flipper_energised_in_delivery_tick() {
                 prop_assert_eq!(
                     lp.sim().first(side, true, 1),
                     Some(press),
-                    "REQ-LAT-004: {:?} energised in the delivery tick \
+                    "{:?} energised in the delivery tick \
                          (epoch {}, drops {}, drop at {})",
                     side,
                     epoch,
@@ -534,8 +534,7 @@ fn prop_real_flipper_energised_in_delivery_tick() {
 // 3. Stall
 // ---------------------------------------------------------------------------
 
-/// REQ-LAT-004 stall (issue #81 acceptance 3; DECISIONS "REQ-LAT-004 bounds
-/// inputs that arrive during a stall separately"): after T = 100 ticks from
+/// Stall (issue #81 acceptance 3): after T = 100 ticks from
 /// S0 = 1 s, a 20 ms stall with cap 8 runs 8 catch-up ticks and drops 12.
 /// With S = S0 + 100 ms: press A (left) stamped S + 5 ms (inside the dropped
 /// time) is energised in the first catch-up tick T+1; press B (right)
@@ -589,13 +588,13 @@ fn stall_presses_are_applied_in_the_first_catch_up_tick_whose_end_is_not_before_
         assert_eq!(
             p.first(Side::Left, true, 1),
             Some(T + 1),
-            "REQ-LAT-004: press 5 ms into the stall (dropped time) applies in the first \
+            "press 5 ms into the stall (dropped time) applies in the first \
              catch-up tick"
         );
         assert_eq!(
             p.first(Side::Right, true, 1),
             Some(T + 7),
-            "REQ-LAT-004: press 19 ms into the stall applies in the catch-up tick ending \
+            "press 19 ms into the stall applies in the catch-up tick ending \
              at 19 ms"
         );
         // After the catch-up: the plain bound. Release A stamped inside tick
@@ -611,7 +610,7 @@ fn stall_presses_are_applied_in_the_first_catch_up_tick_whose_end_is_not_before_
         assert!(p.at(T + 8).on[0], "left still held in T+8");
         assert!(
             !p.at(T + 9).on[0],
-            "REQ-LAT-004: after the catch-up an event is applied in its own tick (T+9)"
+            "after the catch-up an event is applied in its own tick (T+9)"
         );
         // And once more a tick later, at the very end of the window.
         tx.push(InputEvent::button(
@@ -624,7 +623,7 @@ fn stall_presses_are_applied_in_the_first_catch_up_tick_whose_end_is_not_before_
         assert_eq!(
             lp.sim().first(Side::Left, true, T + 9),
             Some(T + 10),
-            "REQ-LAT-004: press stamped at the end of tick T+10 applies in T+10"
+            "press stamped at the end of tick T+10 applies in T+10"
         );
     });
 }
@@ -633,7 +632,7 @@ fn stall_presses_are_applied_in_the_first_catch_up_tick_whose_end_is_not_before_
 // 4. Late forwarding
 // ---------------------------------------------------------------------------
 
-/// REQ-LAT-004 late forwarding (issue #81 acceptance 4), stub sim with the
+/// Late forwarding (issue #81 acceptance 4), stub sim with the
 /// simulation's epoch-0 gate, epochs {0, 1 s, 10 s}: an event stamped inside
 /// tick 5's window but pushed after tick 10 has run is applied in tick 11
 /// (not dropped, not delayed further); an event stamped inside tick 15's
@@ -653,11 +652,11 @@ fn late_forwarded_event_is_applied_in_the_next_executed_tick() {
         .unwrap();
         lp.run_ticks(1);
         let s = lp.sim();
-        assert_eq!(s.applied.len(), 1, "REQ-LAT-004 epoch {epoch}: not dropped");
+        assert_eq!(s.applied.len(), 1, "epoch {epoch}: not dropped");
         assert_eq!(
             (s.applied[0].0, s.applied[0].2),
             (11, 11),
-            "REQ-LAT-004 epoch {epoch}: late event applied in the next executed tick"
+            "epoch {epoch}: late event applied in the next executed tick"
         );
         tx.push(InputEvent::button(
             tick_end_ns(lp.epoch_ns(), 15) - 300_000,
@@ -667,17 +666,17 @@ fn late_forwarded_event_is_applied_in_the_next_executed_tick() {
         .unwrap();
         lp.run_ticks(9);
         let s = lp.sim();
-        assert_eq!(s.applied.len(), 2, "REQ-LAT-004 epoch {epoch}");
+        assert_eq!(s.applied.len(), 2, "epoch {epoch}");
         assert_eq!(
             (s.applied[1].0, s.applied[1].2),
             (15, 15),
-            "REQ-LAT-004 epoch {epoch}: a future event waits for the tick whose end is \
+            "epoch {epoch}: a future event waits for the tick whose end is \
              not before it"
         );
     }
 }
 
-/// REQ-LAT-004 late forwarding with the real Apex Circuit flipper (epoch
+/// Late forwarding with the real Apex Circuit flipper (epoch
 /// 1 s): a press stamped inside tick 5's window pushed after tick 10 has run
 /// energises the coil in tick 11.
 #[test]
@@ -696,11 +695,7 @@ fn late_forwarded_press_energises_the_real_flipper_in_the_next_tick() {
         lp.run_ticks(20);
         lp.sim().first(Side::Left, true, 1)
     });
-    assert_eq!(
-        first,
-        Some(11),
-        "REQ-LAT-004: late press applied in tick 11"
-    );
+    assert_eq!(first, Some(11), "late press applied in tick 11");
 }
 
 // ---------------------------------------------------------------------------
@@ -817,7 +812,7 @@ fn next_tick(threads: &Threads, clock: &TestClock) {
 // 5. Thread test: haptic coil event
 // ---------------------------------------------------------------------------
 
-/// REQ-LAT-004 thread test (issue #81 acceptance 5): the real threads over
+/// Thread test (issue #81 acceptance 5): the real threads over
 /// Apex Circuit with a test clock based at 1 s (the sim thread's epoch is
 /// exactly 1 s). A left-flipper press stamped at 1 s + 50.5 ms (the end of
 /// tick 50 plus 0.5 ms) produces a coil haptic event in tick 51: by tick 51
@@ -860,20 +855,18 @@ fn thread_press_at_end_of_tick_50_produces_coil_haptic_by_tick_51() {
     }
     let stats = threads.stats();
     let fin = threads.shutdown().expect("clean shutdown");
-    eprintln!(
-        "REQ-LAT-004 thread test: coil haptic {coil:?} ({seen} haptic events); stats {stats:?}"
-    );
+    eprintln!("thread test: coil haptic {coil:?} ({seen} haptic events); stats {stats:?}");
     assert_eq!(fin.sim_dropped_ticks, 0, "one tick per move: {fin:?}");
     let tick = coil
-        .unwrap_or_else(|| panic!("REQ-LAT-004: no coil haptic event by tick 100; {stats:?}"))
+        .unwrap_or_else(|| panic!("no coil haptic event by tick 100; {stats:?}"))
         .tick;
     assert!(
         tick <= 51,
-        "REQ-LAT-004: coil haptic in tick {tick}, required by tick 51 (1051 is the epoch defect)"
+        "coil haptic in tick {tick}, required by tick 51 (1051 is the epoch defect)"
     );
     assert_eq!(
         tick, 51,
-        "REQ-LAT-004: the press is stamped after tick 50's end, so tick 51 applies it"
+        "the press is stamped after tick 50's end, so tick 51 applies it"
     );
 }
 
@@ -881,7 +874,7 @@ fn thread_press_at_end_of_tick_50_produces_coil_haptic_by_tick_51() {
 // 6. Profiler
 // ---------------------------------------------------------------------------
 
-/// Runs the REQ-LAT-005 deterministic profiler scenario for
+/// Runs the deterministic profiler scenario for
 /// `(epoch, drops)`: returns `(snapshot, failures)`.
 fn profiled_scenario(epoch: u64, drops: u64) -> (pin_app::profiler::ProfilerSnapshot, Vec<String>) {
     const EVENTS: u64 = 200;
@@ -942,7 +935,7 @@ fn profiled_scenario(epoch: u64, drops: u64) -> (pin_app::profiler::ProfilerSnap
             .is_energised(ids[side.index()]);
         if on != pressed {
             fails.push(format!(
-                "{tag}: REQ-LAT-004 event {i} ({side:?} pressed={pressed}) not applied in its \
+                "{tag}: event {i} ({side:?} pressed={pressed}) not applied in its \
                  tick {k}"
             ));
         }
@@ -953,32 +946,32 @@ fn profiled_scenario(epoch: u64, drops: u64) -> (pin_app::profiler::ProfilerSnap
     let snap = profiler.reader.snapshot();
     if snap.input.count != EVENTS {
         fails.push(format!(
-            "{tag}: REQ-LAT-005 input.count {} != {EVENTS} coil-driving events",
+            "{tag}: input.count {} != {EVENTS} coil-driving events",
             snap.input.count
         ));
     }
     if snap.input.p99 > INPUT_P99_TARGET_NS {
         fails.push(format!(
-            "{tag}: REQ-LAT-005 input p99 {} ns > 1.5 ms: {:?}",
+            "{tag}: input p99 {} ns > 1.5 ms: {:?}",
             snap.input.p99, snap.input
         ));
     }
     if snap.input_clamped != 0 {
         fails.push(format!(
-            "{tag}: REQ-LAT-005 {} clamped input samples",
+            "{tag}: {} clamped input samples",
             snap.input_clamped
         ));
     }
     (snap, fails)
 }
 
-/// REQ-LAT-005 deterministic profiler path (issue #81 acceptance 6a): a
+/// Deterministic profiler path (issue #81 acceptance 6a): a
 /// tick-time-only `ProfiledSim` over Apex Circuit behind a loop that
 /// measures input latency (`run_ticks_profiled`), epoch in
 /// {0, 1 s, 10 s} x drops in {0, 5000}, 200 flipper presses and releases
 /// stamped 0..1 ms before their tick's end: input p99 <= 1.5 ms, one sample
 /// per coil-driving event, no clamped samples (and each event energises or
-/// releases its coil in its own tick, REQ-LAT-004).
+/// releases its coil in its own tick).
 #[test]
 fn profiled_input_latency_is_on_the_tick_clock_for_every_epoch_and_drop_count() {
     let _g = shared();
@@ -988,7 +981,7 @@ fn profiled_input_latency_is_on_the_tick_clock_for_every_epoch_and_drop_count() 
             for drops in [0, 5000] {
                 let (snap, f) = profiled_scenario(epoch, drops);
                 eprintln!(
-                    "REQ-LAT-005 (epoch {} ms, drops {drops}): input {:?}, clamped {}",
+                    "epoch {} ms, drops {drops}: input {:?}, clamped {}",
                     epoch / TICK_NS,
                     snap.input,
                     snap.input_clamped
@@ -998,10 +991,10 @@ fn profiled_input_latency_is_on_the_tick_clock_for_every_epoch_and_drop_count() 
         }
         fails
     });
-    assert!(fails.is_empty(), "REQ-LAT-005:\n{}", fails.join("\n"));
+    assert!(fails.is_empty(), "\n{}", fails.join("\n"));
 }
 
-/// R4 / REQ-LAT-005: the measuring tick path the sim thread runs
+/// R4 /: the measuring tick path the sim thread runs
 /// (`run_ticks_profiled` over a tick-time-only `ProfiledSim<Box<TableSim>,
 /// fn() -> u64>`, the app's shape) allocates nothing per tick, records one
 /// latency sample per flipper event (several stamped before the epoch, so
@@ -1076,7 +1069,7 @@ fn fixed_clock_10s() -> u64 {
     10 * SECOND_NS
 }
 
-/// The REQ-LAT-005 thread path on a test-controlled clock: presses and
+/// The thread path on a test-controlled clock: presses and
 /// releases stamped within the next tick (0..1 ms after the current clock),
 /// one every five ticks; the clock moves one tick at a time, so each event
 /// is applied by the next tick and its latency is the 1 ms tick step minus
@@ -1120,31 +1113,28 @@ fn profiled_thread_run(clock_fn: fn() -> u64, clock: &'static TestClock, stall: 
         let r = reader.clone();
         assert!(
             poll(|| r.snapshot().input.count > i),
-            "REQ-LAT-005: event {i} not recorded by its applying tick: {:?}",
+            "event {i} not recorded by its applying tick: {:?}",
             reader.snapshot()
         );
     }
     let fin = threads.shutdown().expect("clean shutdown");
     let s = reader.snapshot();
     eprintln!(
-        "REQ-LAT-005 thread path (stall {stall}): input {:?}, clamped {}, stats {fin:?}",
+        "thread path (stall {stall}): input {:?}, clamped {}, stats {fin:?}",
         s.input, s.input_clamped
     );
-    assert_eq!(s.input.count, EVENTS, "REQ-LAT-005: one sample per event");
+    assert_eq!(s.input.count, EVENTS, "one sample per event");
     assert_eq!(
         s.input.max, want_max,
-        "REQ-LAT-005: SDL clock at the applying tick start − raw stamp"
+        "SDL clock at the applying tick start − raw stamp"
     );
     assert!(
         s.input.p99 <= INPUT_P99_TARGET_NS,
-        "REQ-LAT-005 (stall {stall}): input p99 {} ns > 1.5 ms: {:?}",
+        "stall {stall}: input p99 {} ns > 1.5 ms: {:?}",
         s.input.p99,
         s.input
     );
-    assert_eq!(
-        s.input_clamped, 0,
-        "REQ-LAT-005 (stall {stall}): clamped samples"
-    );
+    assert_eq!(s.input_clamped, 0, "stall {stall}: clamped samples");
     if stall {
         assert!(
             fin.sim_dropped_ticks > 0,
@@ -1155,7 +1145,7 @@ fn profiled_thread_run(clock_fn: fn() -> u64, clock: &'static TestClock, stall: 
     }
 }
 
-/// REQ-LAT-005 thread path without a stall (issue #81 acceptance 6b):
+/// Thread path without a stall (issue #81 acceptance 6b):
 /// `ThreadsConfig::with_profiled_sim` over Apex Circuit on a test-controlled
 /// clock based at 1 s; events stamped within the next tick are applied by
 /// it: p99 <= 1.5 ms, no clamped samples.
@@ -1165,7 +1155,7 @@ fn profiled_thread_path_input_latency_without_stall() {
     profiled_thread_run(profiled_plain_clock, &PROFILED_PLAIN_CLOCK, false);
 }
 
-/// REQ-LAT-005 thread path with an injected 20 ms stall (issue #81
+/// Thread path with an injected 20 ms stall (issue #81
 /// acceptance 6b): the test clock leaps 20 ms once (8 catch-up ticks, 12
 /// dropped); events stamped after the leap are still applied by the next
 /// tick and measured from their raw stamps: p99 <= 1.5 ms, no clamped
@@ -1176,7 +1166,7 @@ fn profiled_thread_path_input_latency_with_stall() {
     profiled_thread_run(profiled_stall_clock, &PROFILED_STALL_CLOCK, true);
 }
 
-/// REQ-LAT-005 on the real thread path: a press queued before the sim
+/// On the real thread path: a press queued before the sim
 /// thread starts, stamped 10 ms before its first clock reading (the epoch,
 /// 1 s), is applied in tick 1, which starts at 1 s + 1 ms; the recorded
 /// latency is the full SDL-clock 11 ms (not the 1 ms of the re-stamped
@@ -1200,7 +1190,7 @@ fn profiled_thread_path_measures_a_press_stamped_before_the_epoch() {
     let r = reader.clone();
     assert!(
         poll(|| r.snapshot().input.count >= 1),
-        "REQ-LAT-005: the early press was not recorded in tick 1: {:?}",
+        "the early press was not recorded in tick 1: {:?}",
         reader.snapshot()
     );
     let fin = threads.shutdown().expect("clean shutdown");
@@ -1212,6 +1202,6 @@ fn profiled_thread_path_measures_a_press_stamped_before_the_epoch() {
     assert_eq!(
         s.input.max,
         start - raw,
-        "REQ-LAT-005: SDL clock at tick 1's start − raw stamp, in full"
+        "SDL clock at tick 1's start − raw stamp, in full"
     );
 }

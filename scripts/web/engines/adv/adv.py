@@ -1,4 +1,4 @@
-"""#365 KP-157 (D45, REQ-WEB-003, REQ-WEB-024): the per-tick budget units ("adv") of
+"""#365 KP-157: the per-tick budget units ("adv") of
 scripts/web/run_engines.sh, re-created from spike S10's advtick / s8adv mixes (history only) for
 the production module: adversarial table rules (six Lua mixes, two Wasm mixes) in a copy of the
 CI replay fixture's bundle, driven through the production replay path (`replay_digests`) by one
@@ -18,7 +18,7 @@ The recording (input events only, no ball is served: the mixes replace the table
 and releases cabinet buttons without a flipper so that every tick has at most the edges listed
 in EDGES: single edges at ticks 100..500 (on_switch + on_tick = 2 callbacks, below the 200 000
 allowance) and two edges at tick 600 (3 callbacks: the allowance runs out in on_tick, the scripts
-fault, D45). The tilt tick of a digest text is the first tick >= 1 whose queue digest equals
+fault). The tilt tick of a digest text is the first tick >= 1 whose queue digest equals
 tick 0's (no callback queued anything: on_tick queues a score on every tick until the scripts
 fault); every later tick must also be empty (the tilt state is permanent). Tick 0's queue is
 empty because no mix has an on_init. The expected tilt tick is 601: the fault happens in tick

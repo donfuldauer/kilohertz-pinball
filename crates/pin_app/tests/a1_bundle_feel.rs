@@ -1,5 +1,5 @@
-//! Gate A1 on the grey-box bundle: the provisional feel windows of PLAN
-//! Appendix C, measured on the bundle's own flippers, bumpers and slings in
+//! Gate A1 on the grey-box bundle: the provisional feel windows, measured on the bundle's own
+//! flippers, bumpers and slings in
 //! the headless [`Simulation`] (the windows are read from the engine's
 //! `physics_defaults.toml`, `PhysicsDefaults::builtin().feel_windows`):
 //!
@@ -13,8 +13,8 @@
 //!
 //! The bumper and sling coils are fired by the bundle's own `rules.lua` (a
 //! game is started so that its switch handlers run). The window is
-//! guaranteed for a coil fired on the tick after the switch edge (DECISIONS
-//! 2.4: edges collected in tick N reach the script in tick N+1, whose coil
+//! guaranteed for a coil fired on the tick after the switch edge (2.4: edges collected in tick N
+//! reach the script in tick N+1, whose coil
 //! commands apply in that tick); every trial checks that the coil came on
 //! in exactly that tick.
 //!
@@ -42,7 +42,7 @@
 //!   ball clear of the rest of the table, and the kick ends within 25 ms).
 //!
 //! Every measured number is printed (`--nocapture`). Simulated time only
-//! (rule 5), deterministic (D9).
+//! (rule 5), deterministic.
 
 mod support;
 

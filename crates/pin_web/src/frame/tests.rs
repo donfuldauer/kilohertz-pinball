@@ -1,5 +1,4 @@
-//! Unit tests of the web loop (D44; REQ-WEB-017, REQ-WEB-018,
-//! REQ-WEB-019, REQ-LAT-004).
+//! Unit tests of the web loop.
 
 use super::*;
 use pin_core::input::CabinetInput;
@@ -32,9 +31,9 @@ fn still() -> impl FnMut() -> f64 {
     || 0.0
 }
 
-/// REQ-WEB-017: ms → ns conversion and its refusals.
+/// Ms → ns conversion and its refusals.
 #[test]
-fn ms_to_ns_values_and_refusals_req_web_017() {
+fn ms_to_ns_values_and_refusals() {
     assert_eq!(ms_to_ns(0.0), Ok(0));
     assert_eq!(ms_to_ns(-0.0), Ok(0));
     assert_eq!(ms_to_ns(1.0), Ok(1_000_000));
@@ -48,9 +47,9 @@ fn ms_to_ns_values_and_refusals_req_web_017() {
     }
 }
 
-/// REQ-WEB-017 (tick API, S9 C9): the f64 tick count rule.
+/// Tick API, S9 C9: the f64 tick count rule.
 #[test]
-fn validate_tick_count_rule_req_web_017() {
+fn validate_tick_count_rule() {
     assert_eq!(validate_tick_count(0.0), Ok(0));
     assert_eq!(validate_tick_count(-0.0), Ok(0));
     assert_eq!(validate_tick_count(1.0), Ok(1));
@@ -75,9 +74,9 @@ fn validate_tick_count_rule_req_web_017() {
     }
 }
 
-/// Error texts and the too-slow message (REQ-WEB-018).
+/// Error texts and the too-slow message.
 #[test]
-fn error_texts_and_message_req_web_018() {
+fn error_texts_and_message() {
     assert_eq!(FrameError::BadTimestamp.to_string(), "bad timestamp");
     assert_eq!(FrameError::BadTickCount.to_string(), "bad tick count");
     assert_eq!(FrameError::InputQueueFull.to_string(), "input queue full");
@@ -87,7 +86,7 @@ fn error_texts_and_message_req_web_018() {
     assert!(format!("{l:?}").contains("FrameLoop"));
 }
 
-/// D44: the constants of the web loop.
+/// The constants of the web loop.
 #[test]
 fn constants_d44() {
     assert_eq!(MAX_TICKS_PER_FRAME, 50);
@@ -98,9 +97,9 @@ fn constants_d44() {
     assert_eq!(MAX_INPUTS_PER_TICK, 256);
 }
 
-/// REQ-WEB-017: `new` refuses an invalid start and sets the epoch.
+/// `new` refuses an invalid start and sets the epoch.
 #[test]
-fn new_sets_epoch_req_web_017() {
+fn new_sets_epoch() {
     assert_eq!(
         FrameLoop::new(f64::NAN).unwrap_err(),
         FrameError::BadTimestamp
@@ -115,10 +114,10 @@ fn new_sets_epoch_req_web_017() {
     assert_eq!(l.snapshot().tick, 0);
 }
 
-/// REQ-WEB-017: due counts 49, 50, 51, 120, 10 000 run 49, 50, 50, 50, 50
+/// Due counts 49, 50, 51, 120, 10 000 run 49, 50, 50, 50, 50
 /// and drop 0, 0, 1, 70, 9 950; the epoch moves by exactly the drop.
 #[test]
-fn fifty_tick_cap_req_web_017() {
+fn fifty_tick_cap() {
     for (due, run, drop) in [
         (49u64, 49u32, 0u64),
         (50, 50, 0),
@@ -151,10 +150,10 @@ fn fifty_tick_cap_req_web_017() {
     assert_eq!(l.tick(), 100);
 }
 
-/// REQ-WEB-017: a timestamp at or before the last tick's end, or running
+/// A timestamp at or before the last tick's end, or running
 /// backwards, gives 0 due ticks; a sub-ms frame waits for the whole tick.
 #[test]
-fn zero_due_and_backwards_time_req_web_017() {
+fn zero_due_and_backwards_time() {
     let mut l = FrameLoop::new(10.0).unwrap();
     let mut s = Rec::default();
     let calls = std::cell::Cell::new(0);
@@ -179,11 +178,11 @@ fn zero_due_and_backwards_time_req_web_017() {
     assert_eq!(l.tick(), 1);
 }
 
-/// REQ-WEB-017: hidden frames run nothing and drop nothing; hidden time
+/// Hidden frames run nothing and drop nothing; hidden time
 /// (1 s, 1 h) is not caught up or counted; the first frame 1 ms after
 /// resume runs 1 tick; `set_visible` is idempotent and ignores bad times.
 #[test]
-fn pause_and_resume_req_web_017() {
+fn pause_and_resume() {
     for hidden_ms in [1_000.0, 3_600_000.0] {
         let mut l = FrameLoop::new(0.0).unwrap();
         let mut s = Rec::default();
@@ -223,10 +222,10 @@ fn pause_and_resume_req_web_017() {
     }
 }
 
-/// REQ-WEB-017 / REQ-WEB-019: inputs queued while hidden are delivered by
+/// Inputs queued while hidden are delivered by
 /// the first tick after resume.
 #[test]
-fn inputs_queued_while_hidden_req_web_019() {
+fn inputs_queued_while_hidden() {
     let mut l = FrameLoop::new(0.0).unwrap();
     let mut s = Rec::default();
     l.frame(&mut s, 5.0, &mut still()).unwrap();
@@ -246,10 +245,10 @@ fn inputs_queued_while_hidden_req_web_019() {
     assert_eq!(l.inputs_delivered(), 2);
 }
 
-/// REQ-WEB-019 / REQ-LAT-004: an event stamped `t` with start `s` is
+/// An event stamped `t` with start `s` is
 /// delivered in tick `max(1, ceil(t - s))`, re-stamped to `t - s`.
 #[test]
-fn input_tick_placement_req_lat_004() {
+fn input_tick_placement() {
     for (start, t, want) in [
         (0.0, 0.0, 1u64),
         (0.0, 0.5, 1),
@@ -273,11 +272,11 @@ fn input_tick_placement_req_lat_004() {
     }
 }
 
-/// REQ-LAT-004: an event that reaches the queue after its tick ran is
+/// An event that reaches the queue after its tick ran is
 /// applied by the next executed tick; after a drop, an event stamped in
 /// dropped time is applied by the next executed tick.
 #[test]
-fn late_and_dropped_time_events_req_lat_004() {
+fn late_and_dropped_time_events() {
     let mut l = FrameLoop::new(0.0).unwrap();
     let mut s = Rec::default();
     l.frame(&mut s, 10.0, &mut still()).unwrap();
@@ -294,10 +293,10 @@ fn late_and_dropped_time_events_req_lat_004() {
     );
 }
 
-/// REQ-WEB-019: head-of-line arrival order, the 256-per-tick cap (the
+/// Head-of-line arrival order, the 256-per-tick cap (the
 /// excess stays queued) and the full queue.
 #[test]
-fn queue_order_cap_and_full_req_web_019() {
+fn queue_order_cap_and_full() {
     let mut l = FrameLoop::new(0.0).unwrap();
     let mut s = Rec::default();
     // A late stamp first blocks an earlier one behind it (arrival order).
@@ -356,7 +355,7 @@ fn queue_order_cap_and_full_req_web_019() {
 
 /// The tick API: a refused call runs nothing and changes nothing.
 #[test]
-fn run_ticks_refusals_req_web_017() {
+fn run_ticks_refusals() {
     let mut l = FrameLoop::new(0.0).unwrap();
     let mut s = Rec::default();
     for bad in [
@@ -394,10 +393,10 @@ fn ticking(step: f64) -> impl FnMut() -> f64 {
     }
 }
 
-/// REQ-WEB-018: the guard stops after the tick that reaches 8.0 ms, not
+/// The guard stops after the tick that reaches 8.0 ms, not
 /// before; one tick always runs; owed ticks stay due and are capped again.
 #[test]
-fn frame_guard_algorithm_req_web_018() {
+fn frame_guard_algorithm() {
     // 2 ms per tick: readings 2, 4, 6, 8 → stops after the 4th tick.
     let mut l = FrameLoop::new(0.0).unwrap();
     let mut s = Rec::default();
@@ -432,11 +431,11 @@ fn frame_guard_algorithm_req_web_018() {
     assert_eq!((r.ticks_run, r.guard_stopped), (1, true));
 }
 
-/// REQ-WEB-018: `too_slow` is false at 1999.9 ms and true at 2000 ms of
+/// `too_slow` is false at 1999.9 ms and true at 2000 ms of
 /// consecutive throttled frames, latched; reset by one non-throttled
 /// frame (also a frame with 0 due) and by hide/resume.
 #[test]
-fn throttle_two_seconds_req_web_018() {
+fn throttle_two_seconds() {
     // Frames 100 ms apart drop ticks (the cap throttles); the run starts at
     // the first throttled frame, T0 = 100.
     let mut s = Rec::default();
@@ -487,9 +486,9 @@ fn throttle_two_seconds_req_web_018() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
-    /// REQ-WEB-017: the validators never panic or wrap on any f64.
+    /// The validators never panic or wrap on any f64.
     #[test]
-    fn validators_total_on_any_f64_req_web_017(bits in any::<u64>()) {
+    fn validators_total_on_any_f64(bits in any::<u64>()) {
         let x = f64::from_bits(bits);
         match validate_tick_count(x) {
             Ok(n) => {
@@ -519,13 +518,13 @@ proptest! {
         l.set_visible(true, x);
     }
 
-    /// REQ-WEB-017, -019, REQ-LAT-004: over random schedules of frames,
+    /// -019: over random schedules of frames,
     /// pushes and visibility changes: `ticks_run ≤ 50`, `tick` is the sum of
     /// `ticks_run`, no event is delivered before its stamp or lost, events
     /// keep arrival order, and a delivered stamp never exceeds its tick's
     /// end on the tick clock.
     #[test]
-    fn loop_invariants_req_web_017(
+    fn loop_invariants(
         start in 0.0f64..10_000.0,
         ops in prop::collection::vec((0u8..6, 0.0f64..300.0, 0.0f64..20.0), 1..120),
     ) {

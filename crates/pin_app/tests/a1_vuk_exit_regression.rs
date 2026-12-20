@@ -1,5 +1,4 @@
-//! Gate A1 endless-ball fix, loop 1 (docs/DECISIONS.md "a1-endless-table —
-//! loop 1: VUK exit offset"): a steel ball ejected by the VUK must not ride
+//! Gate A1 endless-ball fix, loop 1: a steel ball ejected by the VUK must not ride
 //! the deck, the deck-exit guide, bumpers 2/3, the right wall and the
 //! top-right corner straight back into the scoop for ever.
 //!
@@ -11,13 +10,12 @@
 //!   rules as in play).
 //! * Sweep: the same run with the exit x offset at 263..=267 mm (a modified
 //!   copy of the table) prints how many drain. The fix is a knife-edge
-//!   relief (DECISIONS); the brief lets the sweep gate only if all five
+//!   relief; the brief lets the sweep gate only if all five
 //!   drain, which they did when it was written (5 of 5; at 270 mm, the old
 //!   offset, the ball re-entered the VUK 51 times in 120 s and never
 //!   drained), so it requires every one to drain.
 //!
-//! * Eject scatter (w7pre-vuk-scatter, DECISIONS.md "w7pre-vuk-scatter —
-//!   deterministic VUK eject scatter"): every eject by the VUK is scattered
+//! * Eject scatter (w7pre-vuk-scatter): every eject by the VUK is scattered
 //!   from a per-mech PCG derived from the sim seed. The sweep is repeated
 //!   over [`SCATTER_SEEDS`] with the old 270 mm offset added (the
 //!   scatter-free loop configuration): every case drains within 120 s and
@@ -59,7 +57,7 @@ const SCATTER_SEEDS: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /// Most VUK re-entries allowed in one scattered sweep run. Measured: at
 /// most 2 (270 mm; 0 at 263..=267 mm) over seeds 1..=8; the bound is 3x
-/// that (DECISIONS.md "w7pre-vuk-scatter"). Without scatter, 270 mm
+/// that. Without scatter, 270 mm
 /// re-entered 51 times in 120 s.
 const MAX_SCATTERED_REENTRIES: u32 = 6;
 

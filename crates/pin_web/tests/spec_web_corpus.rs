@@ -1,5 +1,4 @@
-//! #177 KP-083 Independent Tester: REQ-WEB-005 and REQ-WEB-006 (SPEC §4
-//! Phase 9, §3.4, D10, D25, D45). The corpus helpers of `pin_web`
+//! #177 KP-083 Independent Tester: (§3.4). The corpus helpers of `pin_web`
 //! (`headless::corpus::{lua_corpus, audit_probes, budget_edge}`,
 //! `headless::wasm_corpus::wasm_corpus`) give, natively, exactly the lines
 //! `pin_script`'s own public API gives for the same case data in
@@ -10,8 +9,7 @@
 //!   to pin_script's reference `outcomes.txt`;
 //! * the S8 audit probes (`spec_fixtures/lua_platform/probes/`, run here with
 //!   the transcript harness of `spec_lua_platform.rs`): one line per probe
-//!   plus the per-callback heap trace of `b_memstep_engine` (14 probes, see
-//!   DECISIONS "#177 KP-083 tests — 14 audit probes");
+//!   plus the per-callback heap trace of `b_memstep_engine` (14 probes);
 //! * the budget-edge probe (KP-072's eight operations and reference n_max);
 //! * the 82-line adversarial Wasm corpus, produced here with pin_script's
 //!   KP-080 harness (`spec_wasmi_support`) on native wasmtime running the
@@ -201,14 +199,14 @@ fn big<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
         .unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
-/// REQ-WEB-005: `lua_corpus` has 79 lines, equal to pin_script's API run of
+/// `lua_corpus` has 79 lines, equal to pin_script's API run of
 /// the same 79 cases and to the reference outcomes.
 #[test]
-fn req_web_005_lua_corpus_79_lines_equal_native() {
+fn lua_corpus_79_lines_equal_native() {
     big(|| {
         let got = pin_web::headless::corpus::lua_corpus();
         assert_eq!(lua_cases::CASES.len(), 79);
-        assert_eq!(got.lines().count(), 79, "REQ-WEB-005: 79 corpus lines");
+        assert_eq!(got.lines().count(), 79, "79 corpus lines");
         assert!(got.ends_with('\n'));
         let native = native_lua_corpus();
         let d = diff("lua_corpus", &got, &native);
@@ -366,12 +364,12 @@ fn audit_line(name: &str, run: &str, mem: &str) -> String {
     l
 }
 
-/// REQ-WEB-005: `audit_probes` gives one line per S8 probe, in probe order,
+/// `audit_probes` gives one line per S8 probe, in probe order,
 /// equal to pin_script's API run of the same probe sources (EVENTS, CMD,
 /// HEAP), and for `b_memstep_engine` the length and FNV-1a 64 of the
 /// accounted heap after every one of its 801 callbacks.
 #[test]
-fn req_web_005_audit_probes_equal_native_with_memstep_heap_trace() {
+fn audit_probes_equal_native_with_memstep_heap_trace() {
     big(|| {
         let got = pin_web::headless::corpus::audit_probes();
         let mut native = String::new();
@@ -386,11 +384,7 @@ fn req_web_005_audit_probes_equal_native_with_memstep_heap_trace() {
             let _ = writeln!(native, "{}", audit_line(name, &run, &mem));
         }
         assert_eq!(memstep, Some(801), "b_memstep_engine traces 801 callbacks");
-        assert_eq!(
-            got.lines().count(),
-            14,
-            "REQ-WEB-005: one line per S8 probe (14)"
-        );
+        assert_eq!(got.lines().count(), 14, "one line per S8 probe (14)");
         let d = diff("audit_probes", &got, &native);
         assert!(d.is_empty(), "{}", d.join("\n"));
         let mline = got
@@ -481,11 +475,11 @@ fn n_max(body: &str) -> u64 {
     ok
 }
 
-/// REQ-WEB-005, D45: `budget_edge` is one line
+/// `budget_edge` is one line
 /// `budget_edge <name>=<n_max> …` over the eight operations, equal to the
 /// native measurement and to KP-072's reference values.
 #[test]
-fn req_web_005_budget_edge_one_line_equals_native() {
+fn budget_edge_one_line_equals_native() {
     big(|| {
         let got = pin_web::headless::corpus::budget_edge();
         let mut want = String::from("budget_edge");
@@ -523,12 +517,12 @@ fn golden_hints() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// REQ-WEB-006, D10: `wasm_corpus` is 82 lines (79 modules + 3 fuel
+/// `wasm_corpus` is 82 lines (79 modules + 3 fuel
 /// boundaries) equal line for line to pin_script's harness on native
 /// wasmtime running the instrumented module, and those native lines equal
 /// pin_script's wasmi lines (82/82).
 #[test]
-fn req_web_006_wasm_corpus_82_lines_equal_native_wasmtime_and_wasmi() {
+fn wasm_corpus_82_lines_equal_native_wasmtime_and_wasmi() {
     use spec_wasmi_support::web::corpus;
     use spec_wasmi_support::web::{BOUNDARY_CASES, FuelMode, parse_fuels, table_file};
     use spec_wasmi_support::{Engine, boundary_line, case_line};
@@ -556,7 +550,7 @@ fn req_web_006_wasm_corpus_82_lines_equal_native_wasmtime_and_wasmi() {
             let _ = writeln!(native, "{ln}");
             let _ = writeln!(wasmi, "{lw}");
         }
-        assert_eq!(got.lines().count(), 82, "REQ-WEB-006: 82 corpus lines");
+        assert_eq!(got.lines().count(), 82, "82 corpus lines");
         let d = diff("wasmi (pin_script) vs native wasmtime", &wasmi, &native);
         assert!(d.is_empty(), "{}", d.join("\n"));
         let d = diff("pin_web wasm_corpus vs native wasmtime", &got, &native);

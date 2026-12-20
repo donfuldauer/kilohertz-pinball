@@ -29,7 +29,7 @@ def by_id(items):
 
 
 class Generations(unittest.TestCase):
-    """REQ-TBL-004 and REQ-MEDIA-001. Check the actual scene and geometry references."""
+    """Check the actual scene and geometry references."""
 
     def test_display_and_cue_bindings(self):
         for game, (hardware, device) in ERAS.items():
@@ -99,7 +99,7 @@ class Generations(unittest.TestCase):
 
 
 class Powerball(unittest.TestCase):
-    """REQ-TBL-005. Verify that both detector types see the same physical lane."""
+    """Verify that both detector types see the same physical lane."""
 
     def test_apex_detector_and_lock(self):
         table = read(TABLES / "apex_circuit" / "table.toml")

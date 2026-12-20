@@ -1,6 +1,6 @@
 //! #177 KP-083 implementer test: 0 heap allocations in `step_1ms` over
 //! 60 000 ticks per included table with the Lua and the wasmi backend
-//! (REQ-WEB-003, R4, D5), natively with `pin_sim`'s counting allocator
+//! (R4), natively with `pin_sim`'s counting allocator
 //! installed. The Lua VM's own arena is exempt exactly as
 //! `ExternalScript::alloc_exempt` encodes it.
 
@@ -26,21 +26,21 @@ fn check_table(t: Table) {
     }
 }
 
-/// REQ-WEB-003, R4: Apex Circuit, both backends.
+/// R4: Apex Circuit, both backends.
 #[test]
-fn apex_circuit_step_1ms_allocates_nothing_req_web_003() {
+fn apex_circuit_step_1ms_allocates_nothing() {
     on_big_stack(|| check_table(Table::ApexCircuit));
 }
 
-/// REQ-WEB-003, R4: Sky Deck, both backends.
+/// R4: Sky Deck, both backends.
 #[test]
-fn sky_deck_step_1ms_allocates_nothing_req_web_003() {
+fn sky_deck_step_1ms_allocates_nothing() {
     on_big_stack(|| check_table(Table::SkyDeck));
 }
 
-/// REQ-WEB-003, R4: Feature Lab, both backends.
+/// R4: Feature Lab, both backends.
 #[test]
-fn feature_lab_step_1ms_allocates_nothing_req_web_003() {
+fn feature_lab_step_1ms_allocates_nothing() {
     on_big_stack(|| check_table(Table::FeatureLab));
 }
 

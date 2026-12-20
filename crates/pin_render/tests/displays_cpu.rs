@@ -933,7 +933,7 @@ fn display_shaders_validate_and_translate() {
     }
 }
 
-// ---------- review/tester follow-ups (D1, N2, N3) ----------
+// ---------- review/tester follow-ups (N2, N3) ----------
 
 #[test]
 fn from_needs_exactly_two_numbers() {
@@ -1089,7 +1089,7 @@ fn invalid_images_are_skipped_by_composition() {
 
 /// The worst parseable scenes: 64 layers of each heavy kind with boxes 4 × 4
 /// displays large and the longest texts. Composition work is bounded by the
-/// display area per layer. Times are printed for the record only (D8: tests
+/// display area per layer. Times are printed for the record only (tests
 /// never assert on wall-clock time).
 #[test]
 fn hostile_scenes_compose_with_bounded_work() {
@@ -1159,7 +1159,7 @@ mod kp051 {
         p
     }
 
-    /// SPEC §4 5.3: `{persist:NAME}` is replaced by the grouped value of a
+    /// `{persist:NAME}` is replaced by the grouped value of a
     /// declared key; everything else behaves as `expand_text`.
     #[test]
     fn spec_5_3_expand_text_with_persist_placeholder() {
@@ -1201,7 +1201,7 @@ mod kp051 {
         );
     }
 
-    /// SPEC §4 5.3: set / get / out of range / duplicates / the 64-key cap,
+    /// Set / get / out of range / duplicates / the 64-key cap,
     /// and `apply_commands` (order, last write wins, change report).
     #[test]
     fn spec_5_3_persist_values() {
@@ -1233,7 +1233,7 @@ mod kp051 {
     }
 
     proptest! {
-        /// SPEC §4 5.3: never panics on any text; with empty persist values
+        /// Never panics on any text; with empty persist values
         /// it equals `expand_text`; text without `{` is unchanged; a known
         /// key equals manual replacement.
         #[test]
@@ -1285,7 +1285,7 @@ mod kp051 {
         BitmapFont::from_sheet_png(font, &img.to_png().unwrap()).unwrap()
     }
 
-    /// D32 / SPEC §4 5.3 (acceptance 1), analytic: a bundle font whose `A`
+    /// (acceptance 1), analytic: a bundle font whose `A`
     /// differs from the built-in draws DMD text with the bundle's glyph,
     /// exactly where it is lit, and differs from the built-in frame only
     /// inside the `A` cells. Both the 5x7 and the 8x16 paths.
@@ -1344,7 +1344,7 @@ mod kp051 {
         }
     }
 
-    /// D32: `DisplayFonts` holds the built-ins by default and shares bundle
+    /// `DisplayFonts` holds the built-ins by default and shares bundle
     /// fonts; `ScoreDisplayModel` composes with its fonts.
     #[test]
     fn d32_display_fonts_and_model_fonts() {
@@ -1380,7 +1380,7 @@ mod kp051 {
         (text.clone(), Scene::from_toml_str(&text).unwrap())
     }
 
-    /// SPEC §4 5.3 / D32: Apex's bonus and jackpot scenes carry the persist
+    /// Apex's bonus and jackpot scenes carry the persist
     /// placeholder (guard against the old `TOTAL {score}`).
     #[test]
     fn spec_5_3_apex_scenes_use_the_persist_placeholder() {
@@ -1404,7 +1404,7 @@ mod kp051 {
         }
     }
 
-    /// SPEC §4 5.3 acceptance 3 (scripted): with Apex's persist keys, a
+    /// Acceptance 3 (scripted): with Apex's persist keys, a
     /// `write_persist(last_bonus, 12000)` + `show_scene(bonus)` tick makes
     /// the composed DMD frame show "+12,000" (the built-in 5x7 dots at the
     /// layer's position, equal to a scene with that literal text), never the

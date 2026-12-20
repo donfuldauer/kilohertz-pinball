@@ -1,6 +1,6 @@
 //! #109 (KP-028) Independent Tester spec tests, deliverable 2: the glb of
-//! `generate_with_art` (REQ-VIS-003: the playfield carries its art as a
-//! texture; D32: the image is `art/playfield.png`) and that `generate` and
+//! `generate_with_art` (the playfield carries its art as a
+//! texture: the image is `art/playfield.png`) and that `generate` and
 //! the colliders are unchanged.
 
 mod spec_kp028_support;
@@ -47,12 +47,12 @@ fn write_and_load(
     scene
 }
 
-/// REQ-VIS-003 (brief 2): `floor` and every `decks[N]` node have TEXCOORD_0
+/// Brief 2: `floor` and every `decks[N]` node have TEXCOORD_0
 /// with u = x / width, v = 1 - y / length (to 1e-5, every vertex; floor
 /// corners (0,1) (1,1) (1,0) (0,0)); `visual:` and every other node have
 /// none.
 #[test]
-fn req_vis_003_floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
+fn floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
     for (name, layout, table) in cases() {
         let g = generate_with_art(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let json = glb_json(&g.glb);
@@ -112,14 +112,14 @@ fn req_vis_003_floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
     }
 }
 
-/// REQ-VIS-003 / D32 (brief 2): `playfield_art` is the last material, base
+/// Brief 2: `playfield_art` is the last material, base
 /// colour factor [1,1,1,1], base colour texture -> image `art/playfield.png`
 /// with a clamp-to-edge, mipmapped sampler; earlier material indices are
 /// unchanged; the floor references `playfield_art` (#427 KP-181) while its
 /// physics material stays `wood`, and every other node, decks included,
 /// keeps its own flat material.
 #[test]
-fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
+fn playfield_art_material_texture_image_and_sampler() {
     for (name, layout, table) in cases() {
         let plain = generate(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let art = generate_with_art(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -244,13 +244,13 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
     }
 }
 
-/// REQ-VIS-003 (brief 2, "colliders unchanged"): `generate_with_art` has
+/// Brief 2, "colliders unchanged": `generate_with_art` has
 /// `generate`'s node names, positions, normals, indices, transforms, extras,
 /// `table` (splines), `table_toml` and warnings; only the appended art
 /// material, the floor's glTF material index (#427 KP-181) and the
 /// floor/deck UVs differ.
 #[test]
-fn req_vis_003_generate_with_art_matches_generate_except_floor_texture() {
+fn generate_with_art_matches_generate_except_floor_texture() {
     for (name, layout, table) in cases() {
         let plain = generate(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let art = generate_with_art(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -276,10 +276,10 @@ fn req_vis_003_generate_with_art_matches_generate_except_floor_texture() {
     }
 }
 
-/// REQ-VIS-003 (brief 2): `generate` itself is unchanged: no TEXCOORD_0, no
+/// Brief 2: `generate` itself is unchanged: no TEXCOORD_0, no
 /// images, no textures, so every bundle without the kit still loads.
 #[test]
-fn req_vis_003_generate_has_no_texture_data_and_loads() {
+fn generate_has_no_texture_data_and_loads() {
     for (name, layout, table) in cases() {
         let plain = generate(&layout, &table).unwrap_or_else(|e| panic!("{name}: {e}"));
         let text = glb_json_text(&plain.glb);

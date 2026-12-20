@@ -1,5 +1,4 @@
-//! The moving parts of the table view (#108 KP-027, SPEC §7.4 REQ-VIS-001,
-//! REQ-VIS-002, REQ-VIS-007; SPEC Appendix A.5 "Dynamic mesh slot
+//! The moving parts of the table view (#108 KP-027, "Dynamic mesh slot
 //! convention"): which glTF part nodes move and how, the table-frame poses
 //! of mechs, flipper bats and balls from a `FrameStateSnapshot`, the rule
 //! that sinks and hides a ball held in a hole, and the backbox scene of
@@ -26,7 +25,7 @@
 //! # Poses
 //!
 //! * Mech nodes ([`slot_pose`]): `slot ∘ rest⁻¹` with the per-kind meaning
-//!   of Appendix A.5 ([`SlotMotion`]); a mech whose index is not below
+//!   ([`SlotMotion`]); a mech whose index is not below
 //!   `dynamic_mesh_count` is drawn at rest.
 //! * Bats ([`bat_pose`]): a rotation by the published angle about the
 //!   flipper's mounting-plane normal through its pivot, then the zipper
@@ -93,7 +92,7 @@ pub const MAX_SLOT_TRANSLATION_M: f32 = 10.0;
 /// up to 10 m and three 250 mm travel axes, 2 |p| + |displacement| < 36 m.
 const MAX_MOUNT_TRANSLATION_M: f32 = 36.0;
 /// View-only extra sink (m) of a fully dropped drop-target face (#108
-/// KP-027 fix 1, REQ-VIS-002): the generated face's top is coplanar with
+/// KP-027 fix 1): the generated face's top is coplanar with
 /// the deck when it is lowered by its published depth, so it is drawn this
 /// much lower near full depth (see [`drop_depth_bias_m`]) to keep it from
 /// depth-fighting the deck. Mid-travel poses are exact. 0.1 mm: ten times
@@ -101,8 +100,7 @@ const MAX_MOUNT_TRANSLATION_M: f32 = 36.0;
 /// (10 µm), a fifth of the 0.5 mm visual / collision tolerance.
 pub const DROP_DEPTH_BIAS_M: f32 = 1.0e-4;
 
-/// How a moving mech node follows its dynamic-mesh slot (SPEC Appendix A.5;
-/// DECISIONS "#163 gate round 8 — dynamic mesh slot meaning"): the per-kind
+/// How a moving mech node follows its dynamic-mesh slot: the per-kind
 /// rule says whether the slot's translation is an absolute pivot or an
 /// offset from rest.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -215,7 +213,7 @@ impl PartMotion {
     /// `rest_height_m`: [`PartMotion::pose`], except that a drop-target node
     /// whose lowered top is within [`DROP_DEPTH_BIAS_M`] of its base plane
     /// is sunk by [`drop_depth_bias_m`] more, so a fully dropped face never
-    /// depth-fights the deck (REQ-VIS-002). Continuous in the slot's `z`;
+    /// depth-fights the deck. Continuous in the slot's `z`;
     /// the exact published pose for every other part and pose.
     pub fn drawn_pose(
         self,
@@ -278,7 +276,7 @@ pub struct GeneratedPart {
     pub body: bool,
 }
 
-/// A hole that holds balls: a `vuk` mech (scoop, saucer, VUK; REQ-VIS-007).
+/// A hole that holds balls: a `vuk` mech (scoop, saucer, VUK).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Hole {
     /// The hole floor's centre (the mech's `position`), table frame, m.
@@ -302,8 +300,7 @@ pub struct BackboxBat {
 }
 
 /// The backbox frame placed in the table frame: `table = origin +
-/// rotation · backbox`, the rotation being `−pitch` about `x`
-/// (DECISIONS.md "5.5 — Backbox vertical-plane convention").
+/// rotation · backbox`, the rotation being `−pitch` about `x`.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct BackboxPlacement {
     /// Table-frame position of the backbox origin, m.
@@ -384,7 +381,7 @@ pub struct TableParts {
     pub(super) mounted_lamps: Vec<super::scene::MountedLamp>,
     /// Bats generated for playfield flippers without a bat node.
     pub generated: Vec<GeneratedPart>,
-    /// Concealed holes that need sink/hide animation (REQ-VIS-007), `[[mechs]]` order.
+    /// Concealed holes that need sink/hide animation, `[[mechs]]` order.
     pub holes: Vec<Hole>,
     /// The backbox scene, when the table has a usable one.
     pub backbox: Option<BackboxAssets>,
@@ -461,7 +458,7 @@ impl TableParts {
     /// The table-frame pose (applied before the mesh's own `model`) of
     /// table mesh `mesh` in `snap`, with the flipper outlines `flippers`:
     /// the identity for a static mesh, [`PartMotion::pose`] for a bound
-    /// one, `None` for a hidden one (REQ-VIS-002).
+    /// one, `None` for a hidden one.
     pub fn pose(
         &self,
         mesh: usize,
@@ -891,7 +888,7 @@ fn translation(t: [f32; 3]) -> Mat4 {
 /// The table-frame pose (`slot ∘ rest⁻¹`, applied to a node authored at
 /// rest in world space) of the moving part of mech `slot` with `motion`,
 /// from the snapshot's published slots `slots` (`dynamic_meshes()`):
-/// SPEC Appendix A.5, REQ-VIS-002. A slot index past `slots` (not
+/// A slot index past `slots` (not
 /// published: `>= dynamic_mesh_count`, or `>=`
 /// [`MAX_DYNAMIC_MESHES`]) gives the rest pose (the identity); a
 /// non-finite or oversized translation is drawn at rest; an unusable
@@ -932,7 +929,7 @@ pub fn slot_pose(motion: SlotMotion, slot: usize, slots: &[MeshTransform]) -> Ma
 }
 
 /// The extra depth (m) a drop-target face is drawn sunk by, below its
-/// published pose (#108 KP-027 fix 1, REQ-VIS-002): with the face's rest
+/// published pose (#108 KP-027 fix 1): with the face's rest
 /// height above its base plane `rest_height_m` and the slot's `z`
 /// translation `slot_z_m`, the lowered top is `rest_height_m + slot_z_m`
 /// above the base plane, and the extra is
@@ -1018,7 +1015,7 @@ pub fn bat_sweep(
 /// mounting normal) about the pivot `f.base_m` and the normal `f.normal`,
 /// then a translation by `zipper_offset_m` along the unit `f.slide_axis`
 /// (none when the flipper has no zipper axis). Non-finite inputs count as
-/// 0. REQ-VIS-002.
+/// 0.
 pub fn bat_pose(f: &FlipperOutline, angle_rad: f32, zipper_offset_m: f32) -> Mat4 {
     let angle = if angle_rad.is_finite() {
         angle_rad
@@ -1038,7 +1035,7 @@ pub fn bat_pose(f: &FlipperOutline, angle_rad: f32, zipper_offset_m: f32) -> Mat
 
 /// The table-frame model of a ball of radius `r` at `p` with orientation
 /// `q` (`[x, y, z, w]`; normalised, the identity for a zero or non-finite
-/// quaternion): REQ-VIS-002.
+/// quaternion):.
 pub fn ball_model(p: [f32; 3], r: f32, q: [f32; 4]) -> Mat4 {
     let rot = quat_rotation(q);
     let mut m = IDENTITY;
@@ -1126,8 +1123,7 @@ impl HoleState {
     }
 }
 
-/// The ball-in-hole rule of REQ-VIS-007 (DECISIONS "#108 KP-027 — Hidden
-/// ball rule"), from snapshot data only: a ball on a [`Hole`]'s layer whose
+/// The ball-in-hole rule, from snapshot data only: a ball on a [`Hole`]'s layer whose
 /// centre is within the capture radius (horizontally) of the hole floor,
 /// not below the floor, no higher than [`HOLE_BAND_M`] above its rest
 /// height there, and slower than [`HELD_SPEED_M_S`] is **held** (the solver
@@ -1681,7 +1677,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_clear_lift_keeps_its_opening_without_hiding_the_ball() {
+    fn clear_lift_keeps_its_opening_without_hiding_the_ball() {
         let mut d = mech("vuk");
         d.position = Some([246., 790., -132.4]);
         d.radius = Some(23.);
@@ -1698,9 +1694,9 @@ mod tests {
         assert_eq!(hidden[0].layer, 0);
     }
 
-    /// REQ-VIS-002 / Appendix A.5: the kind → slot meaning table.
+    /// The kind → slot meaning table.
     #[test]
-    fn req_vis_002_slot_motion_per_kind() {
+    fn slot_motion_per_kind() {
         assert_eq!(SlotMotion::of(&mech("drop_target")), SlotMotion::Drop);
         assert_eq!(SlotMotion::of(&mech("bumper")), SlotMotion::Offset);
         for k in ["spinner", "gate", "diverter"] {
@@ -1731,10 +1727,10 @@ mod tests {
         assert!(close(rest_m, [0.1, 0.2, 0.005], 1e-7));
     }
 
-    /// REQ-VIS-002 (A.5 drop_target): a target lowered by its depth lowers
+    /// A.5 drop_target: a target lowered by its depth lowers
     /// every face vertex by exactly that depth; `x`, `y` are ignored.
     #[test]
-    fn req_vis_002_drop_target_lowers_the_face_by_its_depth() {
+    fn drop_target_lowers_the_face_by_its_depth() {
         let face = [[0.25, 0.42, 0.0], [0.27, 0.43, 0.032], [0.26, 0.41, 0.016]];
         for depth in [0.0f32, 0.01, 0.032] {
             let m = slot_pose(
@@ -1750,7 +1746,7 @@ mod tests {
         assert_eq!(transform(&m, [0.0; 3]), [0.0, 0.0, -0.01]);
     }
 
-    // REQ-VIS-002 (#108 fix 1): the drawn drop-target pose is the exact
+    // #108 fix 1: the drawn drop-target pose is the exact
     // published pose except for the depth-fight bias near full depth.
     fn drop_snap(z: f32) -> FrameStateSnapshot {
         let mut s = FrameStateSnapshot::default();
@@ -1758,10 +1754,10 @@ mod tests {
         s
     }
 
-    /// REQ-VIS-002: raised and mid-travel drop targets are drawn at their
+    /// Raised and mid-travel drop targets are drawn at their
     /// exact published pose (zero extra), equal to `slot_pose`.
     #[test]
-    fn req_vis_002_drop_bias_is_zero_raised_and_mid_travel() {
+    fn drop_bias_is_zero_raised_and_mid_travel() {
         let h = 0.032f32;
         let drop = PartMotion::Mech {
             slot: 0,
@@ -1776,10 +1772,10 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-002: at (and past) full depth the face is drawn sunk by the
+    /// At (and past) full depth the face is drawn sunk by the
     /// full bias, below the deck plane; `slot_pose` itself stays exact.
     #[test]
-    fn req_vis_002_drop_bias_reaches_the_bias_at_full_depth() {
+    fn drop_bias_reaches_the_bias_at_full_depth() {
         let h = 0.032f32;
         const { assert!(DROP_DEPTH_BIAS_M > 0.0 && DROP_DEPTH_BIAS_M <= 1.0e-3) };
         assert_eq!(drop_depth_bias_m(h, -h), DROP_DEPTH_BIAS_M);
@@ -1806,9 +1802,9 @@ mod tests {
         assert_eq!(PartMotion::Hidden.drawn_pose(&snap, &[], h), None);
     }
 
-    /// REQ-VIS-002: the rest height is the mesh's table-frame `z` extent.
+    /// The rest height is the mesh's table-frame `z` extent.
     #[test]
-    fn req_vis_002_rest_height_is_the_z_extent() {
+    fn rest_height_is_the_z_extent() {
         let mut m = VisualMesh {
             name: "mech:d.face".into(),
             positions: vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.032], [0.0, 0.01, f32::NAN]],
@@ -1828,10 +1824,10 @@ mod tests {
         assert_eq!(rest_height_m(&m), 0.0);
     }
 
-    /// REQ-VIS-002 (A.5 sling / kickback): the arm moves along its
+    /// A.5 sling / kickback: the arm moves along its
     /// `angle_deg` axis by the slot's offset along it.
     #[test]
-    fn req_vis_002_slider_moves_along_its_axis() {
+    fn slider_moves_along_its_axis() {
         let a = 30f32.to_radians();
         let axis = [a.cos(), a.sin(), 0.0];
         for x in [-0.05f32, 0.0, 0.004, 0.012] {
@@ -1856,10 +1852,10 @@ mod tests {
         assert!(close(transform(&m, [0.0; 3]), [0.01, 0.0, 0.0], 1e-7));
     }
 
-    /// REQ-VIS-002 (A.5 plunger): a pull (negative) moves the rod back
+    /// A.5 plunger: a pull (negative) moves the rod back
     /// along the launch axis.
     #[test]
-    fn req_vis_002_plunger_pulls_back_along_the_launch_axis() {
+    fn plunger_pulls_back_along_the_launch_axis() {
         let m = slot_pose(
             SlotMotion::Slide {
                 axis: [0.0, 1.0, 0.0],
@@ -1874,9 +1870,9 @@ mod tests {
         ));
     }
 
-    /// REQ-VIS-002 (A.5 bumper): the ring is offset by the translation.
+    /// A.5 bumper: the ring is offset by the translation.
     #[test]
-    fn req_vis_002_bumper_ring_offset() {
+    fn bumper_ring_offset() {
         let m = slot_pose(
             SlotMotion::Offset,
             0,
@@ -1893,10 +1889,10 @@ mod tests {
         );
     }
 
-    /// REQ-VIS-002 (A.5 spinner): the flap turns about its pivot; the pivot
+    /// A.5 spinner: the flap turns about its pivot; the pivot
     /// stays; the angle round-trips from the quaternion within 1e-5.
     #[test]
-    fn req_vis_002_spinner_turns_about_its_pivot() {
+    fn spinner_turns_about_its_pivot() {
         let pivot = [0.2, 0.7, 0.025];
         let axis = [1.0, 0.0, 0.0];
         for a in [0.0f32, 0.3, 1.2, -2.0, 3.0] {
@@ -1913,9 +1909,9 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-002 (A.5 gate / diverter): rotation about the hinge.
+    /// A.5 gate / diverter: rotation about the hinge.
     #[test]
-    fn req_vis_002_gate_and_diverter_turn_about_the_hinge() {
+    fn gate_and_diverter_turn_about_the_hinge() {
         let hinge = [0.4, 0.9, 0.0];
         let m = slot_pose(
             SlotMotion::Hinge,
@@ -1931,11 +1927,11 @@ mod tests {
         assert!(close(transform(&m, hinge), hinge, 1e-7));
     }
 
-    /// REQ-VIS-002 (A.5 newton_ball, toys): the cradle takes the full
+    /// A.5 newton_ball, toys: the cradle takes the full
     /// transform about its rest position; a toy whose slot moved also
     /// translates.
     #[test]
-    fn req_vis_002_newton_cradle_and_toy_full_transform() {
+    fn newton_cradle_and_toy_full_transform() {
         let rest = [0.3, 0.5, 0.0];
         let a = 0.7f32;
         let q = axis_quat([0.0, 1.0, 0.0], a);
@@ -1954,10 +1950,10 @@ mod tests {
         assert!(close(transform(&m, rest), [0.35, 0.5, 0.0], 1e-7));
     }
 
-    /// REQ-VIS-002: an identity slot is the rest pose; an unpublished
+    /// An identity slot is the rest pose; an unpublished
     /// index (`>= dynamic_mesh_count`, `>= 64`) is the rest pose.
     #[test]
-    fn req_vis_002_identity_and_unpublished_slots_are_at_rest() {
+    fn identity_and_unpublished_slots_are_at_rest() {
         for m in [
             SlotMotion::Drop,
             SlotMotion::Slide {
@@ -1981,10 +1977,10 @@ mod tests {
         assert_ne!(slot_pose(SlotMotion::Drop, 2, &moved[..3]), IDENTITY);
     }
 
-    /// REQ-VIS-002: non-finite or non-unit quaternions and translations
+    /// Non-finite or non-unit quaternions and translations
     /// give a defined pose, never NaN.
     #[test]
-    fn req_vis_002_bad_slots_never_give_nan() {
+    fn bad_slots_never_give_nan() {
         for q in [
             [0.0; 4],
             [f32::NAN, 0.0, 0.0, 1.0],
@@ -2025,11 +2021,11 @@ mod tests {
         );
     }
 
-    /// REQ-VIS-002: the bat tip at the published angle is
+    /// The bat tip at the published angle is
     /// `base + length·d(rest + angle)` in the mounting plane, horizontal,
     /// pitched and on a 90° (backbox) plane.
     #[test]
-    fn req_vis_002_bat_tip_follows_the_published_angle() {
+    fn bat_tip_follows_the_published_angle() {
         let p = 6.5f32.to_radians();
         for n in [[0.0, 0.0, 1.0], [0.0, -p.cos(), p.sin()], [0.0, -1.0, 0.0]] {
             for rest in [-0.5f32, 0.4, 3.6] {
@@ -2058,10 +2054,10 @@ mod tests {
         assert!(close(l.b, [0.1, 0.27, 0.0], 1e-6), "{:?}", l.b);
     }
 
-    /// REQ-VIS-002: the zipper offset translates along the unit slide
+    /// The zipper offset translates along the unit slide
     /// axis; no axis gives no offset.
     #[test]
-    fn req_vis_002_zipper_offset_slides_along_the_unit_axis() {
+    fn zipper_offset_slides_along_the_unit_axis() {
         let mut f = outline([0.1, 0.1, 0.0], [0.0, 0.0, 1.0], 0.0);
         f.slide_axis = unit3([3.0, 4.0, 0.0]).unwrap();
         let m = bat_pose(&f, 0.0, 0.01);
@@ -2076,10 +2072,10 @@ mod tests {
         );
     }
 
-    /// REQ-VIS-002: a ball's model with a unit quaternion is orthonormal
+    /// A ball's model with a unit quaternion is orthonormal
     /// times the radius, and a marker on `+x` maps as the rotation says.
     #[test]
-    fn req_vis_002_ball_model_rotates_and_scales() {
+    fn ball_model_rotates_and_scales() {
         let q = axis_quat([0.0, 0.0, 1.0], core::f32::consts::FRAC_PI_2);
         let m = ball_model([0.1, 0.2, 0.3], 0.5, q);
         for i in 0..3 {
@@ -2146,7 +2142,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_witnessed_capture_rolls_around_lip_then_hides() {
+    fn witnessed_capture_rolls_around_lip_then_hides() {
         let mut t = HoleTracker::new(1);
         let approach = ball([0.2428, 0.6, R], [0.25, 0., 0.]);
         let pin = ball(HOLD, [0.; 3]);
@@ -2171,7 +2167,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_no_lip_history_on_missing_or_ambiguous_ball() {
+    fn no_lip_history_on_missing_or_ambiguous_ball() {
         let mut t = HoleTracker::new(1);
         let approach = ball([0.234, 0.6, R], [1., 0., 0.]);
         let pin = ball(HOLD, [0.; 3]);
@@ -2195,11 +2191,11 @@ mod tests {
         assert_eq!(drawn(&mut t, 120, &[pin])[0], Some(HOLD));
     }
 
-    /// REQ-VIS-007: a held ball sinks, is hidden below the playfield while
+    /// A held ball sinks, is hidden below the playfield while
     /// held, and is drawn at the exit at once on eject; a ball rolling
     /// over the hole is drawn where it is.
     #[test]
-    fn req_vis_007_held_ball_sinks_hides_and_reappears_on_eject() {
+    fn held_ball_sinks_hides_and_reappears_on_eject() {
         let mut t = HoleTracker::new(1);
         let o = drawn(&mut t, 0, &[ball(HOLD, [0.4, 0.0, 0.0])]);
         assert_eq!(o[0], Some(HOLD));
@@ -2233,10 +2229,10 @@ mod tests {
         assert!(drawn(&mut t, 6, &[]).iter().all(Option::is_none));
     }
 
-    /// REQ-VIS-007: the held ball is followed by position, so another
+    /// The held ball is followed by position, so another
     /// ball's index shift does not re-sink it.
     #[test]
-    fn req_vis_007_held_ball_survives_an_index_shift() {
+    fn held_ball_survives_an_index_shift() {
         let mut t = HoleTracker::new(1);
         let other = ball([0.1, 0.1, R], [0.5, 0.0, 0.0]);
         let _ = drawn(&mut t, 0, &[other, ball(HOLD, [0.0; 3])]);
@@ -2246,11 +2242,11 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-VIS-002: bat poses over sweeps of angle, offset, slide axis
+        /// Bat poses over sweeps of angle, offset, slide axis
         /// and normal are rigid, keep the pivot (plus the offset) and the
         /// component along the normal.
         #[test]
-        fn req_vis_002_bat_pose_is_rigid(
+        fn bat_pose_is_rigid(
             angle in -4.0f32..4.0,
             off in -0.05f32..0.05,
             n in prop::array::uniform3(-1.0f32..1.0),
@@ -2272,12 +2268,12 @@ mod tests {
             prop_assert!((dn(p) - dn(d)).abs() < 1e-5);
         }
 
-        /// REQ-VIS-002 (#108 fix 1): the drop-target bias is within
+        /// #108 fix 1: the drop-target bias is within
         /// `[0, DROP_DEPTH_BIAS_M]`, zero while the lowered top is at least
         /// the bias above the base plane, the full bias at full depth or
         /// deeper, non-increasing in slot `z` and 1-Lipschitz (continuous).
         #[test]
-        fn req_vis_002_drop_bias_is_bounded_and_continuous(
+        fn drop_bias_is_bounded_and_continuous(
             h in 0.0f32..0.08,
             z in -0.1f32..0.01,
             dz in 0.0f32..0.005,
@@ -2297,9 +2293,9 @@ mod tests {
             prop_assert!(z + dz - b2 >= z - b - 1e-6);
         }
 
-        /// REQ-VIS-002: any quaternion gives a finite rotation, orthonormal.
+        /// Any quaternion gives a finite rotation, orthonormal.
         #[test]
-        fn req_vis_002_quat_rotation_is_finite_and_orthonormal(
+        fn quat_rotation_is_finite_and_orthonormal(
             q in prop::array::uniform4(-2.0f32..2.0),
         ) {
             let r = quat_rotation(q);
@@ -2313,10 +2309,10 @@ mod tests {
             }
         }
 
-        /// REQ-VIS-002: every slot motion gives a finite rigid pose for any
+        /// Every slot motion gives a finite rigid pose for any
         /// slot data; an unpublished index is the rest pose.
         #[test]
-        fn req_vis_002_slot_poses_are_finite(
+        fn slot_poses_are_finite(
             t in prop::array::uniform3(-1.0f32..1.0),
             q in prop::array::uniform4(-1.0f32..1.0),
             kind in 0usize..6,
@@ -2343,13 +2339,13 @@ mod tests {
             }
         }
 
-        /// REQ-VIS-007: over random capture / eject sequences without
+        /// Over random capture / eject sequences without
         /// an inward crossing of the mouth a ball is
         /// drawn at its published `x`, `y` always; lowered or hidden only
         /// while held; at its published position at once otherwise; and its
         /// drawn height never rises while it stays held.
         #[test]
-        fn req_vis_007_hidden_ball_rule_over_random_sequences(
+        fn hidden_ball_rule_over_random_sequences(
             steps in prop::collection::vec((0u8..4, 1u64..40, -0.01f32..0.01), 1..60),
         ) {
             let mut t = HoleTracker::new(1);

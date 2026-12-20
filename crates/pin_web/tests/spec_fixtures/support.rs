@@ -969,8 +969,8 @@ pub fn oracle_ext_hash(sim: &Simulation) -> u64 {
     h.finish()
 }
 
-/// `f32` bits for the queue encoding (NaN as the one canonical pattern,
-/// D9 / REQ-WEB-002; every finite value bit for bit).
+/// `f32` bits for the queue encoding (NaN as the one canonical pattern; every finite value bit for
+/// bit).
 fn f32_bits(v: f32) -> [u8; 4] {
     if v.is_nan() {
         0x7fc0_0000u32.to_le_bytes()
@@ -985,7 +985,7 @@ fn len16(out: &mut Vec<u8>, n: usize) {
 
 /// The brief's `encode_queue(q)`; an empty queue contributes no bytes. GI
 /// tint: all four values of `HostCommandQueue::gi_tint` (`[r, g, b,
-/// intensity]` on main; DECISIONS "#177 KP-083 tests — queue_hash GI tint").
+/// intensity]` on main).
 pub fn oracle_encode_queue(q: &HostCommandQueue, out: &mut Vec<u8>) {
     if q.is_empty() {
         return;
@@ -1241,7 +1241,7 @@ pub fn try_ticks(bytes: &[u8], kind: Kind) -> Option<u64> {
 /// A hostile case: name, archive bytes, the native refusal it targets.
 pub type Hostile = (&'static str, Vec<u8>, fn(&pin_assets::AssetError) -> bool);
 
-/// The hostile set (SPEC §3.5 web limits; R11): every case is refused by
+/// The hostile set (web limits; R11): every case is refused by
 /// `Vfs::from_zip_bytes(.., WEB_ZIP_LIMITS)` with the variant it targets.
 pub fn hostile_set() -> Vec<Hostile> {
     let toml = b"schema_version = 1\n";
@@ -1353,7 +1353,7 @@ pub fn hostile_set() -> Vec<Hostile> {
 mod cache_tests {
     use super::*;
 
-    /// REQ-WEB-002: a restored directory skeleton must not block publication.
+    /// A restored directory skeleton must not block publication.
     #[test]
     fn restored_tree_is_repaired_once_and_stamps_stay_isolated() -> io::Result<()> {
         let base = scratch("restored");
@@ -1373,7 +1373,7 @@ mod cache_tests {
         fs::remove_dir_all(base)
     }
 
-    /// REQ-WEB-002: competing builders must all observe one complete kit.
+    /// Competing builders must all observe one complete kit.
     #[test]
     fn concurrent_misses_publish_once() -> io::Result<()> {
         let base = scratch("builders");
@@ -1397,7 +1397,7 @@ mod cache_tests {
         fs::remove_dir_all(base)
     }
 
-    /// REQ-WEB-002: neither a failed build nor a missing marker may publish.
+    /// Neither a failed build nor a missing marker may publish.
     #[test]
     fn failed_builds_leave_destinations_untouched() -> io::Result<()> {
         let base = scratch("failed");

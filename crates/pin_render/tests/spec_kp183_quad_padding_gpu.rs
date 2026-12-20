@@ -1,4 +1,4 @@
-//! Independent GPU spec tests for issue #430 (KP-183): SPEC §4 Subphase 1.4 deliverable 1, D19.
+//! Independent GPU spec tests for issue #430 (KP-183):.
 //!
 //! Written from the brief alone (black box). The display-quad compositor pads its persistent
 //! instance storage internally so that draws of fewer than six instances never let the
@@ -6,7 +6,7 @@
 //! draw the same pixels whatever number of quads a draw list holds, also after its instance
 //! ring has been reused, wrapped or grown.
 //!
-//! Analytic assertions only (D30 step a): every expected image is built from first principles
+//! Analytic assertions only (step a): every expected image is built from first principles
 //! (clear colour, viewport background, integer-aligned opaque rectangles) and compared byte for
 //! byte. No snapshots. Skips without an adapter unless `PIN_REQUIRE_GPU=1`.
 //!
@@ -355,7 +355,7 @@ fn save_ppm(name: &str, img: &[u8], size: u32) {
 // Deliverable 1: N = 0..=8 (and no list at all) on a fresh renderer
 // ---------------------------------------------------------------------------------------
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): draw lists of N = 0, 1, 2, 3, 4, 5, 6, 7 and
+/// #430: draw lists of N = 0, 1, 2, 3, 4, 5, 6, 7 and
 /// 8 non-overlapping opaque quads on a fresh renderer (so 2 to 10 quads per draw with the
 /// letterbox and background quads), plus a renderer without a list (1 quad). Every image equals
 /// the analytic image byte for byte, so quad interiors have their colour, everything else is
@@ -393,7 +393,7 @@ fn spec_4_1_4_d19_quad_counts_0_to_8_draw_exact_pixels() {
     }
 }
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the same counts N = 0..=8 up and down on
+/// #430: the same counts N = 0..=8 up and down on
 /// ONE renderer (ascending then descending), one encode per submit, so the instance region is
 /// reused between draws of different small counts; every image is still the analytic one.
 #[test]
@@ -460,7 +460,7 @@ fn run_sequence(ctx: &GpuContext, l: &Layout, group: usize, repeat_each: bool) {
     );
 }
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): sizes 1, 5, 2, 7, 1, 3, 40, 1, 2, 300, 1, 2
+/// #430: sizes 1, 5, 2, 7, 1, 3, 40, 1, 2, 300, 1, 2
 /// on one renderer and one context, one encode per submit: ring offsets move and the buffer
 /// grows; images of the same size are identical bytes and analytically exact.
 #[test]
@@ -471,7 +471,7 @@ fn spec_4_1_4_d19_reuse_and_growth_one_encode_per_submit() {
     run_sequence(ctx, &STD, 1, false);
 }
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the same sizes with several encodes (4, then
+/// #430: the same sizes with several encodes (4, then
 /// the whole sequence) recorded before each submit.
 #[test]
 fn spec_4_1_4_d19_reuse_and_growth_several_encodes_per_submit() {
@@ -482,7 +482,7 @@ fn spec_4_1_4_d19_reuse_and_growth_several_encodes_per_submit() {
     run_sequence(ctx, &STD, SEQUENCE.len(), false);
 }
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): every size of the sequence rendered twice in
+/// #430: every size of the sequence rendered twice in
 /// a row with the identical list (the identical-encode reuse path), in groups of 1, 2 and 5
 /// encodes per submit.
 #[test]
@@ -495,7 +495,7 @@ fn spec_4_1_4_d19_identical_list_twice_in_a_row() {
     }
 }
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a long run of small lists (N = 1..=7 cycling,
+/// #430: a long run of small lists (N = 1..=7 cycling,
 /// each with its own colours so no encode is identical to the previous one) with 8 encodes per
 /// submit pushes more instances through the persistent ring than its capacity, so the ring
 /// wraps; every image stays analytically exact and the margin stays clear.
@@ -536,7 +536,7 @@ fn spec_4_1_4_d19_ring_wraps_with_small_lists() {
 // Deliverable 3: more than 4 096 quads in one draw list
 // ---------------------------------------------------------------------------------------
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): one draw list of 4 200 small quads on a grid
+/// #430: one draw list of 4 200 small quads on a grid
 /// (4 202 instances with letterbox and background, above the 4 096-instance ring limit, so the
 /// compositor uses its separate per-encode buffer). At least 20 quads spread over the grid,
 /// including the first and last, are asserted analytically; the whole image equals the analytic
@@ -591,7 +591,7 @@ fn spec_4_1_4_d19_more_than_4096_quads() {
     assert_image(&imgs[2], &expected(&l, Some(3), 32), &l, "mixed 2");
 }
 
-/// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the boundary around the ring limit: lists of
+/// #430: the boundary around the ring limit: lists of
 /// 4 093 to 4 097 items (4 095 to 4 099 instances with the two framing quads) render exactly.
 #[test]
 fn spec_4_1_4_d19_counts_around_the_ring_limit() {

@@ -1,13 +1,13 @@
-//! Latency trace (`pin_app --latency-trace <file>`, REQ-LAT-003, KP-002).
+//! Latency trace (`pin_app --latency-trace <file>`, KP-002).
 //!
 //! The trace records, for every button event the sim loop delivers to the
 //! step, the SDL timestamp, the tick that applied it, the tick the bat first
 //! moved, the first presented frame that drew it and that frame's present
 //! time, so the windowed harness (`crates/pin_app/tests/windowed/`) can check
-//! REQ-LAT-001 (key to photon, in presented frames), REQ-LAT-002 (dropped
-//! ticks) and REQ-LAT-004 (key to coil) on the real windowed app.
+//! (key to photon, in presented frames), dropped ticks and key to coil on the
+//! real windowed app.
 //!
-//! # Real-time constraints (D5, R4)
+//! # Real-time constraints (R4)
 //!
 //! [`latency_trace`] allocates every buffer before the threads start: one
 //! [`pin_core::spsc`] ring per producer (input rows and bat-move rows from
@@ -130,7 +130,7 @@
 //!      is counted);
 //!    * `first_eligible_tick`: the first executed tick `E` that could see
 //!      the event in the input ring and whose end is not before its
-//!      timestamp (REQ-LAT-004): `drain_E >= published` and
+//!      timestamp: `drain_E >= published` and
 //!      `end_E >= sdl_ts_ns`, where `published` is the event's publish
 //!      stamp (#374, "Receipt stamp" below: the clock read after the event
 //!      push; `received_sdl_ns` when no publish-stamp source is installed),
@@ -154,7 +154,7 @@
 //!      was full, so the event waited its
 //!      turn in the ring (the trace's record of an input overflow); else
 //!      `0`;
-//!    * `coil_tick` (#148, REQ-LAT-005, appended after `buffer_deferred`):
+//!    * `coil_tick` (#148, appended after `buffer_deferred`):
 //!      for a press of an input bound to flippers ([`FlipperBindings`]), the
 //!      first executed tick from the applying tick on (inclusive) whose
 //!      published snapshot (the `after` snapshot of
@@ -207,7 +207,7 @@
 //! `coil_tick` (#148) after `buffer_deferred` ([`EVENT_FIELDS`] = 20); every
 //! earlier column keeps its name and position.
 //!
-//! # Coil tick (#148, REQ-LAT-005)
+//! # Coil tick (#148)
 //!
 //! The sim publishes, per flipper and per tick, whether its coil is
 //! energised (`FlipperState::coil_energised`, CR-016). The sim thread's
@@ -220,7 +220,7 @@
 //! The collector fills [`TraceRow::coil_tick`] by `event_seq`
 //! ([`fill_coil_ticks`]) after the frame join.
 //!
-//! # Receipt stamp (#147, REQ-LAT-003, REQ-LAT-004)
+//! # Receipt stamp (#147)
 //!
 //! With `--latency-trace` the main-thread forwarder
 //! ([`EventForwarder::enable_receipt_stamps`](crate::platform::EventForwarder::enable_receipt_stamps))
@@ -281,7 +281,7 @@ pub const MOVE_TIMEOUT_TICKS: u64 = 5_000;
 /// two tick periods) marks the later tick as applied after a stall.
 pub const STALL_GAP_NS: u64 = 2_000_000;
 /// The raise that counts as the bat having moved: 1 degree
-/// (0.017 453 292 rad), REQ-LAT-001's "moved at least 1°".
+/// (0.017 453 292 rad): "moved at least 1°".
 pub const RAISE_THRESHOLD_RAD: f32 = 0.017_453_292;
 /// Executed ticks the sim writer remembers (end, true drain, events
 /// delivered) to derive `first_eligible_tick` and `buffer_deferred` (#147).
@@ -437,7 +437,7 @@ pub struct MoveRecord {
     pub base: [f32; MAX_FLIPPERS],
 }
 
-/// The first tick a press's coil was seen energised (#148, REQ-LAT-005): the
+/// The first tick a press's coil was seen energised (#148): the
 /// first executed tick from the applying tick on whose published snapshot
 /// shows one of the press's flippers with `coil_energised` set.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -683,7 +683,7 @@ fn raised(
 
 /// The sim thread's half of the trace, installed with
 /// [`SimLoop::set_latency_trace`](super::SimLoop::set_latency_trace). Every
-/// method is allocation-, lock- and I/O-free (D5).
+/// method is allocation-, lock- and I/O-free.
 pub struct SimTraceWriter {
     inputs: SpscProducer<InputRecord>,
     moves: SpscProducer<MoveRecord>,
@@ -741,7 +741,7 @@ impl SimTraceWriter {
 
     /// Installs the consumer end of the forwarder's publish-stamp ring
     /// ([`EventForwarder::take_publish_stamps`](crate::platform::EventForwarder::take_publish_stamps),
-    /// #374, REQ-LAT-004): from now on [`delivered`](Self::delivered) pops
+    /// #374): from now on [`delivered`](Self::delivered) pops
     /// one publish stamp per delivered event (the clock read after the
     /// forwarder pushed the event) and computes `first_eligible_tick` from
     /// it instead of the receipt stamp; `received_sdl_ns` stays the receipt
@@ -794,7 +794,7 @@ impl SimTraceWriter {
     /// delayed; with no record yet it starts one. A late first tick of a
     /// batch always starts a new record (the previous tick's drain to its
     /// own drain) and never extends the previous batch's, whatever its
-    /// tick's end (REQ-LAT-004, gate review round 14). A tick that is not
+    /// tick's end (gate review round 14). A tick that is not
     /// late keeps the record while the catch-up goes on: a later tick of
     /// the batch, or a first tick that was already due when the previous
     /// tick started (`end_ns <=` the previous drain); the first tick of a
@@ -1017,7 +1017,7 @@ impl SimTraceWriter {
 }
 
 /// The render thread's half of the trace ([`RenderConfig::latency_trace`](super::RenderConfig::latency_trace)).
-/// Allocation-, lock- and I/O-free (D5).
+/// Allocation-, lock- and I/O-free.
 pub struct FrameTraceWriter {
     frames: SpscProducer<FrameRecord>,
     counters: Arc<Counters>,
@@ -1905,7 +1905,7 @@ mod tests {
         (inputs, moves, frames)
     }
 
-    /// REQ-LAT-003: the indexed join equals the linear reference, row for
+    /// The indexed join equals the linear reference, row for
     /// row, on a large synthetic trace.
     #[test]
     fn join_trace_matches_linear_reference_on_large_trace() {
@@ -1926,7 +1926,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003: with the first record of a duplicated move `seq` winning,
+    /// With the first record of a duplicated move `seq` winning,
     /// the indexed join equals the linear reference.
     #[test]
     fn join_trace_duplicate_move_seq_first_wins() {
@@ -1940,7 +1940,7 @@ mod tests {
         assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
     }
 
-    /// REQ-LAT-003: frames whose `snap_tick` is not non-decreasing take the
+    /// Frames whose `snap_tick` is not non-decreasing take the
     /// linear fallback and still equal the reference.
     #[test]
     fn join_trace_non_monotone_frames_use_fallback() {
@@ -1954,7 +1954,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003: empty inputs, moves or frames give the reference result.
+    /// Empty inputs, moves or frames give the reference result.
     #[test]
     fn join_trace_empty_inputs_moves_frames() {
         let b = left0();
@@ -1983,10 +1983,10 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003: the CSV round-trips every documented column, with the
+    /// The CSV round-trips every documented column, with the
     /// header, the frame table and the trailer.
     #[test]
-    fn req_lat_003_csv_round_trip() {
+    fn csv_round_trip() {
         let mut rows = join_trace(
             &[rec(0, 1_500_000, 2), rec(1, 7_000_000, 7)],
             &[mv0(0, 3)],
@@ -2057,10 +2057,10 @@ mod tests {
         ));
     }
 
-    /// REQ-LAT-003: an empty trace is a header, an empty frame table and
+    /// An empty trace is a header, an empty frame table and
     /// the trailer, and parses back.
     #[test]
-    fn req_lat_003_empty_trace() {
+    fn empty_trace() {
         let t = CollectedTrace::default();
         let text = t.to_csv();
         assert_eq!(
@@ -2074,10 +2074,10 @@ mod tests {
         assert_eq!(t.events(), 0);
     }
 
-    /// REQ-LAT-003: a press that never moved its bat leaves `move_tick`,
+    /// A press that never moved its bat leaves `move_tick`,
     /// `frame` and the frame columns empty.
     #[test]
-    fn req_lat_003_unmoved_press_leaves_move_and_frame_empty() {
+    fn unmoved_press_leaves_move_and_frame_empty() {
         let rows = join_trace(&[rec(0, 500, 1)], &[], &[shown(0, 5, 10)], &left0());
         assert_eq!(rows[0].move_tick, None);
         assert_eq!(rows[0].frame, None);
@@ -2093,12 +2093,12 @@ mod tests {
         assert_eq!(rows[0].frame, None);
     }
 
-    /// REQ-LAT-001: the join picks the first frame whose snapshot tick is
+    /// The join picks the first frame whose snapshot tick is
     /// `>= move_tick`, and `frames_to_photon = frame - F0` with F0 the last
     /// frame presented at or before the press (`frame + 1` when none: a
     /// press before the first presented frame counts from frame index 0).
     #[test]
-    fn req_lat_001_join_first_frame_at_or_after_the_move() {
+    fn join_first_frame_at_or_after_the_move() {
         let frames = [
             shown(0, 1, 100),
             shown(1, 3, 200),
@@ -2132,12 +2132,12 @@ mod tests {
         assert_eq!(last_frame_at_or_before(&[], 1000), None);
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (O1): a press before the first presented
+    /// O1: a press before the first presented
     /// frame whose bat is first shown raised in the frame with index 2
     /// counts frames 0, 1 and 2: `frames_to_photon` 3. A press after frame
     /// 0 was presented, raised in frame 2, counts frames 1 and 2: 2.
     #[test]
-    fn req_lat_001_press_before_the_first_frame_counts_from_frame_zero() {
+    fn press_before_the_first_frame_counts_from_frame_zero() {
         let frames = [frame(0, 1, 100), frame(1, 2, 200), shown(2, 3, 300)];
         let r = join_trace(&[rec(0, 50, 1)], &[mv0(0, 1)], &frames, &left0());
         assert_eq!(r[0].frame, Some(2));
@@ -2161,12 +2161,12 @@ mod tests {
         s
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (C6): a press whose bat never rose 1 degree
+    /// C6: a press whose bat never rose 1 degree
     /// before its release stops being watched at the release, so the raise
     /// of a later press of the same input is recorded only for that later
     /// press (press A: no `move_tick`; press B: its own).
     #[test]
-    fn req_lat_003_unraised_press_does_not_take_a_later_press_move() {
+    fn unraised_press_does_not_take_a_later_press_move() {
         set_now(0);
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
         let l = CabinetInput::LeftFlipper;
@@ -2191,11 +2191,11 @@ mod tests {
         assert_eq!(t.rows[2].move_tick, Some(5), "B's own move");
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (C6): a rise at the release tick still
+    /// C6: a rise at the release tick still
     /// counts for the press (inclusive like the join's `snap_tick <=
     /// release_tick`), also for a press and release in the same tick.
     #[test]
-    fn req_lat_003_rise_on_the_release_tick_still_counts() {
+    fn rise_on_the_release_tick_still_counts() {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
@@ -2228,12 +2228,12 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-003, gate 163 round 12 finding 15: press A, release A and
+    /// Gate 163 round 12 finding 15: press A, release A and
     /// re-press B of one input in one tick, with the bat raised at that
     /// tick's end: the raise is B's alone (exactly one move record), A
     /// keeps its input row.
     #[test]
-    fn req_lat_003_same_tick_re_press_supersedes_the_released_press() {
+    fn same_tick_re_press_supersedes_the_released_press() {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
@@ -2250,11 +2250,11 @@ mod tests {
         assert!(t.rows[0].input.down);
     }
 
-    /// REQ-LAT-003, gate 163 round 12 finding 15: press and release in one
+    /// Gate 163 round 12 finding 15: press and release in one
     /// tick with no re-press keeps the inclusive release tick: that tick's
     /// raise is the press's move.
     #[test]
-    fn req_lat_003_release_tick_raise_counts_without_a_re_press() {
+    fn release_tick_raise_counts_without_a_re_press() {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
@@ -2267,11 +2267,11 @@ mod tests {
         assert_eq!(moves, vec![Some(1), None]);
     }
 
-    /// REQ-LAT-003, gate 163 round 12 finding 15: a re-press in a later
+    /// Gate 163 round 12 finding 15: a re-press in a later
     /// tick than the release leaves the released press's record alone (it
     /// was raised at its release tick) and gets its own.
     #[test]
-    fn req_lat_003_re_press_in_a_later_tick_is_unaffected() {
+    fn re_press_in_a_later_tick_is_unaffected() {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
@@ -2291,13 +2291,13 @@ mod tests {
         assert_eq!(moves, vec![Some(2), None, Some(4)]);
     }
 
-    /// REQ-LAT-003, gate 163 round 12 finding 15: a press of one input
+    /// Gate 163 round 12 finding 15: a press of one input
     /// never retires another input's watch released in the same tick: left
     /// down, left up, right down in one tick, with the left bat raised at
     /// its end, is the left press's move (inclusive release tick); the
     /// right press, whose bat did not rise, has none.
     #[test]
-    fn req_lat_003_re_press_of_another_input_does_not_retire() {
+    fn re_press_of_another_input_does_not_retire() {
         set_now(0);
         let (l, r) = (CabinetInput::LeftFlipper, CabinetInput::RightFlipper);
         let mut b = left0();
@@ -2328,10 +2328,10 @@ mod tests {
         assert_eq!(moves, vec![Some(1), None, Some(2), None, None]);
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (C6): overlapping presses of different
+    /// C6: overlapping presses of different
     /// inputs keep separate watches: releasing one does not end the other's.
     #[test]
-    fn req_lat_003_overlapping_presses_of_different_inputs_are_independent() {
+    fn overlapping_presses_of_different_inputs_are_independent() {
         set_now(0);
         let (l, r) = (CabinetInput::LeftFlipper, CabinetInput::RightFlipper);
         let mut b = left0();
@@ -2361,10 +2361,10 @@ mod tests {
         assert_eq!(moves, vec![Some(3), None, None]);
     }
 
-    /// REQ-LAT-003: full rings are counted overflows (trailer), never a
+    /// Full rings are counted overflows (trailer), never a
     /// panic or a block.
     #[test]
-    fn req_lat_003_overflows_are_counted_in_the_trailer() {
+    fn overflows_are_counted_in_the_trailer() {
         set_now(0);
         let mut b = FlipperBindings::new();
         b.bind(CabinetInput::LeftFlipper, 0);
@@ -2400,7 +2400,7 @@ mod tests {
     /// More pending presses than [`MAX_PENDING_MOVES`] are counted, and a press that never moves stops
     /// being watched after [`MOVE_TIMEOUT_TICKS`].
     #[test]
-    fn req_lat_003_pending_and_move_overflows() {
+    fn pending_and_move_overflows() {
         set_now(0);
         let mut b = FlipperBindings::new();
         b.bind(CabinetInput::LeftFlipper, 0);
@@ -2522,12 +2522,12 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003, REQ-LAT-004: the recorded `apply_tick` is the tick the
+    /// The recorded `apply_tick` is the tick the
     /// sim loop delivered the event in, with epoch 0 and with a nonzero
     /// epoch plus dropped ticks; tick ends, drains, dropped ticks and the
     /// stall flag come from the loop's own scheduling.
     #[test]
-    fn req_lat_004_apply_tick_is_the_delivering_tick() {
+    fn apply_tick_is_the_delivering_tick() {
         for (epoch, drops) in [(0u64, 0u64), (2_000_000_000, 0), (2_000_000_000, 37)] {
             let (mut tx, rx): (SpscProducer<InputEvent>, _) = pin_core::spsc::channel(64);
             let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
@@ -2589,7 +2589,7 @@ mod tests {
     /// The stall flag comes from the drain gap or dropped ticks before the
     /// applying tick, never from the event's lateness.
     #[test]
-    fn req_lat_004_stall_flag_from_scheduling_gaps() {
+    fn stall_flag_from_scheduling_gaps() {
         let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
         let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
         let mut l = SimLoop::new(Seen::default(), rx, w);
@@ -2674,11 +2674,11 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003: `move_tick` is the first tick the bound bat is raised
+    /// `move_tick` is the first tick the bound bat is raised
     /// by at least 1 degree; the joined frame and `frames_to_photon`
     /// follow from the frame table.
     #[test]
-    fn req_lat_003_move_tick_and_frame_join_on_the_loop() {
+    fn move_tick_and_frame_join_on_the_loop() {
         for lag in [0u64, 3] {
             let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
             let (w, mut r) = TripleBuffer::new(FrameStateSnapshot::default());
@@ -2783,7 +2783,7 @@ mod tests {
 
     /// The summary line names the path and the counts.
     #[test]
-    fn req_lat_003_summary_line() {
+    fn summary_line_names_the_path_and_counts() {
         let t = CollectedTrace {
             rows: join_trace(&[rec(0, 1, 1)], &[], &[], &left0()),
             frames: vec![frame(0, 1, 1), frame(1, 2, 2)],
@@ -2844,13 +2844,13 @@ mod tests {
 
     const DEG: f32 = 0.017_453_292;
 
-    /// REQ-LAT-001, REQ-LAT-005: `move_tick` needs a raise of at least 1
+    /// `move_tick` needs a raise of at least 1
     /// degree from the applying tick's start, in the energised direction:
     /// 0.2 degree then still is no move; 1.5 degree in steps sets it at the
     /// first tick at or beyond 1 degree; a negative sweep raises towards
     /// negative angles.
     #[test]
-    fn req_lat_001_move_tick_needs_one_degree_raised() {
+    fn move_tick_needs_one_degree_raised() {
         assert_eq!(
             move_tick_of(false, &[0.0, 0.1 * DEG, 0.2 * DEG, 0.2 * DEG, 0.2 * DEG]),
             None
@@ -2871,12 +2871,12 @@ mod tests {
         assert!((RAISE_THRESHOLD_RAD - 1.0f32.to_radians()).abs() < 1e-9);
     }
 
-    /// REQ-LAT-001, REQ-LAT-003: a bat still returning from an earlier
+    /// A bat still returning from an earlier
     /// release when the press is applied (moving the other way) sets no
     /// `move_tick`; the genuine raise that follows does, at the first tick
     /// 1 degree above the applying tick's start.
     #[test]
-    fn req_lat_003_return_motion_never_sets_move_tick() {
+    fn return_motion_never_sets_move_tick() {
         let base = 20.0 * DEG;
         // Positive sweep: returning = decreasing.
         let up = [
@@ -2894,11 +2894,11 @@ mod tests {
         assert_eq!(move_tick_of(true, &down), Some(5));
     }
 
-    /// REQ-LAT-003: only a playfield present is a trace frame: a frame
+    /// Only a playfield present is a trace frame: a frame
     /// whose only present was the backglass's records nothing and raises
     /// no readiness; a playfield present records one frame.
     #[test]
-    fn req_lat_003_backglass_only_present_is_not_a_frame() {
+    fn backglass_only_present_is_not_a_frame() {
         use pin_render::gpu::{SurfaceStatus as S, paced_by};
         use pin_render::topology::SurfaceRole as R;
         set_now(77);
@@ -2913,12 +2913,12 @@ mod tests {
         assert_eq!(t.frames, vec![frame(0, 5, 77)]);
     }
 
-    /// REQ-LAT-001: a frame drawn after the press's release was applied
+    /// A frame drawn after the press's release was applied
     /// does not show the bat raised while held: the join takes the first
     /// frame with `move_tick <= snap_tick <= release_tick`, and none when
     /// every later frame is past the release.
     #[test]
-    fn req_lat_001_frame_after_release_does_not_count() {
+    fn frame_after_release_does_not_count() {
         let mut release = rec(1, 9 * TICK_NS, 10);
         release.down = false;
         let mut other = rec(2, 9 * TICK_NS, 11);
@@ -2948,10 +2948,10 @@ mod tests {
         assert_eq!(release_ticks(&inputs), vec![Some(10), None, None]);
     }
 
-    /// REQ-LAT-001 (F4): the trailer's `run_end_ns` line round-trips and is
+    /// F4: the trailer's `run_end_ns` line round-trips and is
     /// required; each overflow counter must appear exactly once.
     #[test]
-    fn req_lat_003_trailer_run_end_and_strict_counters() {
+    fn trailer_run_end_and_strict_counters() {
         let t = CollectedTrace {
             run_end_ns: 123_456_789,
             ..CollectedTrace::default()
@@ -3027,7 +3027,7 @@ mod tests {
             .collect()
     }
 
-    /// REQ-LAT-004 (F7): a press stamped inside a stall but applied in a
+    /// F7: a press stamped inside a stall but applied in a
     /// later tick of the catch-up batch is still marked `stall = 1`, with
     /// the stall's start and end as its drain columns, so its allowance is
     /// the stall; a press stamped after the stall ended is not marked, and
@@ -3036,7 +3036,7 @@ mod tests {
     /// stalled either (it keeps the ordinary tick gap). The batch is one
     /// `run_ticks` call, as the scheduler runs it (gate round 14).
     #[test]
-    fn req_lat_004_stall_kept_across_the_catch_up_batch() {
+    fn stall_kept_across_the_catch_up_batch() {
         let ms = TICK_NS;
         let (mut l, c) = fed_loop();
         // Ticks 1..=10 on time: tick k drains at k ms.
@@ -3110,7 +3110,7 @@ mod tests {
         assert_eq!(t.rows[1].input.apply_tick_end_sdl_ns, 26 * ms);
     }
 
-    /// REQ-LAT-003, REQ-LAT-004 (gate 30, I2): a catch-up tick that is
+    /// Gate 30, I2: a catch-up tick that is
     /// itself delayed again (the sim thread preempted between two ticks of
     /// the batch) extends the batch's stall instead of replacing it, so a
     /// press stamped in the original window and delivered after the delay
@@ -3118,7 +3118,7 @@ mod tests {
     /// next batch starts a new record. The batch is one `run_ticks` call
     /// (gate round 14).
     #[test]
-    fn req_lat_003_stall_window_survives_the_catch_up_batch() {
+    fn stall_window_survives_the_catch_up_batch() {
         let ms = TICK_NS;
         let (mut l, c) = fed_loop();
         // Ticks 1..=10 on time: tick k drains at k ms.
@@ -3182,8 +3182,8 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-004, REQ-LAT-003 (gate review round 14, thread
-    /// r4713880938): the scheduler's batch boundary, not the previous
+    /// Gate review round 14, thread
+    /// r4713880938: the scheduler's batch boundary, not the previous
     /// tick's drain, ends a stall window. Wake at 30 ms after a stall from
     /// 10 ms; that batch's last tick drains at 39.9 ms. The next wake at
     /// 40 ms drops two more ticks and starts a new batch with a tick ending
@@ -3193,7 +3193,7 @@ mod tests {
     /// batch's 30 ms (10..40 ms). A press stamped inside the new window
     /// and applied by a later tick of the new batch keeps that window.
     #[test]
-    fn req_lat_004_new_batch_after_a_late_drain_starts_its_own_stall() {
+    fn new_batch_after_a_late_drain_starts_its_own_stall() {
         let ms = TICK_NS;
         let us = 1_000;
         let (mut l, c) = fed_loop();
@@ -3242,7 +3242,7 @@ mod tests {
         assert_eq!(i.apply_tick_end_sdl_ns, 33 * ms);
     }
 
-    /// REQ-LAT-004 (gate review round 14, thread r4713880938), on the
+    /// (gate review round 14, thread r4713880938), on the
     /// writer: a delay between two ticks of the same batch
     /// (`batch_start = false`) keeps and extends the window; the same delay
     /// on the first tick of a new batch starts a new window instead. An
@@ -3250,7 +3250,7 @@ mod tests {
     /// already due when the previous tick started (the catch-up goes on)
     /// and clears it otherwise.
     #[test]
-    fn req_lat_004_batch_start_flag_bounds_the_stall_window() {
+    fn batch_start_flag_bounds_the_stall_window() {
         let ms = TICK_NS;
         let l = CabinetInput::LeftFlipper;
         let run = |third_starts_batch: bool, fourth_end: u64| {
@@ -3298,14 +3298,14 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
 
-        /// REQ-LAT-004 invariant (gate review round 14): whatever the drain
+        /// Invariant (gate review round 14): whatever the drain
         /// gaps, drops, tick ends and batch boundaries, a row's stall
         /// window never starts before the drain preceding the last batch
         /// that was late or not yet due when it started (a later batch only
         /// carries a window on while the catch-up goes on), and a row is
         /// stalled only when its stamp lies in the window.
         #[test]
-        fn req_lat_004_stall_window_never_spans_batches(
+        fn stall_window_never_spans_batches(
             steps in proptest::collection::vec(
                 (
                     0u64..5_000_000,
@@ -3410,12 +3410,12 @@ mod tests {
         1.5 * DEG,
     ];
 
-    /// REQ-LAT-001, REQ-LAT-003 (B3): a bat that crosses 1 degree at tick T
+    /// B3: a bat that crosses 1 degree at tick T
     /// (`move_tick = T`) and is back below it in the frame drawn at T+2 is
     /// matched to the frame at T+5 that shows it raised, not to the T+2
     /// frame; the raw count still starts from the press.
     #[test]
-    fn req_lat_001_join_skips_a_frame_that_shows_the_bat_fallen_back() {
+    fn join_skips_a_frame_that_shows_the_bat_fallen_back() {
         let r = joined(false, &CROSS_AND_FALL, &[5, 8], None);
         assert_eq!(r.move_tick, Some(3));
         assert_eq!(r.frame, Some(1));
@@ -3425,10 +3425,10 @@ mod tests {
         assert_eq!(r.frames_to_photon, Some(2));
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (B3): without a later frame that shows the
+    /// B3: without a later frame that shows the
     /// bat raised, the press has no frame (a failing check b).
     #[test]
-    fn req_lat_001_no_frame_when_no_eligible_frame_shows_the_bat_raised() {
+    fn no_frame_when_no_eligible_frame_shows_the_bat_raised() {
         let r = joined(false, &CROSS_AND_FALL, &[5], None);
         assert_eq!(r.move_tick, Some(3));
         assert_eq!(
@@ -3437,12 +3437,12 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (B3): a frame drawn at the release tick is
+    /// B3: a frame drawn at the release tick is
     /// eligible when its snapshot still shows the bat raised and is not
     /// when the bat is below 1 degree there; frames after the release never
     /// count.
     #[test]
-    fn req_lat_001_frame_at_the_release_tick_needs_the_bat_raised() {
+    fn frame_at_the_release_tick_needs_the_bat_raised() {
         let r = joined(false, &CROSS_AND_FALL, &[5, 8], Some(8));
         assert_eq!(r.frame_snap_tick, Some(8), "raised at the release tick");
         let mut low = CROSS_AND_FALL.to_vec();
@@ -3456,10 +3456,10 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-001, REQ-LAT-003 (B3): the same sequences for a bat whose
+    /// B3: the same sequences for a bat whose
     /// energised direction is negative (`raise_sign` -1).
     #[test]
-    fn req_lat_001_join_needs_the_bat_raised_negative_direction() {
+    fn join_needs_the_bat_raised_negative_direction() {
         let neg: Vec<f32> = CROSS_AND_FALL.iter().map(|a| -a).collect();
         let r = joined(true, &neg, &[5, 8], None);
         assert_eq!((r.move_tick, r.frame_snap_tick), (Some(3), Some(8)));
@@ -3472,11 +3472,11 @@ mod tests {
         assert_eq!((r.move_tick, r.frame), (None, None));
     }
 
-    /// REQ-LAT-003 (B3): `end_tick` records the press's mask and base with
+    /// B3: `end_tick` records the press's mask and base with
     /// its move, and the CSV does not carry frame angles (parsed frames
     /// have zero angles; the format is unchanged).
     #[test]
-    fn req_lat_003_move_carries_mask_and_base_and_csv_drops_angles() {
+    fn move_carries_mask_and_base_and_csv_drops_angles() {
         set_now(0);
         let mut b = FlipperBindings::new();
         b.bind(CabinetInput::LeftFlipper, 0);
@@ -3508,12 +3508,12 @@ mod tests {
         999
     }
 
-    /// REQ-LAT-003 (B2): `presented_at` records exactly the given stamp and
+    /// B2: `presented_at` records exactly the given stamp and
     /// reads no clock; the playfield hook stamps only on the first
     /// `Presented` playfield status (one clock read), and `presented` reads
     /// the clock once.
     #[test]
-    fn req_lat_003_presented_at_records_the_given_stamp_without_the_clock() {
+    fn presented_at_records_the_given_stamp_without_the_clock() {
         use pin_render::gpu::SurfaceStatus as S;
         let (c, _sim, mut fw) = latency_trace(FlipperBindings::new(), counting_clock);
         let reads = || CLOCK_READS.load(Ordering::SeqCst);
@@ -3538,13 +3538,13 @@ mod tests {
         assert_eq!(t.frames, vec![frame(0, 7, 1234), frame(1, 9, 999)]);
     }
 
-    /// REQ-LAT-003 (#198): the render loop's stamp-then-`presented_at`
+    /// #198: the render loop's stamp-then-`presented_at`
     /// sequence (both presenters: the present hook stamps, the loop
     /// records after the whole render call) writes the hook's time into the
     /// frame row, not the later clock read at the end of the render call;
     /// a frame whose playfield did not present writes no row.
     #[test]
-    fn req_lat_003_frame_row_has_the_present_hook_time() {
+    fn frame_row_has_the_present_hook_time() {
         use pin_render::gpu::SurfaceStatus as S;
         // The render loop's tail after the render call (threads.rs).
         fn record(fw: &mut FrameTraceWriter, stamp: Option<u64>, paced: bool, tick: u64) -> bool {
@@ -3598,7 +3598,7 @@ mod tests {
         }
     }
 
-    /// Gate 163 round 9 #3 (review thread 4703749460, REQ-LAT-003): the
+    /// Gate 163 round 9 #3 (review thread 4703749460): the
     /// traces of successive engines concatenate in engine order; frame
     /// numbers (in the frame table and the rows) and `event_seq` stay
     /// unique and ascending, ticks stay engine-local, overflows add up,
@@ -3673,7 +3673,7 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-001, REQ-LAT-003, gate 163 round 13 finding 6 (review
+    /// Gate 163 round 13 finding 6 (review
     /// comment 4712335633): press A (tick 2, move at tick 3) is released
     /// and the same input pressed again (B) in tick 5. A frame drawn at
     /// tick 5 that shows the bat raised shows B's raise, not A's: A's
@@ -3682,7 +3682,7 @@ mod tests {
     /// re-press, or with the re-press at a later tick, the release tick
     /// stays eligible for A.
     #[test]
-    fn req_lat_001_same_tick_re_press_frame_is_not_the_released_press() {
+    fn same_tick_re_press_frame_is_not_the_released_press() {
         let a = rec(0, 1_500_000, 2);
         let frames = [frame(0, 4, 4_500_000), shown(1, 5, 5_500_000)];
         // Release and re-press in tick 5.
@@ -3753,7 +3753,7 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-001, REQ-LAT-003, gate 163 round 13 finding 7 (review
+    /// Gate 163 round 13 finding 7 (review
     /// comment 4712335637): a press carried over an engine swap counts its
     /// frames from its own timestamp across the combined frame table. The
     /// earlier engine presented at 10 and 20, the later one at 30; a
@@ -3762,7 +3762,7 @@ mod tests {
     /// computed 1); a later press stamped 25 stays 1. The matched frame is
     /// renumbered, ticks stay engine-local, the earlier rows are unchanged.
     #[test]
-    fn req_lat_001_append_counts_frames_across_the_engine_swap() {
+    fn append_counts_frames_across_the_engine_swap() {
         let earlier_frames = vec![shown(0, 3, 10), shown(1, 4, 20)];
         let mut all = CollectedTrace {
             rows: join_trace(&[rec(0, 5, 2)], &[mv0(0, 3)], &earlier_frames, &left0()),
@@ -3862,14 +3862,14 @@ mod tests {
         tx.push(ev).unwrap();
     }
 
-    /// REQ-LAT-004, REQ-LAT-003 (#147): through `SimLoop` with the stamp
+    /// #147: through `SimLoop` with the stamp
     /// ring: an event already in the ring is applied in its first eligible
     /// tick; a late arrival (stamped after tick T drained, timestamp at or
     /// before T's end) has `first_eligible_tick = T + 1 = apply_tick`; an
     /// event whose timestamp is in a later tick is not eligible before that
     /// tick. `received_sdl_ns` is the stamp.
     #[test]
-    fn req_lat_004_first_eligible_tick_on_the_loop() {
+    fn first_eligible_tick_on_the_loop() {
         let (mut l, mut tx, stx, c) = stamped_loop(true);
         let mut stx = stx.unwrap();
         let l_in = |ts| InputEvent::button(ts, CabinetInput::LeftFlipper, true);
@@ -3917,12 +3917,12 @@ mod tests {
         assert!(late.sdl_ts_ns <= late.prev_tick_end_sdl_ns);
     }
 
-    /// REQ-LAT-003 (#147): without a stamp source `received_sdl_ns` is the
+    /// #147: without a stamp source `received_sdl_ns` is the
     /// event's own timestamp (documented fallback), and the first eligible
     /// tick follows from it; an installed but empty stamp ring falls back
     /// the same way.
     #[test]
-    fn req_lat_003_received_falls_back_to_the_timestamp() {
+    fn received_falls_back_to_the_timestamp() {
         let (mut l, mut tx, _, c) = stamped_loop(false);
         set_now(MS + 50_000);
         l.run_ticks(1);
@@ -3958,7 +3958,7 @@ mod tests {
         assert_eq!(t.rows[0].input.received_sdl_ns, 700);
     }
 
-    /// REQ-LAT-004 (#147): a stall row's `drain_sdl_ns` / `prev_drain_sdl_ns`
+    /// #147: a stall row's `drain_sdl_ns` / `prev_drain_sdl_ns`
     /// carry the stall window, but the first eligible tick uses each tick's
     /// true drain. Through `SimLoop`: a press stamped inside the stall and
     /// received after the stall's end drain is applied in its first eligible
@@ -3966,7 +3966,7 @@ mod tests {
     /// drain (20.2 ms, later than the window's end, 20.0 ms) but delivered in
     /// tick 5 has first eligible tick 4 (a skip the verdict fails).
     #[test]
-    fn req_lat_004_stall_rows_use_the_true_drain() {
+    fn stall_rows_use_the_true_drain() {
         let (mut l, mut tx, stx, c) = stamped_loop(true);
         let mut stx = stx.unwrap();
         set_now(MS + 50_000);
@@ -4071,14 +4071,14 @@ mod tests {
             .collect()
     }
 
-    /// REQ-LAT-004, REQ-LAT-003 (#374, CI run 47592272367 press #33):
+    /// #374, CI run 47592272367 press #33:
     /// the main thread reads the receipt stamp t0 (1.2 ms), is pre-empted
     /// across tick 2's drain (2.05 ms), then pushes the event and its
     /// publish stamp t1 (2.3 ms). Tick 2 could not see the event, so the
     /// first eligible tick is the applying tick 3 (the old `drain >= t0`
     /// rule gave 2, a false skip); `received_sdl_ns` stays t0.
     #[test]
-    fn req_lat_004_first_eligible_uses_the_publish_stamp() {
+    fn first_eligible_uses_the_publish_stamp() {
         let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
         let run = |l: &mut SimLoop<Seen>, k: u64| {
             set_now(k * MS + 50_000);
@@ -4104,14 +4104,14 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-004 (#374): an event the sim pops before its publish stamp
+    /// #374: an event the sim pops before its publish stamp
     /// is pushed is first eligible in its applying tick and owes that
     /// stamp; the stale stamp (0.99 ms, before tick 1's drain) is
     /// discarded, so the next event B pairs with its own t1 (1.5 ms, after
     /// tick 1's drain): first eligible 2 = apply 2 (the stale stamp would
     /// give 1, a false skip).
     #[test]
-    fn req_lat_004_an_owed_publish_stamp_is_discarded() {
+    fn an_owed_publish_stamp_is_discarded() {
         let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
         let ev = |ts| InputEvent::button(ts, CabinetInput::LeftFlipper, true);
         stx.push(400_000).unwrap();
@@ -4137,14 +4137,14 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-004 (#374): the writer alone, with publish stamps that never
+    /// #374: the writer alone, with publish stamps that never
     /// arrive (a full publish ring drops them; never expected): the owed
     /// stamp is not in the ring when it is to be discarded, so the discard
     /// stops at the empty ring; each event without its stamp is first
     /// eligible in its applying tick, nothing panics, and pairing resumes
     /// once the stamps are there again.
     #[test]
-    fn req_lat_004_missing_publish_stamps_do_not_break_pairing() {
+    fn missing_publish_stamps_do_not_break_pairing() {
         set_now(0);
         let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
         let (mut stx, srx) = pin_core::spsc::channel::<u64>(8);
@@ -4191,12 +4191,12 @@ mod tests {
         assert_eq!(got, vec![(1, 1), (2, 2), (3, 3), (4, 4), (5, 4)]);
     }
 
-    /// REQ-LAT-004 (#374): a genuine engine skip still shows: the event
+    /// #374: a genuine engine skip still shows: the event
     /// and its publish stamp are in the ring before tick 4's drain but the
     /// event is delivered in tick 5: first eligible 4 < apply 5, not
     /// buffer-deferred (check a fails it).
     #[test]
-    fn req_lat_004_a_real_skip_is_still_detected_with_publish_stamps() {
+    fn a_real_skip_is_still_detected_with_publish_stamps() {
         set_now(0);
         let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
         let (mut stx, srx) = pin_core::spsc::channel::<u64>(4);
@@ -4223,11 +4223,11 @@ mod tests {
         assert_eq!(eligibility(&t), vec![(5, 4, 3 * MS + 900_000, false)]);
     }
 
-    /// REQ-LAT-004 (#374): a 300-event burst, each with its publish stamp
+    /// #374: a 300-event burst, each with its publish stamp
     /// before tick 1's drain: tick 1 applies 256 (first eligible 1), tick 2
     /// the other 44 (first eligible 1, buffer-deferred).
     #[test]
-    fn req_lat_004_burst_with_publish_stamps_is_buffer_deferred() {
+    fn burst_with_publish_stamps_is_buffer_deferred() {
         let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
         for n in 0..300u64 {
             stx.push(800_000).unwrap();
@@ -4256,12 +4256,12 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-004 (#374): without a publish-stamp source the first
+    /// #374: without a publish-stamp source the first
     /// eligible tick comes from the receipt stamp, as before: the CI shape
-    /// of [`req_lat_004_first_eligible_uses_the_publish_stamp`] without a
+    /// of [`first_eligible_uses_the_publish_stamp`] without a
     /// publish ring gives first eligible 2 for a press applied in tick 3.
     #[test]
-    fn req_lat_004_no_publish_source_keeps_the_receipt_rule() {
+    fn no_publish_source_keeps_the_receipt_rule() {
         let (mut l, mut tx, stx, c) = stamped_loop(true);
         let mut stx = stx.unwrap();
         let run = |l: &mut SimLoop<Seen>, k: u64| {
@@ -4282,12 +4282,12 @@ mod tests {
         assert_eq!(eligibility(&t), vec![(3, 2, 1_200_000, false)]);
     }
 
-    /// REQ-LAT-004 (#147): `buffer_deferred` counts every delivered event
+    /// #147: `buffer_deferred` counts every delivered event
     /// (axes too): a press received before tick 1's drain but delivered in
     /// tick 2 is buffer-deferred when tick 1 delivered 256 events and not
     /// when it delivered 255 (then it is a skip).
     #[test]
-    fn req_lat_004_buffer_deferred_needs_a_full_buffer() {
+    fn buffer_deferred_needs_a_full_buffer() {
         for (in_tick_1, deferred) in [(256usize, true), (255, false)] {
             set_now(0);
             let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
@@ -4322,10 +4322,10 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-004 (#147): a first eligible tick older than the history is
+    /// #147: a first eligible tick older than the history is
     /// reported as the oldest remembered tick.
     #[test]
-    fn req_lat_004_first_eligible_is_bounded_by_the_history() {
+    fn first_eligible_is_bounded_by_the_history() {
         set_now(0);
         let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
         sim.start(0);
@@ -4344,10 +4344,10 @@ mod tests {
         const { assert!(FIRST_ELIGIBLE_HISTORY_TICKS >= 8) };
     }
 
-    /// REQ-LAT-003 (#147): `append` keeps the receipt columns (the tick
+    /// #147: `append` keeps the receipt columns (the tick
     /// stays engine-local) and the merged trace round-trips through the CSV.
     #[test]
-    fn req_lat_003_append_keeps_the_receipt_columns() {
+    fn append_keeps_the_receipt_columns() {
         let mut a = CollectedTrace {
             rows: join_trace(&[rec(0, 1_500_000, 2)], &[], &[], &left0()),
             ..CollectedTrace::default()
@@ -4373,7 +4373,7 @@ mod tests {
     /// R11 (#147): rows with the wrong field count or a malformed receipt
     /// column are errors, never panics.
     #[test]
-    fn req_lat_003_parse_rejects_malformed_receipt_columns() {
+    fn parse_rejects_malformed_receipt_columns() {
         let t = CollectedTrace {
             rows: join_trace(&[rec(0, 1_500_000, 2)], &[], &[], &left0()),
             ..CollectedTrace::default()
@@ -4461,11 +4461,11 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-005: a press whose coil is energised in its applying tick
+    /// A press whose coil is energised in its applying tick
     /// gets `coil_tick == apply_tick`; the bat's later raise still sets
     /// `move_tick` as before.
     #[test]
-    fn req_lat_005_coil_tick_in_the_applying_tick() {
+    fn coil_tick_in_the_applying_tick() {
         let l = CabinetInput::LeftFlipper;
         let t = coil_run(
             &[
@@ -4486,11 +4486,11 @@ mod tests {
         assert_eq!(t.overflows, TraceOverflows::default());
     }
 
-    /// REQ-LAT-005: a coil energised some ticks after the applying tick (a
+    /// A coil energised some ticks after the applying tick (a
     /// stub step with a coil lag, run through the real sim loop) is
     /// recorded at the first tick whose snapshot shows it.
     #[test]
-    fn req_lat_005_coil_tick_later_than_the_applying_tick_on_the_loop() {
+    fn coil_tick_later_than_the_applying_tick_on_the_loop() {
         /// Energises flipper 1's coil `lag` ticks after the right-flipper
         /// press it received, and raises the bat 0.5 rad two ticks later.
         struct LateCoil {
@@ -4561,10 +4561,10 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-005: a coil energised while the bat never moves (blocked)
+    /// A coil energised while the bat never moves (blocked)
     /// still gets its `coil_tick`; `move_tick` stays empty.
     #[test]
-    fn req_lat_005_coil_tick_without_a_bat_move() {
+    fn coil_tick_without_a_bat_move() {
         let l = CabinetInput::LeftFlipper;
         let mut ticks = vec![Scripted {
             events: vec![press(l, 1)],
@@ -4579,11 +4579,11 @@ mod tests {
         assert_eq!(t.rows[0].move_tick, None);
     }
 
-    /// REQ-LAT-005: `coil_tick` is empty for a release, for an unbound
+    /// `coil_tick` is empty for a release, for an unbound
     /// input, and for a press whose flippers were never energised; a coil
     /// of a flipper the press does not drive never counts.
     #[test]
-    fn req_lat_005_coil_tick_empty_cases() {
+    fn coil_tick_empty_cases() {
         let (l, r) = (CabinetInput::LeftFlipper, CabinetInput::RightFlipper);
         let t = coil_run(
             &[
@@ -4622,12 +4622,12 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-005: the coil watch ends at the press's release. A coil seen
+    /// The coil watch ends at the press's release. A coil seen
     /// at the release tick still counts; a coil seen only after it (a later
     /// press's) never does, and a same-tick re-press takes the release
     /// tick's coil over.
     #[test]
-    fn req_lat_005_coil_watch_ends_at_release() {
+    fn coil_watch_ends_at_release() {
         let l = CabinetInput::LeftFlipper;
         let off = |k| coils(k, &[(0, 0.0, false)]);
         let on = |k| coils(k, &[(0, 0.0, true)]);
@@ -4680,10 +4680,10 @@ mod tests {
         assert_eq!(got, vec![None, None, Some(2)]);
     }
 
-    /// REQ-LAT-005: the coil watch also ends [`MOVE_TIMEOUT_TICKS`] after the
+    /// The coil watch also ends [`MOVE_TIMEOUT_TICKS`] after the
     /// applying tick.
     #[test]
-    fn req_lat_005_coil_watch_times_out() {
+    fn coil_watch_times_out() {
         let l = CabinetInput::LeftFlipper;
         let mut ticks = vec![Scripted {
             events: vec![press(l, 1)],
@@ -4702,12 +4702,12 @@ mod tests {
         assert_eq!(t.rows[0].coil_tick, Some(MOVE_TIMEOUT_TICKS + 1));
     }
 
-    /// REQ-LAT-005: a coil record lost to a full ring counts under the
+    /// A coil record lost to a full ring counts under the
     /// trailer's `move` counter (the trailer keeps its four counters), and a
     /// press that finds the coil watch table full counts once under
     /// `pending`.
     #[test]
-    fn req_lat_005_coil_overflow_counts_under_move_and_pending() {
+    fn coil_overflow_counts_under_move_and_pending() {
         let l = CabinetInput::LeftFlipper;
         set_now(0);
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
@@ -4770,12 +4770,12 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-005, REQ-LAT-003: `coil_tick` round-trips through the CSV (20
+    /// `coil_tick` round-trips through the CSV (20
     /// columns), survives `append` (engine-local, like `apply_tick`), and
     /// the parser rejects a 19-column row or header and a malformed
     /// `coil_tick`.
     #[test]
-    fn req_lat_005_coil_tick_csv_round_trip_and_append() {
+    fn coil_tick_csv_round_trip_and_append() {
         let mut rows = join_trace(
             &[rec(0, 1_500_000, 2), rec(1, 7_000_000, 7)],
             &[mv0(0, 3)],
@@ -4853,11 +4853,11 @@ mod tests {
         assert_eq!(dup[0].coil_tick, Some(4));
     }
 
-    /// R11, REQ-LAT-003: the 20-column parser survives bounded random bytes,
+    /// R11: the 20-column parser survives bounded random bytes,
     /// truncations and random field mutations of a trace with `coil_tick`
     /// values, without panicking.
     #[test]
-    fn req_lat_005_parse_survives_random_mutation_with_coil_column() {
+    fn parse_survives_random_mutation_with_coil_column() {
         let mut rows = join_trace(
             &[rec(0, 1_500_000, 2), rec(1, 2_500_000, 3)],
             &[mv0(0, 3)],

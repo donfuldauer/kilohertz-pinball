@@ -1,5 +1,5 @@
 // #178 KP-084: entry point for `node --test scripts/web/tests/` (Node 22 resolves a directory
-// argument to this file). Loads every `*.test.cjs` suite in this directory (AC7, REQ-WEB-010).
+// argument to this file). Loads every `*.test.cjs` suite in this directory (AC7).
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');

@@ -1,7 +1,7 @@
 //! 6.0 C1/C2: the real simulation runs behind the orchestrator: through
 //! `run_headless_with` / `run_headless_table` on simulated time, through
-//! `SimLoop::run_ticks` without allocating (D5; the Lua VM's capped arena is
-//! the PLAN §2.3 rule 4 exemption), and through `spawn_threads` with its
+//! `SimLoop::run_ticks` without allocating (the Lua VM's capped arena is
+//! the exemption), and through `spawn_threads` with its
 //! haptic impulses reaching the audio thread. The `IdleSim` paths are
 //! unchanged.
 
@@ -109,7 +109,7 @@ fn sim_loop_with_the_real_sim_does_not_allocate() {
     assert!(haptics > 0, "flipper coils produce haptic impulses");
 }
 
-/// A simulated clock for the threads (D8): every read advances it by 250 us,
+/// A simulated clock for the threads: every read advances it by 250 us,
 /// so the sim thread's pacing is driven by reads, not by wall time.
 static SIM_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000_000);
 

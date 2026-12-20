@@ -170,7 +170,7 @@ fn a_resting_bat_is_drawn_exactly_as_without_blur() {
         );
     }
     // One sample per pixel: a turning bat is drawn once.
-    let mut fxaa = renderer(&t.v, opts(AaMode::Fxaa, true));
+    let mut fxaa = renderer(&t.v, opts(AaMode::PostAa, true));
     fxaa.set_camera(cam_above(&fxaa, fo.base_m, 0.25));
     let _ = fxaa
         .render_to_image(gpu(), &[], &turning(&t.snap, 0, 0.6, 100.0))

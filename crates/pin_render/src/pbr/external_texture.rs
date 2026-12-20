@@ -1,4 +1,4 @@
-//! Live GPU textures as material emission (#115 KP-034, REQ-VIEW-002).
+//! Live GPU textures as material emission (#115 KP-034).
 //!
 //! [`PbrRenderer::create_material_textures`] uploads CPU images; the 3D
 //! backbox needs the display textures that the display renderers redraw on
@@ -10,8 +10,8 @@
 //! path, so a constant texture bound here renders like the same constant
 //! image uploaded through [`PbrRenderer::create_material_textures`].
 
-use super::renderer::{PbrRenderer, material_bind_group};
-use super::texture::MaterialTexturesId;
+use super::renderer::{MaterialSource, PbrRenderer};
+use super::texture::{MaterialTexturesId, TextureWrap};
 use crate::gpu::GpuError;
 
 /// An emissive panel seen in a plane mirror. The corner order matches
@@ -38,8 +38,8 @@ impl PbrRenderer {
                 "invalid reflected radiance".into(),
             ));
         }
-        let d = &self.textures;
-        let mut views = [&d.white; 2];
+        let white = &self.textures.white;
+        let mut views = [white, white];
         let mut rows = [[[0.; 4]; 3]; 2];
         for (i, panel) in panels.into_iter().enumerate() {
             if let Some(panel) = panel {
@@ -49,28 +49,24 @@ impl PbrRenderer {
                 views[i] = panel.image;
             }
         }
-        let id = u32::try_from(self.materials.len())
-            .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
-        self.materials.push(material_bind_group(
-            &self.device,
-            &d.layout,
-            [
-                (views[0], &d.clamp),
-                (views[1], &d.clamp),
-                (&d.flat_normal, &d.clamp),
-                (&d.white_data, &d.clamp),
-                (&d.white_data, &d.clamp),
+        let source = MaterialSource {
+            views: [
+                Some(views[0].clone()),
+                Some(views[1].clone()),
+                None,
+                None,
+                None,
             ],
-            [radiance, 1.0, 1.0, 1.0],
-            Some(rows),
-        ));
-        self.ensure_tex_pipelines();
-        Ok(MaterialTexturesId(id))
+            wraps: [TextureWrap::Clamp; 5],
+            scale: [radiance, 1.0, 1.0, 1.0],
+            panels: Some(rows),
+        };
+        self.push_material(source)
     }
 
     /// Creates the material textures of a textured draw whose emissive
-    /// texture is the live GPU texture behind `emissive` (#115 KP-034,
-    /// REQ-VIEW-002): its linear RGB × `emissive_scale` is added to the
+    /// texture is the live GPU texture behind `emissive` (#115 KP-034): its linear RGB ×
+    /// `emissive_scale` is added to the
     /// material's emissive radiance, exactly as the emissive image of
     /// [`create_material_textures`](Self::create_material_textures). The
     /// other slots are the 1×1 defaults (white base colour, flat normal,
@@ -78,7 +74,8 @@ impl PbrRenderer {
     /// comes from the draw's [`MaterialParams`](super::MaterialParams).
     ///
     /// The view is sampled with the trilinear clamp-to-edge sampler of the
-    /// image path (linear magnification, minification and mip filter). It
+    /// image path (linear magnification, minification and mip filter, and
+    /// the anisotropy of [`set_anisotropy`](Self::set_anisotropy)). It
     /// is bound as given, not copied: later GPU writes to the texture show
     /// in the frames submitted after them, and the bind group (and so the
     /// id) stays valid as long as the renderer lives (the bind group keeps
@@ -112,25 +109,13 @@ impl PbrRenderer {
             )));
         }
         check_external_texture(emissive.texture())?;
-        let id = u32::try_from(self.materials.len())
-            .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
-        let d = &self.textures;
-        let group = material_bind_group(
-            &self.device,
-            &d.layout,
-            [
-                (&d.white, &d.clamp),
-                (emissive, &d.clamp),
-                (&d.flat_normal, &d.clamp),
-                (&d.white_data, &d.clamp),
-                (&d.white_data, &d.clamp),
-            ],
-            [emissive_scale, 1.0, 1.0, 0.0],
-            None,
-        );
-        self.materials.push(group);
-        self.ensure_tex_pipelines();
-        Ok(MaterialTexturesId(id))
+        let source = MaterialSource {
+            views: [None, Some(emissive.clone()), None, None, None],
+            wraps: [TextureWrap::Clamp; 5],
+            scale: [emissive_scale, 1.0, 1.0, 0.0],
+            panels: None,
+        };
+        self.push_material(source)
     }
 }
 
@@ -274,7 +259,7 @@ mod gpu_tests {
         r.render_textured_to_image(ctx, &f, &[Some(id)]).unwrap()
     }
 
-    /// #115 KP-034, REQ-VIEW-002: a constant-colour texture bound through
+    /// #115 KP-034: a constant-colour texture bound through
     /// `create_material_textures_external_emissive` (an `Rgba8UnormSrgb`
     /// texture, and the sRGB view of an `Rgba8Unorm` texture as the display
     /// textures provide) renders the same pixels as

@@ -1,4 +1,4 @@
-//! UDP telemetry (PLAN.md Appendix B; normative spec: `docs/TELEMETRY_PROTOCOL.md`).
+//! UDP telemetry (normative spec: `docs/TELEMETRY_PROTOCOL.md`).
 //!
 //! * [`TelemetryEncoder`] is the pure, allocation-free per-tick differ and
 //!   encoder that runs on the sim thread: fed each tick's [`TelemetryState`]

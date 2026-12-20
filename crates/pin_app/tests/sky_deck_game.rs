@@ -1,4 +1,4 @@
-//! KP-040, REQ-TBL-001 and REQ-TBL-003. Drive the game with cabinet and
+//! KP-040. Drive the game with cabinet and
 //! shot events, letting the simulator serve and retire the actual balls.
 mod sky_deck_support;
 use sky_deck_support::{drain, healthy, hit, key, load, on_big_stack, only_ball, start_game};

@@ -16,8 +16,7 @@ name: diag-alloc-guard (KP-121 / #259 spec_2_5_alloc)
 # A failing test is the datum, so every diagnostic step finishes green; the job summary has the
 # pass/fail counts per leg and the distinct [alloc-diag] allocation lines. Only infrastructure
 # errors (toolchain, build, missing test binary) fail the run. Nothing is uploaded.
-# Not referenced from ci.yml and not a required check (DECISIONS.md "#259 KP-121 — diagnostic
-# workflow"). workflow_dispatch only works for workflow files on the default branch, so a push to
+# Not referenced from ci.yml and not a required check (issue #259, KP-121). workflow_dispatch only works for workflow files on the default branch, so a push to
 # an issue/259-* branch that changes this file also runs it, with the default run counts.
 on:
   workflow_dispatch:

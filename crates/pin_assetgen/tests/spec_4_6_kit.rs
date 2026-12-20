@@ -26,7 +26,7 @@ impl Drop for Kit {
     }
 }
 
-/// The Appendix A kit, shared by every test that runs while it is alive (a
+/// The kit, shared by every test that runs while it is alive (a
 /// static holds only a weak reference, so the directory is cleaned up once
 /// the concurrent readers finish; a later reader regenerates it).
 fn apex() -> Arc<Kit> {
@@ -573,7 +573,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// Appendix A bundle whose sounds and translite come from the generated kit,
+/// Bundle whose sounds and translite come from the generated kit,
 /// referenced by the manifest's ids and paths.
 #[test]
 fn a_bundle_referencing_the_kit_passes_load_table() {
@@ -583,7 +583,7 @@ fn a_bundle_referencing_the_kit_passes_load_table() {
     let man = pin_assetgen::generate_kit(&apex_meta(), &dir).expect("generate into a bundle dir");
     let idx = index(&man);
 
-    // table.toml: the Appendix A sound now points at the kit's file, and every
+    // table.toml: the sound now points at the kit's file, and every
     // other audio entry of the manifest is declared under its stable id.
     let mut table = std::fs::read_to_string(apex_fixture().join("table.toml")).unwrap();
     let old = "file = \"audio/bumper.ogg\"";
@@ -639,7 +639,7 @@ fn a_bundle_referencing_the_kit_passes_load_table() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Verification 5: every [[sounds]] id of the Appendix A example resolves to a
+/// Verification 5: every [[sounds]] id of the example resolves to a
 /// manifest entry with an existing file, and so does the stable id list.
 #[test]
 fn appendix_a_sound_ids_and_the_stable_list_resolve() {

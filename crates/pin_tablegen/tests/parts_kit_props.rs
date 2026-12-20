@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #104) and R11, Independent Tester, black
+//! (issue #104) and R11, Independent Tester, black
 //! box, property tests (fixed seeds, bounded case counts):
 //!
 //! * random posts, walls, guides and flippers: `generate` + `validate_visuals`
@@ -345,11 +345,11 @@ fn part_of(node: &str) -> &str {
 proptest! {
     #![proptest_config(config(48, 104))]
 
-    /// REQ-VIS-001: random posts, walls, guides and flippers generate clean
+    /// Random posts, walls, guides and flippers generate clean
     /// bundles whose visuals agree with their colliders, and dropping any one
     /// `visual:` node is an UndrawnCollider naming exactly that part.
     #[test]
-    fn req_vis_001_random_tables_are_drawn_where_they_collide(t in table()) {
+    fn random_tables_are_drawn_where_they_collide(t in table()) {
         let base = base_for(&t);
         let Ok(generated) = generate(&t.layout, &base) else {
             return Ok(()); // a layout `generate` rejects is out of scope
@@ -391,11 +391,11 @@ proptest! {
 proptest! {
     #![proptest_config(config(256, 1041))]
 
-    /// REQ-VIS-001: random flipper shapes, normals, angles within the sweep
+    /// Random flipper shapes, normals, angles within the sweep
     /// and slides: every silhouette vertex is on the physics bat (0.5 mm),
     /// it reaches as far as the bat, and no mesh vertex is outside it.
     #[test]
-    fn req_vis_001_random_flipper_visuals_stay_on_the_physics_bat(
+    fn random_flipper_visuals_stay_on_the_physics_bat(
         cfg in flipper_config(),
         k in 0.0f32..=1.0,
         f in 0.0f32..=1.0,

@@ -35,14 +35,14 @@ const ROLL_PROBES: usize = 32;
 const SAG_PROBES: usize = 16;
 /// Sub-steps of the support position refinement.
 const SUPPORT_REFINE: usize = 32;
-/// Default tube radius, mm (SPEC A.5).
+/// Default tube radius, mm.
 const TUBE_RADIUS_MM: f32 = 1.5;
-/// Default tube sides (SPEC A.5).
+/// Default tube sides.
 const TUBE_SIDES: u32 = 8;
-/// Default plastic ramp `width`, `height`, `thickness`, mm (SPEC A.5).
+/// Default plastic ramp `width`, `height`, `thickness`, mm.
 const RAMP_MM: [f32; 3] = [60.0, 25.0, 3.0];
 
-/// The tube style of a wireform: bound `wireform` part's, else SPEC A.5's
+/// The tube style of a wireform: bound `wireform` part's, else's
 /// defaults (1.5 mm, 8 sides, `chrome`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WireStyle {
@@ -611,7 +611,7 @@ pub fn wireform_visual(
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests of the measured ring refinement (REQ-VIS-001, issue
+    //! Unit tests of the measured ring refinement (issue
     //! #382).
 
     use super::*;
@@ -631,7 +631,7 @@ mod tests {
     /// `ring_t` places ring `j` of `k` at `i + j / k` and the closing
     /// ring at the next segment's start.
     #[test]
-    fn req_vis_001_ring_t_matches_rail_params() {
+    fn ring_t_matches_rail_params() {
         assert_eq!(ring_t(3, 0, 4), 3.0);
         assert_eq!(ring_t(3, 2, 4), 3.5);
         assert_eq!(ring_t(3, 4, 4), 4.0);
@@ -656,7 +656,7 @@ mod tests {
     /// `chord_sag`: zero on a straight unrolled wire, the circle sag
     /// `h (1 - cos(Δθ / 2))` or more on a rolled one.
     #[test]
-    fn req_vis_001_chord_sag_measures_both_rails() {
+    fn chord_sag_measures_both_rails() {
         let straight = wire_model(&def(vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]], None)).unwrap();
         assert!(chord_sag(&straight, 0.0, 1.0) < 1.0e-6);
         let rolled = wire_model(&def(
@@ -674,7 +674,7 @@ mod tests {
     /// `refined_count` keeps a count already within the tolerance, raises
     /// one that is not until every chord is, and gives up past `limit`.
     #[test]
-    fn req_vis_001_refined_count_raises_until_within_tol() {
+    fn refined_count_raises_until_within_tol() {
         let wf = wire_model(&def(
             vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]],
             Some(vec![0.0, 90.0]),

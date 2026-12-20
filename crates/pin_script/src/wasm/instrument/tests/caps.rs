@@ -1,4 +1,4 @@
-//! Memory and table caps (#172 KP-078; SPEC §3.4 sandbox memory cap, spike
+//! Memory and table caps (#172 KP-078; sandbox memory cap, spike
 //! S4-2): the rewritten maxima, the refusals, `grow` past the cap returning
 //! -1 exactly like wasmtime's `StoreLimits`, and the fuel analysis keeping
 //! the declared maximum.
@@ -42,7 +42,7 @@ fn caps_of(memory: &str, tables: &str) -> Result<(Sizes, Sizes), String> {
 /// S4-2: maxima become `min(declared, cap)`; no declared maximum counts as
 /// unbounded; minima are kept.
 #[test]
-fn maxima_capped_req_web_006() {
+fn maxima_capped() {
     assert_eq!(MEMORY_CAP_PAGES, 32);
     assert_eq!(TABLE_CAP_ELEMENTS, 65_536);
     let cases = [
@@ -75,7 +75,7 @@ fn maxima_capped_req_web_006() {
 
 /// S4-2: a declared initial size above the cap is refused.
 #[test]
-fn initial_above_cap_refused_req_web_006() {
+fn initial_above_cap_refused() {
     let e = caps_of("(memory 33)", "").expect_err("memory");
     assert!(e.contains("memory"), "{e}");
     let e = caps_of("(memory 40 50)", "").expect_err("memory");
@@ -128,7 +128,7 @@ fn instrumented_grows(bin: &[u8]) -> Vec<i32> {
 /// (on an engine without store limits) exactly as natively under
 /// `StoreLimits`, for unbounded and over-cap declared maxima.
 #[test]
-fn grow_past_cap_returns_minus_one_req_web_006() {
+fn grow_past_cap_returns_minus_one() {
     for (mem, tab) in [
         ("(memory 1)", "(table 1 funcref)"),
         ("(memory 1 100)", "(table 1 70000 funcref)"),
@@ -150,12 +150,12 @@ fn grow_past_cap_returns_minus_one_req_web_006() {
     }
 }
 
-/// S4-2 / REQ-WEB-006: the fuel analysis keeps the declared maximum. With
+/// S4-2 /: the fuel analysis keeps the declared maximum. With
 /// `(memory 1 64)` an access at 3 MiB is not statically out of bounds for
 /// Cranelift (it traps at run time), although the capped maximum (2 MiB)
 /// would make it so; the fuel left after the trap equals native wasmtime's.
 #[test]
-fn fuel_analysis_uses_declared_maximum_req_web_006() {
+fn fuel_analysis_uses_declared_maximum() {
     for (mem, offset) in [
         ("(memory 1 64)", 3 << 20),
         ("(memory 1)", 3 << 20),

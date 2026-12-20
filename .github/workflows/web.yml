@@ -1,6 +1,6 @@
 name: web
 
-# #184 KP-090 (D43; REQ-WEB-002, REQ-WEB-003, REQ-WEB-011, REQ-WEB-012, REQ-WEB-024, REQ-WEB-026):
+# #184 KP-090:
 # the browser version's CI, outside `pr-checks` (ci.yml does not need any job of this file).
 #   web-build        Linux x86_64: pinned tools, both artifacts (WebGPU, WebGL2), check_module,
 #                    the brotli budgets; uploads target/web/dist (SHA256SUMS) and the build log.
@@ -15,7 +15,7 @@ name: web
 #                    corpora and probes, the startup self-test (Linux artifact).
 #   web-engines      SpiderMonkey (x86_64 and aarch64) and JavaScriptCore (x86_64) on the Linux
 #                    artifact: scripts/web/run_engines.sh.
-# Path filter: the `changes` job (DECISIONS.md "#184 KP-090 — path filter"): pull requests and
+# Path filter: the `changes` job (issue #184, KP-090): pull requests and
 # pushes to main run the web jobs only when a file of WEB_PATHS changed (fail closed: any doubt
 # runs them); schedule and workflow_dispatch always run them. Job-level `if:` (a skipped job
 # reports success), never `paths-ignore`.
@@ -24,7 +24,7 @@ on:
   push:
     branches: [main]
   schedule:
-    # Weekly, Monday 03:41 UTC (DECISIONS.md "#184 KP-090 — path filter"): catches runner-image,
+    # Weekly, Monday 03:41 UTC (issue #184, KP-090): catches runner-image,
     # shell-host and download-site drift while nothing in the web paths changes.
     - cron: "41 3 * * 1"
   workflow_dispatch:
@@ -172,7 +172,7 @@ jobs:
       - name: check_module (WebGL2)
         run: sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl
 
-      - name: Size report (REQ-WEB-012 brotli budgets)
+      - name: Size report (brotli budgets)
         run: |
           sh scripts/web/size_report.sh target/web/dist > "$RUNNER_TEMP/size_report.md"
           cat "$RUNNER_TEMP/size_report.md"
@@ -199,7 +199,10 @@ jobs:
     needs: [changes, web-build]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
     runs-on: ${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}
-    timeout-minutes: 45
+    # Issue #565: 75 min (was 45). The Intel leg hit the 45-min cap in 7 of its 9 recent runs
+    # (run 50483733143: tools 11 min, build 31 min, cancelled in check_module), and a cancelled
+    # job never saves its cache, so it stayed cold; successes reached 38.7 min.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -271,7 +274,7 @@ jobs:
             echo "parity $a: 20/20 equal to the committed goldens" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - name: Size report (REQ-WEB-012 brotli budgets)
+      - name: Size report (brotli budgets)
         run: /bin/sh scripts/web/size_report.sh target/web/dist
 
       - name: Download the Linux SHA256SUMS
@@ -379,7 +382,7 @@ jobs:
               grep -q '^== parity: 20/20 equal$' "$log" || { echo "::error::no '== parity: 20/20 equal' ($a, $mode)"; exit 1; }
               if grep -q 'SKIPPED' "$log"; then echo "::error::parity skipped ($a, $mode)"; exit 1; fi
             done
-            # Corpora, probes and the zip corpus (REQ-WEB-005..007), then the startup self-test (KP-085).
+            # Corpora, probes and the zip corpus, then the startup self-test (KP-085).
             log="$RUNNER_TEMP/probes_node_$a.log"
             PIN_WEB_PKG="$pkg" node crates/pin_web/node/probes_node.mjs 2>&1 | tee "$log"
             if grep -q 'SKIPPED' "$log"; then echo "::error::probes_node skipped ($a)"; exit 1; fi

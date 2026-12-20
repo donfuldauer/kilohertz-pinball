@@ -1,4 +1,4 @@
-//! REQ-TBL-005. Cabinet input only. Keep the same handle through the
+//! Cabinet input only. Keep the same handle through the
 //! entrance, opposing slope, lower bat shot and coil-powered lift.
 #![cfg(feature = "native-backends")]
 mod generation_support;

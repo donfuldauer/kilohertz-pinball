@@ -1,4 +1,4 @@
-//! KP-056 (issue #137), SPEC §4 Subphase 4.1 (validation) and 4.3 (layout
+//! KP-056 (issue #137), (validation) and 4.3 (layout
 //! generator): `pin_tablegen validate` prints the generator's layer-exit
 //! warning for a bundle with a target layer and no exit zone (parity with the
 //! generator, `ramp_entry.rs::layer_exit_warning`), the four shipped tables
@@ -182,7 +182,7 @@ fn assert_parity(g: &GeneratedTable, b: &Bundle, expect: usize, what: &str) {
     }
 }
 
-/// SPEC 4.1 (kp056 acceptance): `validate` on a bundle with a target layer
+/// Kp056 acceptance: `validate` on a bundle with a target layer
 /// and no exit zone prints the generator's warning, exactly once, and the
 /// message names the transition, both layers and the advice.
 #[test]
@@ -206,7 +206,7 @@ fn kp056_validate_prints_layer_exit_warning() {
     assert_eq!(line, format!("table.toml: layer_transitions[0]: {msg}"));
 }
 
-/// SPEC 4.1 / 4.3: parity with the generator across the exit/deck sweep of
+/// Parity with the generator across the exit/deck sweep of
 /// `ramp_entry.rs::layer_exit_warning`.
 #[test]
 fn kp056_validate_layer_exit_parity_with_generator() {
@@ -252,7 +252,7 @@ fn kp056_validate_layer_exit_parity_with_generator() {
     }
 }
 
-/// SPEC 4.1: bundles the generator did not just produce: removing the exit
+/// Bundles the generator did not just produce: removing the exit
 /// transition from, or adding an entry to, a written `table.toml` changes the
 /// validate findings accordingly (one per transition leading to the layer).
 #[test]
@@ -325,7 +325,7 @@ fn shipped(name: &str) -> Bundle {
     dir
 }
 
-/// SPEC 4.1 (kp056 acceptance): the four shipped tables gain neither a
+/// Kp056 acceptance: the four shipped tables gain neither a
 /// layer-exit nor a near-cusp warning from load, report or CLI.
 #[test]
 fn kp056_shipped_tables_have_no_new_lint_warnings() {
@@ -388,14 +388,14 @@ fn mutate(text: &str, edits: &[(u8, usize, u8)]) -> String {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// SPEC 4.3 / R11 (kp056 acceptance): bounded random bytes never panic
+    /// R11 (kp056 acceptance): bounded random bytes never panic
     /// through parse, generate and validate.
     #[test]
     fn kp056_random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {
         pipeline(&String::from_utf8_lossy(&bytes));
     }
 
-    /// SPEC 4.3 / R11 (kp056 acceptance): up to 8 byte edits of a valid
+    /// R11 (kp056 acceptance): up to 8 byte edits of a valid
     /// layout never panic through parse, generate and validate.
     #[test]
     fn kp056_mutated_layouts_never_panic(

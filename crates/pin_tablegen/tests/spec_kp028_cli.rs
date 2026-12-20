@@ -1,6 +1,6 @@
 //! #109 (KP-028) Independent Tester spec tests, deliverable 5: the
 //! `pin_tablegen --playfield-art` command line, and a full command-line
-//! build of the shipped apex_circuit table that loads (REQ-VIS-003, D32).
+//! build of the shipped apex_circuit table that loads.
 
 mod spec_kp028_support;
 
@@ -30,12 +30,12 @@ fn ok(o: &Output, what: &str) {
     );
 }
 
-/// REQ-VIS-003 (brief 5): `--playfield-art` writes a glb referencing
+/// Brief 5: `--playfield-art` writes a glb referencing
 /// `art/playfield.png` with TEXCOORD_0 on the floor and decks. Without
 /// the flag those surfaces have neither. Textured model primitives keep
 /// their own UVs in both builds. Compare each GLB with the library's.
 #[test]
-fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
+fn playfield_art_flag_selects_generate_with_art() {
     for name in SHIPPED {
         let (layout, table, src) = shipped(name);
         let with = tmp(&format!("cli_with_{name}"));
@@ -100,12 +100,12 @@ fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
     }
 }
 
-/// REQ-VIS-003 / D32 (brief 5): a full command-line build of apex_circuit
+/// Brief 5: a full command-line build of apex_circuit
 /// (tablegen with the flag, then the assetgen command line with the layout
 /// flags) yields a bundle whose glb loads with `pin_assets::load_gltf`, the
 /// floor textured with the decoded playfield art.
 #[test]
-fn req_vis_003_full_cli_build_of_apex_circuit_loads() {
+fn full_cli_build_of_apex_circuit_loads() {
     let (layout, table, src) = shipped("apex_circuit");
     let out = tmp("cli_full_apex");
     let (l, t) = (src.join("layout.toml"), src.join("table.toml"));

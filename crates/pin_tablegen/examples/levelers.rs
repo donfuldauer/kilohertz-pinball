@@ -14,7 +14,7 @@ fn adjusted(input: &str, pitch: f64, roll: f64, advance: f64) -> Result<String, 
     let g = cabinet.resolve()?;
     let l = &g.legs;
     let legs = [&l.front_left, &l.front_right, &l.rear_left, &l.rear_right];
-    // Invert Appendix A.4 (REQ-CAB-008), using the mean leg spacings
+    // Invert, using the mean leg spacings
     // and removing the fixed playfield mounting angles first.
     let rise = |axis: usize, span: f32, target: f64, mount: f32| -> Result<f64, Box<dyn Error>> {
         let angle = target - f64::from(mount);

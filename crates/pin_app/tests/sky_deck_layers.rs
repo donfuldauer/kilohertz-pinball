@@ -36,7 +36,7 @@ fn vuk_lifts_the_ball_onto_the_upper_deck() {
         assert_eq!(s.switch_closed("vuk_sw"), Some(true), "captured");
         assert_eq!(s.switch_hits("vuk_sw").unwrap(), vuk0 + 1);
         // Held for the rules' hold time, then ejected onto the deck.
-        // REQ-VIS-007. The drawer hides the ball after 50 ms at rest in
+        // The drawer hides the ball after 50 ms at rest in
         // the pocket (spec_kp027_balls_gpu). Keep it at the inlet right
         // through the tick before ejection. No intermediate pose can
         // draw a streak from the centre scoop across the field.

@@ -18,8 +18,7 @@ pub(crate) const CHAIN_TOUCH: f32 = 2.0e-5;
 /// ball along its path in one step: a ball reaching or pressed on a stop no
 /// faster than [`REST_SPEED`] plus that one-step gain comes to rest on the
 /// stop instead of bouncing (the order of the free-ball resting-contact slop,
-/// the solver's `REST_SLOP_SPEED`; docs/DECISIONS.md, "#211 — Newton captive
-/// ball rests at an end stop under gravity").
+/// the solver's `REST_SLOP_SPEED`).
 pub(crate) const REST_SPEED: f32 = 1.0e-3;
 
 /// Floor sliding friction μ a chain uses until a solver binds it to the
@@ -321,8 +320,7 @@ impl NewtonChain {
     /// and the kinetic energy changes by `-(1 - e) J c / 2 <= 0`. The update
     /// below is that formula rearranged so that with `a_k = a_{k+1} = ±1`
     /// (a straight chain) it is bit for bit the 1D exchange
-    /// `u_k' = ((1 - e) u_k + (1 + e) u_{k+1}) / 2` (docs/DECISIONS.md,
-    /// "issue-8 — Newton-chain contact on curved paths").
+    /// `u_k' = ((1 - e) u_k + (1 + e) u_{k+1}) / 2`.
     pub(crate) fn resolve_touching(&mut self) {
         let n = self.len();
         if n < 2 {
@@ -532,8 +530,7 @@ impl NewtonChain {
     /// is set to 0 and [`Self::settle`] seats it when safe. Gravity pressing a
     /// ball on the stop is a contact force, not an impact: reflecting the
     /// speed it adds in one step made a ball at rest hop off the stop and
-    /// creep (docs/DECISIONS.md, "#211 — Newton captive ball rests at an
-    /// end stop under gravity").
+    /// creep.
     fn bounce_at_stops(&mut self, rest: &[f32; MAX_CHAIN_BALLS], gravity: Vec3) -> bool {
         let mut any = false;
         for (i, &rest_i) in rest.iter().enumerate().take(self.len()) {
@@ -570,18 +567,15 @@ impl NewtonChain {
     /// denominator of [`Self::resolve_touching`]). On a straight chain
     /// (`a_k = a_{k+1} = 1`) this is bit for bit the earlier half-and-half
     /// shift. On a curved path one pass may leave a small residual; the two
-    /// passes take most of it, and the next steps the rest
-    /// (docs/DECISIONS.md, "issue-8 — separate() positional correction on
-    /// curved paths (CodeRabbit E)").
+    /// passes take most of it, and the next steps the rest.
     ///
     /// What one ball cannot move at an end stop, the other moves, as far as
     /// its own cosine allows. A ball whose new parameter would reach or pass
     /// its other neighbour's (ball `k - 1` for ball `k`, ball `k + 2` for
     /// ball `k + 1`) moves only halfway to that neighbour (in parameter);
     /// the overlap left is taken by the next pair, pass or step, so a packed
-    /// chain spreads out over a few steps (docs/DECISIONS.md, "issue-8 —
-    /// separate() order handling when spill inverts a pair (CodeRabbit
-    /// F)"). A pair is skipped when it has no centre line, a tangent length
+    /// chain spreads out over a few steps. A pair is skipped when it has no centre line, a tangent
+    /// length
     /// is NaN or not positive, `S < MIN_COSINE²` (path motion barely changes
     /// the distance: the shift would be huge, or undefined at `S = 0`), or
     /// the result would not keep the pair's own parameter order.
@@ -666,7 +660,7 @@ impl NewtonChain {
     /// placed exactly on the stop unless that would lift it or break the
     /// order of the chain. A ball at rest on a stop under gravity so
     /// stays at rest, and a bouncing ball settles there once its bounces have
-    /// decayed (SPEC §3, Subphase 2.2; KP-102).
+    /// decayed (Subphase 2.2; KP-102).
     /// Gravity along the path and floor friction for ball `i` over `dt`;
     /// returns the ball's rest speed for this step (see [`Self::advance`]).
     ///
@@ -736,8 +730,7 @@ impl NewtonChain {
         // neighbour can be handed outward speed again by every contact
         // resolution: at most `2 n` such zero-time stop events are taken per
         // step, after which a ball at its stop is left to `drift` (which
-        // holds it there) so the step's time runs (docs/DECISIONS.md,
-        // "issue-8 — advance() zero-time stop/contact cycles (CodeRabbit G)").
+        // holds it there) so the step's time runs.
         let mut zero_time = 0;
         for _ in 0..6 * n {
             if self.bounce_at_stops(&rest, gravity) {
@@ -1271,6 +1264,61 @@ mod tests {
         }
     }
 
+    /// Overlap (metres) below which `separate` cannot be guaranteed to grow
+    /// the centre distance in `f32`. For an overlap under about 3e-8 m the
+    /// parameter step `separate` takes is below half an ulp of `t` (`t` is 15
+    /// to 29 on the hairpin), so the new parameters round back to the old
+    /// ones and the distance stays; position rounding can also shrink it by
+    /// up to 1.3e-8 m. The bound is `ulp(t) * |T| <= 3.8e-8 m` plus position
+    /// rounding; 1e-7 m is about 2.6x margin over the measured worst case.
+    const SEPARATE_RESOLUTION: f32 = 1.0e-7;
+
+    /// #561: overlaps below [`SEPARATE_RESOLUTION`] on a hairpin. (a) is the
+    /// stagnant case (`d1 == d0`), (b) the decrease case (`d1 < d0`); in both
+    /// the order, the distance bound and the [`CHAIN_TOUCH`] gap hold after
+    /// `separate` and after one `advance`.
+    #[test]
+    fn separate_below_f32_resolution_on_a_hairpin() {
+        let cases = [
+            (0.022035515f32, 0.14161055f32, 8.707147e-5f32),
+            (0.014681976, 0.10859817, 2.0311595e-6),
+        ];
+        for (w, x1, f) in cases {
+            let mut c = overlapping_hairpin(w, x1, f);
+            let (gap0, _, _) = c.centre_line(0).unwrap();
+            assert!(gap0 < 0.0, "w {w} x1 {x1} f {f}: gap0 {gap0}");
+            assert!(
+                -gap0 <= SEPARATE_RESOLUTION,
+                "w {w} x1 {x1} f {f}: gap0 {gap0}"
+            );
+            let d0 = centre_distance(&c);
+            c.separate();
+            let d1 = centre_distance(&c);
+            let gap1 = c.gap(0);
+            assert!(
+                c.ball_t(0) < c.ball_t(1),
+                "w {w} x1 {x1} f {f}: t {} {}",
+                c.ball_t(0),
+                c.ball_t(1)
+            );
+            assert!(
+                d1 >= d0 - SEPARATE_RESOLUTION,
+                "w {w} x1 {x1} f {f}: gap0 {gap0}, d0 {d0} -> d1 {d1}"
+            );
+            assert!(
+                gap1 >= -CHAIN_TOUCH,
+                "w {w} x1 {x1} f {f}: gap0 {gap0} -> {gap1}"
+            );
+            let mut c = overlapping_hairpin(w, x1, f);
+            c.advance(1.0e-3, Vec3::ZERO, 0.0);
+            assert!(
+                c.gap(0) >= -CHAIN_TOUCH,
+                "w {w} x1 {x1} f {f}: gap0 {gap0} -> {} after advance",
+                c.gap(0)
+            );
+        }
+    }
+
     /// The `separate` of e86a430 (tangent lengths only), kept as the
     /// reference for the straight-chain bit-identity test.
     fn separate_straight_reference(c: &mut NewtonChain) {
@@ -1411,7 +1459,7 @@ mod tests {
         c
     }
 
-    /// SPEC §4, KP-206: a slow uphill approach cannot gain gravitational
+    /// KP-206: a slow uphill approach cannot gain gravitational
     /// potential from the tolerance used for detecting the stop.
     #[test]
     fn kp206_uphill_contact_does_not_supply_energy() {
@@ -1470,7 +1518,7 @@ mod tests {
         }
     }
 
-    /// SPEC §3 / Subphase 2.2 deliverable 4 (captive Newton balls), KP-102:
+    /// Subphase 2.2 deliverable 4 (captive Newton balls), KP-102:
     /// a ball at rest stays at rest. A captive ball at the low end stop
     /// (t = 0) of a 6.5° pitched table is pressed on the stop by gravity;
     /// that speed must not be reflected as an impact. Over 10 s of 1 ms
@@ -1496,7 +1544,7 @@ mod tests {
         }
     }
 
-    /// SPEC §3 / Subphase 2.2, KP-102: the same with the path reversed
+    /// Subphase 2.2, KP-102: the same with the path reversed
     /// (angle 270°: the low end is `t = max_t`, the ball is placed there).
     #[test]
     fn idle_ball_at_the_reversed_low_stop_stays_at_rest_kp102() {
@@ -1515,7 +1563,7 @@ mod tests {
         }
     }
 
-    /// SPEC §3 / Subphase 2.2, KP-102: a ball placed halfway up the pitched
+    /// Subphase 2.2, KP-102: a ball placed halfway up the pitched
     /// path rolls down, bounces with decaying speed and settles at the low
     /// end: after 10 s it is within 1e-6 m of the stop with |speed| at most
     /// 1e-3 m/s, at both orientations of the path.
@@ -1546,7 +1594,7 @@ mod tests {
         }
     }
 
-    /// SPEC §3 / Subphase 2.2, KP-102: a real impact still reflects. A ball
+    /// Subphase 2.2, KP-102: a real impact still reflects. A ball
     /// at the low stop struck outward (1 m/s, which also reaches the upper
     /// stop, and 0.2 m/s, which turns back under gravity) on the pitched
     /// table comes back and bounces off the low stop with `e` times its
@@ -1638,7 +1686,7 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
 
-        /// SPEC §3 / Subphase 2.2, KP-102: on any pitch from 0 to 15° and
+        /// Subphase 2.2, KP-102: on any pitch from 0 to 15° and
         /// any chain restitution, an idle ball at the low stop never leaves
         /// it by more than 1e-6 m (2 s of 1 ms steps), at either orientation
         /// of the path.
@@ -1696,7 +1744,10 @@ mod tests {
 
         /// `separate` on an overlapping hairpin pair: parameters stay finite,
         /// inside the path and in order, and the centre distance grows
-        /// (or, for a skipped pair with `S < MIN_COSINE²`, stays).
+        /// whenever the overlap exceeds [`SEPARATE_RESOLUTION`]. Below it the
+        /// parameter step is under half an ulp of `t`, so the distance is not
+        /// reduced by more than that resolution (and may stay). For a skipped
+        /// pair with `S < MIN_COSINE²` it stays exactly. (#561)
         #[test]
         fn hairpin_separate_invariants(
             w in 1.0f32 * R..1.95 * R,
@@ -1714,7 +1765,18 @@ mod tests {
             }
             proptest::prop_assert!(c.ball_t(0) < c.ball_t(1));
             if gap0 < 0.0 && ca * ca + cb * cb >= 0.01 {
-                proptest::prop_assert!(d1 > d0, "a {} {}: {} -> {}", ca, cb, d0, d1);
+                if -gap0 > SEPARATE_RESOLUTION {
+                    proptest::prop_assert!(d1 > d0, "a {} {}: {} -> {}", ca, cb, d0, d1);
+                } else {
+                    proptest::prop_assert!(
+                        d1 >= d0 - SEPARATE_RESOLUTION,
+                        "a {} {}: {} -> {}",
+                        ca,
+                        cb,
+                        d0,
+                        d1
+                    );
+                }
             } else {
                 proptest::prop_assert_eq!(d1, d0);
             }

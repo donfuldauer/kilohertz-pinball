@@ -1,6 +1,5 @@
 //! #114 KP-033 spec tests (Independent Tester): properties of the drawn
-//! machine (SPEC §7.1 REQ-VIEW-001, REQ-VIEW-005; §7.3 REQ-CAB-001,
-//! REQ-CAB-003). Behind `gpu-tests` with the rest of the KP-033 spec tests
+//! machine (§7.3). Behind `gpu-tests` with the rest of the KP-033 spec tests
 //! (the cabinet-alignment properties need no GPU; the flipper-angle
 //! property renders on a real adapter and never skips: PIN_REQUIRE_GPU=1).
 #![cfg(feature = "gpu-tests")]
@@ -12,13 +11,13 @@ use pin_core::schema::cabinet::{CabinetGeometry, preset_ids};
 use proptest::prelude::*;
 use spec_kp033_support::*;
 
-/// REQ-CAB-001, REQ-VIEW-001: the grey box's generated cabinet
+/// The grey box's generated cabinet
 /// (`classic_standard`) meets every `MachineFrame` box face within 1 mm
 /// under the anchor that fixes the face (`alignment_failures`), and the
 /// accepted placements put the levelers on the floor or the playfield's
 /// front edge at 0.80 m.
 #[test]
-fn req_cab_001_greybox_cabinet_aligns_with_machine_frame() {
+fn greybox_cabinet_aligns_with_machine_frame() {
     let t = greybox();
     let f = frame_of(&t.visuals);
     let g = default_geometry();
@@ -45,12 +44,12 @@ fn req_cab_001_greybox_cabinet_aligns_with_machine_frame() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
-    /// REQ-CAB-001, REQ-CAB-003: for a random shipped cabinet preset (and a
+    /// For a random shipped cabinet preset (and a
     /// random playfield pitch of 3..8 degrees on the grey box's plan), the
     /// generated cabinet's nodes meet the preset's `MachineFrame` boxes
     /// within 1 mm (`alignment_failures`), and the frame is finite.
     #[test]
-    fn req_cab_001_any_preset_aligns_with_machine_frame(idx in 0usize..64, pitch in 3.0f32..8.0) {
+    fn any_preset_aligns_with_machine_frame(idx in 0usize..64, pitch in 3.0f32..8.0) {
         let ids = preset_ids();
         prop_assume!(!ids.is_empty());
         let id = ids[idx % ids.len()];
@@ -74,13 +73,13 @@ fn black_px(img: &pin_render::displays::RgbaImage) -> usize {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 8, ..ProptestConfig::default() })]
 
-    /// REQ-VIEW-005, REQ-VIEW-001: for random finite flipper angles in
+    /// For random finite flipper angles in
     /// [-1.5, 1.5] rad and coil states, `TableVisuals::of` + the draw never
     /// produce a non-finite pixel: every pixel is opaque, and the image has
     /// no more pure-black pixels (where a NaN or infinity lands after the
     /// post chain) than the rest frame plus 0.5 % of the image.
     #[test]
-    fn req_view_005_random_flipper_states_render_finite(
+    fn random_flipper_states_render_finite(
         angles in proptest::array::uniform3(-1.5f32..1.5),
         coils in proptest::array::uniform3(any::<bool>()),
     ) {

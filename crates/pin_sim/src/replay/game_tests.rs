@@ -1,4 +1,4 @@
-//! #165 KP-071 (D43, REQ-WEB-001), deliverable 5: [`apply_game_op`] lets a
+//! #165 KP-071, deliverable 5: [`apply_game_op`] lets a
 //! driver that steps the simulation itself replay a recorded bot game
 //! exactly as [`GameRecording::play`] does.
 
@@ -79,12 +79,12 @@ fn drive(sim: &mut Simulation, rec: &GameRecording) -> u64 {
     sim.state_hash()
 }
 
-/// REQ-WEB-001 / D43, deliverable 5 (test e): with an external backend (no
+/// Deliverable 5 (test e): with an external backend (no
 /// built-in backend needed), [`apply_game_op`] op by op reaches the same
 /// final state hash as [`GameRecording::play`] and as the recorded game,
 /// also for a recording with every operation kind.
 #[test]
-fn apply_game_op_matches_play_with_external_backend_req_web_001() {
+fn apply_game_op_matches_play_with_external_backend() {
     on_sim_thread(|| {
         let cfg = SimConfig {
             seed: 99,
@@ -115,12 +115,12 @@ fn apply_game_op_matches_play_with_external_backend_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverable 5 (test e): the same with the built-in
+/// Deliverable 5 (test e): the same with the built-in
 /// Lua backend of the replay fixture, for a bot game and a recording with
 /// every operation kind.
 #[cfg(feature = "native-backends")]
 #[test]
-fn apply_game_op_matches_play_with_built_in_backend_req_web_001() {
+fn apply_game_op_matches_play_with_built_in_backend() {
     on_sim_thread(|| {
         let cfg = SimConfig {
             seed: 7,
@@ -147,11 +147,11 @@ fn apply_game_op_matches_play_with_built_in_backend_req_web_001() {
     });
 }
 
-/// REQ-WEB-001 / D43, deliverable 5 (test e): every kind of operation
+/// Deliverable 5 (test e): every kind of operation
 /// applies, and a cabinet switch the simulation does not know is
 /// [`SimError::UnknownSwitch`] (for set and release).
 #[test]
-fn apply_game_op_unknown_switch_req_web_001() {
+fn apply_game_op_unknown_switch() {
     on_sim_thread(|| {
         let (mut sim, _) = load_stub(SimConfig::default(), |_| {});
         let start = CabinetInput::Start;

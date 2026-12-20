@@ -1,7 +1,6 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167), KHZ 32: REQ-WEB-005 (SPEC §4 Phase 9), D9 / SPEC §2.4
-//! ("`libm` for transcendental functions ... and in Lua, KHZ 32") and SPEC
-//! §3.4 ("Transcendental math goes through the Rust libm"). Through a real
+//! KP-073 (#167), KHZ 32: `libm` for transcendental functions, in Lua too
+//! (transcendental math goes through the Rust libm). Through a real
 //! state of the vendored, patched Lua, `math.sin cos tan asin acos atan exp
 //! log` (plain, base 2, base 10, any other base), the compat functions `sinh
 //! cosh tanh log10 pow` and `x ^ y` return exactly the bits of the Rust
@@ -144,10 +143,10 @@ fn check_all(cases: &[Compiled], x: f64, y: f64) {
     }
 }
 
-/// REQ-WEB-005, D9 (KHZ 32): every case equals libm bit for bit on the edge
+/// KHZ 32: every case equals libm bit for bit on the edge
 /// sweep crossed with itself (x and y).
 #[test]
-fn req_web_005_lua_math_equals_libm_on_edge_sweep() {
+fn lua_math_equals_libm_on_edge_sweep() {
     let lua = lua();
     let cases = compiled(&lua);
     let xs = edge_inputs();
@@ -158,10 +157,10 @@ fn req_web_005_lua_math_equals_libm_on_edge_sweep() {
     }
 }
 
-/// REQ-WEB-005 (KHZ 32): `x ^ 2` keeps Lua's `b == 2` fast path (`x * x`),
+/// KHZ 32: `x ^ 2` keeps Lua's `b == 2` fast path (`x * x`),
 /// including where `pow` and the product could differ in principle.
 #[test]
-fn req_web_005_pow_two_is_the_square() {
+fn pow_two_is_the_square() {
     let lua = lua();
     let sq: Function = lua
         .load("return function(x) return x ^ 2 end")
@@ -173,11 +172,11 @@ fn req_web_005_pow_two_is_the_square() {
     }
 }
 
-/// REQ-WEB-005, D9 (KHZ 32): constant folding at compile time (`lcode.c`
+/// KHZ 32: constant folding at compile time (`lcode.c`
 /// through `luai_numpow`) uses libm too, so a folded `1.1 ^ 0.3` and a
 /// computed one agree with `libm::pow`.
 #[test]
-fn req_web_005_constant_folded_pow_uses_libm() {
+fn constant_folded_pow_uses_libm() {
     let lua = lua();
     let folded: f64 = lua.load("return 1.1 ^ 0.3").eval().unwrap();
     let computed: f64 = lua
@@ -188,10 +187,10 @@ fn req_web_005_constant_folded_pow_uses_libm() {
     assert_eq!(computed.to_bits(), libm::pow(1.1, 0.3).to_bits());
 }
 
-/// REQ-WEB-005 (KHZ 32): the exported `khz_*` table and the Lua functions
+/// KHZ 32: the exported `khz_*` table and the Lua functions
 /// agree (the C side calls exactly these symbols).
 #[test]
-fn req_web_005_khz_symbols_back_the_lua_functions() {
+fn khz_symbols_back_the_lua_functions() {
     let lua = lua();
     let (unary, binary) = &KHZ_MATH_ABI;
     let lua_name = |n: &str| match n {
@@ -224,12 +223,12 @@ fn req_web_005_khz_symbols_back_the_lua_functions() {
     }
 }
 
-/// REQ-WEB-005, SPEC §3.4: inside the sandboxed backend the same functions
+/// Inside the sandboxed backend the same functions
 /// give the libm bits. The script compares its results with exact hex
 /// literals of the libm values computed here and reports the count of
 /// mismatches as the score.
 #[test]
-fn req_web_005_sandboxed_backend_math_equals_libm() {
+fn sandboxed_backend_math_equals_libm() {
     let inputs = [0.5f64, -0.75, 1.25, 3.0, 1e-3, 123.456, 600.0];
     let mut src = String::from("function on_tick() local bad = 0\n");
     for &x in &inputs {
@@ -291,10 +290,10 @@ fn hex(x: f64) -> String {
 }
 
 proptest! {
-    /// REQ-WEB-005, D9 (KHZ 32): on random bit patterns every case equals
+    /// KHZ 32: on random bit patterns every case equals
     /// libm bit for bit.
     #[test]
-    fn req_web_005_lua_math_equals_libm_on_random_bits(a in any::<u64>(), b in any::<u64>()) {
+    fn lua_math_equals_libm_on_random_bits(a in any::<u64>(), b in any::<u64>()) {
         let lua = lua();
         let cases = compiled(&lua);
         check_all(&cases, f64::from_bits(a), f64::from_bits(b));

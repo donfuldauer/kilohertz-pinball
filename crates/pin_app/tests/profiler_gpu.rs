@@ -26,7 +26,7 @@
 //! on the one shared device, the upstream defect gfx-rs/wgpu#10547 (FXC
 //! blobs shared across threads by the DX12 shader cache; fixed on trunk,
 //! not in any 30.0.x release). The lock changes no assertion; see
-//! DECISIONS.md "#257 KP-119" and follow-up #265, which revisits it once a
+//! and follow-up #265, which revisits it once a
 //! wgpu release contains the fix.
 #![cfg(feature = "gpu-tests")]
 
@@ -39,8 +39,7 @@ use pin_render::displays::RgbaImage;
 use pin_render::gpu::{GpuContext, wgpu};
 use std::sync::OnceLock;
 
-/// One context per test binary (lavapipe and many devices, DECISIONS
-/// "Wave 5 gate fix"). Panics without an adapter.
+/// One context per test binary (lavapipe and many devices). Panics without an adapter.
 fn gpu() -> &'static GpuContext {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| pin_render::gpu::context_for_tests("profiler_gpu"))

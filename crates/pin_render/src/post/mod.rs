@@ -1,4 +1,4 @@
-//! HDR post-processing (PLAN §4 Subphase 5.2).
+//! HDR post-processing.
 //!
 //! The linear HDR frame of the PBR pass (`pbr::HDR_FORMAT`) goes through a
 //! physically based chain to the display:
@@ -25,18 +25,30 @@
 //!    then the sRGB curve unless the output format encodes it. When
 //!    magnifying for display without bloom, the filmic path interpolates
 //!    square roots of tone-mapped values to limit glare at dark edges.
+//! 4. **Render scale** — when the output view's size differs from the
+//!    chain's (scene) size, the tone-mapped image is resampled to it: plain
+//!    bilinear, or the edge-adaptive upscaler with contrast-adaptive
+//!    sharpening ([`Upscaler`], [`PostChain::set_upscale`], [`scene_size`]).
 //!
-//! 4. **Post anti-aliasing** (optional, [`AaMode::Fxaa`]) — a luma-based
-//!    edge filter on the tone-mapped, display-encoded image: it finds the
-//!    direction and the span of each contrast edge and resamples the pixel
-//!    across the edge by its estimated coverage.
+//! Anti-aliasing ([`AaMode`], KP-234) is either MSAA 2×, 4× (default) or 8×
+//! in the PBR pass, or a post-process pass (luma-based edge-detect and
+//! edge-directed blend) on the tone-mapped image at scene size, before step 4;
+//! or off. [`AaCapabilities`] reports which modes the adapter supports and
+//! resolves an unsupported one to a fallback with a reason
+//! ([`AaResolution`]). [`FrameRenderer`] applies it (and also runs the
+//! reflection probes). Anisotropic filtering of the material textures is a
+//! [`PbrRenderer`](crate::pbr::PbrRenderer) setting
+//! ([`set_anisotropy`](crate::pbr::PbrRenderer::set_anisotropy)).
 //!
-//! Anti-aliasing is MSAA 4× in the PBR pass or the post filter
-//! ([`AaMode`]); MSAA is applied by [`FrameRenderer`], which also runs the
-//! reflection probes.
+//! Dithering ([`PostChain::set_dither`]) applies where the tone-mapped
+//! colour is rounded to 8 bits: the composite's write of the output, or of
+//! the display intermediate that the post-process AA pass and the
+//! edge-adaptive upscaler read. The AA pass passes every pixel without an
+//! edge through unchanged, so flat and graded areas keep their dither.
 //!
 //! # Parts
-//! * GPU-free: [`PostConfig`] and its parts, [`aces_film`],
+//! * GPU-free: [`PostConfig`] and its parts, [`AaCapabilities::from_sample_counts`]
+//!   and [`AaCapabilities::resolve`], [`aces_film`],
 //!   [`bloom_prefilter`], [`luminance`], [`screen_motion`], [`screen_motion_between`], [`LdrImage`].
 //! * GPU: [`PostChain`], [`HdrInput`], [`FrameRenderer`].
 
@@ -49,6 +61,13 @@ pub(crate) mod readback;
 
 pub use chain::{HdrInput, MAX_BLUR_BALLS, PostChain, PostStats, shader_sources};
 pub use frame::{FrameRenderer, RenderedFrame, SceneBall};
+pub(crate) mod aa;
+pub use aa::{AaCapabilities, AaResolution};
+mod upscale;
+pub use upscale::{
+    MAX_RENDER_SCALE, MIN_RENDER_SCALE, RENDER_SCALE_STEP_PERCENT, UpscaleConfig, Upscaler,
+    render_scale_percent, scene_size, scene_size_within, snap_render_scale,
+};
 
 use crate::pbr::PbrCamera;
 
@@ -127,29 +146,75 @@ impl Default for MotionBlurConfig {
     }
 }
 
-/// Anti-aliasing mode.
+/// Anti-aliasing mode (KP-234).
+///
+/// MSAA modes multisample the PBR pass and resolve it in hardware; the
+/// post-process mode runs a luma-based edge-detect and edge-directed blend on
+/// the tone-mapped image at scene size, before any render-scale resampling.
+/// Not every adapter offers every MSAA count: ask [`AaCapabilities`] and
+/// apply a mode through [`AaCapabilities::resolve`] (or
+/// [`FrameRenderer::set_config_resolved`]), which falls back to the next
+/// lower supported count with a reason.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum AaMode {
     /// None.
     Off,
-    /// MSAA 4× in the PBR pass, hardware-resolved.
+    /// Post-process anti-aliasing: a luma-based edge-detect and
+    /// edge-directed blend of the tone-mapped image (one extra pass, no
+    /// multisampling, no temporal data).
+    PostAa,
+    /// MSAA 2× in the PBR pass, hardware-resolved.
+    Msaa2,
+    /// MSAA 4× in the PBR pass, hardware-resolved (the default; every
+    /// adapter supports it).
     #[default]
     Msaa4,
-    /// One PBR sample, then a luma-based post filter after tone mapping
-    /// (fast approximate anti-aliasing). Smooths stair-stepped geometric
-    /// edges at the cost of one full-screen pass; fine one-pixel detail
-    /// such as print and text strokes keeps its contrast. Applies when the
-    /// chain writes its tone-mapped output at the scene's own size (not to
-    /// the HDR readback or a magnified output).
-    Fxaa,
+    /// MSAA 8× in the PBR pass, hardware-resolved.
+    Msaa8,
 }
 
 impl AaMode {
-    /// PBR sample count of this mode.
+    /// Every mode, in menu order: `Off`, `PostAa`, `Msaa2`, `Msaa4`, `Msaa8`.
+    pub const ALL: [AaMode; 5] = [
+        AaMode::Off,
+        AaMode::PostAa,
+        AaMode::Msaa2,
+        AaMode::Msaa4,
+        AaMode::Msaa8,
+    ];
+
+    /// PBR sample count of this mode: 1 for `Off` and `PostAa`, otherwise
+    /// the MSAA count (2, 4, 8).
     pub const fn samples(self) -> u32 {
         match self {
-            AaMode::Off | AaMode::Fxaa => 1,
+            AaMode::Off | AaMode::PostAa => 1,
+            AaMode::Msaa2 => 2,
             AaMode::Msaa4 => 4,
+            AaMode::Msaa8 => 8,
+        }
+    }
+
+    /// The MSAA mode of a PBR sample count: 1 → `Off`, 2 / 4 / 8 → the MSAA
+    /// mode; any other count → `None`.
+    pub const fn from_samples(samples: u32) -> Option<AaMode> {
+        match samples {
+            1 => Some(AaMode::Off),
+            2 => Some(AaMode::Msaa2),
+            4 => Some(AaMode::Msaa4),
+            8 => Some(AaMode::Msaa8),
+            _ => None,
+        }
+    }
+
+    /// Short human-readable name ("Off", "post-process AA", "MSAA 2x",
+    /// "MSAA 4x", "MSAA 8x"), as used in [`AaResolution::reason`].
+    pub const fn label(self) -> &'static str {
+        match self {
+            AaMode::Off => "Off",
+            AaMode::PostAa => "post-process AA",
+            AaMode::Msaa2 => "MSAA 2x",
+            AaMode::Msaa4 => "MSAA 4x",
+            AaMode::Msaa8 => "MSAA 8x",
         }
     }
 }
@@ -316,7 +381,7 @@ pub fn screen_motion(
     screen_motion_between(camera, camera, ball, shutter_s, width, height)
 }
 
-/// Like [`screen_motion`] for a moving camera (REQ-CAM-005, SPEC §5.2): the
+/// Like [`screen_motion`] for a moving camera: the
 /// start of the shutter, `position − ½·v·shutter`, is projected with
 /// `prev_camera` (the previous frame's camera) and the end,
 /// `position + ½·v·shutter`, with `camera`; the displacement is the

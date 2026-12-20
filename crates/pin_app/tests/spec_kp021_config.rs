@@ -1,5 +1,5 @@
 //! KP-021 (#101) independent spec tests, preset type, config and menu:
-//! REQ-CAM-002 (SPEC §7.2), REQ-CAM-001 order, REQ-CAM-004 (Cabinet is not
+//! order, (Cabinet is not
 //! in the desktop cycle). GPU-free, no SDL init, no sleeping (R5, R6).
 
 use pin_app::orchestrator::{CameraPreset as ViewPreset, CameraShare};
@@ -71,9 +71,9 @@ fn invalid_keys(w: &[ConfigWarning]) -> Vec<String> {
         .collect()
 }
 
-/// REQ-CAM-002 / REQ-CAM-001: order, labels, default, desktop set.
+/// Order, labels, default, desktop set.
 #[test]
-fn req_cam_002_preset_order_labels_and_cycle() {
+fn preset_order_labels_and_cycle() {
     assert_eq!(CameraPreset::default(), CameraPreset::Standard);
     assert_eq!(CameraPreset::ALL.len(), 14);
     assert_eq!(CameraPreset::DESKTOP.len(), 12);
@@ -92,7 +92,7 @@ fn req_cam_002_preset_order_labels_and_cycle() {
     }
     assert!(
         !CameraPreset::DESKTOP.contains(&CameraPreset::Cabinet),
-        "REQ-CAM-004"
+        "Cabinet is not a desktop preset"
     );
     assert_eq!(CameraPreset::Custom.next_desktop(), CameraPreset::Standard);
     assert_eq!(CameraPreset::Cabinet.next_desktop(), CameraPreset::Standard);
@@ -114,9 +114,9 @@ fn req_cam_002_preset_order_labels_and_cycle() {
     );
 }
 
-/// REQ-CAM-002: `to_view`/`from_view` is a bijection with matching names.
+/// `to_view`/`from_view` is a bijection with matching names.
 #[test]
-fn req_cam_002_view_preset_bijection() {
+fn view_preset_bijection() {
     let mut seen = Vec::new();
     for p in CameraPreset::ALL {
         let v = p.to_view();
@@ -130,9 +130,9 @@ fn req_cam_002_view_preset_bijection() {
     }
 }
 
-/// REQ-CAM-002: `CameraShare` is a latest-wins shared slot.
+/// `CameraShare` is a latest-wins shared slot.
 #[test]
-fn req_cam_002_camera_share_latest_wins() {
+fn camera_share_latest_wins() {
     let s = CameraShare::new();
     assert_eq!(s.take(), None);
     assert_eq!(CameraShare::default().take(), None);
@@ -150,9 +150,9 @@ fn req_cam_002_camera_share_latest_wins() {
     assert_eq!(c.take(), None);
 }
 
-/// REQ-CAM-002: every id round-trips through save and load, spelled as documented.
+/// Every id round-trips through save and load, spelled as documented.
 #[test]
-fn req_cam_002_all_ids_round_trip() {
+fn all_ids_round_trip() {
     let d = fresh_dir("ids");
     let path = d.0.join("config.toml");
     assert_eq!(AppConfig::default().camera_preset, CameraPreset::Standard);
@@ -176,9 +176,9 @@ fn req_cam_002_all_ids_round_trip() {
     }
 }
 
-/// REQ-CAM-002: legacy "desktop" migrates to Standard silently and saves as "standard".
+/// Legacy "desktop" migrates to Standard silently and saves as "standard".
 #[test]
-fn req_cam_002_legacy_desktop_migrates() {
+fn legacy_desktop_migrates() {
     let l = AppConfig::from_toml_str("camera_preset = \"desktop\"\n");
     assert_eq!(l.config.camera_preset, CameraPreset::Standard);
     assert!(l.warnings.is_empty(), "{:?}", l.warnings);
@@ -195,9 +195,9 @@ fn req_cam_002_legacy_desktop_migrates() {
     }
 }
 
-/// REQ-CAM-002: an unknown id warns and defaults.
+/// An unknown id warns and defaults.
 #[test]
-fn req_cam_002_unknown_id_warns_and_defaults() {
+fn unknown_id_warns_and_defaults() {
     let l = AppConfig::from_toml_str("camera_preset = \"sideways\"\n");
     assert_eq!(l.config.camera_preset, CameraPreset::Standard);
     assert_eq!(invalid_keys(&l.warnings), ["camera_preset"]);
@@ -206,10 +206,10 @@ fn req_cam_002_unknown_id_warns_and_defaults() {
     assert_eq!(invalid_keys(&l.warnings), ["camera_preset"]);
 }
 
-/// REQ-CAM-002: per-table overrides round trip, are omitted when empty,
+/// Per-table overrides round trip, are omitted when empty,
 /// bad values are dropped with a named warning, and at most 256 are kept.
 #[test]
-fn req_cam_002_camera_overrides_config() {
+fn camera_overrides_config() {
     let d = AppConfig::default();
     assert!(d.camera_overrides.is_empty());
     let text = d.to_toml_string().unwrap();
@@ -258,9 +258,9 @@ fn req_cam_002_camera_overrides_config() {
     assert_eq!(l.config.camera_overrides.len(), 256);
 }
 
-/// REQ-CAM-002: unknown keys still survive a save.
+/// Unknown keys still survive a save.
 #[test]
-fn req_cam_002_unknown_keys_survive() {
+fn unknown_keys_survive() {
     let l = AppConfig::from_toml_str("future_key = 42\ncamera_preset = \"desktop\"\n");
     let text = l.config.to_toml_string().unwrap();
     assert!(text.contains("future_key"), "{text}");
@@ -271,9 +271,9 @@ fn desktop() -> impl Strategy<Value = CameraPreset> {
 }
 
 proptest! {
-    /// REQ-CAM-002: twelve `next_desktop` steps return to the start.
+    /// Twelve `next_desktop` steps return to the start.
     #[test]
-    fn req_cam_002_next_x12_is_identity(p in desktop()) {
+    fn next_x12_is_identity(p in desktop()) {
         let mut q = p;
         for _ in 0..12 { q = q.next_desktop(); }
         prop_assert_eq!(q, p);
@@ -282,17 +282,17 @@ proptest! {
         prop_assert!(CameraPreset::DESKTOP.contains(&p.next_desktop()));
     }
 
-    /// REQ-CAM-002: index lookups agree with DESKTOP.
+    /// Index lookups agree with DESKTOP.
     #[test]
-    fn req_cam_002_indices_agree(idx in proptest::collection::vec(0usize..40, 0..32)) {
+    fn indices_agree(idx in proptest::collection::vec(0usize..40, 0..32)) {
         for i in idx {
             prop_assert_eq!(CameraPreset::from_desktop_index(i), CameraPreset::DESKTOP.get(i).copied());
         }
     }
 
-    /// REQ-CAM-002 / R11: the config parser survives random bytes and random camera values.
+    /// R11: the config parser survives random bytes and random camera values.
     #[test]
-    fn req_cam_002_parser_survives_random_input(
+    fn parser_survives_random_input(
         bytes in proptest::collection::vec(any::<u8>(), 0..512),
         v in "[ -~]{0,24}",
         k in "[a-z0-9_.]{0,12}",
@@ -327,10 +327,10 @@ fn focus_row(c: &mut MenuController, row: SettingRow, ts: u64) {
     assert_eq!(c.menu().focused_setting(), Some(row));
 }
 
-/// REQ-CAM-002: the Display panel has a Camera row that visits all 14
+/// The Display panel has a Camera row that visits all 14
 /// presets in order, valued by label, and a last per-table row.
 #[test]
-fn req_cam_002_menu_camera_row_cycles_in_order() {
+fn menu_camera_row_cycles_in_order() {
     let d = fresh_dir("menu_row");
     let mut c = camera_row_menu(&d.0.join("config.toml"));
     assert_eq!(
@@ -356,9 +356,9 @@ fn req_cam_002_menu_camera_row_cycles_in_order() {
     }
 }
 
-/// REQ-CAM-002: a menu change saves `config.toml` and is returned once.
+/// A menu change saves `config.toml` and is returned once.
 #[test]
-fn req_cam_002_menu_change_persists_and_is_returned_once() {
+fn menu_change_persists_and_is_returned_once() {
     let d = fresh_dir("menu_save");
     let path = d.0.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -381,10 +381,10 @@ fn req_cam_002_menu_change_persists_and_is_returned_once() {
     assert_eq!(c2.config().camera_preset, CameraPreset::Cabinet);
 }
 
-/// REQ-CAM-002: the per-table row sets and clears an override for the
+/// The per-table row sets and clears an override for the
 /// current table only, and does nothing without one.
 #[test]
-fn req_cam_002_menu_per_table_override() {
+fn menu_per_table_override() {
     let d = fresh_dir("menu_table");
     let path = d.0.join("config.toml");
     let (mut c, _) = MenuController::load(&path);
@@ -429,10 +429,10 @@ fn req_cam_002_menu_per_table_override() {
     assert_eq!(&on_disk, c.config());
 }
 
-/// REQ-CAM-002: the per-table row's choices walk "Global" then the presets,
+/// The per-table row's choices walk "Global" then the presets,
 /// applied through the focused row.
 #[test]
-fn req_cam_002_menu_table_row_walks_choices() {
+fn menu_table_row_walks_choices() {
     let d = fresh_dir("menu_table_row");
     let mut c = camera_row_menu(&d.0.join("config.toml"));
     c.set_current_table(Some("tbl".to_string()));

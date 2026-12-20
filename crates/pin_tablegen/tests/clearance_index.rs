@@ -1,6 +1,5 @@
 //! KP-054 (issue #135): the clearance validator's finer spatial index, tested
-//! from the public API alone (SPEC §4 Subphase 2.8 deliverable 2; SPEC 6.0:
-//! the app runs the validator on every table load).
+//! from the public API alone (the app runs the validator on every table load).
 //!
 //! * `SpatialIndex::Fine` gives exactly the verdicts of the reference
 //!   `SpatialIndex::Legacy` uniform grid on every generated table and on the
@@ -11,8 +10,7 @@
 //! * Robustness (R11): empty, huge, coincident and zero-area inputs.
 //!
 //! KP-109 (issue #231): the headroom check's verdict-preserving prune in the
-//! error case (a deck too low for the ball), tested from the public API alone
-//! (SPEC §4 Subphase 2.8 deliverable 2; SPEC 6.0).
+//! error case (a deck too low for the ball), tested from the public API alone.
 //!
 //! * On too-low-deck scenes built to stress ties and late minima, `Fine`
 //!   gives exactly `Legacy`'s report, including which support the headroom
@@ -131,7 +129,7 @@ fn assert_same_verdicts(what: &str, table: &LoadedTable, scene: &GltfScene) {
     );
 }
 
-/// The Appendix A.3 apex table (a 65 mm deck over the main deck), loaded
+/// The apex table (a 65 mm deck over the main deck), loaded
 /// once; the synthetic scenes below are validated against its manifest.
 fn apex() -> &'static (LoadedTable, GltfScene) {
     static APEX: OnceLock<(LoadedTable, GltfScene)> = OnceLock::new();
@@ -179,7 +177,7 @@ fn check_bundle(what: &str, dir: &Path) {
     );
 }
 
-/// SPEC 2.8 (kp054): `Fine` and `Legacy` give identical reports on every
+/// Kp054: `Fine` and `Legacy` give identical reports on every
 /// generated table the test fixtures describe (the apex-based layouts and
 /// the 4.3 layouts on their own base bundle), and `Fine` is what the plain
 /// entry points and `validate_bundle` use.
@@ -271,7 +269,7 @@ fn shipped(name: &str) -> (PathBuf, LoadedTable, GltfScene) {
     (dir, table, scene)
 }
 
-/// SPEC 2.8 / issue #135 acceptance (kp054): verdicts on the four shipped
+/// Issue #135 acceptance (kp054): verdicts on the four shipped
 /// tables are identical under both indexes.
 #[test]
 fn spec_2_8_kp054_shipped_tables_have_identical_verdicts() {
@@ -329,7 +327,7 @@ const CELL: f32 = 0.015;
 const SLOPE: f32 = 0.5;
 const GAP: f32 = 0.033;
 
-/// SPEC 2.8 and SPEC 6.0, R6 (kp054): at constant triangle density the
+/// R6 (kp054): at constant triangle density the
 /// pairs examined by `Fine` grow at most linearly with the triangle count
 /// between 60k and 540k triangles (×1.25 slack), measured with the
 /// deterministic pairs-examined counter, never wall clock.
@@ -383,7 +381,7 @@ fn spec_2_8_6_0_kp054_pairs_examined_grow_linearly() {
     );
 }
 
-/// SPEC 2.8 (kp054): on a small dense scene (ridged decks of 10 mm cells,
+/// Kp054: on a small dense scene (ridged decks of 10 mm cells,
 /// five times finer than the reference grid's 50 mm minimum cell; 2912
 /// triangles) `Fine` examines no more pairs than `Legacy` and reaches the
 /// same verdicts.
@@ -422,7 +420,7 @@ fn spec_2_8_kp054_fine_examines_no_more_pairs_than_legacy_on_a_dense_scene() {
 
 // ---------------------------------------------------------- robustness
 
-/// R11 (SPEC 2.8, kp054): an empty scene.
+/// R11 (kp054): an empty scene.
 #[test]
 fn spec_2_8_kp054_empty_scene() {
     let (table, _) = apex();
@@ -443,7 +441,7 @@ fn spec_2_8_kp054_empty_scene() {
     );
 }
 
-/// R11 (SPEC 2.8, kp054): extreme extents, a 1000 m plan (two triangles on
+/// R11 (kp054): extreme extents, a 1000 m plan (two triangles on
 /// the main deck and two ceiling triangles on layer 1, 40 mm up) plus a
 /// cluster of 1 mm triangles on two layers; `Fine` must not panic, its
 /// counter is deterministic and its report equals `Legacy`'s.
@@ -514,7 +512,7 @@ fn spec_2_8_kp054_extreme_extents_do_not_panic() {
     }
 }
 
-/// R11 (SPEC 2.8, kp054): 10 000 coincident copies of one 20 mm walkable
+/// R11 (kp054): 10 000 coincident copies of one 20 mm walkable
 /// triangle on the main deck under ten coincident ceiling copies (layer 1,
 /// 25 mm up), plus 10 000 copies of a steep wall triangle; `Fine` equals
 /// `Legacy`.
@@ -564,7 +562,7 @@ fn spec_2_8_kp054_coincident_triangles() {
     );
 }
 
-/// R11 (SPEC 2.8, kp054): zero-area triangles (a repeated vertex, three
+/// R11 (kp054): zero-area triangles (a repeated vertex, three
 /// collinear vertices, a point) on both layers, mixed with real ones;
 /// `Fine` equals `Legacy`.
 #[test]
@@ -678,7 +676,7 @@ fn expect<'a>(ceiling: &'a str, support: (&'a str, u8), headroom_mm: Option<f32>
 
 /// Asserts the deck headroom errors of `report` for ball `ball` are exactly
 /// `expected` (one per ceiling mesh, in any order), each naming its support
-/// in the SPEC 2.8 message form.
+/// in the message form.
 fn assert_headroom(what: &str, report: &ClearanceReport, ball: &str, expected: &[Expect]) {
     let errors: Vec<_> = headroom_errors(report)
         .into_iter()
@@ -726,7 +724,7 @@ fn assert_headroom(what: &str, report: &ClearanceReport, ball: &str, expected: &
     }
 }
 
-/// The full SPEC 2.8 (#231) verdict-identity check on one too-low-deck
+/// The full (#231) verdict-identity check on one too-low-deck
 /// scene: every entry point agrees (`assert_same_verdicts`); with the
 /// explicit 79.4 mm ball `Legacy` and `Fine` give the same report (errors,
 /// warnings, messages, order), `Fine` examines no more pairs, three runs of
@@ -848,7 +846,7 @@ const FIXED_AREA: [(u32, u32, f32); 3] = [
     (137, 137, 0.690 / 137.0),
 ];
 
-/// SPEC 2.8 and SPEC 6.0, R6 (#231 acceptance): two flat parallel decks
+/// R6 (#231 acceptance): two flat parallel decks
 /// 60 mm apart (too low for the 79.4 mm ball) at a constant triangle
 /// density; between ~8k and ~75k triangles the pairs examined by `Fine`
 /// grow at most linearly (×1.25 slack), measured with the deterministic
@@ -858,7 +856,7 @@ fn spec_2_8_6_0_kp109_too_low_flat_deck_pairs_grow_linearly() {
     assert_linear_pairs("flat constant density", &CONSTANT_DENSITY, false);
 }
 
-/// SPEC 2.8 and SPEC 6.0, R6 (#231 acceptance): the ridged variant (each
+/// R6 (#231 acceptance): the ridged variant (each
 /// cell slopes ±0.5 across x) of the too-low decks, 60 mm apart, at a
 /// constant triangle density: the pairs examined grow at most linearly.
 #[test]
@@ -866,7 +864,7 @@ fn spec_2_8_6_0_kp109_too_low_ridged_deck_pairs_grow_linearly() {
     assert_linear_pairs("ridged constant density", &CONSTANT_DENSITY, true);
 }
 
-/// SPEC 2.8 and SPEC 6.0, R6 (#231 acceptance, the #135 "Known limit"
+/// R6 (#231 acceptance, the #135 "Known limit"
 /// shape: a dense floor under a too-low deck, 60 mm apart): the flat decks
 /// on one fixed 690 mm plan, the triangle density growing with the count
 /// (~8k, ~30k, ~75k triangles), so every support has more ceiling triangles
@@ -895,7 +893,7 @@ fn permutations(n: usize) -> Vec<Vec<usize>> {
     out
 }
 
-/// SPEC 2.8 (#231, scene a): a flat deck 60 mm over a flat floor, so every
+/// #231, scene a: a flat deck 60 mm over a flat floor, so every
 /// support under it reaches the same minimum headroom (60 mm). With the
 /// floor as one mesh, and split into four strips listed in every order (the
 /// strips alternating between layers 0 and 2, the deck listed first, in the
@@ -944,7 +942,7 @@ fn spec_2_8_kp109_flat_ties_name_the_first_support() {
     }
 }
 
-/// SPEC 2.8 (#231, scene b): ridged too-low decks; a deck partially
+/// #231, scene b: ridged too-low decks; a deck partially
 /// overlapping a floor split in strips (the first strips are outside the
 /// deck: the minimum is first reached by a later strip); a tilted deck over
 /// strips listed out of order; a deck with a hole over a floor patch inside
@@ -1078,7 +1076,7 @@ fn patches(heights: &[f32]) -> GltfScene {
     scene_of(meshes)
 }
 
-/// SPEC 2.8 (#231, scene c): the minimum is reached only by the last
+/// #231, scene c: the minimum is reached only by the last
 /// support in triangle order (late), or by the first support with a late
 /// support tying it exactly (the message names the first); also within one
 /// floor mesh, with the ceiling's single low vertex at the far end (or at
@@ -1130,7 +1128,7 @@ fn spec_2_8_kp109_minimum_reached_late_or_first_with_a_late_tie() {
     }
 }
 
-/// SPEC 2.8 (#231, scene d): two ceiling meshes at different heights over
+/// #231, scene d: two ceiling meshes at different heights over
 /// the same floor give one error each: side by side (layers 1 and 2, 50
 /// and 70 mm, 60 mm apart in plan so neither reaches a ball on the other),
 /// and stacked (the upper one's minimum is over the lower deck).
@@ -1167,7 +1165,7 @@ fn spec_2_8_kp109_two_ceiling_meshes_one_error_each() {
     );
 }
 
-/// SPEC 2.8 (#231, scene e): the vertical gap decreases monotonically along
+/// #231, scene e: the vertical gap decreases monotonically along
 /// the support order, so every later support improves on the earlier ones:
 /// ten floor strips (layer 0) at 0, 2, ..., 18 mm under a flat 70 mm deck
 /// (the last strip is named, 52 mm), and one floor mesh rising along its
@@ -1219,7 +1217,7 @@ fn spec_2_8_kp109_gap_decreasing_along_the_support_order() {
     assert!(h < 55.0, "rising mesh: {h} mm");
 }
 
-/// SPEC 2.8 (#231, scene f): the minimum sample is rejected, so the true
+/// #231, scene f: the minimum sample is rejected, so the true
 /// answer comes from a later, worse support. On the apex manifest:
 /// * the declared `jumbo_xl_resin` (79.4 mm) is restricted to layer 0, so
 ///   its minimum over the layer-2 floor (50 mm, listed first) does not
@@ -1394,7 +1392,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// SPEC 2.8 (#231): on random small too-low-deck scenes (grids of 1-12
+    /// #231: on random small too-low-deck scenes (grids of 1-12
     /// cells, per-vertex jitter quantised at 0, 0.1 or 1 mm so ties are
     /// frequent, deck gap 20-90 mm, 2-3 meshes on random layers), `Legacy`
     /// and `Fine` give equal reports with `fine <= legacy` pairs, for the
@@ -1431,7 +1429,7 @@ proptest! {
 
 // ---------------------------------------------- KP-109 robustness
 
-/// R11 (SPEC 2.8, #231): too-low-deck scenes with coincident ceiling (and
+/// R11 (#231): too-low-deck scenes with coincident ceiling (and
 /// floor) triangles, zero-area triangles, a single triangle each, and
 /// extents of 1e6 m cells do not panic or hang, and `Legacy` equals `Fine`.
 #[test]

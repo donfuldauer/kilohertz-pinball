@@ -1,5 +1,4 @@
-//! The web loop (D44, SPEC §0, §2.2; REQ-WEB-017, REQ-WEB-018,
-//! REQ-WEB-019, REQ-LAT-004 on the browser clock).
+//! The web loop (§2.2; on the browser clock).
 //!
 //! The browser has no sim thread: the page's `requestAnimationFrame`
 //! callback calls [`FrameLoop::frame`] once per animation frame, which runs
@@ -13,31 +12,31 @@
 //!
 //! * **Epoch.** Tick `k` ends at `epoch_ns + k · TICK_NS` on the browser
 //!   clock. [`FrameLoop::new`] sets the epoch to the start time.
-//! * **Due ticks and the 50-tick cap (REQ-WEB-017).** A frame at `raf_ms`
+//! * **Due ticks and the 50-tick cap.** A frame at `raf_ms`
 //!   has `floor((raf_ns − epoch_ns) / TICK_NS) − tick` due ticks (0 when
 //!   the timestamp is at or before the last executed tick's end, also when
 //!   time runs backwards). At most [`MAX_TICKS_PER_FRAME`] run; the rest are
 //!   dropped and counted ([`FrameLoop::dropped_total`]) exactly as the
 //!   native `SimLoop::skip_ticks`: the epoch moves forward by
 //!   `dropped · TICK_NS`, the tick counter does not.
-//! * **Hidden tab (REQ-WEB-017).** [`FrameLoop::set_visible`]`(false)`
+//! * **Hidden tab.** [`FrameLoop::set_visible`]`(false)`
 //!   pauses simulated time; `true` takes a fresh epoch
 //!   (`now_ns − tick · TICK_NS`), so the hidden time is neither caught up
 //!   nor counted as dropped.
-//! * **Frame guard (REQ-WEB-018).** The frame reads the injected clock once
+//! * **Frame guard.** The frame reads the injected clock once
 //!   before its first tick (`t0`) and once after every tick. Once
 //!   `clock − t0 ≥` [`FRAME_GUARD_MS`] and ticks of the frame remain, the
 //!   frame stops: at most one tick runs past 8 ms of script time, and a
 //!   frame with due ticks always runs at least one. The unrun ticks are
 //!   *owed*, not dropped: they stay due and are recomputed (and capped)
 //!   at the next frame.
-//! * **Too slow (REQ-WEB-018).** A frame that the guard stopped or that
+//! * **Too slow.** A frame that the guard stopped or that
 //!   dropped ticks is *throttled*. A run of consecutive throttled frames
 //!   that spans [`THROTTLE_LIMIT_MS`] (rAF time from the run's first
 //!   frame) sets [`FrameLoop::too_slow`], latched until a non-throttled
 //!   frame (a frame with no due tick counts as non-throttled) or a
 //!   hide/resume; the page then shows [`RULES_TOO_SLOW_MESSAGE`].
-//! * **Inputs (REQ-WEB-019, REQ-LAT-004).** [`FrameLoop::push_input`]
+//! * **Inputs.** [`FrameLoop::push_input`]
 //!   queues an event stamped with `event.timeStamp` in arrival order. Each
 //!   executed tick `k` delivers, head first, the queued events whose raw
 //!   stamp is `≤` the tick's end (at most [`MAX_INPUTS_PER_TICK`]; the rest
@@ -65,19 +64,17 @@ use pin_core::snapshot::FrameStateSnapshot;
 #[cfg(test)]
 mod tests;
 
-/// Most 1 ms ticks one animation frame runs (D44, REQ-WEB-017); the rest
+/// Most 1 ms ticks one animation frame runs; the rest
 /// are dropped and counted. The native 8-tick catch-up cap does not apply.
 pub const MAX_TICKS_PER_FRAME: u32 = 50;
 
 /// Most ticks one [`FrameLoop::run_ticks`] call accepts.
 pub const MAX_TICKS_PER_CALL: u32 = 10_000;
 
-/// Script time per frame after which stepping stops until the next frame
-/// (REQ-WEB-018), milliseconds.
+/// Script time per frame after which stepping stops until the next frame, milliseconds.
 pub const FRAME_GUARD_MS: f64 = 8.0;
 
-/// Consecutive throttled time after which the rules are reported too slow
-/// (REQ-WEB-018), milliseconds.
+/// Consecutive throttled time after which the rules are reported too slow, milliseconds.
 pub const THROTTLE_LIMIT_MS: f64 = 2000.0;
 
 /// Capacity of the input queue between the DOM listeners and the ticks.
@@ -87,7 +84,7 @@ pub const INPUT_QUEUE_CAPACITY: usize = 1024;
 /// excess stays queued for the next executed tick.
 pub const MAX_INPUTS_PER_TICK: usize = 256;
 
-/// The page's text when the rules are too slow (REQ-WEB-018).
+/// The page's text when the rules are too slow.
 pub const RULES_TOO_SLOW_MESSAGE: &str =
     "rules too slow: this table's rules cannot keep up on this device";
 
@@ -170,7 +167,7 @@ pub struct FrameReport {
     pub guard_stopped: bool,
     /// Ticks still due at the end of the frame because of the guard.
     pub owed: u64,
-    /// The rules are too slow (latched, REQ-WEB-018).
+    /// The rules are too slow (latched).
     pub too_slow: bool,
     /// The tab is hidden: nothing ran.
     pub paused: bool,
@@ -216,7 +213,7 @@ impl InputQueue {
     }
 }
 
-/// The single-threaded web loop (D44): epoch, tick counter, input queue
+/// The single-threaded web loop: epoch, tick counter, input queue
 /// and the latest snapshot. The simulation is passed to each call, so any
 /// [`SimStep`] (the engine's `Simulation`, a test stub) can be driven.
 /// See the module documentation for the semantics.
@@ -290,7 +287,7 @@ impl FrameLoop {
     }
 
     /// Queues an input event stamped `time_stamp_ms` (`event.timeStamp`),
-    /// in arrival order (REQ-WEB-019). Allocation-free.
+    /// in arrival order. Allocation-free.
     ///
     /// # Errors
     /// [`FrameError::BadTimestamp`] for an invalid stamp (nothing is

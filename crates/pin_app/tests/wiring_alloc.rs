@@ -1,4 +1,4 @@
-//! Subphase 6.0 wiring, D5: with the new accessors and ring pushes active
+//! Subphase 6.0 wiring: with the new accessors and ring pushes active
 //! (haptics, sound triggers, display commands), a `TableSim` stepped through
 //! `SimLoop` makes no heap allocation per tick once warmed up. Guard:
 //! `pin_sim::alloc_guard` (Lua arena allocations are exempt by its rules).

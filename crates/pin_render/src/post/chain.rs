@@ -2,7 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::LdrImage;
-use super::{AaMode, PostConfig, PostFrame, ToneMap, screen_motion_between};
+use super::{PostConfig, PostFrame, ToneMap, screen_motion_between};
 use crate::gpu::{GpuContext, GpuError};
 use crate::pbr::{HDR_FORMAT, HdrImage, PbrCamera};
 
@@ -40,13 +40,18 @@ fn post_source(macos: bool, backend: wgpu::Backend) -> &'static str {
 }
 
 /// `(name, WGSL source)` of every 5.2 shader module, each complete on its
-/// own (for naga validation): the post chain and the probe remap.
+/// own (for naga validation): the post chain, the probe remap, the
+/// render-scale upscaler and the post-process anti-aliasing (`post_aa`; not
+/// in builds with the `webgl` feature, which leave the pass out).
 pub fn shader_sources() -> &'static [(&'static str, &'static str)] {
-    static SOURCES: [(&str, &str); 2] = [
+    static SOURCES: &[(&str, &str)] = &[
         ("post_chain", POST_SOURCE),
         ("probe_remap", crate::reflections::REMAP_SOURCE),
+        ("post_upscale", super::upscale::UPSCALE_SOURCE),
+        #[cfg(not(feature = "webgl"))]
+        ("post_aa", super::aa::POST_AA_SOURCE),
     ];
-    &SOURCES
+    SOURCES
 }
 
 #[repr(C)]
@@ -65,8 +70,7 @@ struct PostUniform {
     /// Image width and height (px), unused, unused: the bloom levels find
     /// where the image edge falls on their texel grid.
     image: [f32; 4],
-    /// x: post anti-aliasing on (1) or off (0): the composite writes the
-    /// display-encoded colour with its luma for the filter pass. yzw unused.
+    /// x unused, y: dither the 8-bit output (0/1), zw unused.
     aa: [f32; 4],
     balls: [BlurBall; MAX_BLUR_BALLS],
 }
@@ -84,6 +88,16 @@ pub struct PostStats {
     pub blurred_balls: u32,
     /// Longest streak (pixels, after the length clamp) in the last frame.
     pub max_blur_px: f32,
+    /// Upscale/downscale and sharpen passes encoded by the last frame: 0 for
+    /// pass-through and [`Upscaler::Bilinear`](super::Upscaler::Bilinear),
+    /// 1 for edge-adaptive at sharpness 0, 2 for edge-adaptive at sharpness
+    /// above 0.
+    pub upscale_passes: u32,
+    /// Post-process anti-aliasing passes encoded by the last frame: 1 when
+    /// the configuration's [`AaMode`](super::AaMode) is
+    /// [`PostAa`](super::AaMode::PostAa) and the frame is tone-mapped (not
+    /// the HDR readback of `render_to_hdr`), otherwise 0.
+    pub aa_passes: u32,
 }
 
 /// An HDR image uploaded as an [`HDR_FORMAT`] texture (feed a CPU-made image
@@ -231,9 +245,6 @@ struct Targets {
     up: Vec<Level>,
     ldr: Level,
     hdr: Level,
-    /// Input of the post anti-aliasing pass (display-encoded colour, luma
-    /// in alpha); only allocated while [`AaMode::Fxaa`] is configured.
-    aa: Option<Level>,
 }
 
 /// Size of the next bloom level: `ceil(n / 2)` (an odd last row or column
@@ -271,7 +282,6 @@ fn make_targets(
     h: u32,
     max_levels: u32,
     output: wgpu::TextureFormat,
-    post_aa: bool,
 ) -> Targets {
     let n = bloom_levels(w, h, max_levels);
     let size = |i: usize| level_size(w, h, i);
@@ -296,7 +306,6 @@ fn make_targets(
         up,
         ldr: level(device, "post ldr", w, h, output),
         hdr: level(device, "post hdr out", w, h, HDR_FORMAT),
-        aa: post_aa.then(|| level(device, "post aa input", w, h, HDR_FORMAT)),
     }
 }
 
@@ -340,7 +349,6 @@ pub struct PostChain {
     up: wgpu::RenderPipeline,
     composite: Composite<wgpu::RenderPipeline>,
     no_bloom: Option<Composite<wgpu::RenderPipeline>>,
-    fxaa: wgpu::RenderPipeline,
     targets: Targets,
     stats: PostStats,
     /// The camera of the previous presented frame (see [`PostChain::encode`]).
@@ -348,6 +356,11 @@ pub struct PostChain {
     coverage: bool,
     /// Dither the final 8-bit quantisation ([`PostChain::set_dither`]).
     dither: bool,
+    /// Render-scale resampling (KP-233).
+    pub(super) upscale: super::upscale::Upscale,
+    /// Post-process anti-aliasing (KP-234).
+    #[cfg(not(feature = "webgl"))]
+    aa: super::aa::PostAaPass,
 }
 
 fn check_size(device: &wgpu::Device, w: u32, h: u32) -> Result<(), GpuError> {
@@ -494,6 +507,16 @@ impl PostChain {
             })
         };
         let config = PostConfig::default();
+        let display = super::upscale::DISPLAY_FORMAT;
+        let upscale = super::upscale::Upscale::new(
+            device,
+            &tex_layout,
+            output_format,
+            is_srgb,
+            pipeline("post composite display", "fs_composite", display),
+            metal_post(cfg!(target_os = "macos"), ctx.adapter_info().backend)
+                .then(|| pipeline("post no bloom display", "fs_no_bloom", display)),
+        );
         let chain = PostChain {
             device: device.clone(),
             queue: ctx.queue().clone(),
@@ -514,14 +537,12 @@ impl PostChain {
                     hdr: pipeline("post no bloom hdr", "fs_no_bloom", HDR_FORMAT),
                 },
             ),
-            fxaa: pipeline("post fxaa", "fs_fxaa", output_format),
             targets: make_targets(
                 device,
                 width,
                 height,
                 config.bloom.max_levels,
                 output_format,
-                config.aa == AaMode::Fxaa,
             ),
             config,
             uniform,
@@ -531,6 +552,9 @@ impl PostChain {
             stats: PostStats::default(),
             prev_camera: None,
             coverage: false,
+            upscale,
+            #[cfg(not(feature = "webgl"))]
+            aa: super::aa::PostAaPass::new(output_format, is_srgb),
         };
         // Pipelines and targets are created above, inside the scope.
         if let Some(e) = crate::gpu::pop_scope(scope, "post") {
@@ -562,12 +586,12 @@ impl PostChain {
         self.dither
     }
 
-    /// Replaces the configuration (the size-dependent targets are rebuilt
-    /// when `bloom.max_levels` changes or post anti-aliasing is switched).
+    /// Replaces the configuration (the bloom chain is rebuilt when
+    /// `bloom.max_levels` changes). Post-process AA's pipelines and its
+    /// scene-size input are built here, not on the first frame that uses
+    /// them, so that play creates no GPU object.
     pub fn set_config(&mut self, config: PostConfig) {
-        let post_aa = config.aa == AaMode::Fxaa;
-        let rebuild = config.bloom.max_levels != self.config.bloom.max_levels
-            || post_aa != self.targets.aa.is_some();
+        let rebuild = config.bloom.max_levels != self.config.bloom.max_levels;
         self.config = config;
         if rebuild {
             let (w, h) = self.size();
@@ -577,8 +601,10 @@ impl PostChain {
                 h,
                 config.bloom.max_levels,
                 self.output_format,
-                post_aa,
             );
+        }
+        if self.post_aa_active(false) {
+            self.prepare_aa(false);
         }
     }
 
@@ -602,8 +628,10 @@ impl PostChain {
                 height,
                 self.config.bloom.max_levels,
                 self.output_format,
-                self.config.aa == AaMode::Fxaa,
             );
+            if self.post_aa_active(false) {
+                self.prepare_aa(false);
+            }
         }
         self.prev_camera = None;
         Ok(())
@@ -824,7 +852,7 @@ impl PostChain {
         self.prev_camera = Some(*frame.camera);
     }
 
-    fn encode_impl(
+    pub(super) fn encode_impl(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         input: &wgpu::TextureView,
@@ -833,21 +861,57 @@ impl PostChain {
         hdr_out: bool,
     ) {
         let mut uniform = self.uniform_for(frame, hdr_out);
-        // The final pass can resolve a half-size scene directly to the
-        // full surface. Keep every intermediate pass at scene resolution.
-        if let Some(view) = output {
+        let output_size = output.map(|view| {
             let size = view.texture().size();
-            if (size.width, size.height) != self.size() {
-                uniform.image[2] = 1.0 / size.width as f32;
-                uniform.image[3] = 1.0 / size.height as f32;
+            (size.width, size.height)
+        });
+        let mut plan = self.upscale.plan(self.size(), output_size, hdr_out);
+        // Post-process AA (KP-234) at scene size on display-encoded values:
+        // the composite writes the AA input; the AA pass writes the output
+        // (same size), or the upscaler's input (edge-adaptive; and the area
+        // filter of a smaller output, which the bilinear upscaler shares), or
+        // its own intermediate that a bilinear pass upscales to a larger
+        // output (the bilinear upscaler's in-composite resample cannot take
+        // the AA result).
+        let aa = self.post_aa_active(hdr_out);
+        let mut aa_bilinear = false;
+        if aa {
+            let (w, h) = self.size();
+            if plan.is_none()
+                && let Some(output) = output_size.filter(|s| *s != (w, h))
+            {
+                if output.0 >= w && output.1 >= h {
+                    aa_bilinear = true;
+                } else {
+                    plan = Some(super::upscale::Plan {
+                        output,
+                        sharpen: false,
+                    });
+                }
             }
+            uniform.flags[1] = 1.0;
+            self.prepare_aa(aa_bilinear);
         }
-        // Post anti-aliasing runs on the tone-mapped image at scene size:
-        // not for the HDR readback, nor when the composite magnifies.
-        let post_aa = !hdr_out && uniform.image[2] == 0.0 && self.targets.aa.is_some();
-        if post_aa {
-            uniform.aa[0] = 1.0;
+        if let Some(plan) = plan {
+            // Edge-adaptive: tone-map at scene size into the display-encoded
+            // intermediate; the upscale passes write the output.
+            uniform.flags[1] = 1.0;
+            self.upscale.prepare(
+                &self.device,
+                &self.queue,
+                &self.tex_layout,
+                &self.sampler,
+                self.size(),
+                plan,
+            );
+        } else if let Some((w, h)) = output_size.filter(|s| !aa && *s != self.size()) {
+            // Bilinear: the final pass resolves the scene directly to the
+            // output. Keep every intermediate pass at scene resolution.
+            uniform.image[2] = 1.0 / w as f32;
+            uniform.image[3] = 1.0 / h as f32;
         }
+        self.stats.upscale_passes = plan.map_or(0, |p| p.passes());
+        self.stats.aa_passes = u32::from(aa);
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.stats.frames += 1;
@@ -891,29 +955,60 @@ impl PostChain {
             &t.up[0].view
         };
         let g = self.bind(&t.scene.view, finest);
+        let pipeline = self
+            .composite
+            .select(self.no_bloom.as_ref(), bloom_on, hdr_out);
         let target = if hdr_out {
             &t.hdr.view
         } else {
             output.unwrap_or(&t.ldr.view)
         };
-        match t.aa.as_ref().filter(|_| post_aa) {
-            Some(aa) => {
-                // The half-float pipeline writes the encoded colour and its
-                // luma (uniform aa.x); the filter pass writes the output.
-                let pipeline = self
-                    .composite
-                    .select(self.no_bloom.as_ref(), bloom_on, true);
-                self.pass(encoder, "post composite", pipeline, &g, &aa.view);
-                let g = self.bind(&aa.view, &aa.view);
-                self.pass(encoder, "post fxaa", &self.fxaa, &g, target);
+        match (plan, output) {
+            #[cfg(not(feature = "webgl"))]
+            (plan, output) if aa => {
+                let up = &self.upscale;
+                let display = up.display_pipeline(bloom_on);
+                self.pass(encoder, "post composite", display, &g, self.aa.input_view());
+                use super::aa::AaTarget;
+                match (plan, output) {
+                    (Some(plan), Some(output)) => {
+                        self.aa
+                            .encode(encoder, AaTarget::Display, up.display_view());
+                        up.encode(encoder, plan, output);
+                    }
+                    _ if aa_bilinear => self.aa.encode(encoder, AaTarget::Bilinear, target),
+                    _ => self.aa.encode(encoder, AaTarget::Output, target),
+                }
             }
-            None => {
-                let pipeline = self
-                    .composite
-                    .select(self.no_bloom.as_ref(), bloom_on, hdr_out);
-                self.pass(encoder, "post composite", pipeline, &g, target);
+            (Some(plan), Some(output)) => {
+                let up = &self.upscale;
+                let display = up.display_pipeline(bloom_on);
+                self.pass(encoder, "post composite", display, &g, up.display_view());
+                up.encode(encoder, plan, output);
             }
+            _ => self.pass(encoder, "post composite", pipeline, &g, target),
         }
+    }
+
+    /// Whether this frame runs the post-process AA pass: the configuration
+    /// asks for it, the frame is tone-mapped and the build has the pass.
+    fn post_aa_active(&self, hdr_out: bool) -> bool {
+        super::aa::POST_AA_IN_BUILD && !hdr_out && self.config.aa == super::AaMode::PostAa
+    }
+
+    /// Builds the AA pass's pipelines and scene-size targets when missing
+    /// (`bilinear`: also the intermediate of the bilinear upscale).
+    fn prepare_aa(&mut self, bilinear: bool) {
+        #[cfg(not(feature = "webgl"))]
+        self.aa.prepare(
+            &self.device,
+            &self.tex_layout,
+            &self.sampler,
+            self.size(),
+            bilinear,
+        );
+        #[cfg(feature = "webgl")]
+        let _ = bilinear;
     }
 
     /// Runs the chain on `input` into the chain's own output and reads it
@@ -982,7 +1077,7 @@ impl PostChain {
 mod tests {
     use super::*;
 
-    // SPEC 5.2, REQ-VIS-005. The specialized variant is private to Metal.
+    // The specialized variant is private to Metal.
     #[test]
     fn metal_bloom_shader_selection_and_validation() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -1000,7 +1095,7 @@ mod tests {
             .unwrap();
     }
 
-    // SPEC 5.2, REQ-VIS-005. Changing quality must not latch a composite.
+    // Changing quality must not latch a composite.
     #[test]
     fn metal_composite_tracks_bloom_and_output() {
         use wgpu::Backend::{Metal, Vulkan};
@@ -1026,7 +1121,7 @@ mod tests {
         );
     }
 
-    // SPEC 5.2. Check both kernel footprints against the mirror boundary,
+    // Check both kernel footprints against the mirror boundary,
     // including deep levels where the final texel is almost wholly outside.
     #[test]
     fn bloom_interior_taps_and_weights() {

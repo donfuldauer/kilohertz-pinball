@@ -1,6 +1,6 @@
 //! Subphase 6.0 spec test (Independent Tester): the real simulation stepped
 //! through `pin_app::orchestrator::SimLoop` makes no heap allocation per tick
-//! once warmed up (PLAN §2.3 rule 4, D5; gate step 6). The guard is
+//! once warmed up (gate step 6). The guard is
 //! `pin_sim::alloc_guard`; allocations of the Lua VM's own arena are exempt
 //! by that guard's rules (counted separately).
 

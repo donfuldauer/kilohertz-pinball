@@ -123,7 +123,7 @@ fn new_rejects_bad_input() {
     assert_eq!(MechSet::new(&max, &d).unwrap().len(), MAX_MECHS);
 }
 
-/// Plausibility limits (DECISIONS "2.4 — fix round 1"): sizes ≤ 0.5 m, exit
+/// Plausibility limits: sizes ≤ 0.5 m, exit
 /// offset ≤ 1 m, speeds ≤ 20 m/s, slider free speeds √(2F·stroke/m) and
 /// stroke·√(k/m) ≤ 20 m/s.
 #[test]

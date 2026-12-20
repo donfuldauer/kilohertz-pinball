@@ -1,5 +1,5 @@
-//! REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3 (#109 KP-028, revised by
-//! #427 KP-181): `generate_with_art` changes how exactly one node looks.
+//! #109 KP-028, revised by
+//! #427 KP-181: `generate_with_art` changes how exactly one node looks.
 //! The floor references the `playfield_art` material (the last material,
 //! white factor, textured, roughness 0.35) while its physics material stays
 //! `wood`; every other node, decks included, keeps the glTF material (index,
@@ -38,14 +38,14 @@ fn load(glb: &[u8], tag: &str) -> GltfScene {
     scene
 }
 
-/// REQ-VIS-003 / Appendix F.3 (#427 KP-181): for every shipped table, the
+/// #427 KP-181: for every shipped table, the
 /// floor of `generate_with_art` references the art material (last, white,
 /// textured, metallic 0, roughness 0.35) and keeps `wood` as its physics
 /// material; every other node keeps `generate`'s material index, name, base
 /// colour factor, metallic and roughness, and is untextured; collider nodes
 /// are identical in name, positions, transform and extras.
 #[test]
-fn req_vis_003_art_glb_floor_uses_art_other_nodes_and_colliders_unchanged() {
+fn art_glb_floor_uses_art_other_nodes_and_colliders_unchanged() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     for name in TABLES {
         let dir = root.join(name);

@@ -1,4 +1,4 @@
-//! PBR pipeline and pinball materials (PLAN §4 Subphase 5.1).
+//! PBR pipeline and pinball materials.
 //!
 //! A clustered forward renderer with up to [`MAX_LIGHTS`] dynamic point
 //! lights, drawing linear HDR radiance into an `Rgba16Float` target that the
@@ -37,7 +37,7 @@
 //!   into external targets for probe faces ([`ExternalTarget`],
 //!   [`PbrRenderer::encode_to_target`]) and MSAA
 //!   ([`PbrRenderer::set_msaa_samples`]).
-//! * Material textures (#93 KP-013, REQ-VIS-003, REQ-CAB-002):
+//! * Material textures (#93 KP-013):
 //!   [`TextureImage`] / [`TextureWrap`] (an 8-bit sRGB RGBA image and its
 //!   repeat or clamp sampler), [`PbrRenderer::create_material_textures`]
 //!   (base colour + emissive + emissive scale → [`MaterialTexturesId`]),
@@ -45,13 +45,13 @@
 //!   native `PbrRenderer::render_textured_to_image` (a `materials` slice
 //!   parallel to [`FrameDesc::draws`]; `None` = untextured). Textured draws
 //!   need a mesh from [`PbrRenderer::upload_mesh_data_uv`].
-//! * The full material texture set (#94 KP-014, REQ-VIS-004):
+//! * The full material texture set (#94 KP-014):
 //!   [`MaterialTextureSet`] and [`PbrRenderer::create_material_textures_pbr`]
 //!   add a tangent-space normal map, a glTF metallic-roughness texture and
 //!   an occlusion texture to base colour and emissive (same id type, same
 //!   `encode_textured`).
 //!
-//! * Shadows (#96 KP-016, REQ-VIS-004): [`KeyLight`] (one directional
+//! * Shadows (#96 KP-016): [`KeyLight`] (one directional
 //!   room key light, [`PbrRenderer::set_key_light`]), [`ShadowSettings`] /
 //!   [`ShadowFilter`] (the quality knobs and the off switch,
 //!   [`PbrRenderer::set_shadow_settings`]; [`ShadowSettings::OFF`] is the
@@ -119,6 +119,7 @@
 //! `min` of the PCF shadow map and the analytic sphere term; the spheres'
 //! ambient occlusion scales the same ambient term as the occlusion texture.
 
+mod anisotropy;
 mod cluster;
 mod external_texture;
 mod insert;
@@ -133,6 +134,7 @@ pub mod shadows;
 mod texture;
 mod warmup;
 
+pub use anisotropy::{ANISOTROPY_LEVELS, snap_anisotropy};
 pub use cluster::{
     ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, MAX_CLUSTER_DIM, assign_lights,
 };
@@ -146,7 +148,7 @@ pub use math::PbrCamera;
 pub use mesh::{MeshGeometry, generate_tangents};
 pub use renderer::{
     DEPTH_FORMAT, DrawItem, Environment, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MeshId,
-    NO_PROBE, PbrRenderer, PbrStats, ReflectionBinding, model_view_proj,
+    NO_PROBE, PbrRenderer, PbrStats, ReflectionBinding, adapter_anisotropy, model_view_proj,
 };
 pub use shadows::{
     KeyLight, MAX_SHADOW_SPHERES, ShadowDetail, ShadowFilter, ShadowSettings, ShadowSphere,
@@ -333,12 +335,12 @@ mod tests {
         assert!(forward.starts_with(BRDF_SOURCE));
     }
 
-    /// REQ-VIS-004 (#94 KP-014): the forward module validates with naga,
+    /// #94 KP-014: the forward module validates with naga,
     /// has every entry point, and group 3 holds the five material textures
     /// (bindings 0, 2, 5, 7, 9), their samplers (1, 3, 6, 8, 10) and the
     /// uniform (4); `vs_main_tex` passes the world tangent at location 4.
     #[test]
-    fn req_vis_004_forward_shader_validates_with_material_group_3() {
+    fn forward_shader_validates_with_material_group_3() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
         let module = naga::front::wgsl::parse_str(FORWARD_SOURCE)
             .unwrap_or_else(|e| panic!("parse:\n{}", e.emit_to_string(FORWARD_SOURCE)));
@@ -416,13 +418,13 @@ mod tests {
         }));
     }
 
-    /// REQ-VIS-004 (#96 KP-016): group 0 of the forward module is the old
+    /// #96 KP-016: group 0 of the forward module is the old
     /// four bindings (frame, lights, cluster ranges, cluster indices) plus
     /// the shadow uniform (4), the depth shadow map (5), the comparison
     /// sampler (6), the playfield focus map (7) and the transmittance map
     /// (8); the shadow module validates with its `vs_shadow`.
     #[test]
-    fn req_vis_004_group_0_adds_the_shadow_bindings() {
+    fn group_0_adds_the_shadow_bindings() {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
         let parse = |src: &str| {
             let m = naga::front::wgsl::parse_str(src)
@@ -500,10 +502,10 @@ mod tests {
         }
     }
 
-    /// REQ-VIS-004: the per-stage texture / sampler counts fit the
+    /// The per-stage texture / sampler counts fit the
     /// downlevel defaults; fewer are refused.
     #[test]
-    fn req_vis_004_stage_limits_checked() {
+    fn stage_limits_checked() {
         use crate::gpu::GpuError;
         let ok = wgpu::Limits::downlevel_defaults();
         assert!(renderer::check_stage_limits(&ok).is_ok());

@@ -1,6 +1,6 @@
 //! Independent Tester helpers of the #114 KP-033 spec tests ("the app draws
-//! the whole machine", SPEC §7.1 REQ-VIEW-001 / -004 / -005, §7.3
-//! REQ-CAB-001 / -002). Black-box: everything here uses only the public API
+//! the whole machine", / -004 / -005, §7.3
+//! -002). Black-box: everything here uses only the public API
 //! that existed before #114 (`validate_table`, `load_checked`,
 //! `TableVisuals::of`, `TableRenderer::{new, set_camera, render_to_image}`,
 //! `MachineFrame`, `CameraRig`, `CameraPreset`) plus the cabinet generator
@@ -9,10 +9,9 @@
 //! * The grey-box bundle (a copy of `tests/support`'s builder).
 //! * The generated `cabinet.glb` of a cabinet geometry, loaded through
 //!   `pin_assets::load_gltf` from a scratch folder, as triangles in the
-//!   cabinet frame (SPEC Appendix A.4).
+//!   cabinet frame.
 //! * Where the cabinet stands in the room: the placements the brief's frame
-//!   rules allow ([`placements`], docs/DECISIONS.md "#114 KP-033 (tester) —
-//!   Cabinet placement used by the spec tests").
+//!   rules allow ([`placements`]).
 //! * A CPU rasteriser of those triangles through a room camera: per pixel,
 //!   the nearest cabinet triangle (the playfield glass is left out: it is
 //!   see-through). A node's region is its pixels, eroded by 2 px, under
@@ -174,8 +173,7 @@ pub fn greybox() -> &'static Table {
 }
 
 /// The grey box's machine frame: its plan and pitch in the default cabinet
-/// (the grey box has no `cabinet.toml`, so it gets `classic_standard`,
-/// REQ-CAB-004).
+/// (the grey box has no `cabinet.toml`, so it gets `classic_standard`).
 pub fn frame_of(v: &TableVisuals) -> MachineFrame {
     MachineFrame::from_table(v.plan_bounds(), v.pitch_deg, &default_geometry())
 }
@@ -563,8 +561,7 @@ impl Placement {
 }
 
 /// The placements under which the tests accept the generated cabinet in
-/// the room of `frame` (docs/DECISIONS.md "#114 KP-033 (tester) — Cabinet
-/// placement used by the spec tests").
+/// the room of `frame`.
 ///
 /// `MachineFrame` is not a rigid copy of the generated cabinet: it keeps the
 /// floor face at `z = 0` (legs on the floor), lifts the body so the
@@ -645,8 +642,8 @@ impl Anchors {
     }
 }
 
-/// The 1 mm face checks of the generated cabinet against `frame`'s boxes
-/// (REQ-CAB-001, REQ-VIEW-001): each face is compared under the anchor
+/// The 1 mm face checks of the generated cabinet against `frame`'s boxes: each face is compared
+/// under the anchor
 /// translation that fixes it (front and floor faces: front-anchored; rear,
 /// top and backbox faces: rear-anchored; x faces: centred). Returns one
 /// line per face that is off by more than `tol` (m).

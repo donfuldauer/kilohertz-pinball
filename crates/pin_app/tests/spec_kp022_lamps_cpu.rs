@@ -1,6 +1,6 @@
 //! KP-022 / #102 Independent Tester GPU-free spec tests: the lamp sources
 //! `TableVisuals::of` derives from a table's `[[lamps]]` and their constants
-//! (REQ-VIS-004, docs/SPEC.md §7.4; Appendix A `[[lamps]]`), and the R11
+//! (`[[lamps]]`), and the R11
 //! robustness of that derivation over hostile `[[lamps]]` data.
 //!
 //! Black box: only the public API named in the #102 brief is used
@@ -145,7 +145,7 @@ fn hex(c: &str) -> Option<[u8; 3]> {
     Some([b(0)?, b(2)?, b(4)?])
 }
 
-/// The invariants every table's lamp sources hold (REQ-VIS-004, Appendix A).
+/// The invariants every table's lamp sources hold.
 fn check_invariants(l: &Loaded, tag: &str) {
     let by_index: BTreeMap<usize, &pin_core::schema::table::LampDef> = l
         .manifest
@@ -258,7 +258,7 @@ fn check_invariants(l: &Loaded, tag: &str) {
 }
 
 #[test]
-fn req_vis_004_lamp_constants() {
+fn lamp_constants() {
     assert_eq!(LAMP_INSERT_LIFT_M, 0.004);
     assert_eq!(INSERT_LIGHT_RANGE_M, 0.25);
     assert_eq!(GI_LIGHT_RANGE_M, 0.6);
@@ -278,7 +278,7 @@ fn req_vis_004_lamp_constants() {
 }
 
 #[test]
-fn req_vis_004_greybox_lamp_sources_from_tagged_insert_meshes() {
+fn greybox_lamp_sources_from_tagged_insert_meshes() {
     let l = load(greybox_inserts());
     check_invariants(&l, "greybox+inserts");
     // Neither grey-box lamp has a position, both have tagged meshes: each
@@ -323,7 +323,7 @@ fn req_vis_004_greybox_lamp_sources_from_tagged_insert_meshes() {
 }
 
 #[test]
-fn req_vis_004_greybox_without_positions_or_meshes_has_no_sources() {
+fn greybox_without_positions_or_meshes_has_no_sources() {
     // The plain grey box: no lamp has `position` and no mesh is tagged with
     // a lamp, so no source at all.
     let d = scratch("greybox_plain");
@@ -341,7 +341,7 @@ fn req_vis_004_greybox_without_positions_or_meshes_has_no_sources() {
 }
 
 #[test]
-fn req_vis_004_explicit_position_mm_becomes_metres() {
+fn explicit_position_mm_becomes_metres() {
     let l = load(greybox_positioned());
     check_invariants(&l, "greybox positioned");
     let get = |id: &str| -> &LampSource {
@@ -377,7 +377,7 @@ fn req_vis_004_explicit_position_mm_becomes_metres() {
 }
 
 #[test]
-fn req_vis_004_apex_circuit_lamp_sources_hold_the_invariants() {
+fn apex_circuit_lamp_sources_hold_the_invariants() {
     let l = load(apex());
     check_invariants(&l, "apex_circuit");
     println!(
@@ -493,12 +493,12 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// R11 / REQ-VIS-004: hostile `color`, `position`, `radius`, `kind` and
+    /// R11 /: hostile `color`, `position`, `radius`, `kind` and
     /// `response` values in `[[lamps]]` never panic validation or
     /// `TableVisuals::of`; when the table is accepted, every source holds
     /// the invariants (finite position, colour in 0..=1, ascending lamps).
     #[test]
-    fn req_vis_004_r11_hostile_lamp_fields_never_panic(
+    fn r11_hostile_lamp_fields_never_panic(
         edits in proptest::collection::vec(lamp_edit(), 2),
         raw in proptest::collection::vec(any::<u8>(), 0..64),
     ) {

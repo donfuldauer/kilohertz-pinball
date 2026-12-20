@@ -1,4 +1,4 @@
-//! #103 R4: publishing the dynamic mesh slots (REQ-VIS-002) allocates
+//! #103 R4: publishing the dynamic mesh slots allocates
 //! nothing. The all-kinds table of `mech_motion_impl.rs` (one mech of
 //! every kind) is stepped under the counting allocator while its mechs
 //! move; only the Lua VM's exempt arena may allocate.
@@ -115,7 +115,7 @@ function on_tick()
 end
 "#;
 
-/// REQ-VIS-002, R4: no allocation in `step_1ms` (outside the Lua arena)
+/// R4: no allocation in `step_1ms` (outside the Lua arena)
 /// over 6 000 ticks of the all-kinds table with balls striking the drop
 /// target, the spinner and the Newton ball and every coil cycling; the
 /// slots are published (count 10) and some of them move.

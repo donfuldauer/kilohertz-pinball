@@ -1,7 +1,7 @@
 //! Geometry helpers of the #108 KP-027 spec tests (f64, table frame,
 //! metres): vectors, quaternions, the closest point of a triangle, a
 //! uniform plan grid of triangles, and the independent pose maths of the
-//! SPEC Appendix A.5 slot convention and of the flipper bat frame.
+//! slot convention and of the flipper bat frame.
 
 /// A point or vector, `f64`.
 pub type V3 = [f64; 3];
@@ -217,8 +217,7 @@ impl Touch {
     }
 }
 
-/// The effective "drawn" gap of a signed touch gap (docs/DECISIONS.md
-/// "#108 KP-027 (tester) — Bounce detector"): a surface outside the ball
+/// The effective "drawn" gap of a signed touch gap: a surface outside the ball
 /// counts by its distance; a drawn solid that overlaps the ball counts as
 /// touching up to [`OVERLAP_M`] of overlap (a wireform tube drawn around
 /// its zero-thickness physics rail overlaps a ball on the rail by the tube

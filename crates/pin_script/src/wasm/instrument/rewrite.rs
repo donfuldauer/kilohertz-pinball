@@ -514,7 +514,7 @@ fn scan(
     Ok(s)
 }
 
-/// The call-depth weight of a function (SPEC §3.4, spike S4-3): estimated
+/// The call-depth weight of a function (spike S4-3): estimated
 /// frame bytes `16 * (params + locals + max operand stack) + 64`, where
 /// `locals` counts the declared locals (not the rewrite's scratch locals)
 /// and the operand-stack maximum is the validator's height after each

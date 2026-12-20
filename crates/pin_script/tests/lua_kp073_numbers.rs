@@ -1,5 +1,5 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167), KHZ 30: REQ-WEB-005 (SPEC §4 Phase 9), D10 (vendored Lua
+//! KP-073 (#167), KHZ 30: (vendored Lua
 //! with the KHZ patches on every target), R11 (parsers survive random bytes).
 //!
 //! Hexadecimal numerals (`tonumber` and source literals) are read by
@@ -112,12 +112,12 @@ fn signed(neg: bool, x: f64) -> u64 {
     if neg { (-x).to_bits() } else { x.to_bits() }
 }
 
-/// REQ-WEB-005 (KHZ 30): hand-picked numerals: long mantissas (where
+/// KHZ 30: hand-picked numerals: long mantissas (where
 /// wasi-libc's strtod was one ulp off), ties, subnormals, the four
 /// subnormal vectors glibc 2.39 rounds wrongly (expected bits from Python's
 /// `float.fromhex`), overflow to inf, and malformed numerals (nil).
 #[test]
-fn req_web_005_hex_numerals_are_correctly_rounded() {
+fn hex_numerals_are_correctly_rounded() {
     let lua = lua();
     let f = tonumber_fn(&lua);
     let cases: &[(&str, Option<u64>)] = &[
@@ -193,11 +193,11 @@ fn req_web_005_hex_numerals_are_correctly_rounded() {
     );
 }
 
-/// REQ-WEB-005 (KHZ 30): `%a %A %.3a %.0a` with flags and width give glibc's
+/// KHZ 30: `%a %A %.3a %.0a` with flags and width give glibc's
 /// text on every target; subnormals print as `0x0.<hex>p-1022`. Expected
 /// strings are glibc 2.39's `snprintf` output.
 #[test]
-fn req_web_005_format_a_matches_glibc_text() {
+fn format_a_matches_glibc_text() {
     let lua = lua();
     let fmt: Function = lua.load("return string.format").eval().unwrap();
     let cases: &[(&str, u64, &str)] = &[
@@ -276,7 +276,7 @@ fn req_web_005_format_a_matches_glibc_text() {
 /// R11 (KHZ 30): an over-long precision or width is rejected by Lua before
 /// it reaches the formatter.
 #[test]
-fn req_web_005_format_a_rejects_three_digit_fields() {
+fn format_a_rejects_three_digit_fields() {
     let lua = lua();
     for f in ["%100a", "%.100a", "%999.999A"] {
         let r: mlua::Result<String> = lua
@@ -300,13 +300,13 @@ fn numeral_parts() -> impl Strategy<Value = (bool, Vec<u8>, usize, i64, bool)> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2000))]
 
-    /// REQ-WEB-005 (KHZ 30): random hex numerals of up to 32 digits (128-bit
+    /// KHZ 30: random hex numerals of up to 32 digits (128-bit
     /// mantissas, so every long-mantissa rounding case), every point
     /// position and exponents over the whole range (subnormals, overflow)
     /// parse to the correctly rounded double, through `tonumber` and as a
     /// source literal.
     #[test]
-    fn req_web_005_random_hex_numerals_round_correctly(parts in numeral_parts()) {
+    fn random_hex_numerals_round_correctly(parts in numeral_parts()) {
         let (neg, digits, dot, p, upper) = parts;
         let (s, m, e) = numeral(neg, &digits, dot, p, upper);
         let want = signed(neg, reference(m, e));
@@ -317,11 +317,11 @@ proptest! {
         prop_assert_eq!(lit.to_bits(), want, "literal {}", s);
     }
 
-    /// REQ-WEB-005 (KHZ 30): every finite double (random bits: subnormals,
+    /// KHZ 30: every finite double (random bits: subnormals,
     /// normals, both signs) formatted with `%a` and read back with
     /// `tonumber` gives the same bits; `%A` reads back too.
     #[test]
-    fn req_web_005_format_a_round_trips(bits in any::<u64>()) {
+    fn format_a_round_trips(bits in any::<u64>()) {
         let x = f64::from_bits(bits);
         prop_assume!(x.is_finite());
         let lua = lua();

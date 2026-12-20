@@ -312,7 +312,7 @@ pub(super) fn layer_exit_warnings(table: &TableManifest, nodes: &[Node]) -> Vec<
 mod tests {
     use super::*;
 
-    /// SPEC §4 4.3 (#137): triangles under 1 mm² of plan area (doubled
+    /// #137: triangles under 1 mm² of plan area (doubled
     /// area below 2e-6 m²), vertical ones and non-finite ones support
     /// nothing; the lowest vertex is the support height.
     #[test]
@@ -342,7 +342,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 4.3 (#137): the shared core asks for each target layer's
+    /// #137: the shared core asks for each target layer's
     /// support once, never for layer 0 or a loop's layer alone, and
     /// reports in transition order.
     #[test]

@@ -1,4 +1,4 @@
-;; #178 KP-084 AC6(c) (REQ-WEB-011): a relaxed-SIMD opcode (results may differ between engines);
+;; #178 KP-084 AC6(c): a relaxed-SIMD opcode (results may differ between engines);
 ;; check_module.sh must FAIL (relaxed-simd).
 (module
   (import "./pin_web_bg.js" "__wbg_log_0123456789abcdef" (func (param i32)))

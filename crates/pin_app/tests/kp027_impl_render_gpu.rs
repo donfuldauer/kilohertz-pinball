@@ -1,8 +1,7 @@
 //! #108 KP-027 Implementer GPU tests: the app draws every part where the
-//! simulation has it (SPEC §7.4 REQ-VIS-001, REQ-VIS-002, REQ-VIS-007;
-//! Subphase 5.5; R12 / D30).
+//! simulation has it (Subphase 5.5; R12).
 //!
-//! D30 order: every test asserts analytic pixel properties first (region
+//! Order: every test asserts analytic pixel properties first (region
 //! means and their differences, luma variance); only then are the images
 //! written as PNGs under `<target dir>/images/kp027/` (never committed) for
 //! the visual checklist. Bloom and motion blur are off, so region values
@@ -194,12 +193,12 @@ fn with_flipper(s: &FrameStateSnapshot, id: usize, angle: f32) -> FrameStateSnap
     s
 }
 
-/// REQ-VIS-002 (checklist 1): a flipper at rest and at full angle: the
+/// Checklist 1: a flipper at rest and at full angle: the
 /// bat's pixels move. The rest footprint shows the bat at rest and no
 /// longer at full angle; the full-angle footprint shows the bat colour the
 /// rest footprint had.
 #[test]
-fn req_vis_002_bat_moves_to_its_full_angle() {
+fn bat_moves_to_its_full_angle() {
     let t = greybox();
     let (f, fo) = (0usize, t.v.flippers[0]);
     let mut r = renderer(&t.v);
@@ -225,7 +224,7 @@ fn req_vis_002_bat_moves_to_its_full_angle() {
     // The deck reference for the rest footprint: the same table, camera
     // and floor with the bat swung half a turn about its pivot, so neither
     // its rest nor its full-angle pose covers the footprint. The playfield
-    // carries its art texture (REQ-VIS-003), so the deck is not one colour:
+    // carries its art texture, so the deck is not one colour:
     // the uncovered footprint is compared with the same pixels of this
     // reference, never with deck pixels sampled elsewhere (#427 KP-181).
     let away = render(
@@ -251,13 +250,13 @@ fn req_vis_002_bat_moves_to_its_full_angle() {
     save(&away, "bat_away");
 }
 
-/// REQ-VIS-002 (checklist 2): a drop target dropped by its depth: seen
+/// Checklist 2: a drop target dropped by its depth: seen
 /// from in front and above, the point half way up its raised face shows
 /// the face when raised and the deck behind it when dropped (the dropped
 /// face is flush with the playfield); a mid-travel target is drawn exactly
 /// at its slot's offset (`room · slot · node`).
 #[test]
-fn req_vis_002_drop_target_follows_its_slot() {
+fn drop_target_follows_its_slot() {
     let t = greybox();
     let slot = t
         .mechs
@@ -325,10 +324,10 @@ fn ball_at(p: [f32; 3], q: [f32; 4]) -> BallState {
     }
 }
 
-/// REQ-VIS-002 (checklist 3): two balls identical except orientation
+/// Checklist 3: two balls identical except orientation
 /// differ: turning a ball 90° about `x` brings a mark to its top.
 #[test]
-fn req_vis_002_ball_orientation_is_visible() {
+fn ball_orientation_is_visible() {
     let t = greybox();
     let p = [0.12, 0.3, 0.0135];
     let mut r = renderer(&t.v);
@@ -348,11 +347,11 @@ fn req_vis_002_ball_orientation_is_visible() {
     save(&ib, "ball_turned");
 }
 
-/// REQ-VIS-007 (checklist 4): a ball held at rest in the VUK sinks and is
+/// Checklist 4: a ball held at rest in the VUK sinks and is
 /// hidden (its footprint equals the frame without the ball), then is drawn
 /// at the exit at once on eject.
 #[test]
-fn req_vis_007_held_ball_hidden_then_drawn_on_eject() {
+fn held_ball_hidden_then_drawn_on_eject() {
     let t = greybox();
     let h = t.v.parts.holes[0];
     let hold = [h.floor_m[0], h.floor_m[1], h.floor_m[2] + 0.0135];
@@ -390,11 +389,11 @@ fn req_vis_007_held_ball_hidden_then_drawn_on_eject() {
     save(&ejected, "held_ejected");
 }
 
-/// REQ-VIS-007. Follow a centred capture from the first held frame. At
+/// Follow a centred capture from the first held frame. At
 /// 0.6 mm/ms the equator crosses the lip at 22.5 ms and the top at 45 ms.
 /// Compare to the real empty cup including any light reflected by the glass.
 #[test]
-fn req_vis_007_the_lining_replaces_the_ball_without_a_flash() {
+fn the_lining_replaces_the_ball_without_a_flash() {
     let table = load(sky_deck_support::sky_deck_bundle());
     let [x, y, z] = table.v.parts.holes[0].floor_m;
     let p = [x, y, z + 0.0135];
@@ -526,7 +525,7 @@ fn subphase_5_5_backbox_drawn_in_the_backglass() {
     save(&plain, "backglass_translite_only");
 }
 
-/// REQ-VIS-001, REQ-VIS-002. Check each finish at its own projected
+/// Check each finish at its own projected
 /// landmark both before and after a combined slide and turn of the model.
 #[test]
 fn imported_sky_deck_falcon_follows_its_mount() {

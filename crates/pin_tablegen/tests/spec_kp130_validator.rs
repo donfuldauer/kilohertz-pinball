@@ -1,4 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-006 (SPEC §7.4, issue #281, KP-130), Independent
+//! (issue #281, KP-130), Independent
 //! Tester, black box. O3: `validate_visuals` / `validate_bundle` on a
 //! generated table with gate- or diverter-bound walls: clean when fresh; a
 //! static `visual:walls[N]` (or `#detail`) added for a mech-bound wall is
@@ -38,11 +38,11 @@ fn is(rule: &VisualRule, want: &str) -> bool {
     format!("{rule:?}") == want
 }
 
-/// REQ-VIS-001: a freshly generated table with a gate- or diverter-bound
+/// A freshly generated table with a gate- or diverter-bound
 /// wall: no finding (neither UndrawnCollider nor ColliderVisualMismatch), in
 /// memory and as a bundle; the bound wall has no static drawing.
 #[test]
-fn req_vis_001_fresh_table_with_bound_walls_is_clean() {
+fn fresh_table_with_bound_walls_is_clean() {
     let (b0, _g0, t0, s0) = fixture(&[]);
     assert_clean("baseline", &validate_visuals(&t0, &s0));
     drop(b0);
@@ -64,10 +64,10 @@ fn req_vis_001_fresh_table_with_bound_walls_is_clean() {
     assert_clean("gate and diverter", &validate_visuals(&t, &s));
 }
 
-/// REQ-VIS-006: a static `visual:walls[N]` added for a mech-bound wall is
+/// A static `visual:walls[N]` added for a mech-bound wall is
 /// exactly one ColliderVisualMismatch (part, file, path, message).
 #[test]
-fn req_vis_006_static_drawing_of_a_mech_bound_wall_is_one_mismatch() {
+fn static_drawing_of_a_mech_bound_wall_is_one_mismatch() {
     for kind in KINDS {
         for (w, _) in PAIRS {
             let (_b, _g, t, s) = fixture(&[(w, kind)]);
@@ -113,10 +113,10 @@ fn req_vis_006_static_drawing_of_a_mech_bound_wall_is_one_mismatch() {
     }
 }
 
-/// REQ-VIS-006: one finding per offending static node: an added
+/// One finding per offending static node: an added
 /// `visual:walls[N]#x` detail gives a second finding, at its own index.
 #[test]
-fn req_vis_006_one_mismatch_per_static_node() {
+fn one_mismatch_per_static_node() {
     for kind in KINDS {
         let w = 7;
         let (_b, _g, t, s) = fixture(&[(w, kind)]);
@@ -147,10 +147,10 @@ fn req_vis_006_one_mismatch_per_static_node() {
     }
 }
 
-/// REQ-VIS-001: the same added `visual:walls[M]` on a wall that is not
+/// The same added `visual:walls[M]` on a wall that is not
 /// mech-bound is the normal drawing: no ColliderVisualMismatch.
 #[test]
-fn req_vis_001_static_drawing_of_an_unbound_wall_is_not_a_mismatch() {
+fn static_drawing_of_an_unbound_wall_is_not_a_mismatch() {
     for kind in KINDS {
         for (w, m) in PAIRS {
             let (_b, _g, t, s) = fixture(&[(w, kind)]);
@@ -184,10 +184,10 @@ fn req_vis_001_static_drawing_of_an_unbound_wall_is_not_a_mismatch() {
     }
 }
 
-/// REQ-VIS-001: an unbound wall whose `visual:walls[M]` is removed is still
+/// An unbound wall whose `visual:walls[M]` is removed is still
 /// exactly one UndrawnCollider for `walls[M]`, beside a bound wall.
 #[test]
-fn req_vis_001_unbound_wall_without_drawing_is_one_undrawn_collider() {
+fn unbound_wall_without_drawing_is_one_undrawn_collider() {
     for kind in KINDS {
         for (w, m) in PAIRS {
             let (_b, _g, t, s) = fixture(&[(w, kind)]);
@@ -208,11 +208,11 @@ fn req_vis_001_unbound_wall_without_drawing_is_one_undrawn_collider() {
     }
 }
 
-/// REQ-VIS-001: prefix safety: a mech `walls[1]` does not bind `walls[10]`
+/// Prefix safety: a mech `walls[1]` does not bind `walls[10]`
 /// (and `walls[10]` does not bind `walls[1]`): the unbound wall keeps its
 /// drawing, has no finding, and loses it only to an UndrawnCollider.
 #[test]
-fn req_vis_001_mech_id_binds_by_whole_name() {
+fn mech_id_binds_by_whole_name() {
     for kind in KINDS {
         for (bound, other) in [(1usize, 10usize), (10, 1)] {
             let (_b, _g, t, s) = fixture(&[(bound, kind)]);
@@ -229,11 +229,11 @@ fn req_vis_001_mech_id_binds_by_whole_name() {
     }
 }
 
-/// REQ-VIS-001: a gate- or diverter-bound wall is not an UndrawnCollider
+/// A gate- or diverter-bound wall is not an UndrawnCollider
 /// although it has no `visual:walls[N]`; removing its mech drawing is
 /// (the mech is then undrawn).
 #[test]
-fn req_vis_001_bound_wall_is_drawn_by_the_mech_alone() {
+fn bound_wall_is_drawn_by_the_mech_alone() {
     for kind in KINDS {
         let w = 5;
         let (_b, _g, t, s) = fixture(&[(w, kind)]);

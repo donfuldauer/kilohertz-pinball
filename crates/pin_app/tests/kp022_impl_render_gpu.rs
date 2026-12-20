@@ -1,8 +1,7 @@
 //! #102 KP-022 Implementer GPU tests: the table's lamps light the scene and
-//! the balls reflect it through `TableRenderer::render_to_image` (SPEC §7.4
-//! REQ-VIS-004).
+//! the balls reflect it through `TableRenderer::render_to_image`.
 //!
-//! Image checks are analytic first (D30): projected sphere and floor points,
+//! Image checks are analytic first: projected sphere and floor points,
 //! region means in linear light, ratios against `I / (π d²)`, frame
 //! differences. Every asserted image is saved as a PNG under
 //! `<target dir>/images/impl/` for the verifier's visual checklist.
@@ -341,11 +340,11 @@ fn reflection_pixel(
     project(cam, p, w, h)
 }
 
-/// REQ-VIS-004 acceptance 1: a chrome ball beside a lit red insert shows
+/// A chrome ball beside a lit red insert shows
 /// red in its analytic reflection region (red ≥ 1.5 × green and blue) and
 /// is redder there than with the insert unlit (lamps[0] = 0).
 #[test]
-fn req_vis_004_chrome_ball_reflects_a_lit_red_insert() {
+fn chrome_ball_reflects_a_lit_red_insert() {
     let (w, h) = (1280, 720);
     let v = red_insert_table();
     let ball = ball_beside_insert();
@@ -380,11 +379,11 @@ fn req_vis_004_chrome_ball_reflects_a_lit_red_insert() {
     assert!(luma(mean_rgb8(&lit, centre, 2)) > 20.0);
 }
 
-/// REQ-VIS-004 acceptance 2: the room floor straight under a lamp light at
+/// The room floor straight under a lamp light at
 /// heights h1 and h2 brightens (lit minus unlit) by `(h2/h1)²` within
 /// 10 %, and by `albedo · I / (π d²)` within the documented tolerance.
 #[test]
-fn req_vis_004_floor_brightens_by_inverse_square() {
+fn floor_brightens_by_inverse_square() {
     let (w, h) = (320, 240);
     let floor = [0.0f32, -1.0, 0.0];
     let probe = |height: f32| {
@@ -450,11 +449,11 @@ fn req_vis_004_floor_brightens_by_inverse_square() {
     }
 }
 
-/// REQ-VIS-004: a GI lamp adds nothing at `gi = 0`, and with a tint it
+/// A GI lamp adds nothing at `gi = 0`, and with a tint it
 /// brightens the playfield by the tint-weighted amount (`rgb · a`); a
 /// flasher with a small radius does not reach beyond it.
 #[test]
-fn req_vis_004_gi_tint_and_flasher_reach() {
+fn gi_tint_and_flasher_reach() {
     let (w, h) = (320, 480);
     let gi_pos = [0.26, 0.50, 0.05];
     let with_gi = table(Vec::new(), vec![lamp(0, LampKind::Gi, gi_pos, [1.0; 3])]);
@@ -524,11 +523,11 @@ fn req_vis_004_gi_tint_and_flasher_reach() {
     }
 }
 
-/// REQ-VIS-004 warm-up in the image: an incandescent insert is darker one
+/// Warm-up in the image: an incandescent insert is darker one
 /// tick after switching on than 100 ticks later and brightens
 /// monotonically; an LED insert is at full brightness by tick 5.
 #[test]
-fn req_vis_004_insert_warm_up_in_the_image() {
+fn insert_warm_up_in_the_image() {
     let (w, h) = (256, 384);
     let mut v = red_insert_table();
     v.lamp_sources[0].incandescent = true;
@@ -571,12 +570,12 @@ fn req_vis_004_insert_warm_up_in_the_image() {
     );
 }
 
-/// REQ-VIS-004 probes: two balls get two probe slots and different
+/// Probes: two balls get two probe slots and different
 /// reflections (one beside the red insert, one beside a green one); on the
 /// very first frame with three balls (budget 2) every ball renders (none
 /// black); a static scene does not flicker.
 #[test]
-fn req_vis_004_probe_wiring() {
+fn probe_wiring() {
     let (w, h) = (640, 480);
     let green = [0.0, 1.0, 0.0];
     let g_c = [0.24, 0.70, 0.0005];
@@ -642,7 +641,7 @@ fn req_vis_004_probe_wiring() {
 /// `gi` 0 and 1; each also checked analytically (no black void, no
 /// magenta, lit brighter than unlit, no white-out).
 #[test]
-fn req_vis_004_checklist_images() {
+fn checklist_images() {
     let load = |dir: PathBuf| {
         support::on_big_stack(move || {
             let checked = validate_table(&dir).unwrap();
@@ -729,7 +728,7 @@ fn req_vis_004_checklist_images() {
         );
         imgs.push(mean_lin(&img, edge, 2));
     }
-    // REQ-VIS-004: the GI lamps brighten the playfield edge. The GI light
+    // The GI lamps brighten the playfield edge. The GI light
     // is reflected in proportion to the floor albedo, so the criterion is a
     // relative increase, not an absolute luma step (#427 KP-181: the art
     // floor is darker than the old flat wood; measured on lavapipe the

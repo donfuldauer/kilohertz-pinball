@@ -8,14 +8,21 @@
 //!
 //! * [`menu`]: panels, focus, settings edits, table-switch lifecycle, the
 //!   command stream and cabinet-input routing while the menu is open;
+//! * [`panels`]: one module per menu panel behind the [`panels::Panel`]
+//!   trait (title, visibility, gamepad row order, drawing); the Game,
+//!   Physics, Graphics, Audio, Controls and Cabinet panels are registered
+//!   there but hidden until the M3 unit that owns each fills its file;
 //! * [`scan`]: the table directory scan ([`scan_tables`]);
 //! * [`config`]: the typed `config.toml` model ([`AppConfig`]) with
-//!   [`AppConfig::load`] / [`AppConfig::save`];
+//!   [`AppConfig::load`] / [`AppConfig::save`], one module per section
+//!   (`config/<section>.rs`; the M3 sections `game`, `physics`, `graphics`,
+//!   `controls` and `cabinet` are registered empty and never written until
+//!   a unit fills them) plus the generic per-table override helper;
 //! * [`live`]: live input readings for the calibration display, OR-ing the
 //!   input sources per cabinet input (3.2 review N5);
 //! * [`view`]: builds the egui widgets of one menu frame from a
 //!   [`MenuState`] (CPU only; `pin_render::ui` paints the result);
-//! * [`app`]: the menu in the running app (REQ-VIEW-006, issue #84):
+//! * [`app`]: the menu in the running app (issue #84):
 //!   [`MenuController`] loads `config.toml` at start, executes the menu's
 //!   commands (releases to the simulation, atomic saves) and sits between
 //!   the input router and the input ring; [`MenuShare`] hands the state to
@@ -23,7 +30,7 @@
 //! * [`overlay`]: [`MenuOverlay`], the menu painted over the playfield on
 //!   the render thread.
 //!
-//! Camera (issue #101, SPEC §7.2 REQ-CAM-002): the Display panel's
+//! Camera (issue #101): the Display panel's
 //! "Camera" row cycles the fourteen [`CameraPreset`]s by name and "Camera
 //! (this table)" edits the current table's override
 //! ([`AppConfig::camera_overrides`]); the camera keys and buttons act on the
@@ -53,6 +60,7 @@ pub mod config;
 pub mod live;
 pub mod menu;
 pub mod overlay;
+pub mod panels;
 pub mod scan;
 pub mod view;
 

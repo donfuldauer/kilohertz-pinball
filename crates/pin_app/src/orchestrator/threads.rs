@@ -4,11 +4,11 @@
 //! haptics → SSF exciter mix, the 7.1 mix into an
 //! [`AudioSink`]: a device, an offline recording or the null sink) and I/O
 //! (a placeholder that parks until shutdown). The main thread stays the SDL
-//! pump (D6) and only talks to these threads through rings, the triple
+//! pump and only talks to these threads through rings, the triple
 //! buffer and the atomics in [`OrchestratorStats`].
 //!
 //! After a GPU device loss the render thread rebuilds its table presenter
-//! (#133, SPEC §4 Subphase 1.4 / 6.0): it counts the loss
+//! (#133): it counts the loss
 //! ([`StatsSnapshot::device_losses`]), dissolves the dead presenter into
 //! its surfaces ([`AppSurfaces::into_sources`]), drops the dead context and
 //! builds a new one on the same `wgpu::Instance` with the same options and
@@ -25,7 +25,7 @@
 //! failure the thread stops presenting and sets
 //! [`StatsSnapshot::gpu_error`].
 //!
-//! Camera (issue #101, SPEC §7.2 REQ-CAM-002, REQ-CAM-006): with
+//! Camera (issue #101): with
 //! [`RenderConfig::camera_select`] and a table, the render thread drives
 //! the PBR playfield through a [`CameraRig`] (built from the table's plan
 //! bounds and pitch and, until a table supplies its own cabinet, the default
@@ -82,7 +82,7 @@ pub fn monotonic_now_ns() -> u64 {
 
 pub use super::view::{FLIPPER_LINE_COLOR, default_ball_radius};
 
-/// What a window's `CloseRequested` does (DECISIONS "1.4 — close policy").
+/// What a window's `CloseRequested` does.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum ClosePolicy {
     /// Closing the playfield window (plan index 0) quits; closing a
@@ -166,17 +166,17 @@ pub struct RenderConfig {
     /// over the playfield (table or debug view), refreshed every
     /// [`HUD_REFRESH_NS`]. `None` (default): no HUD, frames unchanged.
     pub hud: Option<ProfilerReader>,
-    /// The latency trace's frame writer (`--latency-trace`, REQ-LAT-003):
+    /// The latency trace's frame writer (`--latency-trace`):
     /// every presented frame's snapshot tick and present time are recorded
     /// ([`FrameTraceWriter::presented`]). `None` (default): nothing.
     pub latency_trace: Option<FrameTraceWriter>,
-    /// The in-game menu (issue #84, REQ-VIEW-006): the render thread takes
+    /// The in-game menu (issue #84): the render thread takes
     /// the latest state the main thread published and, while the menu is
     /// open, paints it over the playfield (table or debug view) with a
     /// [`MenuOverlay`](crate::ui::MenuOverlay). `None` (default), or a
     /// closed menu: frames unchanged.
     pub menu: Option<crate::ui::MenuShare>,
-    /// The playfield camera selection (issue #101, SPEC §7.2 REQ-CAM-002):
+    /// The playfield camera selection (issue #101):
     /// `Some` makes the render thread draw a loaded table through a
     /// [`CameraRig`] and switch it to each preset the main thread
     /// [`select`](CameraShare::select)s (put the initial preset in before
@@ -242,7 +242,7 @@ pub struct AudioConfig {
     /// ([`table_audio`](super::table_audio)).
     pub samples: Vec<RegisteredSound>,
     /// The table's streamed music tracks ([`table_audio`](super::table_audio)),
-    /// registered with the mixer once, before the first block (SPEC §4 3.3).
+    /// registered with the mixer once, before the first block.
     pub streams: Vec<(pin_core::SoundId, pin_audio::mixer::StreamedTrack)>,
     /// Where the 7.1 blocks go; `None` = [`NullSink`].
     pub sink: Option<Box<dyn AudioSink>>,
@@ -315,8 +315,8 @@ impl Default for RenderConfig {
 }
 
 /// A latest-wins mailbox carrying the selected playfield camera preset from
-/// the main thread to the render thread (issue #101, SPEC §7.2
-/// REQ-CAM-002). Selections are absolute, so only the newest matters: a
+/// the main thread to the render thread (issue #101). Selections are absolute, so only the newest
+/// matters: a
 /// [`select`](Self::select) replaces an untaken one. Cheap to clone; every
 /// clone is the same slot. The mutex is held only to swap an `Option` and
 /// is locked by the main and render threads only, never by the sim thread
@@ -494,15 +494,15 @@ pub struct ThreadsConfig {
     /// The profiler's sim-loop writer (7.1 hook 2): the sim thread runs its
     /// ticks with [`SimLoop::run_ticks_profiled`] on
     /// [`now_ns`](Self::now_ns), recording each coil-driving input's latency
-    /// from its raw SDL stamp to the start of the tick that applies it
-    /// (REQ-LAT-005), and after every batch of ticks publishes
+    /// from its raw SDL stamp to the start of the tick that applies it, and after every batch of
+    /// ticks publishes
     /// [`SimLoop::input_overflow_ticks`] into it (one relaxed atomic
     /// store). Pair it with a step that does not record input latency
     /// itself ([`ProfiledSim::tick_time_only`], as
     /// [`with_profiled_sim`](Self::with_profiled_sim) does). `None`
     /// (default): not profiled.
     pub loop_profiler: Option<LoopProfiler>,
-    /// The latency trace's sim writer (`--latency-trace`, REQ-LAT-003),
+    /// The latency trace's sim writer (`--latency-trace`),
     /// installed on the sim loop ([`SimLoop::set_latency_trace`]).
     /// `None` (default): nothing is recorded.
     pub latency_trace: Option<SimTraceWriter>,
@@ -539,7 +539,7 @@ impl ThreadsConfig {
     /// `SDL_GetTicksNS`). The loop writer goes to the sim thread
     /// ([`loop_profiler`](Self::loop_profiler)), which records each input's
     /// latency from its raw SDL stamp, also for a stamp before the loop's
-    /// epoch (REQ-LAT-005, [`SimLoop::run_ticks_profiled`]), and the GPU
+    /// epoch ([`SimLoop::run_ticks_profiled`]), and the GPU
     /// frame-time writer goes to the render thread
     /// ([`RenderConfig::present_profiler`]). Returns the config and the
     /// profiler's reader (clone it for the HUD, [`RenderConfig::hud`]).
@@ -1222,7 +1222,7 @@ fn park_until(shutdown: &AtomicBool) {
 }
 
 /// Publishes the loop's input-overflow tick total into `profiler` (7.1
-/// hook 2): one relaxed atomic store, no allocation, lock or I/O (D5).
+/// hook 2): one relaxed atomic store, no allocation, lock or I/O.
 pub(super) fn publish_input_overflow<S: SimStep>(
     sim_loop: &SimLoop<S>,
     profiler: Option<&mut LoopProfiler>,
@@ -1234,13 +1234,13 @@ pub(super) fn publish_input_overflow<S: SimStep>(
 
 /// The real-time sim loop: accumulator timing with the catch-up cap, dropped
 /// ticks shift simulated time, hybrid sleep + spin until the next tick. No
-/// allocation, lock or I/O per tick (D5). With a `loop_profiler`, the ticks
+/// allocation, lock or I/O per tick. With a `loop_profiler`, the ticks
 /// run with [`SimLoop::run_ticks_profiled`] on `now_ns` (input latency from
-/// the raw SDL stamps, REQ-LAT-005) and the input-overflow tick total is
+/// the raw SDL stamps) and the input-overflow tick total is
 /// published after every batch of ticks ([`publish_input_overflow`]). Each
 /// wake runs its due ticks in one `run_ticks` call: that call is the
 /// scheduler batch the latency trace's stall window is bounded by
-/// ([`SimTraceWriter::begin_tick`], REQ-LAT-004).
+/// ([`SimTraceWriter::begin_tick`]).
 fn sim_thread<S: SimStep>(
     mut sim_loop: SimLoop<S>,
     now_ns: fn() -> u64,
@@ -1426,7 +1426,7 @@ fn rebuild_attempt_line(n: u32, result: &Result<(), String>) -> String {
 
 /// How the render thread's GPU context is (re)built: kept for a rebuild
 /// after a device loss, so the new context gets the same options and
-/// features (ray queries stay off in the app, D33: `wanted` is empty).
+/// features (ray queries stay off in the app: `wanted` is empty).
 #[derive(Copy, Clone, Debug)]
 struct GpuInputs {
     options: GpuOptions,
@@ -1489,8 +1489,7 @@ fn debug_set_recovery(set: SurfaceSet) -> SurfaceRecovery {
 }
 
 /// Whether a rebuild after one device loss must recreate the surfaces
-/// first (#239, KP-112; DECISIONS "#239 KP-112 — surfaces are recreated for
-/// a DX12 or Vulkan rebuild"): on DX12 and Vulkan a reused surface keeps a
+/// first (#239, KP-112): on DX12 and Vulkan a reused surface keeps a
 /// swap chain bound to the dead device, so the surfaces are recreated, once
 /// per loss (a later attempt reuses the recreated ones). Metal and other
 /// backends reuse the surfaces.
@@ -1600,12 +1599,10 @@ fn recreate_sources(
 /// Longest blocking wait, per wait, after a forced `Device::destroy` for the
 /// queue to drain. wgpu queues the device-lost callback from device
 /// maintenance only once the destroyed device's queue is empty, so the
-/// in-flight submissions must finish first (see DECISIONS "#239 KP-112 —
-/// forced loss waits for the queue"). A wait (`submission_index: None`)
+/// in-flight submissions must finish first. A wait (`submission_index: None`)
 /// only covers the submissions registered when it started, so a presenter
 /// thread's submit that raced the destroy can outlive it: the wait is
-/// repeated, at most [`FORCED_LOSS_WAITS`] times (DECISIONS "devloss-flake
-/// — forced loss waits until the callback is delivered").
+/// repeated, at most [`FORCED_LOSS_WAITS`] times.
 const FORCED_LOSS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Most [`FORCED_LOSS_WAIT`] waits after a forced `Device::destroy` while
@@ -2150,7 +2147,7 @@ fn resume_table_timing(
     }
 }
 
-/// The HUD's rate lines from the orchestrator's counters (REQ-LAT-003):
+/// The HUD's rate lines from the orchestrator's counters:
 /// cumulative dropped ticks and the presented frames per second measured by
 /// `fps` since its previous reading at `now_ns`.
 fn hud_rates(fps: &mut FrameRateMeter, stats: &OrchestratorStats, now_ns: u64) -> HudRates {
@@ -2162,7 +2159,7 @@ fn hud_rates(fps: &mut FrameRateMeter, stats: &OrchestratorStats, now_ns: u64) -
 
 /// The render thread's HUD refresh: when `feed` refreshes (at most once per
 /// [`HUD_REFRESH_NS`]), its profiler lines followed by the rate lines
-/// ([`hud_rate_lines`]: presented fps, dropped ticks; REQ-LAT-003). `None`
+/// ([`hud_rate_lines`]: presented fps, dropped ticks). `None`
 /// without a feed or between refreshes (keep showing the previous lines).
 fn refresh_hud(
     feed: Option<&mut HudFeed>,
@@ -2212,7 +2209,7 @@ fn render_thread(
         ..table_render
     };
     let mut hud = hud.map(|r| HudFeed::new(r, HUD_REFRESH_NS));
-    // Presented fps between HUD refreshes (REQ-LAT-003).
+    // Presented fps between HUD refreshes.
     let mut fps = FrameRateMeter::new();
     // The debug view's profiler hooks (`None`: plain `SurfaceSet::render`).
     let mut debug_hooks: Option<DebugViewHooks> = None;
@@ -2225,7 +2222,7 @@ fn render_thread(
             let gi = GpuInputs {
                 options: g.options,
                 surface_options: g.surface_options,
-                // D33: ray-query reflections stay off in the app.
+                // Ray-query reflections stay off in the app.
                 wanted: wgpu::Features::empty(),
             };
             inputs = Some(gi);
@@ -2310,7 +2307,7 @@ fn render_thread(
         }
     }
     let mut lines = DebugLines::new(4096 + table_lines.len() + flippers.len());
-    // The snapshot latch (#149, REQ-LAT-001): read early at the top of each
+    // The snapshot latch (#149): read early at the top of each
     // iteration, then late by the table presenter just before it encodes
     // the playfield (after its acquire returned, and no earlier than
     // `LATE_LATCH_MIN_LAG` after the previous playfield present; the render
@@ -2544,7 +2541,7 @@ fn render_thread(
                     // immediately after the playfield `queue.present` returned
                     // (for a presenter-thread playfield, right after the
                     // hand-off), before a suboptimal surface is reconfigured and
-                    // before the other surfaces are drawn (REQ-LAT-003 present
+                    // before the other surfaces are drawn (present
                     // time), as on the table path. Without a trace the hook
                     // reads no clock.
                     let mut stamp = None;
@@ -2622,7 +2619,7 @@ fn render_thread(
                     // With a trace, the clock is read immediately after the
                     // playfield slot's queue.present returned, before a
                     // suboptimal surface is reconfigured and before the
-                    // backglass and score slots are drawn (REQ-LAT-003 present
+                    // backglass and score slots are drawn (present
                     // time).
                     let mut stamp = None;
                     // The late latch: the playfield re-reads the snapshot just
@@ -2732,7 +2729,7 @@ fn render_thread(
     drop(pending);
 }
 
-/// Drops a presenter at shutdown (#312, D19). A table presenter is first
+/// Drops a presenter at shutdown (#312). A table presenter is first
 /// dissolved with [`AppSurfaces::into_sources`], which stops and joins
 /// every presenter thread (bounded, `PRESENTER_JOIN_TIMEOUT`) while its
 /// surfaces are moved out, not dropped; the surfaces then drop after the
@@ -3046,7 +3043,7 @@ mod tests {
         }
     }
 
-    /// Gate 163 round 9 #1 (review thread 4703749444, REQ-VIEW-006): a
+    /// Gate 163 round 9 #1 (review thread 4703749444): a
     /// close queued before the render thread was stopped is recorded once
     /// the thread is joined, although its loop never popped it; the close
     /// policy still decides (deterministic: the loop never runs).
@@ -3068,11 +3065,10 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // #133 (KP-052): device-loss rebuild policy (SPEC §4 Subphase 1.4,
-    // 6.0, 5.4 item 4)
+    // #133 (KP-052): device-loss rebuild policy
     // -----------------------------------------------------------------
 
-    /// SPEC §4 Subphase 6.0 / #133: a loss is counted once, then at most
+    /// #133: a loss is counted once, then at most
     /// `MAX_DEVICE_REBUILD_ATTEMPTS` attempts, then the policy gives up
     /// for good (no further attempt, no further count).
     #[test]
@@ -3183,7 +3179,7 @@ mod tests {
         assert_eq!((kept, lost.len(), note), (vec![1, 2], 0, None));
     }
 
-    /// SPEC §4 Subphase 1.4 d.1 (#232): the windows a dissolved debug view
+    /// D.1 (#232): the windows a dissolved debug view
     /// could not hand back become unrecovered windows with their guards, in
     /// order, so the rebuild of the debug presenter fails naming them; an
     /// empty list leaves nothing unrecovered.
@@ -3258,7 +3254,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// Subphase 6.0 deliverable 1
     /// (#313): the per-window present counters start at zero, index
     /// Playfield 0, Backglass 1, Score 2, and `presented_for` reads the
     /// entry of its role.
@@ -3283,7 +3279,7 @@ mod tests {
         assert_eq!(OrchestratorStats::default().snapshot(), d);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// Subphase 6.0 deliverable 1
     /// (#313): direct presents add to their role and the snapshot mirrors
     /// them; a presenter-thread hand-off (a `Presented` status of a
     /// presenter-thread slot) adds nothing until the thread presents; the
@@ -3314,7 +3310,7 @@ mod tests {
         assert_eq!(st.snapshot().window_presented, [1, 5, 4]);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// Subphase 6.0 deliverable 1
     /// (#313): a rebuild banks the dissolved presenter threads' final
     /// totals (including frames presented after the last per-frame read),
     /// and the rebuilt presenter's fresh counters count on from the bank:
@@ -3346,7 +3342,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// SPEC §4 Subphase 6.0 deliverable 1 (#313): over any sequence of
+        /// #313: over any sequence of
         /// presenter lives (each thread total rising, read at arbitrary
         /// points, banked once with its final total), the per-window count
         /// never falls and ends equal to the sum of every presenter's final
@@ -3462,7 +3458,7 @@ mod tests {
         );
     }
 
-    /// #242 (SPEC §4 6.0 deliverable 1, D19): wgpu-core's device-removal
+    /// #242: wgpu-core's device-removal
     /// panic text, as `&str` and as `String`, is a device removal; an
     /// unrelated text or a non-string payload is not, unless the device
     /// reports lost after the unwind.
@@ -3543,10 +3539,10 @@ mod tests {
         assert_eq!(panic_text(&*joined), Some(UNRELATED_PANIC));
     }
 
-    /// REQ-VIEW-005. The render thread samples a level, not an edge.
+    /// The render thread samples a level, not an edge.
     /// A second device can hold Start through a keyboard release.
     #[test]
-    fn req_view_005_button_mask_tracks_holds_and_releases() {
+    fn button_mask_tracks_holds_and_releases() {
         use pin_core::input::CabinetInput::{Action, Start};
         let main = CameraShare::new();
         let renderer = main.buttons.clone();
@@ -3571,11 +3567,11 @@ mod tests {
     }
 
     /// #242 seam: distinct constants, `None` by default.
-    /// #101 SPEC §7.2 REQ-CAM-002: `CameraShare` is a latest-wins slot
+    /// #101: `CameraShare` is a latest-wins slot
     /// shared by its clones; `take` empties it; a poisoned mutex still
     /// works.
     #[test]
-    fn req_cam_002_camera_share_latest_wins() {
+    fn camera_share_latest_wins() {
         let s = CameraShare::new();
         assert_eq!(s.take(), None);
         s.select(CameraPreset::TopDown);
@@ -3649,11 +3645,11 @@ mod tests {
         );
     }
 
-    /// #101 REQ-CAM-002 / REQ-CAM-006: the render thread's selection
+    /// #101: the render thread's selection
     /// remembers the last preset (for a rebuilt presenter), reports each
     /// new selection once, and builds rigs on it from tick time only.
     #[test]
-    fn req_cam_002_camera_selection_remembers_the_preset() {
+    fn camera_selection_remembers_the_preset() {
         let share = CameraShare::new();
         let mut sel = CameraSelection::new(share.clone());
         assert_eq!(sel.poll(), None);
@@ -3747,7 +3743,7 @@ mod tests {
         }
     }
 
-    /// devloss-flake (SPEC §4 Subphase 1.4, #239, #242): the render loop
+    /// devloss-flake (#239, #242): the render loop
     /// skips the frame exactly while a forced loss is pending and its
     /// device-lost callback has not been delivered; with no forced loss
     /// pending, or once the callback set the flag, the frame runs as before
@@ -3832,7 +3828,7 @@ mod tests {
         /// Dispatches in [`submit_long_compute`]'s pass.
         const DISPATCHES: u32 = 16;
 
-        /// devloss-flake requirement 1 (SPEC §4 Subphase 1.4; #239, #242):
+        /// devloss-flake requirement 1 (#239, #242):
         /// the forced-loss routine delivers the device-lost callback even
         /// when its first wait does not cover the queued work (as when a
         /// presenter thread's submit registers after the wait read its

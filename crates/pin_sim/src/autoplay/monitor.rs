@@ -1171,7 +1171,7 @@ mod tests {
         mon.observe(sim);
     }
 
-    /// Issue #138 acceptance 1 (SPEC Subphase 2.9 shot coverage): all
+    /// Issue #138 acceptance 1 (shot coverage): all
     /// three switches on one ball credit the shot once.
     #[test]
     #[cfg(feature = "native-backends")]
@@ -1220,7 +1220,7 @@ mod tests {
     }
 
     /// The serve alone clears the progress (multiball: a ball added while
-    /// another is in play; DECISIONS.md "#138 KP-057 — shot progress").
+    /// another is in play).
     #[test]
     #[cfg(feature = "native-backends")]
     fn shot_progress_is_cleared_on_serve() {

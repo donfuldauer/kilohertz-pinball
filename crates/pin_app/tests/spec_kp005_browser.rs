@@ -1,5 +1,4 @@
-//! KP-005 (#85) black-box tests, REQ-VIEW-006 (SPEC section 7) and SPEC section 4
-//! Subphase 4.4 (directory scan, menu table-load lifecycle): the table browser
+//! KP-005 (#85) black-box tests, and (directory scan, menu table-load lifecycle): the table browser
 //! is wired into the app. Headless, simulated time, no sleeps: `recv()` blocks
 //! on the worker's reply and nothing asserts on wall-clock time.
 
@@ -100,9 +99,9 @@ fn load_on_worker(
     }
 }
 
-/// REQ-VIEW-006 req 1: directory resolution.
+/// Directory resolution.
 #[test]
-fn req_view_006_resolve_tables_dir() {
+fn tables_dir_is_configured_else_next_to_the_exe() {
     assert_eq!(TABLES_DIR_NAME, "tables");
     for (cfg, exe, want) in [
         (Some("/data/t"), "/opt/kp/kilohertz", "/data/t"),
@@ -121,9 +120,9 @@ fn req_view_006_resolve_tables_dir() {
     );
 }
 
-/// REQ-VIEW-006 req 1: `--table` skips the browser, anything else keeps it.
+/// `--table` skips the browser, anything else keeps it.
 #[test]
-fn req_view_006_browser_dir_respects_table_flag() {
+fn browser_dir_respects_table_flag() {
     let exe = Path::new("/opt/kp/kilohertz");
     let cfg = Path::new("/data/t");
     assert_eq!(browser_dir(&args(&["--table", "x.zip"]), None, exe), None);
@@ -156,9 +155,9 @@ fn req_view_006_browser_dir_respects_table_flag() {
     }
 }
 
-/// REQ-VIEW-006 req 2: the worker scans like `scan_tables`.
+/// The worker scans like `scan_tables`.
 #[test]
-fn req_view_006_scan_lists_bundles_on_the_worker() {
+fn scan_lists_bundles_on_the_worker() {
     let (dir, tmp) = populated("kp005_scan");
     let w = worker();
     let tables = scan_on_worker(&w, &dir);
@@ -184,9 +183,9 @@ fn req_view_006_scan_lists_bundles_on_the_worker() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 2: a missing directory is an empty scan, not a failure.
+/// A missing directory is an empty scan, not a failure.
 #[test]
-fn req_view_006_scan_missing_directory_is_empty() {
+fn scan_missing_directory_is_empty() {
     let tmp = temp_dir("kp005_nodir");
     let missing = tmp.join("nope");
     let w = worker();
@@ -196,9 +195,9 @@ fn req_view_006_scan_missing_directory_is_empty() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 3: a load returns a steppable table; two bundles differ by path.
+/// A load returns a steppable table; two bundles differ by path.
 #[test]
-fn req_view_006_load_on_worker_steps_in_simulated_time() {
+fn load_on_worker_steps_in_simulated_time() {
     let (dir, tmp) = populated("kp005_load");
     let w = worker();
     let a = dir.join("b_apex");
@@ -225,9 +224,9 @@ fn req_view_006_load_on_worker_steps_in_simulated_time() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 3: `load_app_table` and the worker agree on Ok/Err.
+/// `load_app_table` and the worker agree on Ok/Err.
 #[test]
-fn req_view_006_load_app_table_matches_worker() {
+fn load_app_table_matches_worker() {
     let (dir, tmp) = populated("kp005_direct");
     std::fs::write(dir.join("g.zip"), b"PK garbage").unwrap();
     let w = worker();
@@ -248,9 +247,9 @@ fn req_view_006_load_app_table_matches_worker() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 4: failures are reported with id/path and the worker survives.
+/// Failures are reported with id/path and the worker survives.
 #[test]
-fn req_view_006_load_failure_reports_and_worker_survives() {
+fn load_failure_reports_and_worker_survives() {
     let (dir, tmp) = populated("kp005_fail");
     std::fs::write(dir.join("garbage.zip"), b"PK not really a zip").unwrap();
     let w = worker();
@@ -268,9 +267,9 @@ fn req_view_006_load_failure_reports_and_worker_survives() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 5: N requests, N replies, in order; idle `try_recv` is None; drop joins.
+/// N requests, N replies, in order; idle `try_recv` is None; drop joins.
 #[test]
-fn req_view_006_replies_in_request_order_and_teardown() {
+fn replies_in_request_order_and_teardown() {
     let (dir, tmp) = populated("kp005_order");
     let w = worker();
     assert!(w.try_recv().is_none(), "idle worker has no reply");
@@ -322,9 +321,9 @@ fn controller(tag: &str) -> (MenuController, PathBuf, PathBuf, Vec<TableEntry>) 
     (c, cfg, tmp, tables)
 }
 
-/// REQ-VIEW-006 req 6: menu hand-off in browser mode.
+/// Menu hand-off in browser mode.
 #[test]
-fn req_view_006_menu_load_handoff_success() {
+fn menu_load_handoff_success() {
     let (mut c, _cfg, tmp, tables) = controller("kp005_menu_ok");
     c.set_browser_enabled(true);
     assert!(c.take_load_request().is_none(), "nothing requested yet");
@@ -361,9 +360,9 @@ fn req_view_006_menu_load_handoff_success() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 6: Down then Select picks the focused ready table.
+/// Down then Select picks the focused ready table.
 #[test]
-fn req_view_006_menu_down_select_requests_load() {
+fn menu_down_select_requests_load() {
     let (mut c, _cfg, tmp, _tables) = controller("kp005_menu_sel");
     c.set_browser_enabled(true);
     c.toggle(1, &mut sink());
@@ -398,10 +397,10 @@ fn req_view_006_menu_down_select_requests_load() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006: disabling the browser leaves no live request behind; an
+/// Disabling the browser leaves no live request behind; an
 /// untaken load fails with LOAD_NOT_WIRED and is republished.
 #[test]
-fn req_view_006_disable_clears_pending_requests() {
+fn disable_clears_pending_requests() {
     let (mut c, _cfg, tmp, tables) = controller("kp005_disable");
     c.set_browser_enabled(true);
     c.toggle(1, &mut sink());
@@ -428,9 +427,9 @@ fn req_view_006_disable_clears_pending_requests() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 6: a failed load keeps its text and leaves last_table alone.
+/// A failed load keeps its text and leaves last_table alone.
 #[test]
-fn req_view_006_menu_load_failure_keeps_text() {
+fn menu_load_failure_keeps_text() {
     let (mut c, _cfg, tmp, tables) = controller("kp005_menu_fail");
     c.set_browser_enabled(true);
     c.toggle(1, &mut sink());
@@ -451,9 +450,9 @@ fn req_view_006_menu_load_failure_keeps_text() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 6: rescan flag is set once per request.
+/// Rescan flag is set once per request.
 #[test]
-fn req_view_006_menu_rescan_request_once() {
+fn menu_rescan_request_once() {
     let (mut c, _cfg, tmp, _t) = controller("kp005_menu_rescan");
     c.set_browser_enabled(true);
     assert!(!c.take_rescan_request());
@@ -467,9 +466,9 @@ fn req_view_006_menu_rescan_request_once() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// REQ-VIEW-006 req 7 (and #84): without a browser a load answers LOAD_NOT_WIRED.
+/// Req 7 (and #84): without a browser a load answers LOAD_NOT_WIRED.
 #[test]
-fn req_view_006_menu_load_not_wired_by_default() {
+fn menu_load_not_wired_by_default() {
     let (mut c, _cfg, tmp, _t) = controller("kp005_menu_nowire");
     c.toggle(1, &mut sink());
     c.apply(MenuInput::LoadTable(0), 2, &mut sink());
@@ -494,9 +493,9 @@ fn req_view_006_menu_load_not_wired_by_default() {
     let _ = std::fs::remove_dir_all(tmp2);
 }
 
-/// REQ-VIEW-006 req 8: scan -> choose -> worker load -> finish -> persisted.
+/// Scan -> choose -> worker load -> finish -> persisted.
 #[test]
-fn req_view_006_end_to_end_headless_flow() {
+fn end_to_end_headless_flow() {
     let (dir, tmp) = populated("kp005_e2e");
     let cfg = tmp.join("config.toml");
     let (mut c, warnings) = MenuController::load(&cfg);
@@ -544,9 +543,9 @@ fn blob(state: &mut u64, max: usize) -> Vec<u8> {
     v
 }
 
-/// REQ-VIEW-006 req 9 (R11): bounded random bytes never panic or hang the worker.
+/// Req 9 (R11): bounded random bytes never panic or hang the worker.
 #[test]
-fn req_view_006_random_bytes_survive_scan_and_load() {
+fn random_bytes_survive_scan_and_load() {
     let tmp = temp_dir("kp005_fuzz");
     let dir = tmp.join(TABLES_DIR_NAME);
     std::fs::create_dir_all(&dir).unwrap();
@@ -613,9 +612,9 @@ fn shared_dir() -> &'static (PathBuf, PathBuf) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
-    /// REQ-VIEW-006 req 10: replies match the requests in count, order and kind.
+    /// Replies match the requests in count, order and kind.
     #[test]
-    fn req_view_006_prop_one_reply_per_request_in_order(kinds in prop::collection::vec(kind(), 1..8)) {
+    fn prop_one_reply_per_request_in_order(kinds in prop::collection::vec(kind(), 1..8)) {
         let (dir, tmp) = shared_dir();
         let w = worker();
         let path_for = |k: Kind| match k {

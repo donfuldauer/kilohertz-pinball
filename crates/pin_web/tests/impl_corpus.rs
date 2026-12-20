@@ -1,5 +1,5 @@
-//! #177 KP-083 implementer tests: the corpus helpers the module exports
-//! (REQ-WEB-005, REQ-WEB-006) give, natively, `pin_script`'s own reference
+//! #177 KP-083 implementer tests: the corpus helpers the module exports give, natively,
+//! `pin_script`'s own reference
 //! lines: the S2 79-case corpus, the S8 audit probes (run transcripts and
 //! the heap trace), the KP-072 budget edge and the 82-line Wasm corpus.
 //! The copied case data equals `pin_script`'s byte for byte.
@@ -66,9 +66,9 @@ fn corpus_copies_equal_pin_script_sources() {
     }
 }
 
-/// REQ-WEB-005: the 79 S2 corpus lines equal `pin_script`'s reference.
+/// The 79 S2 corpus lines equal `pin_script`'s reference.
 #[test]
-fn lua_corpus_equals_reference_79_lines_req_web_005() {
+fn lua_corpus_equals_reference_79_lines() {
     on_big_stack(|| {
         let got = corpus::lua_corpus();
         let want = String::from_utf8(ours("lua_outcomes.txt")).unwrap();
@@ -81,16 +81,16 @@ fn lua_corpus_equals_reference_79_lines_req_web_005() {
     });
 }
 
-/// The D45 per-tick budget caps five probes' single `on_tick` (as
+/// The per-tick budget caps five probes' single `on_tick` (as
 /// `pin_script`'s `spec_lua_platform::CAPPED`).
 const CAPPED: [&str; 5] = ["a_unpack_engine", "d_format", "h_sort", "i_misc", "j_api"];
 
-/// REQ-WEB-005, KHZ 33: every audit probe's line equals its reference
+/// KHZ 33: every audit probe's line equals its reference
 /// transcript (`golden/<probe>.run`, heap trace included); for the five
-/// probes D45 caps, the run ends as `pin_script`'s suite requires (`ok`,
+/// probes caps, the run ends as `pin_script`'s suite requires (`ok`,
 /// `ok`, then the budget fault, one fault, three empty queues' digest).
 #[test]
-fn audit_probes_equal_reference_transcripts_req_web_005() {
+fn audit_probes_equal_reference_transcripts() {
     on_big_stack(|| {
         let got = corpus::audit_probes();
         let lines: Vec<&str> = got.lines().collect();
@@ -120,9 +120,9 @@ fn audit_probes_equal_reference_transcripts_req_web_005() {
     });
 }
 
-/// REQ-WEB-005: the budget edge equals the native reference (KP-072).
+/// The budget edge equals the native reference (KP-072).
 #[test]
-fn budget_edge_equals_reference_req_web_005() {
+fn budget_edge_equals_reference() {
     on_big_stack(|| {
         assert_eq!(
             corpus::budget_edge(),
@@ -183,12 +183,12 @@ fn native_loader(
     )?)))
 }
 
-/// REQ-WEB-006, D10: the 82-line Wasm corpus (79 modules + 3 fuel
+/// The 82-line Wasm corpus (79 modules + 3 fuel
 /// boundaries) on wasmi equals the same lines on native wasmtime running
 /// the same instrumented module, line for line (load class, outcome per
 /// call, exact fuel per call, queue digest, host RNG, memory, scores).
 #[test]
-fn wasm_corpus_equals_native_82_lines_req_web_006() {
+fn wasm_corpus_equals_native_82_lines() {
     on_big_stack(|| {
         let got = wasm_corpus::wasm_corpus();
         let native = wasm_corpus::wasm_corpus_on(&native_loader);
@@ -204,7 +204,7 @@ fn wasm_corpus_equals_native_82_lines_req_web_006() {
             .map(|(a, b)| format!("wasmi  {a}\nnative {b}"))
             .collect();
         assert!(diffs.is_empty(), "{}", diffs.join("\n"));
-        // The documented externref refusal (DECISIONS #171 / #173).
+        // The documented externref refusal (#171 / #173).
         let ext = g
             .iter()
             .find(|l| l.starts_with("feat_reference_types "))

@@ -1,6 +1,6 @@
 # Spec fixtures for Subphase 2.9 (Independent Tester)
 
-Written from the 2.9 brief and PLAN Appendix A alone (black box).
+Written from the 2.9 brief and alone (black box).
 
 | Path | Purpose |
 | --- | --- |
@@ -22,7 +22,7 @@ serves every ball down the centre: through `top_opto` (y 850) then `mid_opto`
 game (auto-serve), each `trough_1` edge ends a ball; persist keys
 `game_state`, `ball_ticks`, `games_done`, `balls_served` expose the game to
 tests. The rules also increment the persist key `mode:frenzy` (declared last in each
-table) when the mode starts, the soak's mode-start signal (DECISIONS "2.9 — mode-start signal"); `mode_error.lua` errors first and does not. Declared switches: `top_opto`, `mid_opto`, `trough_1`,
+table) when the mode starts, the soak's mode-start signal; `mode_error.lua` errors first and does not. Declared switches: `top_opto`, `mid_opto`, `trough_1`,
 `lower_left_eos`, `lower_right_eos`, `bumper_1_ring`.
 
 ## Planted defects

@@ -80,7 +80,7 @@ fn write_review_images() {
         return;
     };
     // One context per process, never dropped while the process runs (Wave 5
-    // gate fix, as for the pin_render GPU tests: DECISIONS "Wave 5 gate fix").
+    // gate fix, as for the pin_render GPU tests).
     static GPU: std::sync::OnceLock<Option<pin_render::gpu::GpuContext>> =
         std::sync::OnceLock::new();
     let Some(gpu) = GPU

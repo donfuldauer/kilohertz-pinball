@@ -1,4 +1,4 @@
-//! GPU side of the shadows (#96 KP-016, REQ-VIS-004): the shadow uniform
+//! GPU side of the shadows (#96 KP-016): the shadow uniform
 //! of group 0 (binding 4), the shadow map or its 1×1 dummy (binding 5),
 //! the comparison sampler (binding 6), and the depth-only pipelines of the
 //! shadow pass. The maths lives in [`super::shadows`].
@@ -718,10 +718,10 @@ mod tests {
         assert_eq!(f.uniform.focus[1], 1.0 / 1024.0);
     }
 
-    /// REQ-VIS-004: everything off gives the all-zero flags the forward
+    /// Everything off gives the all-zero flags the forward
     /// shader tests once (byte-identical off).
     #[test]
-    fn req_vis_004_off_uniform_has_no_flags() {
+    fn off_uniform_has_no_flags() {
         let f = build_frame(&ShadowSettings::OFF, None, &[], true, 0, None);
         assert_eq!(f.uniform.flags, [0; 4]);
         assert!(f.pass.is_none());
@@ -739,7 +739,7 @@ mod tests {
         assert_eq!(f.uniform.flags[0], 0);
     }
 
-    /// REQ-VIS-004: the key light alone is an unshadowed directional
+    /// The key light alone is an unshadowed directional
     /// light; enabled with a map adds the map; spheres add the contact
     /// term (main pass only); probe faces get the unshadowed key light.
     /// Coat reflections need the contact spheres: the flag is set only
@@ -779,7 +779,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_004_flags_follow_settings() {
+    fn flags_follow_settings() {
         let k = key();
         let f = build_frame(&ShadowSettings::OFF, Some(&k), &[], true, 0, None);
         assert_eq!(f.uniform.flags[0], FLAG_KEY_LIGHT);

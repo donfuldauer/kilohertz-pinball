@@ -1,6 +1,6 @@
 # Parts kit II (issue #106, KP-025) spec-test base table, written by the
 # Independent Tester from the brief: the Parts kit I fixture (a copy of the
-# pin_assets Appendix A example bundle's references, a guide, a rollover,
+# pin_assets example bundle's references, a guide, a rollover,
 # a straight and a curved flipper) plus one `[[mechs]]` entry of every
 # MechKind (two VUKs: a scoop and a saucer), several with angle and size
 # overrides, and one `[[magnets]]` entry. Mechs stand clear of the layout's

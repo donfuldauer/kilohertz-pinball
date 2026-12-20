@@ -1,4 +1,4 @@
-//! Browser cabinet actions (REQ-WEB-019, REQ-WEB-021). The page maps physical
+//! Browser cabinet actions. The page maps physical
 //! sources to these names, then the fixed-step queue places the timestamp.
 
 use pin_core::{CabinetAxis, CabinetInput, InputEventKind};

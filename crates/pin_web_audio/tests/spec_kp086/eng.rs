@@ -1,5 +1,5 @@
 //! Thin safe wrapper over the brief's C ABI (`pwa_*`) for the KP-086 spec
-//! tests (REQ-WEB-022). Calls only the public `pub extern "C"` functions.
+//! tests. Calls only the public `pub extern "C"` functions.
 #![allow(dead_code)]
 
 use pin_web_audio::ffi::{

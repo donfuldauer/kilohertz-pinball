@@ -13,7 +13,7 @@
 //! All per-sample methods are allocation-free, take `&mut self`/`&self` only,
 //! and never propagate NaN (a NaN input is replaced by the previous input).
 //! Arithmetic is plain IEEE `f32` (no fast-math); the only transcendental
-//! function, the gain-curve power, uses `libm` (D9).
+//! function, the gain-curve power, uses `libm`.
 
 mod nudge;
 mod plunger;

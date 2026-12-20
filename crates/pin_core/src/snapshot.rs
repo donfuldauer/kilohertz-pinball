@@ -1,4 +1,4 @@
-//! The per-tick frame state published by the sim thread (§2.2 step 6, D7).
+//! The per-tick frame state published by the sim thread (§2.2 step 6).
 //!
 //! `FrameStateSnapshot` is `Copy` and fixed-capacity so it can travel through a
 //! [`TripleBuffer`](crate::TripleBuffer) without allocating. All quantities are SI
@@ -63,8 +63,7 @@ pub struct FlipperState {
     pub angular_velocity_rad_s: f32,
     /// Zipper slide offset along the slide axis, metres (0 = home).
     pub zipper_offset_m: f32,
-    /// Whether this flipper's coil is energised during the tick this snapshot ends (CR-016,
-    /// SPEC §7.5 REQ-LAT-005).
+    /// Whether this flipper's coil is energised during the tick this snapshot ends (CR-016).
     ///
     /// `true` while a staging-button or script command, or a Thing Flip schedule, holds the
     /// coil on: the simulation's flipper set reports the coil energised after that tick's
@@ -120,7 +119,7 @@ pub struct FrameStateSnapshot {
     /// [`MAX_DYNAMIC_MESHES`] (64). A table with more than 64 mechs has its extra mechs (those
     /// after the 64th, in `table.toml` order) unpublished; a renderer draws them at rest.
     pub dynamic_mesh_count: u8,
-    /// Dynamic mesh transforms (normative slot convention, REQ-VIS-002).
+    /// Dynamic mesh transforms (normative slot convention).
     ///
     /// Status: the convention below is normative for publishers. The production simulation
     /// publishes the slots (work-unit #103, KP-023): one slot per `[[mechs]]` entry, in
@@ -272,10 +271,10 @@ mod tests {
         assert_eq!(s.dynamic_meshes().len(), MAX_DYNAMIC_MESHES);
     }
 
-    /// CR-016, SPEC §7.5 REQ-LAT-005: `coil_energised` defaults to false and survives
+    /// CR-016: `coil_energised` defaults to false and survives
     /// `push_flipper`, a copy and a triple-buffer round trip.
     #[test]
-    fn req_lat_005_coil_energised_default_push_copy_and_triple_buffer() {
+    fn coil_energised_default_push_copy_and_triple_buffer() {
         assert!(!FlipperState::default().coil_energised);
         let mut s = FrameStateSnapshot::default();
         assert!(s.flippers.iter().all(|f| !f.coil_energised));

@@ -1,5 +1,5 @@
 //! Subphase 2.5 spec tests (Independent Tester): the fixed tick order of
-//! PLAN §2.2 as seen from outside.
+//! as seen from outside.
 //!
 //! 1. drain inputs, update cabinet switches
 //! 2. deliver last tick's edges, then on_tick

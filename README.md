@@ -8,7 +8,7 @@ The desktop and [browser](#browser-version) builds include eight playable games 
 
 ## Overview
 
-The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.md`; its section, subphase and decision numbers are unchanged) and was built by autonomous coding agents in 10 waves (0 to 9), with one human setup step before the run and one acceptance step after it. Further work is planned as GitHub issues (see [Development process](#development-process)). Key design points (SPEC sections 1, 2.2 and 2.4):
+The engine was built by autonomous coding agents in 10 waves (0 to 9), with one human setup step before the run and one acceptance step after it. Further work is planned as GitHub issues, each stating its own requirements (see [Development process](#development-process)). Key design points:
 
 - **Language and platform layer:** Rust 2024 workspace (toolchain pinned to 1.97.0); SDL3 for windows, display enumeration, input events and audio output.
 - **Simulation:** 1,000 Hz fixed timestep (1 ms) on a dedicated sim thread with an accumulator that catches up at most 8 ticks. The render thread reads the latest snapshot through a lock-free triple buffer. Fixed tick order: drain input, scripts, host commands, physics, switch and haptic edges, publish snapshot. No allocation, locks or file I/O inside `step_1ms()`.
@@ -42,17 +42,17 @@ The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.m
 | `tables/greybox/` | Milestone M1 grey-box table: `table.toml`, `layout.toml`, `rules.lua`, backglass and display scenes, `build.sh` to assemble a bundle. See [`tables/greybox/README.md`](tables/greybox/README.md). |
 | `tests/spec_ci/` | Standalone crate that checks `.github/workflows/*.yml` conform to the CI spec and guards the proptest workaround. |
 | `tools/dof_bridge/` | Windows-only .NET 8 companion that turns UDP telemetry into DirectOutput Framework updates. |
-| `scripts/` | Gate runners [`gate_a1.sh`](scripts/gate_a1.sh) and [`gate_a2.sh`](scripts/gate_a2.sh), release packaging (`package.py`), the acceptance-checklist generator (`human_acceptance.py`) and the plan traceability check (`req_coverage.py`). See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md). |
+| `scripts/` | Gate runners [`gate_a1.sh`](scripts/gate_a1.sh) and [`gate_a2.sh`](scripts/gate_a2.sh) and release packaging (`package.py`). See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md). |
 | `third_party/` | Vendored `lua-src` (Lua 5.4.9) and `lewton` (Ogg Vorbis) with Kilohertz hardening patches (`KHZ_PATCHES.md` in each). |
-| `physics_defaults.toml` | Global physics tunables (SPEC Appendix C); data-only tuning happens here. |
+| `physics_defaults.toml` | Global physics tunables; data-only tuning happens here. |
 | `versions.toml` | Dependency pins and toolchain version produced by the Subphase 0.1 spikes. |
 | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/`, `.claude/` | Agent instructions, custom subagents, skills and Claude Code settings for both Claude Code and Gemini / Antigravity (see [Development process](#development-process)). |
-| `docs/` | Specification, process, development guide, decision and run logs, authoring guide, protocol and threat model (see [Development process](#development-process)). |
+| `docs/` | Process, development guide, authoring guide, protocol and threat model (see [Development process](#development-process)). |
 | `.github/` | Workflows (`ci.yml`, `release.yml`, `rules-wasm.yml`, `soak.yml`, `spikes.yml`; see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) "CI"), the `work-unit` issue template and the pull request template. |
 
 ## Implemented
 
-Source: [`docs/RUN_LOG.md`](docs/RUN_LOG.md) (reviewer and verifier pass rows, wave gate rows), the git history and the code in `crates/`. Subphase IDs and names follow SPEC section 4; the wave-by-wave record is the run log.
+Source: the git history and the code in `crates/`.
 
 | Wave | Subphases | Status |
 |---|---|---|
@@ -71,7 +71,7 @@ Source: [`docs/RUN_LOG.md`](docs/RUN_LOG.md) (reviewer and verifier pass rows, w
 
 Post-wave fixes recorded in the run log (all merged to `main`):
 
-- **w7pre process and docs:** decision and queue entries become one file per unit under `docs/decisions/` and `docs/queue/` (D41, superseded on 2026-11-20 by one decision log and a P8-only human queue, `docs/PROCESS.md` P1); main-branch CI runs are no longer cancelled; the Fable-allowance ask rule (D42); [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) with accepted risk TM-1 (fix-13, PR #47); telemetry session-id deferral in [`docs/TELEMETRY_PROTOCOL.md`](docs/TELEMETRY_PROTOCOL.md) (fix-12, PR #46).
+- **w7pre process and docs:** main-branch CI runs are no longer cancelled; the Fable-allowance ask rule; [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) with accepted risk TM-1 (fix-13, PR #47); telemetry session-id deferral in [`docs/TELEMETRY_PROTOCOL.md`](docs/TELEMETRY_PROTOCOL.md) (fix-12, PR #46).
 - **w7pre tests and tables:** proptest/f32 workaround tripwire in `tests/spec_ci`; geometric Banana bat-pose test; grey-box below-deck catch gaps closed; queue rulings on VUK scatter, backbox escape box and ramp corner-clip limit.
 - **fix-10 (PR #50):** sRGB-correct display-layer blending through `LayerTarget` / `LayerCompositor` in `pin_render`, wired into the `pin_app` presenter.
 - **fix-11 (PR #49):** telemetry ring capacity clamped to a safe minimum with a best-effort warning.
@@ -82,10 +82,10 @@ Post-wave fixes recorded in the run log (all merged to `main`):
 
 The plan is the set of GitHub issues labelled `work-unit`, one issue per pull request, grouped under two tracking issues:
 
-- [**M1 — Play experience (#79)**](https://github.com/donfuldauer/kilohertz-pinball/issues/79): what the owner's first final-acceptance session found (SPEC section 7): a perspective 3D view of a whole machine with its cabinet and backbox, camera presets, every part drawn where the simulation has it, flipper response within two display frames, feel defaults in the middle of their windows, the three tables redesigned, and Gate A3 (the play-experience gate in the real windowed app). Final human acceptance is repeated after M1.
+- [**M1 — Play experience (#79)**](https://github.com/donfuldauer/kilohertz-pinball/issues/79): what the owner's first final-acceptance session found: a perspective 3D view of a whole machine with its cabinet and backbox, camera presets, every part drawn where the simulation has it, flipper response within two display frames, feel defaults in the middle of their windows, the three tables redesigned, and Gate A3 (the play-experience gate in the real windowed app). Final human acceptance is repeated after M1.
 - [**M2 — Backlog (#80)**](https://github.com/donfuldauer/kilohertz-pinball/issues/80): deferred work carried over from the old human queue.
 
-Each issue lists its dependencies, SPEC requirements, deliverables, acceptance criteria and owned paths. Items only a person can do (repository settings, hardware checks, real assets, publishing a release, licensing, SPEC edits) are the open `P8` lines in [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md).
+Each issue lists its dependencies, its requirements in plain words, deliverables, acceptance criteria and owned paths. Items only a person can do (repository settings, hardware checks, real assets, publishing a release, licensing) are the open issues labelled `human`.
 
 ## Browser version
 
@@ -144,7 +144,7 @@ and selected parsers for modules, models, images, archives and fonts use
 `opt-level="z"`. See `scripts/web/build_web.sh` for the package list.
 Simulation, the render loop, audio and rules execution keep the standard
 release settings.
-The same module checks enforce the 3 MiB WebGL2 and 2.5 MiB WebGPU Brotli
+The same module checks enforce the 3.5 MiB WebGL2 and 3.0 MiB WebGPU Brotli
 limits on every build.
 
 The player tries WebGPU first on Chrome/Edge 113+, Firefox 141+ on Windows
@@ -243,7 +243,7 @@ The project is built by AI coding agents under [`docs/PROCESS.md`](docs/PROCESS.
 - **Starting work:** open a Claude Code or Gemini / Antigravity session on this repository and say "Start work on issue #N" (the `work-issue` skill: it checks the issue's dependencies are merged, routes the work through the agents, opens a pull request that closes the issue, drives the review and merges). "Start work on the next ready issue" picks the next one in plan order; the `run-plan` skill works through every ready issue.
 - **Instructions:** [`AGENTS.md`](AGENTS.md) is the canonical agent instruction file, imported by [`CLAUDE.md`](CLAUDE.md) (Claude Code) and [`GEMINI.md`](GEMINI.md) (Gemini CLI and Antigravity).
 - **Model routing (P4):** every unit of work goes through the `work-classifier` agent, which picks a model tier (Haiku 5.5 / Sonnet 5.5 / Opus 5.5 / Fable 5.2 in Claude Code; Flash-Lite / Flash / Pro / T3 escalation in Gemini / Antigravity); a triage fast path handles trivial items.
-- **Agents and skills (P5):** `.claude/agents/` holds the canonical role prompts for `work-classifier`, `task-executor` (Implementer, Independent Tester and Fixer roles), `work-verifier` and `issue-investigator`, and `.agents/agents/` provides Antigravity custom subagent definitions forwarding to them. Likewise, `.claude/skills/` holds `work-issue`, `run-plan`, `plan-from-spec` and `triage`, with Gemini / Antigravity adapters in `.agents/skills/` plus the Gemini / Antigravity-specific `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`). Agents record their judgement calls in `docs/DECISIONS.md`; only items a person must do go to `docs/HUMAN_QUEUE.md`.
+- **Agents and skills (P5):** `.claude/agents/` holds the canonical role prompts for `work-classifier`, `task-executor` (Implementer, Independent Tester and Fixer roles), `work-verifier` and `issue-investigator`, and `.agents/agents/` provides Antigravity custom subagent definitions forwarding to them. Likewise, `.claude/skills/` holds `work-issue`, `run-plan`, `plan-from-request` and `triage`, with Gemini / Antigravity adapters in `.agents/skills/` plus the Gemini / Antigravity-specific `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`). Agents record their judgement calls in the PR description and an issue comment; actions only a person can carry out are filed as `human` issues.
 - **Pull requests (P6):** every change is a PR against `main`, gated by tests, `work-verifier`, and the required `pr-checks` check. Routine PRs get no code review; CodeRabbit reviews cumulatively only when an issue completes a phase or milestone, on a review-only gate review PR covering every change since the previous gate. Agents do not review their own code.
 - **Claude Code settings:** `.claude/settings.json` holds the shared sandbox and permission defaults; put personal overrides in `.claude/settings.local.json`, which is git-ignored. `gh` and git over ssh run outside the sandbox (read-only `gh` commands in the allow list run without a prompt; anything else asks) because `~/.ssh` and `~/.config/gh` are deliberately unreadable inside it. History-rewriting, branch-deleting and release commands (`git reset`, `git rebase`, `git tag`, `git branch -D`, `git clean`, force and mirror pushes, pushes that delete a remote branch or tag, `gh pr close`, `gh release`) always ask, even in Auto mode and with git global options such as `-C <dir>` before the subcommand; commits, pushes, merges and `gh api` searches do not, so the `work-issue` and `run-plan` skills can run unattended.
 - **Gemini / Antigravity setup:** Antigravity reads `AGENTS.md`, `.agents/agents/` and `.agents/skills/` automatically; in Antigravity environments that do not auto-load `.agents/agents/`, register each role with `define_subagent` and invoke it with `invoke_subagent`. Gemini CLI reads `GEMINI.md` and `.agents/skills/` (it does not discover `.agents/agents/`; see [`GEMINI.md`](GEMINI.md) for the standalone Gemini CLI workflow). Antigravity stores user settings in `~/.gemini/config/`; Gemini CLI uses `~/.gemini/settings.json` for user settings and `.gemini/settings.json` for project settings (`.gemini/settings.json` is git-ignored so personal project overrides stay out of Git). GitHub actions use the GitHub MCP tools when configured or the `gh` CLI when connected via the Antigravity GitHub plugin. Unlike Claude Code cloud sessions, Antigravity does not have built-in PR auto-fix or GitHub-webhook subscriptions; use the `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`), `/schedule`, a polling `/automation` job, or `/goal` to schedule non-blocking check-ins and drive CodeRabbit reviews to approval.
@@ -251,14 +251,9 @@ The project is built by AI coding agents under [`docs/PROCESS.md`](docs/PROCESS.
 
 | Document | Contents |
 |---|---|
-| [`docs/SPEC.md`](docs/SPEC.md) | The normative specification: architecture decisions, thread model, contracts, component specifications, presentation requirements, appendices. |
 | [`docs/PROCESS.md`](docs/PROCESS.md) | How work is done: sources of truth, rules, model routing, agents, review and merge, failure policy. |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Toolchain, agent environment, workspace map, commands, CI, coverage floors, gate scripts, contract owners. |
 | [`docs/BRIEF_TEMPLATE.md`](docs/BRIEF_TEMPLATE.md) | The delegation brief every agent receives. |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Every decision an agent or the owner made, with rationale. |
-| [`docs/RUN_LOG.md`](docs/RUN_LOG.md) | Every work attempt, review round, gate result and merge. |
-| [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md) | Actions only a person can carry out. Agents make every decision. |
-| [`docs/HUMAN_ACCEPTANCE.md`](docs/HUMAN_ACCEPTANCE.md) | The final human acceptance checklist (generated). |
 | [`docs/CUSTOM_PARTS.md`](docs/CUSTOM_PARTS.md) | Customize parts, import models, compare surface, spring and multi-axis mounts, score hits, level the cabinet and tune the tilt bob with Sky Deck. |
 | [`docs/CAD.md`](docs/CAD.md) | Export the built playfield to DXF and inspect dimensions and spring travel in a CSV inventory. |
 | [`docs/AUTHORING.md`](docs/AUTHORING.md) | How to author tables with `layout.toml` and `pin_tablegen`. |

@@ -1,5 +1,5 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167), REQ-WEB-005 (SPEC §4 Phase 9), SPEC §3.4: KHZ 30, 32 and 36
+//! KP-073 (#167): KHZ 30, 32 and 36
 //! change how numbers become text, how hex numerals are read and which library
 //! computes the transcendental functions, but not what any of it costs. The
 //! budget charges of patch 15 (number -> string: 256 for a float, 16 for an
@@ -139,10 +139,10 @@ fn n_max(body: &str) -> u64 {
     ok
 }
 
-/// REQ-WEB-005, KHZ patches 5 and 15: the budget edge of each number <-> text
+/// KHZ patches 5 and 15: the budget edge of each number <-> text
 /// and math operation equals the value measured before KHZ 30/32/36.
 #[test]
-fn req_web_005_kp073_charges_are_unchanged() {
+fn kp073_charges_are_unchanged() {
     let mut mismatches = Vec::new();
     for (name, body, want) in OPS {
         let got = n_max(body);

@@ -642,7 +642,7 @@ mod tests {
         all
     }
 
-    /// SPEC §4 Subphase 3.3 (#227): mono voices on every bus, with gains,
+    /// #227: mono voices on every bus, with gains,
     /// a callout duck, master gain and clipping, mix bit-identically to the
     /// same frames stored as duplicated stereo.
     #[test]
@@ -717,7 +717,7 @@ mod tests {
         assert_eq!(a.active_voices(Bus::Callout), 0);
     }
 
-    /// SPEC §4 Subphase 3.3 (#227): the SSF roll loop built from a mono
+    /// #227: the SSF roll loop built from a mono
     /// sample renders bit-identically to one built from its duplicated
     /// stereo copy.
     #[test]

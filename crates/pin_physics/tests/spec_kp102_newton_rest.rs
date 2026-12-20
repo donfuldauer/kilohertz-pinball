@@ -1,5 +1,5 @@
-//! KP-102 / SPEC §3 (physics) and Subphase 2.2 deliverable 4 ("Captive Newton
-//! balls constrained to a 1D spline"); REQ-VIS-002 shows the effect, because
+//! KP-102 / (physics) and Subphase 2.2 deliverable 4 ("Captive Newton
+//! balls constrained to a 1D spline"); shows the effect, because
 //! the cradle slot reports the drift.
 //!
 //! A captive Newton ball at rest on a pitched table must stay at rest, or

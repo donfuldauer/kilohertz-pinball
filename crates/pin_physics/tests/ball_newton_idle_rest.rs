@@ -1,7 +1,7 @@
 //! KP-102 (issue #211): a Newton captive ball nobody touches stays at rest on
-//! a pitched table (SPEC §3, Subphase 2.2 deliverable 4: "Captive Newton
+//! a pitched table (Subphase 2.2 deliverable 4: "Captive Newton
 //! balls constrained to a 1D spline"; the `newton_ball` cradle slot of
-//! REQ-VIS-002 reports any drift). SPEC basis: a ball at rest stays at rest.
+//! reports any drift). SPEC basis: a ball at rest stays at rest.
 //!
 //! Every case runs through [`BallSolver`] with the pitched gravity
 //! `pin_sim` sets, `(0, -g sin p, -g cos p)`, the default rolling resistance
@@ -73,7 +73,7 @@ fn run(s: &mut BallSolver, ticks: usize, mut each: impl FnMut(usize, &BallSolver
     }
 }
 
-/// SPEC §3 / Subphase 2.2, KP-102, requirement 3a: idle captive at the low
+/// Subphase 2.2, KP-102, requirement 3a: idle captive at the low
 /// end of a 6.5° table. For 10 s it stays within 1e-6 m of its start at
 /// every tick, and its path speed is at most 1e-6 m/s after tick 1.
 #[test]
@@ -94,7 +94,7 @@ fn idle_captive_at_the_low_end_stays_at_rest() {
     });
 }
 
-/// SPEC §3 / Subphase 2.2, KP-102, requirement 3c: the path reversed (angle
+/// Subphase 2.2, KP-102, requirement 3c: the path reversed (angle
 /// 270°): the low end is `t = max_t`, where the captive is placed; it stays
 /// within 1e-6 m for 10 s.
 #[test]
@@ -116,7 +116,7 @@ fn idle_captive_at_the_low_end_of_a_reversed_path_stays_at_rest() {
     });
 }
 
-/// SPEC §3 / Subphase 2.2, KP-102, requirement 3b: a captive placed halfway
+/// Subphase 2.2, KP-102, requirement 3b: a captive placed halfway
 /// up (t = 0.5) rolls down, bounces with the steel chain restitution and
 /// after 10 s is within 1e-6 m of the low end with |speed| <= 1e-3 m/s (at
 /// both orientations of the path).
@@ -145,7 +145,7 @@ fn captive_placed_higher_settles_at_the_low_end() {
     }
 }
 
-/// SPEC §3 / Subphase 2.2, KP-102, requirement 3d: a real impact still
+/// Subphase 2.2, KP-102, requirement 3d: a real impact still
 /// reflects. The captive at the low stop is struck outward at 1 m/s; each
 /// time it comes back it bounces off the low stop with `e` times its
 /// impact speed (to 1e-5 m/s), and it finishes at rest on the stop.
@@ -216,7 +216,7 @@ fn real_impact_at_the_low_stop_reflects_with_the_chain_restitution() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    /// SPEC §3 / Subphase 2.2, KP-102: on any pitch from 0 to 15°, an idle
+    /// Subphase 2.2, KP-102: on any pitch from 0 to 15°, an idle
     /// captive at the low stop of either path orientation never leaves it
     /// by more than 1e-6 m (2 s through the solver). The restitution sweep
     /// is in the `newton.rs` unit proptest (the solver binds the profile's).

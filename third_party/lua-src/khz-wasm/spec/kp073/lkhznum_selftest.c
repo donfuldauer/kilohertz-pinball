@@ -1,4 +1,4 @@
-/* KP-073 (#167), REQ-WEB-005, SPEC D10 KHZ 30: black-box self-test of the
+/* KP-073 (#167), KHZ 30: black-box self-test of the
  * hexadecimal numeral reader and the '%a' formatter of the vendored Lua
  * (third_party/lua-src/lua-5.4.9/lkhznum.c) against glibc.
  *

@@ -1,5 +1,5 @@
-//! KP-116 (#246), SPEC §4 Subphase 4.4 (input panel profile choice, table
-//! browser rescan) and REQ-VIEW-006: deferred findings of CodeRabbit
+//! KP-116 (#246), (input panel profile choice, table
+//! browser rescan): deferred findings of CodeRabbit
 //! gate-review round 14.
 //!
 //! (a) The input panel offers only profiles the keyboard can use: the auto
@@ -171,7 +171,7 @@ fn focus_profile_row(c: &mut MenuController) {
 
 // ------------------------------------------------------------ (a)
 
-/// REQ: SPEC §4 Subphase 4.4 deliverable 4 (input panel: profile); KP-116 (a).
+/// (input panel: profile); KP-116 (a).
 /// A fresh `MenuState` offers the auto profile first, then only profiles the
 /// keyboard router accepts; no gamepad-only built-in id appears (pre-fix the
 /// gamepad built-ins were offered and the router rejected them).
@@ -197,7 +197,7 @@ fn spec_4_4_fresh_menu_offers_only_keyboard_profiles() {
     }
 }
 
-/// REQ: SPEC §4 Subphase 4.4 deliverable 4; KP-116 (a). Cycling the input
+/// KP-116 (a). Cycling the input
 /// profile row in the running app's menu (`MenuController`, loaded from a
 /// fresh config) visits every offered profile and never a gamepad-only one;
 /// each value it settles on is accepted by the keyboard router.
@@ -228,7 +228,7 @@ fn spec_4_4_cycling_the_profile_row_never_lands_on_a_gamepad_profile() {
 
 // ------------------------------------------------------------ (b)
 
-/// REQ: SPEC §4 Subphase 4.4 (config.toml, input profile); KP-116 (b).
+/// (config.toml, input profile); KP-116 (b).
 /// A config naming a gamepad-only or unknown profile id still loads: no
 /// panic, the stored id is kept (in memory and on disk, also across a save of
 /// an unrelated change), no backup is made as if content were lost, and the
@@ -291,7 +291,7 @@ fn spec_4_4_unsupported_stored_profile_loads_with_auto_fallback() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// REQ: SPEC §4 Subphase 4.4, R11; KP-116 (b). Any stored profile id
+    /// R11; KP-116 (b). Any stored profile id
     /// (arbitrary text, TOML-escaped) loads without panicking; an id that is
     /// neither the auto profile nor a keyboard built-in is refused by the
     /// keyboard router (the caller keeps the auto profile).
@@ -422,7 +422,7 @@ impl Drop for App {
     }
 }
 
-/// REQ: SPEC §4 Subphase 4.4 (table browser rescan), REQ-VIEW-006; KP-116 (c).
+/// (table browser rescan); KP-116 (c).
 /// The rescan key is the R key and the rescan button is D-pad down; neither
 /// is the menu toggle.
 #[test]
@@ -439,7 +439,7 @@ fn spec_4_4_rescan_key_and_button_constants() {
     assert!(!is_menu_rescan_button(GamepadButton::DpadUp));
 }
 
-/// REQ: SPEC §4 Subphase 4.4 (table browser rescan), REQ-VIEW-006; KP-116 (c).
+/// (table browser rescan); KP-116 (c).
 /// With a table running and the menu open over it, the cabinet keyboard's R
 /// key reaches `MenuController` as `MenuInput::Rescan`: the forwarder returns
 /// `Translated::Ignored`, nothing reaches the simulation, and the app takes
@@ -481,7 +481,7 @@ fn spec_4_4_rescan_key_starts_one_scan_while_a_table_runs() {
     assert!(!app.take_rescan());
 }
 
-/// REQ: SPEC §4 Subphase 4.4 (table browser rescan), REQ-VIEW-006; KP-116 (c).
+/// (table browser rescan); KP-116 (c).
 /// The controller's rescan button (D-pad down) does the same with the menu
 /// open; mixed with the R key while a scan is queued, still one scan.
 #[test]
@@ -502,7 +502,7 @@ fn spec_4_4_rescan_button_starts_one_scan_while_a_table_runs() {
     assert!(!app.take_rescan(), "one scan for the queued requests");
 }
 
-/// REQ: SPEC §4 Subphase 4.4, REQ-VIEW-006; KP-116 (c). With the menu
+/// KP-116 (c). With the menu
 /// closed (the game has the controls) the rescan key and button go to the
 /// input router unchanged: no scan is asked for and the menu stays closed.
 #[test]

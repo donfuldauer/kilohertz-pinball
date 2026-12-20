@@ -1,4 +1,4 @@
-//! Unit tests of the parts kit (SPEC §7.4: REQ-VIS-001, REQ-VIS-006).
+//! Unit tests of the parts kit.
 
 use super::flipper::{banana_profile, capsule_profile, pose, rubber_band};
 use super::validate::{ball_diameter_m, spline_samples, validate_with_budget};
@@ -205,11 +205,11 @@ fn check_flipper(c: &FlipperConfig) {
     }
 }
 
-/// REQ-VIS-001 acceptance 1: straight capsules of several sizes (base
+/// Straight capsules of several sizes (base
 /// wider, equal and narrower than the tip), both mirror images, tilted
 /// normals, 9 angles, both zipper offsets.
 #[test]
-fn req_vis_001_straight_flipper_agrees_with_the_physics_bat() {
+fn straight_flipper_agrees_with_the_physics_bat() {
     for (shape, rest, sweep, normal, zip) in [
         (
             straight(76.0, 11.0, 6.5),
@@ -245,10 +245,10 @@ fn req_vis_001_straight_flipper_agrees_with_the_physics_bat() {
     }
 }
 
-/// REQ-VIS-001 acceptance 1: bananas of several arc radii, both signs of
+/// Bananas of several arc radii, both signs of
 /// `sweep_angle_deg` and `arc_sweep_deg`, both zipper offsets.
 #[test]
-fn req_vis_001_banana_flipper_agrees_with_the_physics_bat() {
+fn banana_flipper_agrees_with_the_physics_bat() {
     for (r, arc) in [(40.0, 30.0), (60.0, -20.0), (120.0, 25.0), (1000.0, -5.0)] {
         for (rest, sweep, zip) in [(-30.0, 50.0, Some([10.0, 0.0, 0.0])), (210.0, -50.0, None)] {
             check_flipper(&config(
@@ -262,10 +262,10 @@ fn req_vis_001_banana_flipper_agrees_with_the_physics_bat() {
     }
 }
 
-/// REQ-VIS-001: outlines are counter-clockwise and their triangles tile
+/// Outlines are counter-clockwise and their triangles tile
 /// them exactly once.
 #[test]
-fn req_vis_001_profiles_are_counter_clockwise_and_triangulated() {
+fn profiles_are_counter_clockwise_and_triangulated() {
     for p in [
         capsule_profile(0.076, 0.011, 0.0065),
         capsule_profile(0.06, 0.006, 0.01),
@@ -312,7 +312,7 @@ fn rubber_band_is_inside_the_bat() {
 
 /// `flipper_visual` refuses what the solver refuses, naming the field.
 #[test]
-fn req_vis_001_flipper_errors_name_the_field() {
+fn flipper_errors_name_the_field() {
     let ok = config(
         straight(76.0, 11.0, 6.5),
         -30.0,
@@ -582,12 +582,12 @@ fn names(r: &VisualReport) -> Vec<(VisualRule, String)> {
     r.errors.iter().map(|e| (e.rule, e.part.clone())).collect()
 }
 
-/// REQ-VIS-001, REQ-VIS-006, REQ-BUILD-005: the generator draws every
+/// The generator draws every
 /// covered part with the right extras, details stay inside the post
 /// radius, style heights move collider and visual alike, materials come
 /// from the library, and the bundle validates clean.
 #[test]
-fn req_vis_001_generator_draws_every_covered_part() {
+fn generator_draws_every_covered_part() {
     let (g, l) = kit_bundle("draws");
     let scene = &l.scene;
     let mut expected: Vec<String> = Vec::new();
@@ -734,14 +734,14 @@ fn req_vis_001_generator_draws_every_covered_part() {
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-001 sim neutrality. Pin the colliders-only `playfield.glb` and
+/// Sim neutrality. Pin the colliders-only `playfield.glb` and
 /// `table.toml` by length and FNV-1a-64, then compare the full generator's
 /// non-visual nodes and materials node for node. Initial digests came from
 /// `tables/<name>/build.sh` at 44a5bd5. For the new guides and gate pivots,
 /// reproduce the previous values with the unmodified generator at
 /// 166b04d39dff before measuring the revised table sources with it.
 #[test]
-fn req_vis_001_shipped_tables_keep_their_colliders() {
+fn shipped_tables_keep_their_colliders() {
     fn fnv(b: &[u8]) -> u64 {
         b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &x| {
             (h ^ u64::from(x)).wrapping_mul(0x100_0000_01b3)
@@ -825,7 +825,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             "{name}: every node of before, first and unchanged"
         );
         // #106: a mech's moving parts are named `mech:<id>.<part>` (the
-        // REQ-VIS-002 slot-binding contract), not `visual:...`.
+        // slot-binding contract), not `visual:...`.
         assert!(
             a.scene.meshes[n..].iter().all(|m| {
                 (m.name.starts_with(VISUAL_PREFIX) || m.name.starts_with(MECH_PREFIX))
@@ -850,10 +850,10 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     }
 }
 
-/// REQ-VIS-001: an undrawn collider is an error naming the part (posts,
+/// An undrawn collider is an error naming the part (posts,
 /// walls, guides, flippers, rollovers), with file and key path.
 #[test]
-fn req_vis_001_undrawn_collider_names_the_part() {
+fn undrawn_collider_names_the_part() {
     let (_, l) = kit_bundle("undrawn");
     let glb = l.table.manifest.meta.playfield_mesh.clone();
     let spline = |id: &str| {
@@ -958,10 +958,10 @@ fn shift(scene: &mut GltfScene, name: &str, all: bool, d: [f32; 3]) {
     }
 }
 
-/// REQ-VIS-001: a visual moved off its collider by more than 0.5 mm is a
+/// A visual moved off its collider by more than 0.5 mm is a
 /// mismatch, in either direction; a detail beyond the post radius too.
 #[test]
-fn req_vis_001_mismatch_beyond_half_a_millimetre() {
+fn mismatch_beyond_half_a_millimetre() {
     let (_, l) = kit_bundle("mismatch");
     for (name, all, d, part) in [
         ("visual:posts[0]", false, [0.0006, 0.0, 0.0], "posts[0]"),
@@ -1092,11 +1092,11 @@ fn crossing(tag: &str, z: f32, deck_z: Option<f32>) -> Loaded {
     load_generated(&g, tag)
 }
 
-/// REQ-VIS-006: a ramp or deck through (or too close over) a drawn wall is
+/// A ramp or deck through (or too close over) a drawn wall is
 /// rejected naming the part, the wall and the numbers; at wall top + d it
 /// passes (boundaries just below and just above).
 #[test]
-fn req_vis_006_ramp_and_deck_over_a_drawn_wall() {
+fn ramp_and_deck_over_a_drawn_wall() {
     // 28 mm wall + 27 mm ball; the wire's lowest point is its centre line
     // minus the 1.5 mm tube.
     let need = 28.0 + 27.0 + 1.5;
@@ -1180,7 +1180,7 @@ fn req_vis_006_ramp_and_deck_over_a_drawn_wall() {
 /// R11: the pass-through check stops at its work budget and reports the
 /// part it could not verify instead of running unboundedly.
 #[test]
-fn req_vis_006_pass_through_work_is_bounded() {
+fn pass_through_work_is_bounded() {
     let l = crossing("budget", 10.0, Some(20.0));
     for budget in [0, 50] {
         let r = validate_with_budget(&l.table, &l.scene, budget);
@@ -1212,10 +1212,10 @@ fn req_vis_006_pass_through_work_is_bounded() {
     );
 }
 
-/// REQ-VIS-006: the ball is the largest declared profile, else the
+/// The ball is the largest declared profile, else the
 /// standard ball.
 #[test]
-fn req_vis_006_ball_diameter_is_the_largest_profile() {
+fn ball_diameter_is_the_largest_profile() {
     let (_, mut l) = kit_bundle("ball");
     l.table.manifest.balls.profiles = vec!["standard_steel".into(), "jumbo_xl_resin".into()];
     let jumbo = pin_core::builtin_profile("jumbo_xl_resin")
@@ -1232,7 +1232,7 @@ fn req_vis_006_ball_diameter_is_the_largest_profile() {
 /// line; a visual finding is a `file: path: message` line with exit code
 /// 1, merged with the clearance validator's.
 #[test]
-fn req_vis_001_cli_reports_visual_errors() {
+fn cli_reports_visual_errors() {
     let (_, l) = kit_bundle("cli");
     let dir = l.dir.0.to_string_lossy().into_owned();
     let args = std::slice::from_ref(&dir);
@@ -1265,12 +1265,12 @@ fn req_vis_001_cli_reports_visual_errors() {
     );
 }
 
-/// REQ-VIS-006 is enforced by `pin_tablegen validate` (issue #279): a ramp
+/// Is enforced by `pin_tablegen validate` (issue #279): a ramp
 /// through a drawn layer-0 wall fails with exit code 1 and a line naming the
 /// part and the wall; a ramp that clears the wall by one ball diameter
 /// passes with a `clearance ok` summary.
 #[test]
-fn req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall() {
+fn cli_rejects_a_ramp_through_a_drawn_wall() {
     let l = crossing("cli_pass", 10.0, None);
     assert!(!validate_bundle(&l.vfs).unwrap().is_ok());
     let dir = l.dir.0.to_string_lossy().into_owned();
@@ -1288,7 +1288,7 @@ fn req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall() {
                 text.lines().any(|line| line.starts_with(&prefix)
                     && line.contains("`kit_ramp`")
                     && line.contains("`walls[0]`")
-                    && line.contains("REQ-VIS-006")),
+                    && line.contains("the drawn pass-through rule requires")),
                 "{text}"
             );
         }
@@ -1574,11 +1574,11 @@ thread_local! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
 
-    /// REQ-VIS-001 (property): random posts, walls, flippers and lane
+    /// Random posts, walls, flippers and lane
     /// guides generate a bundle whose visuals validate clean, and dropping
     /// any one visual node names exactly its part.
     #[test]
-    fn req_vis_001_random_layouts_validate_clean(
+    fn random_layouts_validate_clean(
         (layout, flippers) in random_layout(),
         pick in any::<prop::sample::Index>(),
     ) {
@@ -1765,12 +1765,12 @@ fn mech_node_names(def: &pin_core::schema::table::MechDef) -> Vec<String> {
         .collect()
 }
 
-/// REQ-VIS-001, REQ-VIS-002: the generator draws every mech of the table
+/// The generator draws every mech of the table
 /// with the contract's names, `collider: false`, the mech's layer and
 /// `visual_of`, after every other node, in `[[mechs]]` then `[[magnets]]`
 /// order; the gate copies its bound collider; the bundle validates clean.
 #[test]
-fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
+fn generator_draws_every_mech_with_the_contract_names() {
     let (g, l) = mech_bundle("mechs");
     let scene = &l.scene;
     let manifest = &l.table.manifest;
@@ -1853,11 +1853,11 @@ fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-001: a mech whose nodes were removed is an UndrawnCollider
+/// A mech whose nodes were removed is an UndrawnCollider
 /// naming `mech:<id>`, file `table.toml`, path `mechs[<i>]` (every kind);
 /// keeping any one of its nodes counts as drawn.
 #[test]
-fn req_vis_001_undrawn_mech_names_the_mech() {
+fn undrawn_mech_names_the_mech() {
     let (_, l) = mech_bundle("mech_undrawn");
     for (i, def) in l.table.manifest.mechs.iter().enumerate() {
         let owner = format!("mech:{}", def.id);
@@ -1900,12 +1900,12 @@ fn req_vis_001_undrawn_mech_names_the_mech() {
     );
 }
 
-/// REQ-VIS-001: a moved or scaled contact node disagrees with the
+/// A moved or scaled contact node disagrees with the
 /// collider beyond 0.1 mm (a ColliderVisualMismatch naming the mech and
 /// the node); within 0.1 mm it is clean; a static piece lifted off the
-/// playfield where nothing collides breaks REQ-VIS-006.
+/// playfield where nothing collides breaks.
 #[test]
-fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
+fn moved_or_scaled_mech_node_is_a_mismatch() {
     let (_, l) = mech_bundle("mech_mismatch");
     let scale = |scene: &mut GltfScene, name: &str, f: f32| {
         let m = scene.meshes.iter_mut().find(|m| m.name == name).unwrap();
@@ -2012,11 +2012,11 @@ fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
 
 /// The validator skips `tablegen:backbox.*` mechs and mechs the solver
 /// refuses (the loader reports those), and gives no finding for a sensor
-/// `target` switch with a position (it has no collider, REQ-VIS-006; a
+/// `target` switch with a position (it has no collider; a
 /// stand-up target with a collider is a `standup_target` mech since #282,
-/// see `req_vis_001_standup_mech_is_drawn_and_validated`).
+/// see `standup_mech_is_drawn_and_validated`).
 #[test]
-fn req_vis_001_mech_rule_skips_backbox_refused_and_pending() {
+fn mech_rule_skips_backbox_refused_and_pending() {
     let (_, l) = mech_bundle("mech_skip");
     let mut table = l.table.clone();
     let mut extra = table.manifest.mechs[0].clone();
@@ -2060,12 +2060,12 @@ fn hostile_mechs_are_gen_errors_naming_the_entry() {
     assert_eq!(e.element, "magnets[0]");
 }
 
-/// REQ-VIS-001 (#106 acceptance): every mech of the four shipped tables
+/// #106 acceptance: every mech of the four shipped tables
 /// is drawn with the contract's nodes, each mech under the vertex budget,
 /// inside the loader's glb budgets (generation checks them), and the
 /// mech rules are clean (with the shipped `physics_defaults.toml`).
 #[test]
-fn req_vis_001_shipped_tables_draw_every_mech() {
+fn shipped_tables_draw_every_mech() {
     let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     let mut kinds = std::collections::BTreeSet::new();
     for name in ["greybox", "apex_circuit", "sky_deck", "feature_lab"] {
@@ -2151,7 +2151,7 @@ fn standup_bundle(tag: &str) -> (GeneratedTable, Loaded) {
     (g, l)
 }
 
-/// REQ-VIS-001, REQ-VIS-002 (#282): a `standup_target` mech is drawn as
+/// #282: a `standup_target` mech is drawn as
 /// `mech:<id>.face` (its contact part, the bound part's material) and
 /// `visual:mech:<id>#base`, after the other mechs in `[[mechs]]` order;
 /// the face bounds equal the collider footprint within 0.1 mm; the bundle
@@ -2159,7 +2159,7 @@ fn standup_bundle(tag: &str) -> (GeneratedTable, Loaded) {
 /// shifted by 0.2 mm, a stray vertex or a lifted base is a
 /// ColliderVisualMismatch naming `mech:<id>`.
 #[test]
-fn req_vis_001_standup_mech_is_drawn_and_validated() {
+fn standup_mech_is_drawn_and_validated() {
     let (_, l) = standup_bundle("standup");
     let scene = &l.scene;
     let manifest = &l.table.manifest;
@@ -2331,7 +2331,7 @@ fn hostile_standup_mechs_are_gen_errors_naming_the_entry() {
 /// A negative lowest vertex alone does not establish underpass clearance.
 /// Check the entire span and include the declared ball and tube radius.
 #[test]
-fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
+fn recessed_passage_needs_headroom_across_the_whole_run() {
     let mut l = crossing("underpass", -44.0, Some(56.0));
     shift(&mut l.scene, "decks[0]", true, [0.0, 0.0, -0.1]);
     let report = validate_visuals(&l.table, &l.scene);
@@ -2351,7 +2351,7 @@ fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
     );
 }
 
-/// SPEC A.5, REQ-VIS-006. Material and size edits go through the complete
+/// Material and size edits go through the complete
 /// manifest -> GLB -> bundle loader path. A style-only change must not
 /// introduce any of the kit's nominal dimensions into the physics model.
 #[test]
@@ -2475,7 +2475,7 @@ overrides = {{ height = 42.0, color = "#008000" }}
     );
 }
 
-/// SPEC A.5 and REQ-VIS-006. A free part owns a single set of triangles,
+/// A free part owns a single set of triangles,
 /// in world coordinates, and can be hit without any second proxy.
 #[test]
 fn standalone_solids_and_switch_bound_mechanisms() {
@@ -2543,7 +2543,7 @@ overrides = {{ trim_material = "brushed_steel", height = 41.0 }}
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-006. Turn surfaces into finite solids without moving the
+/// Turn surfaces into finite solids without moving the
 /// playfield-relative centreline or rolling face. Back faces are contacts.
 #[test]
 fn wall_and_deck_thickness_use_the_collision_mesh() {

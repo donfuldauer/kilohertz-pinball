@@ -3,7 +3,7 @@
 //! when several encodes are recorded before one queue submit. Each pass has
 //! to see the draw / composite uniforms that were current when its own
 //! `encode_*` call ran, not the last ones written before the submit.
-//! D30: analytic pixel assertions (region means where the camera projects
+//! analytic pixel assertions (region means where the camera projects
 //! the mesh, and the clear colour where it must not be).
 #![cfg(feature = "gpu-tests")]
 

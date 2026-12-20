@@ -1,4 +1,4 @@
-//! REQ-FEEL-002 (SPEC §7.4a): the physics checks that showed the solver
+//! The physics checks that showed the solver
 //! correct, kept in CI as regressions on the shipped defaults:
 //!
 //! * (a) deck acceleration of a rolling ball within 0.1 % of
@@ -68,14 +68,14 @@ fn ball_energy(s: &BallSolver, h: BallHandle, g: Vec3) -> f64 {
 
 // --------------------------------------------- (a) deck acceleration
 
-/// REQ-FEEL-002 (a): a steel ball released on the 6.5° deck rolls with
+/// A steel ball released on the 6.5° deck rolls with
 /// acceleration 5/7·g·(sin θ − c cos θ) within 0.1 %, with the default
 /// rolling resistance and with none. The acceleration is the least-squares
 /// slope of the velocity along the slope over 0.1–1.5 s (the integrator's
 /// velocity is exact for a constant acceleration, its position carries a
 /// half-tick offset).
 #[test]
-fn req_feel_002_a_deck_acceleration_within_0_1_percent() {
+fn a_deck_acceleration_within_0_1_percent() {
     let theta = PITCH_DEG.to_radians();
     let rot = Quat::from_rotation_x(theta);
     for c_roll in [solver_config().rolling_resistance, 0.0] {
@@ -150,13 +150,13 @@ fn slide_to_roll(profile: ProfileId, speed: f32, g_n: f32) -> f64 {
     panic!("never rolled");
 }
 
-/// REQ-FEEL-002 (b): slide-to-roll time within 5 % of 2v/(7 μ g cos θ) for
+/// Slide-to-roll time within 5 % of 2v/(7 μ g cos θ) for
 /// a steel ball on the playfield (steel–wood μ), for launch speeds
 /// 0.5–5 m/s and normal loads g·cos θ for θ = 0° and the 6.5° deck (the
 /// along-slope component left out so that the slip decays along one line,
 /// as the formula assumes).
 #[test]
-fn req_feel_002_b_slide_to_roll_time_within_5_percent() {
+fn b_slide_to_roll_time_within_5_percent() {
     let d = PhysicsDefaults::builtin();
     let mu = f64::from(
         d.material_pair(Material::Steel, Material::Wood)
@@ -207,11 +207,11 @@ fn restitution(profile: ProfileId, material: Material, speed: f32) -> f32 {
     s.ball(h).unwrap().velocity.dot(n) / speed
 }
 
-/// REQ-FEEL-002 (c): the rebound off a static surface matches the
+/// The rebound off a static surface matches the
 /// material-pair restitution within ±0.005 for approach speeds from
 /// 0.1 m/s up, for every pair a ball material meets in the table.
 #[test]
-fn req_feel_002_c_normal_restitution_matches_the_pair_table() {
+fn c_normal_restitution_matches_the_pair_table() {
     const STEEL_BALL: ProfileId = STEEL;
     const CERAMIC: ProfileId = ProfileId(2);
     const PLASTIC: ProfileId = ProfileId(3);
@@ -306,7 +306,7 @@ impl Audit {
     }
 }
 
-/// REQ-FEEL-002 (d): no passive energy gain with the retuned flippers.
+/// No passive energy gain with the retuned flippers.
 /// Scenes on the 6.5° playfield: a ball dropped onto both resting flippers
 /// (de-energised), a raised flipper released and falling back with a ball
 /// on it, a ball rolling against de-energised flippers, and a bat thrown
@@ -314,7 +314,7 @@ impl Audit {
 /// mechanical energy, bat kinetic energy, minus the drive's work) never
 /// rises above its start.
 #[test]
-fn req_feel_002_d_no_passive_energy_gain() {
+fn d_no_passive_energy_gain() {
     let g = pitched_gravity(PITCH_DEG);
     let pair = || {
         [
@@ -414,19 +414,18 @@ impl ExternalForce for SubstepProbe {
     }
 }
 
-/// REQ-FEEL-002 (e), with gravity: a steel ball in free flight on the
+/// (e), with gravity: a steel ball in free flight on the
 /// pitched table frame (no contact) keeps its mechanical energy within
 /// 0.1 % of its launch kinetic energy over 0.5 s. The integrator is
 /// symplectic Euler (velocity first, then position with the new velocity)
 /// over sub-steps of length `h` (the solver splits a tick by speed), whose
 /// positions sit half a sub-step behind its velocities; the energy pairs
 /// each velocity with the position of the same instant, `x − v·h/2` (`h`
-/// read by a zero-force hook; DECISIONS "#87 KP-007 — REQ-FEEL-002
-/// measurement definitions"). The tick-sampled `½mv² − m g·x` (printed)
+/// read by a zero-force hook). The tick-sampled `½mv² − m g·x` (printed)
 /// differs from it by the sampling offset `m g·v h/2`, which grows with
 /// the fall speed and is not a drift of the solution.
 #[test]
-fn req_feel_002_e_free_flight_energy_drift_with_gravity_at_most_0_1_percent() {
+fn e_free_flight_energy_drift_with_gravity_at_most_0_1_percent() {
     let world = StaticWorldBuilder::new().build();
     let geo = Geometry::new(&world);
     let g = pitched_gravity(PITCH_DEG);
@@ -480,11 +479,11 @@ fn req_feel_002_e_free_flight_energy_drift_with_gravity_at_most_0_1_percent() {
     }
 }
 
-/// REQ-FEEL-002 (e), with the Magnus hook: a spinning UV Glo-Ball in free
+/// (e), with the Magnus hook: a spinning UV Glo-Ball in free
 /// flight without gravity keeps its kinetic energy within 0.1 % over 1 s
 /// (the Magnus force turns the velocity and does no work).
 #[test]
-fn req_feel_002_e_free_flight_energy_drift_with_magnus_at_most_0_1_percent() {
+fn e_free_flight_energy_drift_with_magnus_at_most_0_1_percent() {
     const GLOBALL: ProfileId = ProfileId(3);
     let world = StaticWorldBuilder::new().build();
     let geo = Geometry::new(&world);
@@ -536,12 +535,12 @@ fn thin_wall() -> StaticWorld {
     b.build()
 }
 
-/// REQ-FEEL-002 (f): no tunnelling up to 20 m/s. A ball shot at a 4 mm
+/// No tunnelling up to 20 m/s. A ball shot at a 4 mm
 /// wall at 1–20 m/s (several incidence angles and start phases) never
 /// reaches the other side; a ball shot at the resting, the held and the
 /// swinging flipper bat at 1–20 m/s never passes through the bat.
 #[test]
-fn req_feel_002_f_no_tunnelling_up_to_20_m_s() {
+fn f_no_tunnelling_up_to_20_m_s() {
     let world = thin_wall();
     let geo = Geometry::new(&world);
     let r = radius(STEEL);

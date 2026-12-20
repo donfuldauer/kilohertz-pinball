@@ -1,5 +1,5 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167) black-box spec test, REQ-WEB-005, D9 / SPEC §2.4, D10 KHZ 30,
+//! KP-073 (#167) black-box spec test, KHZ 30,
 //! 32 and 36: the S2 format, parse and libm dumps of the vendored Lua equal the
 //! committed x86_64-linux native golden
 //! (`spec_fixtures/kp073/dump_digests.txt`), on every target.
@@ -360,7 +360,7 @@ fn libm_inputs(name: &str, n: usize) -> (Vec<f64>, Vec<f64>) {
     (xs, ys)
 }
 
-/// The independent oracle: the Rust `libm` crate (D9, SPEC §2.4, KHZ 32),
+/// The independent oracle: the Rust `libm` crate (KHZ 32),
 /// with Lua's own rules (`math.atan(x)` is `atan2(x, 1)`, `x ^ 2` is `x * x`,
 /// `math.log(x, b)` for another base is `log(x) / log(b)`).
 fn libm_reference(name: &str, x: f64, y: f64) -> f64 {
@@ -486,12 +486,12 @@ fn check_golden(lines: &[(String, String)]) {
     assert!(bad.is_empty(), "dumps differ from the golden: {bad:#?}");
 }
 
-/// REQ-WEB-005, D9, SPEC §2.4, KHZ 30 and 36: the format dump (10 000 floats
+/// KHZ 30 and 36: the format dump (10 000 floats
 /// × `tostring`, 23 conversions, `%q`, 2 round trips) equals the golden. Also
 /// checks the input set is the spike's (1 396 subnormals) and that every
 /// round trip gives the input's bits back.
 #[test]
-fn req_web_005_format_dump_equals_native_golden() {
+fn format_dump_equals_native_golden() {
     let xs = sample_floats(10_000, 0x5eed_f10a);
     let subnormals = xs
         .iter()
@@ -529,10 +529,10 @@ fn req_web_005_format_dump_equals_native_golden() {
     check_golden(&[("format".to_owned(), digest_line("format", &lines))]);
 }
 
-/// REQ-WEB-005, D9, KHZ 30: the parse dump (10 000 `tonumber` strings) equals
+/// KHZ 30: the parse dump (10 000 `tonumber` strings) equals
 /// the golden.
 #[test]
-fn req_web_005_parse_dump_equals_native_golden() {
+fn parse_dump_equals_native_golden() {
     let ss = sample_strings(10_000, 0x5eed_57d0);
     let lines = parse_dump(&ss);
     export("parse_inputs.txt", &ss);
@@ -540,10 +540,10 @@ fn req_web_005_parse_dump_equals_native_golden() {
     check_golden(&[("parse".to_owned(), digest_line("parse", &lines))]);
 }
 
-/// REQ-WEB-005, D9, SPEC §2.4 / §3.4, KHZ 32: the libm dump (13 functions ×
+/// §3.4, KHZ 32: the libm dump (13 functions ×
 /// 100 000 inputs) equals the libm crate bit for bit and the golden.
 #[test]
-fn req_web_005_libm_dump_equals_libm_crate_and_native_golden() {
+fn libm_dump_equals_libm_crate_and_native_golden() {
     let mut all = Vec::new();
     let mut digests = Vec::new();
     let mut bad = Vec::new();

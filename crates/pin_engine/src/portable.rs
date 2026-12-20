@@ -1,4 +1,4 @@
-//! Portable Lua and interpreted Wasm table runtime (D43, REQ-WEB-001, REQ-WEB-003).
+//! Portable Lua and interpreted Wasm table runtime.
 //!
 //! [`Engine::from_vfs`] runs `Simulation::load_from_vfs_with_script` with a
 //! factory that picks the backend from the extension of `script_entry`

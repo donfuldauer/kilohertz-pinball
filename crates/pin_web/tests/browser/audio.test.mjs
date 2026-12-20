@@ -1,4 +1,4 @@
-// REQ-WEB-022. Drive the realtime timer and the shipping fallback queue
+// Drive the realtime timer and the shipping fallback queue
 // independently. A missed interval is silence, not a debt to the mixer.
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,4 +1,4 @@
-//! KP-062 (#148), REQ-LAT-005 (SPEC §7.5): `FlipperState::coil_energised`
+//! KP-062 (#148): `FlipperState::coil_energised`
 //! (CR-016) is a plain published field. Black-box tests: it defaults to
 //! `false`, survives `push_flipper`, copy and `PartialEq`, and survives a
 //! `TripleBuffer` publish and read of a snapshot with several flippers whose
@@ -22,19 +22,19 @@ fn flipper(id: u16, angle: f32, coil: bool) -> FlipperState {
     }
 }
 
-/// REQ-LAT-005: the struct keeps its derives and the flag defaults to false.
+/// The struct keeps its derives and the flag defaults to false.
 #[test]
-fn req_lat_005_flag_defaults_to_false() {
+fn flag_defaults_to_false() {
     assert_traits::<FlipperState>();
     assert!(!FlipperState::default().coil_energised);
     let snap = FrameStateSnapshot::default();
     assert!(snap.flippers.iter().all(|f| !f.coil_energised));
 }
 
-/// REQ-LAT-005: copy, clone and equality carry the flag; two states that
+/// Copy, clone and equality carry the flag; two states that
 /// differ only in the flag are not equal.
 #[test]
-fn req_lat_005_flag_survives_copy_and_partial_eq() {
+fn flag_survives_copy_and_partial_eq() {
     let on = flipper(3, 0.25, true);
     let copied = on;
     #[allow(clippy::clone_on_copy)]
@@ -57,9 +57,9 @@ fn req_lat_005_flag_survives_copy_and_partial_eq() {
     assert!(format!("{on:?}").contains("coil_energised"));
 }
 
-/// REQ-LAT-005: `push_flipper` stores the flag as given, entry by entry.
+/// `push_flipper` stores the flag as given, entry by entry.
 #[test]
-fn req_lat_005_flag_survives_push_flipper() {
+fn flag_survives_push_flipper() {
     let mut snap = FrameStateSnapshot::default();
     let flags = [true, false, true, true, false];
     for (i, &c) in flags.iter().enumerate() {
@@ -75,10 +75,10 @@ fn req_lat_005_flag_survives_push_flipper() {
     assert_ne!(snap, other);
 }
 
-/// REQ-LAT-005: a snapshot with several flippers and mixed flags survives a
+/// A snapshot with several flippers and mixed flags survives a
 /// triple-buffer publish and read unchanged, across successive publishes.
 #[test]
-fn req_lat_005_flag_survives_triple_buffer() {
+fn flag_survives_triple_buffer() {
     let (mut w, mut r) = TripleBuffer::new(FrameStateSnapshot::default());
     for tick in 1..=50u64 {
         let mut snap = FrameStateSnapshot {
@@ -109,10 +109,10 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// REQ-LAT-005: any mixed set of flags pushed into a snapshot reads back
+    /// Any mixed set of flags pushed into a snapshot reads back
     /// identically after push, copy and a triple-buffer round trip.
     #[test]
-    fn req_lat_005_mixed_flags_round_trip(flags in proptest::collection::vec(any::<bool>(), 1..=MAX_FLIPPERS)) {
+    fn mixed_flags_round_trip(flags in proptest::collection::vec(any::<bool>(), 1..=MAX_FLIPPERS)) {
         let mut snap = FrameStateSnapshot::default();
         for (i, &c) in flags.iter().enumerate() {
             prop_assert!(snap.push_flipper(flipper(i as u16, 0.0, c)));

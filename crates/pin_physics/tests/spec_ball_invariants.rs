@@ -341,7 +341,7 @@ fn energy_non_increasing_frictional_contacts() {
 /// shared boundary only the mini ball holds the pair impulse from its
 /// mid-tick boundary. That stored impulse is stale by then, so the warm
 /// start must not apply the ceiling impulse it balanced: the pair and
-/// both balls' surface contacts start cold (DECISIONS "a1fix-B-resolved").
+/// both balls' surface contacts start cold.
 #[test]
 fn energy_non_increasing_warm_start_unequal_substeps() {
     energy_box(

@@ -1,5 +1,5 @@
 // pbr_shadow: the depth-only pass of the key-light shadow map (#96
-// KP-016, REQ-VIS-004). Group 0 binding 0 is the shadow uniform of the
+// KP-016). Group 0 binding 0 is the shadow uniform of the
 // forward pass (only its leading light view-projection is declared);
 // group 1 is the forward pass's per-draw uniform (its leading fields).
 // `vs_shadow` reads the position of both vertex layouts (24- and 48-byte

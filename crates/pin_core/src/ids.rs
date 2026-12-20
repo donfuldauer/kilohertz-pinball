@@ -1,4 +1,4 @@
-//! Interned runtime identifiers (PLAN.md §3.1).
+//! Interned runtime identifiers.
 //!
 //! Every name in a table manifest is interned to one of these `u16` newtypes at
 //! load time; the sim thread only ever sees the numbers.

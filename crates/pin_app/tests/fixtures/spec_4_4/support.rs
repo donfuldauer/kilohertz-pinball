@@ -1,6 +1,6 @@
 //! Shared helpers for the Subphase 4.4 spec tests (Independent Tester).
 //!
-//! `base/` is a complete, valid folder bundle (PLAN Appendix A manifests, the
+//! `base/` is a complete, valid folder bundle (manifests, the
 //! same mock table `pin_assets` validates in its own tests, plus two small
 //! GLB files). The helpers copy it into fresh temp directories and derive
 //! valid, renamed and broken variants from it.

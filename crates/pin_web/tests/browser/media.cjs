@@ -1,4 +1,4 @@
-// REQ-MEDIA-001. The real browser API, app CSP, user bundle and both GPU
+// The real browser API, app CSP, user bundle and both GPU
 // paths. Feed exact frame timestamps so a slow GPU cannot hide a bad seek.
 const assert=require('node:assert/strict');
 

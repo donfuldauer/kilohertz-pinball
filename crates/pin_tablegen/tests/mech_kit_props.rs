@@ -1,5 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 property tests (SPEC §7.4,
-//! issue #106 brief requirement 9, R7, R11), Independent Tester, black box:
+//! Property tests (issue #106 brief requirement 9, R7, R11), Independent Tester, black box:
 //! random valid mechs of every kind (position inside the playfield, angle
 //! 0..360, sizes in sane ranges, layers 0..2) are drawn with their required
 //! parts, their contact bounds match the collider within 0.1 mm (analytic
@@ -154,12 +153,12 @@ fn check_generated(mechs: &[MechDef]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-007 (brief requirement 9): one to
+/// Brief requirement 9: one to
 /// four random valid mechs per table: drawn with every required part,
 /// footprint within 0.1 mm, inside the collider + 0.5 mm, finite, indices
 /// in range, deterministic.
 #[test]
-fn req_vis_001_prop_random_valid_mechs_are_drawn_on_their_colliders() {
+fn prop_random_valid_mechs_are_drawn_on_their_colliders() {
     let mut runner = TestRunner::new(config(96, 0x1060_0001));
     let strategy = prop::collection::vec(valid_mech(), 1..5);
     runner
@@ -172,10 +171,10 @@ fn req_vis_001_prop_random_valid_mechs_are_drawn_on_their_colliders() {
         .unwrap();
 }
 
-/// REQ-VIS-001 (R7): one random valid mech of each collider kind per case,
+/// R7: one random valid mech of each collider kind per case,
 /// so every kind gets the same number of cases.
 #[test]
-fn req_vis_001_prop_every_collider_kind_holds_its_footprint() {
+fn prop_every_collider_kind_holds_its_footprint() {
     let mut runner = TestRunner::new(config(32, 0x1060_0002));
     let strategy = prop::collection::vec(valid_mech(), COLLIDER_KINDS.len());
     runner
@@ -236,7 +235,7 @@ fn hostile_mech() -> impl Strategy<Value = MechDef> {
 /// hang): `generate` returns a `GenError`, or a glb that loads, has only
 /// finite vertices and in-range indices, and draws the mech.
 #[test]
-fn req_vis_001_prop_hostile_mech_values_never_panic() {
+fn prop_hostile_mech_values_never_panic() {
     let mut runner = TestRunner::new(config(160, 0x1060_0003));
     runner
         .run(&hostile_mech(), |def| {

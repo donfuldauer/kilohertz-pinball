@@ -14,7 +14,7 @@
 //!   until quit. `--table <path>` (a bundle folder or `.zip`) runs that
 //!   table — drawn with the PBR renderer and its backglass / score display,
 //!   its sounds mixed into the default audio device. Without `--table` the
-//!   table browser (issue #85, REQ-VIEW-006) starts: the idle stub sim
+//!   table browser (issue #85) starts: the idle stub sim
 //!   (debug view) runs under the in-game menu, opened on its Tables panel,
 //!   which lists the bundles in `<exe dir>/tables` (or `config.toml`'s
 //!   `tables_dir`), scanned on the I/O worker (`orchestrator::IoWorker`) at
@@ -50,7 +50,7 @@
 //!   After the shutdown line (`pin_app: N sim ticks (D dropped), F frames,
 //!   ...`) a render diagnostics line follows (`pin_app: render: gpu ready
 //!   after X ms, first frame after Y ms, ...`).
-//! * `--latency-trace <file>` (REQ-LAT-003): records every delivered button
+//! * `--latency-trace <file>`: records every delivered button
 //!   event's SDL timestamp, applying tick, first bat-move tick, the first
 //!   frame that drew it and that frame's present time, plus the presented
 //!   frame table, into preallocated rings
@@ -79,7 +79,7 @@
 //!   prints `pin_app: latency trace: run started` (`orchestrator::RUN_START_MARKER`) on the main thread
 //!   right after the threads are spawned; the windowed latency driver anchors its press cutoff and
 //!   exit grace on it. Without the flag nothing changes.
-//! * Cabinet feedback (KP-006, SPEC §4 3.4 / 3.5): while a table runs, the
+//! * Cabinet feedback (KP-006): while a table runs, the
 //!   main thread drives gamepad rumble from the sim's haptic impulses (one
 //!   `RumbleDriver` per engine, reset on every table load and new session),
 //!   the sim thread sends UDP telemetry (`docs/TELEMETRY_PROTOCOL.md`) to
@@ -89,7 +89,7 @@
 //!   enabled`, on the telemetry port) and stopped at unload and exit. After
 //!   the shutdown line one `pin_app: telemetry: <sent> datagrams sent to
 //!   <addr> (...)` line (or `pin_app: telemetry: disabled`) follows.
-//! * `--config <path>` (REQ-VIEW-006): the `config.toml` to load at start
+//! * `--config <path>`: the `config.toml` to load at start
 //!   and save on every menu change; default `config.toml` in SDL's per-user
 //!   data directory (`pin_app::ui::default_config_path`). `Esc` or the
 //!   controller menu button opens the in-game menu over the running game
@@ -153,8 +153,8 @@ use std::time::{Duration, Instant};
 /// window before exiting without destroying it.
 const WINDOW_RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// SDL video drivers whose raw window handles wgpu can consume (DECISIONS
-/// 0.1 Q4: sdl3's raw-window-handle impl panics on `dummy`/`offscreen`).
+/// SDL video drivers whose raw window handles wgpu can consume (0.1 Q4: sdl3's raw-window-handle
+/// impl panics on `dummy`/`offscreen`).
 const NATIVE_DRIVERS: [&str; 4] = ["windows", "cocoa", "x11", "wayland"];
 
 fn value_of(args: &[String], flag: &str) -> Option<Result<u64, String>> {
@@ -376,7 +376,7 @@ fn ends_in_separator(path: &Path) -> bool {
 /// even when the run failed (run cap not met, a thread join error), so a
 /// failed run's trace can be diagnosed ([`commit_trace`]).
 ///
-/// Permissions (REQ-LAT-003, CWE-732): on Unix the temp file is created
+/// Permissions (CWE-732): on Unix the temp file is created
 /// with mode `0600` ([`owner_only`]), never chmod-ed, and renamed over the
 /// destination, so every committed trace has owner-only mode bits whether
 /// or not a destination existed. The existing destination's permissions,
@@ -387,8 +387,7 @@ fn ends_in_separator(path: &Path) -> bool {
 /// and can grant other accounts access; on Windows the trace takes the DACL
 /// inherited from its directory and there is no owner-only guarantee.
 /// Directory-inherited ACLs are accepted as the directory owner's choice
-/// (owner decision "Accept folder ACLs", DECISIONS "#163 gate review round
-/// 6 — directory-inherited ACLs on macOS and Windows"). Because nothing is read from the
+/// (owner decision "Accept folder ACLs"). Because nothing is read from the
 /// destination, a change to it at any moment cannot affect the published
 /// mode (CWE-367). A device written directly keeps its own permissions.
 #[derive(Debug)]
@@ -465,7 +464,7 @@ impl TraceSink {
     }
 }
 
-/// The shutdown commit of the latency trace (REQ-LAT-003), run once every
+/// The shutdown commit of the latency trace, run once every
 /// engine thread was joined: commits `csv` to `sink` whether or not the run
 /// failed (`failure` is not consulted, so a run that missed its run cap or
 /// had a thread join error still leaves its trace for diagnosis). Returns
@@ -600,7 +599,7 @@ fn unanswered_selection(menu: &MenuController) -> Option<&Path> {
     }
 }
 
-/// The shutdown step of the latency trace (REQ-LAT-003, gate 163 round 10,
+/// The shutdown step of the latency trace (gate 163 round 10,
 /// review thread 4703749453 comment 4704457456 and comment 4704516459), run
 /// on the main thread once every engine thread and the I/O worker were
 /// joined. When `blocked` is set (the browser guard refused a selection
@@ -672,8 +671,8 @@ fn finish_trace(
 }
 
 /// The shutdown recheck of the `--latency-trace` destination `dest`
-/// against the configuration file `config` (REQ-LAT-003, REQ-VIEW-006;
-/// gate 163 round 12, review comment 4710120054): when both exist now,
+/// against the configuration file `config` (gate 163 round 12, review comment 4710120054): when
+/// both exist now,
 /// their fresh metadata (symlinks followed) is compared with [`same_file`]
 /// (device and inode on Unix, canonical path elsewhere). The same file
 /// gives `--latency-trace: <dest> is the configuration file`; distinct
@@ -699,7 +698,7 @@ fn config_identity_alias(dest: &Path, config: &Path) -> Option<String> {
     })
 }
 
-/// The `config.toml` path of this run (REQ-VIEW-006): the `--config <file>`
+/// The `config.toml` path of this run: the `--config <file>`
 /// value, else [`pin_app::ui::default_config_path`]. A malformed
 /// `--config` is the same error `MenuController::for_app` reports.
 fn config_path(args: &[String]) -> Result<PathBuf, String> {
@@ -765,7 +764,7 @@ fn normalised_path(path: &Path) -> PathBuf {
     out
 }
 
-/// Whether `a` and `b` name the same file (REQ-LAT-003, gate 163 round 11,
+/// Whether `a` and `b` name the same file (gate 163 round 11,
 /// review comment 4705691334): when both exist, the same file
 /// ([`same_file`]: device and inode on Unix, so a symlink or hard link to
 /// the other counts); when either does not exist (yet), the same
@@ -799,7 +798,7 @@ fn same_entry_ignoring_case(a: &Path, b: &Path) -> bool {
 
 /// The refusal when the `--latency-trace` destination `dest` (metadata
 /// `dest_meta`, `None` when it does not exist) would overwrite or replace
-/// the configuration file `config` (REQ-LAT-003, REQ-VIEW-006; gate 163
+/// the configuration file `config` (gate 163
 /// round 11, review comment 4705691334): `dest` is the configuration file
 /// ([`is_config_path`]; also a path that does not exist yet, so a first
 /// save is protected too), or `config` is one of the trace's sibling
@@ -1088,7 +1087,7 @@ fn apply_config_change(
     for s in changed_settings(applied, &new) {
         if s == AppSetting::CameraPreset {
             // The menu's settings are `new`; its current table picks the
-            // override (SPEC §7.2 REQ-CAM-002).
+            // override.
             let effective = forwarder
                 .menu()
                 .and_then(MenuController::current_table)
@@ -1131,8 +1130,7 @@ struct EngineOptions {
     tracing: bool,
     /// Draw the backglass and score display on the 3D backbox
     /// (`TableRenderOptions::backbox_displays`, #115 KP-034): off in
-    /// multi-monitor cabinet mode, whose displays have their own windows
-    /// (SPEC §7.1 REQ-VIEW-003).
+    /// multi-monitor cabinet mode, whose displays have their own windows.
     backbox_displays: bool,
     shadows: bool,
     /// Only the automatically fitted landscape gutter may change per table.
@@ -1151,8 +1149,8 @@ struct Engine {
 }
 
 /// The render thread's GPU: one surface per platform window, created here
-/// on the main thread and moved to the render thread, which owns the device
-/// (PLAN §2.2). `None` (with one stderr line) when SDL's video driver has no
+/// on the main thread and moved to the render thread, which owns the device. `None` (with one
+/// stderr line) when SDL's video driver has no
 /// native windows.
 fn render_gpu(
     platform: &Platform,
@@ -1170,8 +1168,7 @@ fn render_gpu(
     for (w, guard) in platform.windows().windows().zip(guards) {
         // SAFETY: each surface carries a clone of its window's guard
         // (`keep_alive`); the keeper destroys the window only after the
-        // last clone is gone, on this thread (DECISIONS "6.0 — window
-        // lifetime").
+        // last clone is gone, on this thread.
         let surface = unsafe { create_surface(&instance, &w.window) }.map_err(|e| e.to_string())?;
         let (pw, ph) = w.window.size_in_pixels();
         surfaces.push(SurfaceSource {
@@ -1337,7 +1334,7 @@ fn engine_config(
     )
 }
 
-/// The run's cabinet feedback (KP-006, SPEC §4 3.4 / 3.5): per engine, the
+/// The run's cabinet feedback (KP-006): per engine, the
 /// telemetry sender thread and the sim thread's feed, the rumble driver and
 /// the DOF bridge. [`attach`](Self::attach) wires a loaded table before its
 /// engine threads start; [`detach`](Self::detach) runs after they were
@@ -1563,8 +1560,7 @@ fn stop_for_swap(
     Ok(report.0.close_requested.then_some(report))
 }
 
-/// The table browser's swap (issue #85, DECISIONS "#85 — Table swap by
-/// restarting the engine threads"): stops the running engine (`old`: the
+/// The table browser's swap (issue #85): stops the running engine (`old`: the
 /// threads are joined, the render thread drops the surfaces, the window
 /// guards keep the windows; [`stop_for_swap`]), closes the old audio device
 /// stream once its sink is gone with the audio thread, and, unless a window
@@ -1736,7 +1732,7 @@ fn submit_scan(worker: &IoWorker, dir: &Path) {
 
 fn run_app(args: &[String]) -> Result<(), String> {
     reject_table_equals(args)?;
-    // config.toml first (REQ-VIEW-006): its settings shape the windows.
+    // config.toml first: its settings shape the windows.
     let (mut menu, config_lines) = MenuController::for_app(args)?;
     for line in &config_lines {
         eprintln!("{line}");
@@ -1785,7 +1781,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
             ),
             None => IoWorker::spawn(options.mixer),
         };
-        // The player's decoded-audio budget (SPEC §4 4.4, issue #129).
+        // The player's decoded-audio budget (issue #129).
         worker.set_decoded_budget_bytes(menu.config().audio.decoded_budget_bytes());
         submit_scan(&worker, &dir);
         (dir, worker)
@@ -1904,8 +1900,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
             .menu_mut()
             .and_then(MenuController::take_config_change)
         {
-            // A changed decoded-audio budget applies to the next table load
-            // (DECISIONS "Human ruling — decoded-audio budget").
+            // A changed decoded-audio budget applies to the next table load.
             if let Some((_, worker)) = &browser {
                 worker.set_decoded_budget_bytes(new.audio.decoded_budget_bytes());
             }
@@ -2252,7 +2247,7 @@ mod tests {
     /// A fresh, empty temp directory unique to this process and call. On
     /// Linux any default ACL it inherited from the temp root is removed
     /// (best effort), so files created in it carry no access ACL whatever
-    /// the temp root's ACLs are (REQ-LAT-003, gate 30 round 4, review
+    /// the temp root's ACLs are (gate 30 round 4, review
     /// thread 4699765184). A test that needs a default ACL installs its own
     /// after this call.
     fn fresh_dir(tag: &str) -> PathBuf {
@@ -2286,12 +2281,12 @@ mod tests {
         v
     }
 
-    /// REQ-LAT-003: `--latency-trace` prepares its file up front (a sibling
+    /// `--latency-trace` prepares its file up front (a sibling
     /// temp file; the destination keeps its old content until the commit
     /// renames the trace over it); an unwritable path or a missing value is
     /// an error naming the flag; without the flag nothing is opened.
     #[test]
-    fn req_lat_003_latency_trace_flag_opens_the_file_up_front() {
+    fn latency_trace_flag_opens_the_file_up_front() {
         assert!(
             open_latency_trace(&args(&["--table", "x"]))
                 .unwrap()
@@ -2324,11 +2319,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003: a token after `--latency-trace` that starts with `--`
+    /// A token after `--latency-trace` that starts with `--`
     /// is an option, not a path: rejected before any file is created; an
     /// explicit relative path `./--x` stays a path.
     #[test]
-    fn req_lat_003_latency_trace_rejects_an_option_as_its_path() {
+    fn latency_trace_rejects_an_option_as_its_path() {
         let e = open_latency_trace(&args(&["--latency-trace", "--run-ms", "5"])).unwrap_err();
         assert_eq!(e, "--latency-trace needs a path");
         assert!(
@@ -2346,13 +2341,13 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    /// REQ-LAT-003 (B1): a trace path hard-linked to the bundle, on every
+    /// B1: a trace path hard-linked to the bundle, on every
     /// platform: the trace is written to a temp file and renamed over the
     /// path, so the bundle's bytes are unchanged, the trace path holds the
     /// CSV, and (where the platform can tell) the two paths are no longer
     /// the same file.
     #[test]
-    fn req_lat_003_hard_links_the_bundle_to_the_trace_path() {
+    fn hard_links_the_bundle_to_the_trace_path() {
         let dir = fresh_dir("hard");
         let bundle = dir.join("table.zip");
         let bytes = b"PK\x03\x04 bundle bytes".to_vec();
@@ -2380,12 +2375,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003: `--latency-trace` equal to the `--table` path is
+    /// `--latency-trace` equal to the `--table` path is
     /// refused before anything is created and the bundle is unchanged; a
     /// distinct path keeps its content until the commit; a `--table`
     /// directory aliases the trace file only when it holds it.
     #[test]
-    fn req_lat_003_latency_trace_equal_to_the_table_is_refused() {
+    fn latency_trace_equal_to_the_table_is_refused() {
         let dir = fresh_dir("same");
         let bundle = dir.join("table.zip");
         let bytes = b"PK\x03\x04 bundle bytes".to_vec();
@@ -2426,12 +2421,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003: a trace path that is the `--table` bundle through a
+    /// A trace path that is the `--table` bundle through a
     /// symlink or a hard link is refused and the bundle is left
     /// byte-for-byte unchanged (Unix: same device and inode).
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_latency_trace_never_overwrites_the_table_bundle() {
+    fn latency_trace_never_overwrites_the_table_bundle() {
         let dir = fresh_dir("alias");
         let bundle = dir.join("table.zip");
         let bytes = b"PK\x03\x04 bundle bytes".to_vec();
@@ -2514,11 +2509,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (B1): a symlinked trace path (not the `--table`) is
+    /// B1: a symlinked trace path (not the `--table`) is
     /// replaced by the trace; the link's target is left unchanged.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_symlinked_trace_path_leaves_the_target_unchanged() {
+    fn symlinked_trace_path_leaves_the_target_unchanged() {
         let dir = fresh_dir("sym");
         let target = dir.join("target.bin");
         std::fs::write(&target, b"target bytes").unwrap();
@@ -2539,11 +2534,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003: once the threads are joined, a failed run (run cap not
+    /// Once the threads are joined, a failed run (run cap not
     /// met) still commits its trace over the destination, and its failure
     /// is kept.
     #[test]
-    fn req_lat_003_failed_run_still_commits_its_trace() {
+    fn failed_run_still_commits_its_trace() {
         let dir = fresh_dir("failcommit");
         let p = dir.join("t.csv");
         std::fs::write(&p, "old").unwrap();
@@ -2562,10 +2557,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003: a commit error is merged into the run's failure (also
+    /// A commit error is merged into the run's failure (also
     /// when the run already failed) and the destination keeps its content.
     #[test]
-    fn req_lat_003_commit_error_fails_the_run() {
+    fn commit_error_fails_the_run() {
         let dir = fresh_dir("commiterr");
         let p = dir.join("t.csv");
         std::fs::write(&p, "old").unwrap();
@@ -2590,12 +2585,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (B1): a run that ends before the shutdown commit point (a
+    /// B1: a run that ends before the shutdown commit point (a
     /// startup error after the sink was opened, a panic or an early return
     /// before the threads were joined) drops the sink without a commit: the
     /// temp file is removed and an existing destination is left intact.
     #[test]
-    fn req_lat_003_dropped_sink_removes_the_temp_file() {
+    fn dropped_sink_removes_the_temp_file() {
         let dir = fresh_dir("drop");
         let p = dir.join("t.csv");
         std::fs::write(&p, "keep me").unwrap();
@@ -2613,11 +2608,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003: a destination that is not a regular file (a device) is
+    /// A destination that is not a regular file (a device) is
     /// written directly, without a temp file.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_device_destination_is_written_directly() {
+    fn device_destination_is_written_directly() {
         let sink = open_latency_trace(&args(&["--latency-trace", "/dev/null"]))
             .unwrap()
             .unwrap();
@@ -2637,11 +2632,12 @@ mod tests {
         sink.commit(b"csv").unwrap();
     }
 
-    /// REQ-LAT-003 (C1): a destination whose metadata fails for a reason
+    /// C1: a destination whose metadata fails for a reason
     /// other than "not found" (`trace.csv/` under a regular file: ENOTDIR)
     /// is refused before anything is created.
     #[test]
-    fn req_lat_003_trace_path_under_a_regular_file_is_refused() {
+    #[cfg(unix)]
+    fn trace_path_under_a_regular_file_is_refused() {
         let dir = fresh_dir("notdir");
         let file = dir.join("trace.csv");
         std::fs::write(&file, "keep").unwrap();
@@ -2657,11 +2653,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (C1): a missing destination named with a trailing path
+    /// C1: a missing destination named with a trailing path
     /// separator is a directory path, refused before anything is created;
     /// a new plain file name (also below a relative directory) still works.
     #[test]
-    fn req_lat_003_trailing_separator_trace_path_is_refused() {
+    fn trailing_separator_trace_path_is_refused() {
         let dir = fresh_dir("sep");
         for sep in ['/', std::path::MAIN_SEPARATOR] {
             let bad = format!("{}{sep}new{sep}", dir.display());
@@ -2687,11 +2683,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (C3): an existing FIFO destination is refused before
+    /// C3: an existing FIFO destination is refused before
     /// anything is opened, so the start can never block on it.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_fifo_trace_destination_is_refused() {
+    fn fifo_trace_destination_is_refused() {
         let dir = fresh_dir("fifo");
         let fifo = dir.join("trace.fifo");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
@@ -2719,14 +2715,14 @@ mod tests {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
-    /// REQ-LAT-003 (C2, CWE-732; gate 30 round 6, owner decision "Always
-    /// 0600"): the temp file is owner-only (`0600`) from creation, before
+    /// C2, CWE-732; gate 30 round 6, owner decision "Always
+    /// 0600": the temp file is owner-only (`0600`) from creation, before
     /// any write, and is never chmod-ed: replacing an existing `0600` or
     /// `0640` destination publishes exactly `0600`, and a new destination
     /// ends `0600`, so the rename never widens access.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_trace_commit_never_widens_permissions() {
+    fn trace_commit_never_widens_permissions() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("perm");
         for old in [0o600, 0o640] {
@@ -2763,13 +2759,13 @@ mod tests {
         mode(p)
     }
 
-    /// REQ-LAT-003 (gate 30 round 6, owner decision "Always 0600",
-    /// CWE-732): an existing `0644` destination owned by the running user is
+    /// Gate 30 round 6, owner decision "Always 0600",
+    /// CWE-732: an existing `0644` destination owned by the running user is
     /// replaced through the real commit path by an owner-only (`0600`)
     /// trace with the new content; the destination's bits are not copied.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_existing_0644_destination_is_published_0600() {
+    fn existing_0644_destination_is_published_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("d0644");
         let p = dir.join("t.csv");
@@ -2782,13 +2778,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (gate 30 round 6, owner decision "Always 0600",
-    /// CWE-732): existing group- and world-writable destinations (`0664`,
+    /// Gate 30 round 6, owner decision "Always 0600",
+    /// CWE-732: existing group- and world-writable destinations (`0664`,
     /// `0666`, set explicitly so the umask does not matter) are each
     /// replaced by an owner-only (`0600`) trace through the real commit.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_group_and_world_writable_destinations_are_published_0600() {
+    fn group_and_world_writable_destinations_are_published_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("dwide");
         for old in [0o664, 0o666] {
@@ -2806,8 +2802,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (gate 30 round 6, CodeRabbit comment 4700710254,
-    /// CWE-367/CWE-732): a destination chmod-ed after the sink is opened and
+    /// Gate 30 round 6, CodeRabbit comment 4700710254,
+    /// CWE-367/CWE-732: a destination chmod-ed after the sink is opened and
     /// before the commit (to `0644`, `0666` and `0604`) cannot change the
     /// published mode: the trace is `0600` every time, because the commit
     /// never reads the destination's permissions and never chmods the temp
@@ -2817,7 +2813,7 @@ mod tests {
     /// gone, so no destination change at any moment reaches the result.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_destination_chmod_after_open_still_publishes_0600() {
+    fn destination_chmod_after_open_still_publishes_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("chmodrace");
         for late in [0o644, 0o666, 0o604] {
@@ -2908,8 +2904,8 @@ mod tests {
             .collect()
     }
 
-    /// REQ-LAT-003 (gate 30 round 6, owner decision "Always 0600",
-    /// CWE-732): in a directory whose default ACL grants a named user read
+    /// Gate 30 round 6, owner decision "Always 0600",
+    /// CWE-732: in a directory whose default ACL grants a named user read
     /// (`user:65534:r--`), the trace temp file inherits that entry but is
     /// created `0600`, so its ACL mask is `---`; the commit never chmods it,
     /// so the published trace (a new destination, and one replacing an
@@ -2925,7 +2921,7 @@ mod tests {
     /// environment, not a pass of the property.
     #[test]
     #[cfg(target_os = "linux")]
-    fn req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users() {
+    fn default_acl_dir_never_opens_the_trace_to_named_users() {
         use std::os::unix::fs::PermissionsExt as _;
         const NAMED: u32 = 65534;
         let dir = fresh_dir("acl");
@@ -2961,7 +2957,7 @@ mod tests {
                 );
             }
             eprintln!(
-                "SKIPPED req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users: POSIX ACLs unsupported here (errno {errno}) (set KP_REQUIRE_POSIX_ACL=1 to fail instead)"
+                "SKIPPED default_acl_dir_never_opens_the_trace_to_named_users: POSIX ACLs unsupported here (errno {errno}) (set KP_REQUIRE_POSIX_ACL=1 to fail instead)"
             );
             return;
         }
@@ -3009,7 +3005,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (gate 30 round 4, review thread 4699765150, CWE-732;
+    /// (gate 30 round 4, review thread 4699765150, CWE-732;
     /// gate 30 round 6, owner decision "Always 0600"): a symlinked trace
     /// path whose target is an ACL-free `0644` file with the temp file's
     /// owner and group supplies no permission bits: the published file at
@@ -3017,7 +3013,7 @@ mod tests {
     /// target's bytes and `0644` are unchanged.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_symlinked_trace_path_publishes_0600() {
+    fn symlinked_trace_path_publishes_0600() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = fresh_dir("sym0644");
         let target = dir.join("target.csv");
@@ -3067,11 +3063,11 @@ mod tests {
         blob
     }
 
-    /// REQ-LAT-003 (gate 30, M4): the temp file name does not contain the
+    /// Gate 30, M4: the temp file name does not contain the
     /// destination's name, so a destination whose name is 255 bytes (the
     /// usual file-name limit) still gets a temp file and commits.
     #[test]
-    fn req_lat_003_long_trace_file_name_still_commits() {
+    fn long_trace_file_name_still_commits() {
         let dir = fresh_dir("long");
         let name = format!("{}.csv", "t".repeat(251));
         assert_eq!(name.len(), 255);
@@ -3110,7 +3106,7 @@ mod tests {
         assert_eq!(teardown_exit_code(None), 0);
     }
 
-    /// Gate 163 round 9 #7 (review thread 4703749482, REQ-VIEW-006):
+    /// Gate 163 round 9 #7 (review thread 4703749482):
     /// `--table=<path>` is refused with one clear error; the separate form
     /// and other flags pass.
     #[test]
@@ -3138,7 +3134,7 @@ mod tests {
         }
     }
 
-    /// Gate 163 round 9 #2 (review thread 4703749453, REQ-LAT-003): the
+    /// Gate 163 round 9 #2 (review thread 4703749453): the
     /// alias test shared by the start-up check and the browser guard: the
     /// trace destination is the bundle when both are the same existing
     /// file (also through a hard link); another file, a missing
@@ -3231,7 +3227,7 @@ mod tests {
             .unwrap()
     }
 
-    /// Gate 163 round 10 #1 (REQ-LAT-003, review thread 4703749453 comment
+    /// Gate 163 round 10 #1 (review thread 4703749453 comment
     /// 4704457456): a `.zip` bundle selected in the browser that is the
     /// trace destination is refused on the worker, and the shutdown step
     /// ([`super::finish_trace`]) then does not publish the trace: the
@@ -3275,7 +3271,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 10 #2 (REQ-LAT-003, review comment 4704516459): with
+    /// Gate 163 round 10 #2 (review comment 4704516459): with
     /// `--latency-trace <folder>/table.toml`, selecting the folder bundle
     /// is refused before it loads (`... is in the selected table bundle`),
     /// and the shutdown step does not replace `table.toml` with the trace.
@@ -3321,7 +3317,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 10 #1/#2 (REQ-LAT-003, review thread 4703749453
+    /// Gate 163 round 10 #1/#2 (review thread 4703749453
     /// comment 4704457456, comment 4704516459): shutdown while the aliased
     /// load is in flight. The worker is stopped right after the request is
     /// queued: it either ran the guard (the flag is set) or dropped the
@@ -3365,7 +3361,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 10 #1/#2 (REQ-LAT-003, review thread 4703749453
+    /// Gate 163 round 10 #1/#2 (review thread 4703749453
     /// comment 4704457456, comment 4704516459): a separate trace path
     /// beside the bundles still publishes in the same selection flow (the
     /// selection is not refused for the trace, the flag stays clear, the
@@ -3408,7 +3404,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 10 #2 (REQ-LAT-003, review comment 4704516459):
+    /// Gate 163 round 10 #2 (review comment 4704516459):
     /// `--table <folder> --latency-trace <folder>/table.toml` (also deeper
     /// and through `..`) is refused at start-up before anything is
     /// created; a sibling destination outside the folder still opens.
@@ -3458,7 +3454,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 10 #2 (REQ-LAT-003, review comment 4704516459): the
+    /// Gate 163 round 10 #2 (review comment 4704516459): the
     /// alias predicate [`super::bundle_alias`]: the same file and a hard
     /// link are the `.zip` bundle; a folder member at depth 1 and 2 and a
     /// `..` spelling are inside the folder bundle; a common-prefix sibling
@@ -3529,7 +3525,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 10 (REQ-LAT-003, review thread 4703749453 comment
+    /// Gate 163 round 10 (review thread 4703749453 comment
     /// 4704457456): the menu's selection still waiting for an answer at
     /// shutdown is reported to the shutdown step; none when idle.
     #[test]
@@ -3566,7 +3562,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 9 #1 (review thread 4703749444, REQ-VIEW-006): a
+    /// Gate 163 round 9 #1 (review thread 4703749444): a
     /// playfield close pushed into the window ring before a table swap
     /// stops the engine makes `stop_for_swap` report it (the swap then
     /// starts nothing and the run quits), whether or not the render thread
@@ -3616,7 +3612,7 @@ mod tests {
         collector
     }
 
-    /// Gate 163 round 9 #3 (review thread 4703749460, REQ-LAT-003): the
+    /// Gate 163 round 9 #3 (review thread 4703749460): the
     /// trace of every engine stopped by a swap is banked and merged with
     /// the last engine's at shutdown: no frame is lost, frame numbers stay
     /// unique and ascending, the file round-trips, and `run_end_ns` is the
@@ -3651,7 +3647,7 @@ mod tests {
         assert!(final_trace(None, None, 1).is_none());
     }
 
-    /// Gate 163 round 9 #6 (review thread 4703749471, REQ-VIEW-006): a load
+    /// Gate 163 round 9 #6 (review thread 4703749471): a load
     /// the I/O worker cannot take (it never started) is reported to the
     /// menu at once, so the menu leaves `Loading` and accepts another load.
     #[test]
@@ -3699,7 +3695,7 @@ mod tests {
     }
 
     /// Whether the POSIX ACL fixture of
-    /// `req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users`
+    /// `default_acl_dir_never_opens_the_trace_to_named_users`
     /// must be set up (gate 163 round 11, review 6070807835, R10): in CI
     /// (`GITHUB_ACTIONS=true`) or when `KP_REQUIRE_POSIX_ACL=1`.
     #[cfg(target_os = "linux")]
@@ -3710,7 +3706,7 @@ mod tests {
         github_actions.is_some_and(|v| v == "true") || require.is_some_and(|v| v == "1")
     }
 
-    /// REQ-LAT-003 (gate 163 round 11, review 6070807835, R10): an ACL
+    /// Gate 163 round 11, review 6070807835, R10: an ACL
     /// fixture failure may only be reported as an unsupported environment
     /// locally; in CI or with `KP_REQUIRE_POSIX_ACL=1` it fails the test.
     #[test]
@@ -3729,8 +3725,8 @@ mod tests {
         ));
     }
 
-    /// REQ-LAT-003 / REQ-VIEW-006 (gate 163 round 11, review comment
-    /// 4705691334): a `--latency-trace` destination that is the `--config`
+    /// Gate 163 round 11, review comment
+    /// 4705691334: a `--latency-trace` destination that is the `--config`
     /// file is refused before anything is created, whether the file exists
     /// (the same path, a symlink to it, a hard link) or not yet (relative
     /// vs absolute spelling, `./x` vs `x`, `d/../x`), and so is a
@@ -3738,7 +3734,7 @@ mod tests {
     /// configuration file keeps its bytes. A separate destination still
     /// opens.
     #[test]
-    fn req_lat_003_trace_destination_equal_to_the_config_is_refused() {
+    fn trace_destination_equal_to_the_config_is_refused() {
         let dir = fresh_dir("r11_config");
         let cfg = dir.join("session.toml");
         let c = cfg.to_str().unwrap().to_owned();
@@ -3805,12 +3801,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 / REQ-VIEW-006 (gate 163 round 11, review comment
-    /// 4705691334): without `--config` the configuration path compared is
+    /// Gate 163 round 11, review comment
+    /// 4705691334: without `--config` the configuration path compared is
     /// the default one (`pin_app::ui::default_config_path`); a trace
     /// destination naming it is refused before anything is created.
     #[test]
-    fn req_lat_003_trace_destination_equal_to_the_default_config_is_refused() {
+    fn trace_destination_equal_to_the_default_config_is_refused() {
         let (default, _) = pin_app::ui::default_config_path();
         assert_eq!(super::config_path(&args(&[])).unwrap(), default);
         let existed = default.exists();
@@ -3833,14 +3829,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 (gate 163 round 11, review 6070807835): the direct
+    /// Gate 163 round 11, review 6070807835: the direct
     /// (device) open is nonblocking and checks the opened descriptor: a
     /// FIFO with no reader fails at once (it never blocks), a FIFO with a
     /// reader is refused as a FIFO, and `/dev/null` is opened with
     /// `O_NONBLOCK` cleared again and written.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_direct_open_never_blocks_on_a_fifo() {
+    fn direct_open_never_blocks_on_a_fifo() {
         use super::open_direct;
         use std::io::Write as _;
         use std::os::fd::AsRawFd as _;
@@ -3876,7 +3872,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 11 (review 6070807835, REQ-LAT-003): the run's
+    /// Gate 163 round 11 (review 6070807835): the run's
     /// one-shot `first frame presented` line counts the running engine's
     /// presented frames and those of engines already banked by a swap
     /// (also a frame lost to a full ring), so a frame presented just before
@@ -3903,8 +3899,8 @@ mod tests {
         assert!(any_frame_presented(Some(&idle), Some(&lost)));
     }
 
-    /// REQ-LAT-003 / REQ-VIEW-006 (gate 163 round 12, review comment
-    /// 4710120043, reopened thread 4705691334): with `links/current` a
+    /// Gate 163 round 12, review comment
+    /// 4710120043, reopened thread 4705691334: with `links/current` a
     /// symlink to `profiles/player` and neither file created yet,
     /// `--latency-trace links/current/../session.toml` names
     /// `profiles/session.toml` (the filesystem resolves the symlink before
@@ -3913,7 +3909,7 @@ mod tests {
     /// `links/current/../trace.csv` still opens and publishes.
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_first_save_symlink_then_dotdot_is_refused() {
+    fn first_save_symlink_then_dotdot_is_refused() {
         let dir = fresh_dir("r12_symlink_dotdot");
         let profiles = dir.join("profiles");
         std::fs::create_dir_all(profiles.join("player")).unwrap();
@@ -4037,7 +4033,7 @@ mod tests {
     /// resolved (a symlink there stays itself).
     #[test]
     #[cfg(unix)]
-    fn req_lat_003_normalised_path_resolves_existing_ancestors_first() {
+    fn normalised_path_resolves_existing_ancestors_first() {
         use super::normalised_path;
         let dir = fresh_dir("r12_normalise");
         let root = std::fs::canonicalize(&dir).unwrap();
@@ -4059,8 +4055,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// REQ-LAT-003 / REQ-VIEW-006 (gate 163 round 12, review comment
-    /// 4710120054): two spellings that are distinct at start-up (both
+    /// Gate 163 round 12, review comment
+    /// 4710120054: two spellings that are distinct at start-up (both
     /// missing; `Session.toml` vs `session.toml`) are accepted, but when
     /// the configuration file the menu saved during the run is the same
     /// file as the destination at shutdown (here a hard link, standing in
@@ -4070,7 +4066,7 @@ mod tests {
     /// run fails with `... is the configuration file: the trace was not
     /// published`. A distinct destination still publishes.
     #[test]
-    fn req_lat_003_config_saved_during_run_is_never_replaced_by_the_trace() {
+    fn config_saved_during_run_is_never_replaced_by_the_trace() {
         use super::finish_trace;
         use std::sync::atomic::AtomicBool;
         let dir = fresh_dir("r12_case");
@@ -4134,13 +4130,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 12 (review 6076344934 finding 10, REQ-LAT-003): the
+    /// Gate 163 round 12 (review 6076344934 finding 10): the
     /// one-shot `first frame presented` line is still due at shutdown when
     /// the run loop did not announce it and the final trace holds a frame
     /// row or a frame lost to a full ring; never twice, never without a
     /// frame.
     #[test]
-    fn req_lat_003_first_frame_marker_on_the_shutdown_path() {
+    fn first_frame_marker_on_the_shutdown_path() {
         use super::{final_trace, first_frame_at_shutdown};
         let framed = final_trace(None, Some(engine_trace(1, 5)), 10);
         assert!(first_frame_at_shutdown(false, framed.as_ref()));
@@ -4154,8 +4150,7 @@ mod tests {
         assert!(!first_frame_at_shutdown(true, Some(&empty)));
     }
 
-    /// Gate 163 round 14 (review comment 4713880926, REQ-LAT-003,
-    /// REQ-VIEW-006): a configuration file named so that its save scratch
+    /// Gate 163 round 14 (review comment 4713880926): a configuration file named so that its save scratch
     /// (`.<name>.tmp`, [`pin_app::ui::AppConfig::save_scratch_path`]) is a
     /// trace temp-file candidate (`kp-trace.<pid>.0` gives
     /// `.kp-trace.<pid>.0.tmp`; the trace temp name ends in `.part`) never shares that file with the trace: the
@@ -4199,7 +4194,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 14 (review comment 4714804098, REQ-LAT-003): the trace
+    /// Gate 163 round 14 (review comment 4714804098): the trace
     /// temp name never ends in `.tmp` (ignoring ASCII case), so it is never a
     /// config save scratch name, whatever the config is called.
     #[test]
@@ -4221,8 +4216,8 @@ mod tests {
         }
     }
 
-    /// Gate 163 round 14 (review comment 4714559537, REQ-LAT-003,
-    /// REQ-VIEW-006): the scratch-file skip also holds on a case-insensitive
+    /// Gate 163 round 14 (review comment 4714559537): the scratch-file skip also holds on a
+    /// case-insensitive
     /// volume: a configuration `KP-TRACE.<pid>.0` has scratch
     /// `.KP-TRACE.<pid>.0.tmp`, which would be the same entry as a trace
     /// candidate `.kp-trace.<pid>.0.tmp` there, so the trace temp file never equals
@@ -4269,8 +4264,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 14 (review comment 4713880930, REQ-LAT-003,
-    /// REQ-VIEW-006): the recovery copy a malformed configuration's load
+    /// Gate 163 round 14 (review comment 4713880930): the recovery copy a malformed
+    /// configuration's load
     /// makes (`<name>.bak`, [`pin_app::ui::AppConfig::recovery_path`]) is
     /// protected like the configuration file: `--latency-trace
     /// <config>.bak` is refused at start-up (existing or not yet), a
@@ -4310,9 +4305,7 @@ mod tests {
         // spelling is a case variant, so on a case-insensitive volume it is
         // already the same entry and start-up refuses it; the hard link is
         // made only on Unix, where `same_file` sees the shared file
-        // (elsewhere a distinct hard link is a documented limit, DECISIONS
-        // "#163 gate round 13 - Windows hard-link identity stays a
-        // documented limit").
+        // (elsewhere a distinct hard link is a documented limit).
         let dest = dir.join("session.toml.BAK");
         let d = dest.to_str().unwrap();
         let open = |trace: &str| {
@@ -4368,7 +4361,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 14 (review comment 4713880925, REQ-LAT-003): a
+    /// Gate 163 round 14 (review comment 4713880925): a
     /// destination that did not exist at start-up but is created inside
     /// the loaded `--table` folder bundle during the run is not published
     /// over at shutdown (the load guard's bundle-membership rule,
@@ -4433,7 +4426,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Gate 163 round 14 (review comment 4713880925, REQ-LAT-003): after a
+    /// Gate 163 round 14 (review comment 4713880925): after a
     /// table browser swap the newly loaded bundle
     /// ([`super::TraceSink::set_loaded`]) is the one rechecked at shutdown:
     /// a destination created inside it during the run is not published

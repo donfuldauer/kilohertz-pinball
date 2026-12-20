@@ -1,4 +1,4 @@
-# KP-073 (#167) REQ-WEB-005, D10 KHZ 30: expected string.format text, from glibc snprintf
+# KP-073 (#167) D10 KHZ 30: expected string.format text, from glibc snprintf
 # (x86_64-linux, 2.39) via fmt_oracle.c; regenerate with
 # third_party/lua-src/khz-wasm/spec/kp073/gen_format_fixture.sh. Columns (tab-separated):
 # format, the double's bits, expected text.

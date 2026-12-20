@@ -1,9 +1,9 @@
 //! #179 KP-085 Independent Tester: the startup self-test in Node
-//! (REQ-WEB-009; acceptance "The self-test passes in Node").
+//! (acceptance "The self-test passes in Node").
 //!
 //! Runs `spec_node/check_selftest.mjs` with `node` against the real wasm32
 //! engine module: `selftest_sim`, `selftest_ops`, `selftest_cstack`,
-//! `selftest_speed` and `frame_tick_count` (D44, REQ-WEB-017 tick-count
+//! `selftest_speed` and `frame_tick_count` (tick-count
 //! validation), each returning text and never throwing.
 //!
 //! Environment (the convention of `spec_web_node.rs`): `PIN_WEB_PKG` =
@@ -29,12 +29,12 @@ fn pkg_dir() -> Result<PathBuf, String> {
     Ok(pkg)
 }
 
-/// REQ-WEB-009 in Node: the self-test exports report the CI fixture's
+/// In Node: the self-test exports report the CI fixture's
 /// golden hashes, the 15 glam operation digests, a passing Lua C-stack
 /// check and the JIT verdicts; `frame_tick_count` refuses bad counts with
-/// `ERR` text (D44, REQ-WEB-017); nothing throws.
+/// `ERR` text; nothing throws.
 #[test]
-fn req_web_009_selftest_passes_in_node() {
+fn selftest_passes_in_node() {
     let require = std::env::var("PIN_REQUIRE_NODE").is_ok_and(|v| v == "1");
     let pkg = match pkg_dir() {
         Ok(p) => p,
@@ -43,7 +43,7 @@ fn req_web_009_selftest_passes_in_node() {
                 !require,
                 "PIN_REQUIRE_NODE=1 but the Node self-test cannot run: {why}"
             );
-            eprintln!("SKIP req_web_009_selftest_passes_in_node (Node self-test NOT run): {why}");
+            eprintln!("SKIP selftest_passes_in_node (Node self-test NOT run): {why}");
             return;
         }
     };

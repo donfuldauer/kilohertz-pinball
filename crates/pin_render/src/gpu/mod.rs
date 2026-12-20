@@ -1,8 +1,8 @@
-//! wgpu multi-surface context (PLAN §2.2, §4 Subphase 1.4).
+//! wgpu multi-surface context (§4 Subphase 1.4).
 //!
 //! * [`GpuContext`]: the engine's single wgpu instance, adapter, device and
 //!   queue. It lives on the render thread.
-//! * [`choose_present_mode`]: the §2.2 / D19 present-mode policy per
+//! * [`choose_present_mode`]: the §2.2 / present-mode policy per
 //!   [`SurfaceRole`].
 //! * [`SurfaceSet`] (in `surfaces`): one to three configured surfaces created on
 //!   the main thread from SDL windows and presented from the render thread; a
@@ -13,8 +13,8 @@
 //! callers encode and submit their copy to a staging buffer, then await
 //! `gpu::read_buffer_async` so the browser can complete the mapping.
 //!
-//! Adapter selection follows the 0.1 spike (DECISIONS "0.1 — Dependency spike
-//! results", Q5): [`GpuOptions::from_env`] honours `WGPU_BACKEND` and forces
+//! Adapter selection follows the 0.1 spike (Q5): [`GpuOptions::from_env`] honours `WGPU_BACKEND`
+//! and forces
 //! the fallback (software) adapter in CI, so Linux CI gets lavapipe and
 //! Windows CI gets WARP; macOS uses Metal.
 
@@ -83,7 +83,7 @@ pub enum PresentChoice {
     /// Presented from the render thread with this mode.
     Direct(PresentMode),
     /// Presented from a dedicated presenter thread with this mode, so its
-    /// blocking acquire cannot stall the playfield (D19).
+    /// blocking acquire cannot stall the playfield.
     PresenterThread(PresentMode),
 }
 
@@ -104,7 +104,7 @@ impl PresentChoice {
 /// The §2.2 present-mode policy.
 ///
 /// * Playfield: `Direct(FifoRelaxed)` if `vrr` and `offered` contains it, else
-///   `Direct(Fifo)` (the playfield paces the frame, D19).
+///   `Direct(Fifo)` (the playfield paces the frame).
 /// * Backglass / Score (redraw only on change): `Direct(Mailbox)` if offered,
 ///   else `Direct(Immediate)` if offered, else `PresenterThread(Fifo)`.
 ///
@@ -255,7 +255,7 @@ pub enum GpuError {
     /// payload is the loss reason only ([`GpuContext::device_lost_reason`],
     /// e.g. `"Destroyed"` or `"Unknown: <message>"`). Nothing created on the
     /// device can be used again; the application rebuilds the context and
-    /// its renderers (SPEC §4 Subphase 5.4 item 4).
+    /// its renderers.
     DeviceLost(String),
 }
 
@@ -301,7 +301,7 @@ pub struct GpuContext {
 
 /// Device-loss state shared between a [`GpuContext`], the wgpu device-lost
 /// callback its constructor registers (called from wgpu threads) and the
-/// objects built on the context (SPEC §4 Subphase 5.4 item 4).
+/// objects built on the context.
 #[derive(Debug, Default)]
 pub(crate) struct LossFlag {
     lost: std::sync::atomic::AtomicBool,
@@ -357,7 +357,7 @@ struct Inner {
 /// parallel threads, each making and dropping its own context. Software
 /// drivers are not reliably safe under concurrent instance/device creation
 /// and destruction: lavapipe crashed with SIGSEGV in CI under exactly that
-/// load (DECISIONS "1.4 — CI fix: lavapipe SIGSEGV and macOS occlusion").
+/// load.
 /// Rendering on several live contexts at once stays concurrent.
 fn lifecycle_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -468,7 +468,7 @@ pub(crate) type MapReceiver = std::sync::mpsc::Receiver<Result<(), wgpu::BufferA
 /// could drop collected callbacks in wgpu-core 30.0.1. Version 31.0.1 fires
 /// them on both success and failure. The defensive recovery still depends
 /// on the mapping becoming active before its callback is queued. Recheck
-/// this ordering on every wgpu update (DECISIONS #319 and #265).
+/// this ordering on every wgpu update (#319 and #265).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn finish_map(
     device: &wgpu::Device,
@@ -554,7 +554,7 @@ fn optional_timestamp_features() -> wgpu::Features {
 /// (check [`wgpu::Device::features`]); the timestamp queries
 /// (`TIMESTAMP_QUERY`, `TIMESTAMP_QUERY_INSIDE_ENCODERS`) are always added
 /// when offered. Pure; every [`GpuContext`] constructor requests exactly
-/// this (SPEC §4 Subphase 5.4 item 4, §4 Subphase 1.4).
+/// this (§4 Subphase 1.4).
 pub fn device_features(adapter: wgpu::Features, wanted: wgpu::Features) -> wgpu::Features {
     (wanted | optional_timestamp_features()) & adapter
 }
@@ -635,7 +635,7 @@ impl GpuContext {
     /// enables every feature of `wanted` the adapter reports
     /// ([`device_features`]; features the adapter lacks are silently left
     /// out: check [`wgpu::Device::features`]). Experimental features (e.g.
-    /// [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`], SPEC §4 Subphase 5.4)
+    /// [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`])
     /// are opted into only when requested and supported; with ray queries
     /// the adapter's acceleration-structure limits are requested as well.
     /// The windowed counterpart of
@@ -840,7 +840,7 @@ pub fn context_for_tests(test: &str) -> Option<GpuContext> {
 
 /// Test helper for the `pin_render --lib` unit tests: one process-wide headless context, created on first use and never
 /// dropped. Two lavapipe devices alive at once (one being created or destroyed while the other renders) crash the
-/// driver, so the lib tests must not each build their own; see DECISIONS "Wave 5 gate fix", round 3. `None` when no
+/// driver, so the lib tests must not each build their own; round 3. `None` when no
 /// adapter is available (the PIN_REQUIRE_GPU panic and SKIP note come from [`context_for_tests`]).
 ///
 /// No lib test may configure a surface (`SurfaceSet::try_new`, `Surface::configure`, `into_sources`, presenter

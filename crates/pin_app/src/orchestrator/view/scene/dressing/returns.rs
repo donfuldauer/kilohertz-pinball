@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn req_vis_007_throats_cover_last_centres_but_leave_adjacent_paths_open() {
+    fn throats_cover_last_centres_but_leave_adjacent_paths_open() {
         let mut table = TableManifest::from_toml_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tables/feature_lab/table.toml"

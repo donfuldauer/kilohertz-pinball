@@ -1,9 +1,9 @@
 //! Independent GPU spec tests for Subphase 5.3 (backglass and dual-mode score display), under
-//! the image test policy D30: analytic pixel assertions first; a regression snapshot is
+//! the image test policy: analytic pixel assertions first; a regression snapshot is
 //! compared (and can only be stored) after the analytic assertions of the same image pass.
 //!
-//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract (DECISIONS
-//! "5.3 — Displays public API") without reading the implementation.
+//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract without reading
+//! the implementation.
 //!
 //! Snapshots: `tests/fixtures/spec_5_3/<name>_<w>x<h>.rgba8` (raw display RGBA8). Set
 //! `SPEC_5_3_BLESS=1` to (re)write them; they are written only after the analytic checks.
@@ -28,8 +28,8 @@ use pin_render::topology::{
 };
 
 /// One device per test process, shared by every test (wave 5 gate fix:
-/// creating and dropping a device per test thread crashed lavapipe in CI;
-/// DECISIONS "Wave 5 gate fix"). `name` labels the first log line.
+/// creating and dropping a device per test thread crashed lavapipe in CI). `name` labels the first
+/// log line.
 fn shared_context(name: &str) -> Option<&'static GpuContext> {
     static CTX: std::sync::OnceLock<Option<GpuContext>> = std::sync::OnceLock::new();
     CTX.get_or_init(|| context_for_tests(name)).as_ref()
@@ -128,7 +128,7 @@ fn dump(name: &str, img: &RgbaImage) {
     .unwrap();
 }
 
-/// Secondary evidence (D30 b): compare with the stored snapshot, or store it under
+/// Secondary evidence (b): compare with the stored snapshot, or store it under
 /// `SPEC_5_3_BLESS=1`. Call only after the analytic assertions on `img` have passed.
 /// Tolerance (lavapipe / WARP / Metal rasterise edges differently): at most 1 % of the
 /// channels may differ by more than 6 levels, none by more than 96.

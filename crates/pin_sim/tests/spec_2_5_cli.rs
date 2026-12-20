@@ -3,7 +3,7 @@
 //!   pin_sim <bundle> --ticks N [--seed S] [--record-inputs FILE]  -> `state_hash=<16 hex>`
 //!   pin_sim <bundle> --replay-inputs FILE                         -> `state_hash=<16 hex>`
 //!
-//! Also: determinism across processes (D9: same binary + same machine).
+//! Also: determinism across processes (same binary + same machine).
 
 #[path = "fixtures/spec_2_5/support.rs"]
 mod support;
@@ -62,8 +62,8 @@ fn s(x: &str) -> &OsStr {
     OsStr::new(x)
 }
 
-/// `--ticks N` alone feeds the CLI's built-in input pattern (DECISIONS
-/// "2.5 — CLI input pattern"); the additive `--idle` flag feeds no inputs,
+/// `--ticks N` alone feeds the CLI's built-in input pattern; the additive `--idle` flag feeds no
+/// inputs,
 /// which makes the run comparable with `Simulation::advance`.
 #[test]
 fn ticks_prints_the_state_hash_of_an_inputless_run() {

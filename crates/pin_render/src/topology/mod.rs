@@ -1,5 +1,5 @@
 //! Display topology: which windows exist, where, and which viewports each
-//! window shows (PLAN §4 Subphase 1.3).
+//! window shows.
 //!
 //! Pure geometry: no SDL, no GPU. `pin_app::platform` turns SDL's display list
 //! into [`DisplayInfo`]s, calls [`plan_topology`], and creates the windows the

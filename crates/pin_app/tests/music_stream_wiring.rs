@@ -1,4 +1,4 @@
-//! #236 (KP-111), SPEC §4 Subphase 3.3 (mixer), D5, D25, D31: a table whose
+//! #236 (KP-111), (mixer): a table whose
 //! manifest has a music-bus sound loads it as a streamed track (charged by
 //! ring bytes, never by decoded length) and the audio engine and the real
 //! audio thread play it through the offline sink exactly like the full
@@ -89,7 +89,7 @@ fn sfx_bytes(app: &LoadedApp) -> u64 {
     app.samples.iter().map(|s| s.1.bytes()).sum()
 }
 
-/// SPEC §4 3.3, D25, #236: the music-bus sound is a stream, not a sample.
+/// #236: the music-bus sound is a stream, not a sample.
 #[test]
 fn music_sound_loads_as_a_stream_not_a_decode() {
     let dir = bundle("kp111_streamed", "music");
@@ -106,7 +106,7 @@ fn music_sound_loads_as_a_stream_not_a_decode() {
     });
 }
 
-/// SPEC §4 3.3, D25, #236: a 1 MiB budget is charged the ring, not the
+/// #236: a 1 MiB budget is charged the ring, not the
 /// 1.92 MB decoded length; the same file on the sfx bus does not fit.
 #[test]
 fn budget_is_charged_by_ring_bytes_not_decoded_length() {
@@ -128,7 +128,7 @@ fn budget_is_charged_by_ring_bytes_not_decoded_length() {
     });
 }
 
-/// SPEC §4 3.3, D25, #236: budget 0 loads nothing but the load succeeds; the
+/// #236: budget 0 loads nothing but the load succeeds; the
 /// boundary is exactly sfx bytes plus ring bytes.
 #[test]
 fn budget_exhaustion_and_exact_boundary() {
@@ -167,7 +167,7 @@ fn render_all(
     )
 }
 
-/// SPEC §4 3.3, D31, #130: the streamed track renders bit-identically to the
+/// #130: the streamed track renders bit-identically to the
 /// resident full decode through the engine and the offline sink.
 #[test]
 fn engine_plays_the_stream_bit_identical_to_the_full_decode() {
@@ -224,7 +224,7 @@ fn engine_plays_the_stream_bit_identical_to_the_full_decode() {
     });
 }
 
-/// SPEC §4 3.3, D5, #236: the real audio thread plays the streamed music
+/// #236: the real audio thread plays the streamed music
 /// into the offline sink.
 #[test]
 fn audio_thread_plays_the_stream() {
@@ -264,7 +264,7 @@ fn audio_thread_plays_the_stream() {
     });
 }
 
-/// SPEC §4 3.3, #236: the app's real load path (the I/O worker) yields the
+/// #236: the app's real load path (the I/O worker) yields the
 /// stream too.
 #[test]
 fn io_worker_load_yields_the_stream() {
@@ -285,7 +285,7 @@ fn io_worker_load_yields_the_stream() {
     });
 }
 
-/// SPEC §4 3.3, #236: a table without music keeps its resident sounds and has
+/// #236: a table without music keeps its resident sounds and has
 /// no streams.
 #[test]
 fn table_without_music_has_no_streams() {

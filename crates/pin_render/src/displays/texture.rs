@@ -1,4 +1,4 @@
-//! Render-to-texture displays (KP-017, REQ-VIEW-002): the translite and the
+//! Render-to-texture displays (KP-017): the translite and the
 //! score display drawn into sampleable textures for the 3D backbox.
 //!
 //! Display colour convention: each display owns one
@@ -15,8 +15,8 @@
 //!   the stored (display-encoded) bytes in integers with round-to-nearest,
 //!   for the picture-in-picture path and readback consumers that treat the
 //!   bytes as plain values.
-//! * **Linear-light mips** (`new_linear_mips`, #115 KP-034 fix 1,
-//!   REQ-VIEW-002): the level above is read through a single-level
+//! * **Linear-light mips** (`new_linear_mips`, #115 KP-034 fix 1): the level above is read through
+//!   a single-level
 //!   [`DISPLAY_TEXTURE_SRGB_FORMAT`] view (hardware sRGB decode), averaged
 //!   with the same footprints and weights in `f32`, and written through a
 //!   single-level sRGB view (hardware encode), so every level is the
@@ -48,7 +48,7 @@
 //! scenes' image layers use with [`ScoreTexture::set_image`] (keyed by the
 //! layer's `file`). An image item whose file is not registered is skipped
 //! when drawing: a missing bundle image never aborts rendering (untrusted
-//! bundles, D25), and registering the file is the way to draw it.
+//! bundles), and registering the file is the way to draw it.
 
 use super::{
     BackglassDesc, BackglassRenderer, DisplayContent, DmdSpec, LcdSpec, RgbaImage,
@@ -66,7 +66,7 @@ pub const DISPLAY_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb
 
 /// The sRGB twin of [`DISPLAY_TEXTURE_FORMAT`] (`Rgba8UnormSrgb`): the
 /// format of [`BackglassTexture::sampled_view`] and
-/// [`ScoreTexture::sampled_view`] (#115 KP-034, REQ-VIEW-002). The bytes are
+/// [`ScoreTexture::sampled_view`] (#115 KP-034). The bytes are
 /// the same display-encoded values; a view in this format makes the
 /// hardware decode them to linear before filtering, which is what a
 /// consumer lighting in linear space (the PBR emissive slot) needs. The
@@ -230,7 +230,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Linear-light area-weighted mip step (#115 KP-034 fix 1, REQ-VIEW-002):
+/// Linear-light area-weighted mip step (#115 KP-034 fix 1):
 /// the same footprints and weights as [`MIP_WGSL`] (`axis_weights`, odd-side
 /// rule included), computed in `f32` on the values `textureLoad` returns.
 /// The source is bound through a single-level
@@ -735,7 +735,7 @@ fn clear_pass(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
 }
 
 /// The translite (layers, lamp masks, flashers) rendered into a sampleable
-/// mip-mapped texture for the 3D backbox (REQ-VIEW-002).
+/// mip-mapped texture for the 3D backbox.
 pub struct BackglassTexture {
     composite_behind: Option<usize>,
     renderer: BackglassRenderer,
@@ -765,8 +765,8 @@ impl BackglassTexture {
         Self::build(ctx, desc, width, height, false)
     }
 
-    /// [`new`](Self::new) with linear-light mips (#115 KP-034 fix 1,
-    /// REQ-VIEW-002): level 0 still holds display-encoded bytes, and every
+    /// [`new`](Self::new) with linear-light mips (#115 KP-034 fix 1): level 0 still holds
+    /// display-encoded bytes, and every
     /// level 1.. is the area-weighted average of the level above computed in
     /// linear light (decoded from sRGB, averaged, re-encoded), so sampling
     /// [`sampled_view`](Self::sampled_view) of a minified texture gives the
@@ -883,7 +883,7 @@ impl BackglassTexture {
     }
 
     /// A 2D view of every mip level in [`DISPLAY_TEXTURE_SRGB_FORMAT`]
-    /// (#115 KP-034, REQ-VIEW-002): sampling it returns linear values,
+    /// (#115 KP-034): sampling it returns linear values,
     /// decoded by the hardware before filtering, for a consumer that
     /// lights in linear space (the backbox's emissive material). The same
     /// texture as [`view`](Self::view), so it never needs rebuilding. On a
@@ -900,8 +900,8 @@ impl BackglassTexture {
         self.target.sampled_srgb
     }
 
-    /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1,
-    /// REQ-VIEW-002): `true` only for a texture made with
+    /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1): `true` only for a
+    /// texture made with
     /// [`new_linear_mips`](Self::new_linear_mips) on a browser or a device with
     /// alternate views. [`new`](Self::new) uses encoded-space mips.
     pub fn linear_mips(&self) -> bool {
@@ -932,7 +932,7 @@ impl BackglassTexture {
 }
 
 /// The score display (DMD or LCD) rendered into a sampleable mip-mapped
-/// texture for the 3D backbox (REQ-VIEW-002).
+/// texture for the 3D backbox.
 pub struct ScoreTexture {
     renderer: ScoreRenderer,
     target: MipTexture,
@@ -943,8 +943,8 @@ impl ScoreTexture {
     /// `width × height` texture with [`mip_level_count`] levels, every level
     /// transparent black.
     ///
-    /// Errors, all [`GpuError::InvalidArgument`] and never a wgpu panic
-    /// (D25), checked before any GPU resource is created:
+    /// Errors, all [`GpuError::InvalidArgument`] and never a wgpu panic, checked before any GPU
+    /// resource is created:
     ///
     /// * a `width` or `height` of 0 or above the device's
     ///   `max_texture_dimension_2d`;
@@ -974,8 +974,8 @@ impl ScoreTexture {
         Self::build(ctx, config, width, height, false)
     }
 
-    /// [`new`](Self::new) with linear-light mips (#115 KP-034 fix 1,
-    /// REQ-VIEW-002): level 0 still holds display-encoded bytes, and every
+    /// [`new`](Self::new) with linear-light mips (#115 KP-034 fix 1): level 0 still holds
+    /// display-encoded bytes, and every
     /// level 1.. is the area-weighted average of the level above computed in
     /// linear light (decoded from sRGB, averaged, re-encoded), so sampling
     /// [`sampled_view`](Self::sampled_view) of a minified texture gives the
@@ -1038,7 +1038,7 @@ impl ScoreTexture {
     /// draws. Registering the file is the way to draw it.
     ///
     /// Errors, all [`GpuError::InvalidArgument`] and never a panic
-    /// (untrusted bundles, D25): an invalid image, or one with a side above
+    /// (untrusted bundles): an invalid image, or one with a side above
     /// the device's `max_texture_dimension_2d` (a previous image of that
     /// file stays and the display is not marked changed), and any image on a
     /// DMD score display, which has no image layers.
@@ -1106,7 +1106,7 @@ impl ScoreTexture {
     }
 
     /// A 2D view of every mip level in [`DISPLAY_TEXTURE_SRGB_FORMAT`]
-    /// (#115 KP-034, REQ-VIEW-002): sampling it returns linear values,
+    /// (#115 KP-034): sampling it returns linear values,
     /// decoded by the hardware before filtering, for a consumer that
     /// lights in linear space (the backbox's emissive material). The same
     /// texture as [`view`](Self::view), so it never needs rebuilding. On a
@@ -1123,8 +1123,8 @@ impl ScoreTexture {
         self.target.sampled_srgb
     }
 
-    /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1,
-    /// REQ-VIEW-002): `true` only for a texture made with
+    /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1): `true` only for a
+    /// texture made with
     /// [`new_linear_mips`](Self::new_linear_mips) on a browser or a device with
     /// alternate views. [`new`](Self::new) uses encoded-space mips.
     pub fn linear_mips(&self) -> bool {
@@ -1161,7 +1161,7 @@ mod validation_tests {
         ScoreDisplayConfig::Lcd(LcdSpec { width, height })
     }
 
-    /// SPEC section 4 displays: an invalid LCD canvas is refused with
+    /// Displays: an invalid LCD canvas is refused with
     /// `InvalidArgument` (zero width, zero height, both), a valid one is
     /// accepted, and the device size limit is a separate check.
     #[test]
@@ -1208,7 +1208,7 @@ mod validation_tests {
         BackglassDesc { layers }
     }
 
-    /// SPEC section 4 displays: every backglass image and mask is validated
+    /// Displays: every backglass image and mask is validated
     /// before any upload, so an invalid last image or mask fails the whole
     /// set up front; a valid set passes.
     #[test]
@@ -1240,11 +1240,11 @@ mod validation_tests {
         assert!(check_backglass_images(&glass(&[ok], false), 3).is_err());
     }
 
-    /// #115 KP-034 fix 1, REQ-VIEW-002: the linear-light mip generator WGSL
+    /// #115 KP-034 fix 1: the linear-light mip generator WGSL
     /// validates, and it shares the encoded generator's `axis_weights`
     /// (same footprints and weights, odd-side rule included).
     #[test]
-    fn kp115_impl_req_view_002_linear_mip_shader_validates() {
+    fn kp115_impl_linear_mip_shader_validates() {
         let module =
             naga::front::wgsl::parse_str(mip_linear_shader_source()).expect("linear mip WGSL");
         naga::valid::Validator::new(
@@ -1379,7 +1379,7 @@ mod gpu_tests {
                 for c in 0..4 {
                     assert!(
                         (mk[c] - m0[c]).abs() <= 2.0,
-                        "REQ-VIEW-002 level {k} region ({ax},{ay}) ch {c}: {} vs {}",
+                        "level {k} region ({ax},{ay}) ch {c}: {} vs {}",
                         mk[c],
                         m0[c]
                     );
@@ -1388,12 +1388,11 @@ mod gpu_tests {
         }
     }
 
-    /// REQ-VIEW-002: DMD texture redraws only on change, keeps its texture,
+    /// DMD texture redraws only on change, keeps its texture,
     /// level 0 matches `render_dmd_to_image`, mips preserve region means.
     #[test]
-    fn req_view_002_dmd_score_texture_smoke() {
-        let Some(ctx) = crate::gpu::shared_context_for_tests("req_view_002_dmd_score_texture")
-        else {
+    fn dmd_score_texture_smoke() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("dmd_score_texture") else {
             return;
         };
         let (w, h) = (128, 32);
@@ -1426,7 +1425,7 @@ mod gpu_tests {
 
         let reference = render_dmd_to_image(ctx, DMD_128X32, &lit, w, h).unwrap();
         for (a, b) in lit0.pixels.iter().zip(&reference.pixels) {
-            assert!(a.abs_diff(*b) <= 1, "REQ-VIEW-002 level 0 vs reference");
+            assert!(a.abs_diff(*b) <= 1, "level 0 vs reference");
         }
         assert_mips_preserve_means(ctx, t.texture(), t.mip_level_count());
         let last = t.mip_level_count() - 1;
@@ -1447,12 +1446,11 @@ mod gpu_tests {
         assert_eq!(t.redraw_count(), 3);
     }
 
-    /// REQ-VIEW-002: lamp toggle changes level 0 only inside the mask; the
+    /// Lamp toggle changes level 0 only inside the mask; the
     /// result matches `render_backglass_to_image`; refused sizes error.
     #[test]
-    fn req_view_002_backglass_texture_smoke() {
-        let Some(ctx) = crate::gpu::shared_context_for_tests("req_view_002_backglass_texture")
-        else {
+    fn backglass_texture_smoke() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("backglass_texture") else {
             return;
         };
         let (w, h) = (32, 16);
@@ -1581,13 +1579,12 @@ mod gpu_tests {
 
     const LAMP_EPS_HALF: f32 = crate::displays::LAMP_REDRAW_EPSILON / 2.0;
 
-    /// REQ-VIEW-002: a non-power-of-two LCD texture builds a full chain and
+    /// A non-power-of-two LCD texture builds a full chain and
     /// redraws without validation errors; the last level is 1×1 and opaque
     /// (the LCD letterbox is opaque black).
     #[test]
-    fn req_view_002_npot_lcd_score_texture_smoke() {
-        let Some(ctx) = crate::gpu::shared_context_for_tests("req_view_002_npot_lcd_texture")
-        else {
+    fn npot_lcd_score_texture_smoke() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("npot_lcd_texture") else {
             return;
         };
         let spec = crate::displays::LcdSpec::new(32, 18).unwrap();
@@ -1616,7 +1613,7 @@ mod gpu_tests {
         ));
     }
 
-    /// #115 KP-034, REQ-VIEW-002: `sampled_view()` is a 2D view of every
+    /// #115 KP-034: `sampled_view()` is a 2D view of every
     /// mip of the same texture, in `DISPLAY_TEXTURE_SRGB_FORMAT` on a device
     /// with view formats (lavapipe has them), and the texture stays a
     /// sampleable `Rgba8Unorm` texture with the documented usages.
@@ -1677,7 +1674,7 @@ mod gpu_tests {
         );
     }
 
-    // ---- #115 KP-034 fix 1: linear-light mips (REQ-VIEW-002) ----
+    // ---- #115 KP-034 fix 1: linear-light mips ----
 
     /// sRGB decode of an encoded byte (the exact piecewise transfer).
     fn srgb_lin(b: u8) -> f64 {
@@ -1753,7 +1750,7 @@ mod gpu_tests {
         t
     }
 
-    /// #115 KP-034 fix 1, REQ-VIEW-002: with `new_linear_mips` every mip
+    /// #115 KP-034 fix 1: with `new_linear_mips` every mip
     /// level of a 255 / 0 checkerboard keeps level 0's linear mean.
     ///
     /// Tolerance: per colour channel, one encoding step in linear light at
@@ -1768,7 +1765,7 @@ mod gpu_tests {
     /// of the even 50 % checkerboard decodes to 0.5 linear (encoded 187 or
     /// 188: 0.5 encodes to 187.5), not the encoded-space 128.
     #[test]
-    fn kp115_impl_req_view_002_linear_mips_preserve_linear_means() {
+    fn kp115_impl_linear_mips_preserve_linear_means() {
         let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_linear_mips") else {
             return;
         };
@@ -1793,7 +1790,7 @@ mod gpu_tests {
                     );
                     assert!(
                         (mk[c] - m0[c]).abs() <= tol,
-                        "REQ-VIEW-002 {w}x{h} level {k} ch {c}: linear mean {} vs level 0 {} \
+                        "{w}x{h} level {k} ch {c}: linear mean {} vs level 0 {} \
                          (tol {tol})",
                         mk[c],
                         m0[c]
@@ -1811,7 +1808,7 @@ mod gpu_tests {
                     let b = last.pixels[c];
                     assert!(
                         (187..=188).contains(&b),
-                        "REQ-VIEW-002: the 1x1 level encodes 0.5 linear (187.5), got {b}"
+                        "the 1x1 level encodes 0.5 linear (187.5), got {b}"
                     );
                     assert!((srgb_lin(b) - 0.5).abs() <= step_at(188));
                 }
@@ -1820,12 +1817,12 @@ mod gpu_tests {
         }
     }
 
-    /// #115 KP-034 fix 1, REQ-VIEW-002 (contrast): `new` keeps the #97
+    /// #115 KP-034 fix 1, (contrast): `new` keeps the #97
     /// encoded-space mips, so the same 255 / 0 checkerboard reduces to the
     /// encoded average, about 128 at 1 × 1 (127.5 rounded half up), and
     /// `linear_mips()` is false.
     #[test]
-    fn kp115_impl_req_view_002_default_mips_stay_encoded() {
+    fn kp115_impl_default_mips_stay_encoded() {
         let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_encoded_mips") else {
             return;
         };
@@ -1838,12 +1835,12 @@ mod gpu_tests {
         assert_eq!(last.pixels[3], 255);
     }
 
-    /// #115 KP-034 fix 1, REQ-VIEW-002: `linear_mips()` is true for
+    /// #115 KP-034 fix 1: `linear_mips()` is true for
     /// `new_linear_mips` on a device with view formats and false for `new`
     /// (both displays); both constructors refuse the same invalid sizes and
     /// configurations as `new`.
     #[test]
-    fn kp115_impl_req_view_002_linear_mips_constructors() {
+    fn kp115_impl_linear_mips_constructors() {
         let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_linear_ctors") else {
             return;
         };
@@ -1948,14 +1945,14 @@ mod gpu_tests {
         // software adapter (a few hundred ms), so the case count is bounded.
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
-        /// #115 KP-034 fix 1, REQ-VIEW-002: for `new_linear_mips` over random
+        /// #115 KP-034 fix 1: for `new_linear_mips` over random
         /// sizes up to 65 × 65 and random level-0 bytes, every level's
         /// linear mean (colour decoded from sRGB) is within one encoding
         /// step (at the larger of the two levels' largest bytes) of the
         /// previous level's, and alpha's stored mean within 1/255: the
         /// linear-light analogue of the #97 mean-preservation property.
         #[test]
-        fn kp115_impl_req_view_002_linear_mips_preserve_means_prop(
+        fn kp115_impl_linear_mips_preserve_means_prop(
             w in 1u32..=65,
             h in 1u32..=65,
             seed in proptest::prelude::any::<u64>(),

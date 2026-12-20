@@ -1,4 +1,4 @@
-//! SPEC §2.2–2.5: finite mass, continuous relative motion and passive
+//! Finite mass, continuous relative motion and passive
 //! linear and rotational compliance for a compound mesh.
 use glam::Vec3;
 use pin_core::{Material, PhysicsDefaults, ProfileId, SwitchId, profiles::builtin_profile};

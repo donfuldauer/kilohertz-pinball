@@ -1,6 +1,5 @@
 //! #92 KP-012 implementer GPU tests: the UV0 + tangent vertex path
-//! (`PbrRenderer::upload_mesh_data_uv`, REQ-VIS-003, REQ-VIS-004, docs/SPEC.md
-//! §7.4) on a real adapter, under image policy D30: analytic pixel
+//! (`PbrRenderer::upload_mesh_data_uv`) on a real adapter, under image policy: analytic pixel
 //! assertions first (background exact, coverage against the projected
 //! silhouette), then exact byte equality with the same mesh uploaded through
 //! the position + normal path (UV and tangent are not shaded yet, so the two
@@ -178,7 +177,7 @@ fn render_scenes(ctx: &GpuContext, uv: bool, samples: u32) -> (HdrImage, HdrImag
     (a, b)
 }
 
-/// D30 (a): the lit sphere covers the analytic projected disc, everything
+/// The lit sphere covers the analytic projected disc, everything
 /// outside it is the exact clear colour, and every pixel is finite.
 fn assert_sphere_analytic(img: &HdrImage, what: &str) {
     assert!(
@@ -218,7 +217,7 @@ fn assert_sphere_analytic(img: &HdrImage, what: &str) {
     assert!(lit > dim, "{what}: lit side {lit} not brighter than {dim}");
 }
 
-/// D30 (a) for the mixed scene: finite, the corners are the clear colour,
+/// For the mixed scene: finite, the corners are the clear colour,
 /// and the drawn objects cover pixels.
 fn assert_mixed_analytic(img: &HdrImage, what: &str) {
     assert!(
@@ -236,12 +235,12 @@ fn assert_mixed_analytic(img: &HdrImage, what: &str) {
     assert!(drawn > 1000, "{what}: only {drawn} pixels drawn");
 }
 
-/// REQ-VIS-003 / REQ-VIS-004 (#92 deliverable 3): a mesh uploaded with
+/// #92 deliverable 3: a mesh uploaded with
 /// `upload_mesh_data_uv` renders to exactly the same HDR bytes as the same
 /// mesh uploaded with `upload_mesh` (lit sphere; two-sided, mirrored and
 /// transparent quads and spheres), without and with 4× MSAA.
 #[test]
-fn req_vis_003_004_uv_path_renders_byte_identical_to_old_path() {
+fn uv_path_renders_byte_identical_to_old_path() {
     let Some(ctx) = gpu() else { return };
     for samples in [1, 4] {
         let (old_sphere, old_mixed) = render_scenes(ctx, false, samples);
@@ -261,11 +260,11 @@ fn req_vis_003_004_uv_path_renders_byte_identical_to_old_path() {
     }
 }
 
-/// REQ-VIS-003 / REQ-VIS-004: a renderer holding both layouts draws them
+/// A renderer holding both layouts draws them
 /// interleaved in one frame (pipeline switches between the families), and
 /// the result equals the all-old-layout frame bit for bit.
 #[test]
-fn req_vis_003_004_mixed_layouts_in_one_frame() {
+fn mixed_layouts_in_one_frame() {
     let Some(ctx) = gpu() else { return };
     let cam = camera();
     let lights = lights();
@@ -295,12 +294,12 @@ fn req_vis_003_004_mixed_layouts_in_one_frame() {
     assert!(bits(&mixed) == bits(&old), "interleaved layouts differ");
 }
 
-/// REQ-VIS-003 / REQ-VIS-004 (#92 deliverable 4): UV meshes draw with the
+/// #92 deliverable 4: UV meshes draw with the
 /// double-sided, transparent and mirrored combinations, with MSAA, and into
 /// an external target (the probe-capture path), without a wgpu validation
 /// error; MSAA enabled before and after the first UV upload both work.
 #[test]
-fn req_vis_003_004_uv_mesh_flags_raise_no_validation_error() {
+fn uv_mesh_flags_raise_no_validation_error() {
     let Some(ctx) = gpu() else { return };
     let device = ctx.device();
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -373,11 +372,11 @@ fn req_vis_003_004_uv_mesh_flags_raise_no_validation_error() {
     assert!(error.is_none(), "wgpu validation error: {error:?}");
 }
 
-/// REQ-VIS-003 / REQ-VIS-004: `upload_mesh_data_uv` refuses malformed
+/// `upload_mesh_data_uv` refuses malformed
 /// meshes with `InvalidArgument` (like `generate_tangents`) and an unknown
 /// mesh id is still skipped and counted.
 #[test]
-fn req_vis_003_004_upload_uv_rejects_bad_meshes() {
+fn upload_uv_rejects_bad_meshes() {
     let Some(ctx) = gpu() else { return };
     let mut r = PbrRenderer::new(ctx, 16, 16).expect("renderer");
     let q = MeshGeometry::quad(1.0);

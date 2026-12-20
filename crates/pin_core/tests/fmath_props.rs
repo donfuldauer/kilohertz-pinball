@@ -1,7 +1,7 @@
 //! Spec tests for `pin_core::fmath` portable `min`/`max` (issue #159, KP-065, CR-010).
 //!
-//! Covers D9 Determinism (SPEC section 0 and 2.4, `fmath`) and REQ-WEB-002 (SPEC section 4,
-//! Phase 9 prerequisite): the four functions return, bit for bit, what std `min`/`max` return on
+//! Covers determinism (`fmath`) and the Phase 9 prerequisite: the four functions return,
+//! bit for bit, what std `min`/`max` return on
 //! x86_64, and follow one portable reference rule on every target.
 //!
 //! The std comparison runs only under `cfg(target_arch = "x86_64")`; the portable reference rule
@@ -148,13 +148,13 @@ fn all_f64() -> Vec<f64> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8192))]
 
-    /// D9, REQ-WEB-002: bit-equal to std on x86_64 (arbitrary bits and special values), f32.
+    /// Bit-equal to std on x86_64 (arbitrary bits and special values), f32.
     #[test]
-    fn d9_req_web_002_f32_matches_std_x86_64(a in any_f32(), b in any_f32()) {
+    fn d9_f32_matches_std_x86_64(a in any_f32(), b in any_f32()) {
         #[cfg(target_arch = "x86_64")]
         #[allow(
             clippy::disallowed_methods,
-            reason = "reference: compares fmath with std min/max on x86_64 (D9, KP-067)"
+            reason = "reference: compares fmath with std min/max on x86_64 (KP-067)"
         )]
         {
             prop_assert_eq!(min_f32(a, b).to_bits(), a.min(b).to_bits());
@@ -165,13 +165,13 @@ proptest! {
         prop_assert_eq!(max_f32(a, b).to_bits(), ref_max_f32(a, b).to_bits());
     }
 
-    /// D9, REQ-WEB-002: bit-equal to std on x86_64, f64.
+    /// Bit-equal to std on x86_64, f64.
     #[test]
-    fn d9_req_web_002_f64_matches_std_x86_64(a in any_f64(), b in any_f64()) {
+    fn d9_f64_matches_std_x86_64(a in any_f64(), b in any_f64()) {
         #[cfg(target_arch = "x86_64")]
         #[allow(
             clippy::disallowed_methods,
-            reason = "reference: compares fmath with std min/max on x86_64 (D9, KP-067)"
+            reason = "reference: compares fmath with std min/max on x86_64 (KP-067)"
         )]
         {
             prop_assert_eq!(min_f64(a, b).to_bits(), a.min(b).to_bits());
@@ -181,14 +181,14 @@ proptest! {
         prop_assert_eq!(max_f64(a, b).to_bits(), ref_max_f64(a, b).to_bits());
     }
 
-    /// D9, REQ-WEB-002: purely random bit patterns only (NaN payloads, subnormals), f32.
+    /// Purely random bit patterns only (NaN payloads, subnormals), f32.
     #[test]
-    fn d9_req_web_002_f32_arbitrary_bits(x in any::<u32>(), y in any::<u32>()) {
+    fn d9_f32_arbitrary_bits(x in any::<u32>(), y in any::<u32>()) {
         let (a, b) = (f32::from_bits(x), f32::from_bits(y));
         #[cfg(target_arch = "x86_64")]
         #[allow(
             clippy::disallowed_methods,
-            reason = "reference: compares fmath with std min/max on x86_64 (D9, KP-067)"
+            reason = "reference: compares fmath with std min/max on x86_64 (KP-067)"
         )]
         {
             prop_assert_eq!(min_f32(a, b).to_bits(), a.min(b).to_bits());
@@ -198,14 +198,14 @@ proptest! {
         prop_assert_eq!(max_f32(a, b).to_bits(), ref_max_f32(a, b).to_bits());
     }
 
-    /// D9, REQ-WEB-002: purely random bit patterns only, f64.
+    /// Purely random bit patterns only, f64.
     #[test]
-    fn d9_req_web_002_f64_arbitrary_bits(x in any::<u64>(), y in any::<u64>()) {
+    fn d9_f64_arbitrary_bits(x in any::<u64>(), y in any::<u64>()) {
         let (a, b) = (f64::from_bits(x), f64::from_bits(y));
         #[cfg(target_arch = "x86_64")]
         #[allow(
             clippy::disallowed_methods,
-            reason = "reference: compares fmath with std min/max on x86_64 (D9, KP-067)"
+            reason = "reference: compares fmath with std min/max on x86_64 (KP-067)"
         )]
         {
             prop_assert_eq!(min_f64(a, b).to_bits(), a.min(b).to_bits());
@@ -215,7 +215,7 @@ proptest! {
         prop_assert_eq!(max_f64(a, b).to_bits(), ref_max_f64(a, b).to_bits());
     }
 
-    /// D9, issue #159 algebra (all targets), f32.
+    /// Issue #159 algebra (all targets), f32.
     #[test]
     fn d9_algebra_f32(a in non_nan_f32(), b in non_nan_f32()) {
         let (lo, hi) = (min_f32(a, b), max_f32(a, b));
@@ -229,7 +229,7 @@ proptest! {
         prop_assert!(max_f32(a, b) == max_f32(b, a));
     }
 
-    /// D9, issue #159 algebra (all targets), f64.
+    /// Issue #159 algebra (all targets), f64.
     #[test]
     fn d9_algebra_f64(a in non_nan_f64(), b in non_nan_f64()) {
         let (lo, hi) = (min_f64(a, b), max_f64(a, b));
@@ -244,9 +244,9 @@ proptest! {
     }
 }
 
-/// D9, REQ-WEB-002: exhaustive ordered-pair table over the special values, all four functions.
+/// Exhaustive ordered-pair table over the special values, all four functions.
 #[test]
-fn d9_req_web_002_exhaustive_special_table() {
+fn d9_exhaustive_special_table() {
     let mut pairs = 0usize;
     for &a in &all_f32() {
         for &b in &all_f32() {
@@ -255,7 +255,7 @@ fn d9_req_web_002_exhaustive_special_table() {
             #[cfg(target_arch = "x86_64")]
             #[allow(
                 clippy::disallowed_methods,
-                reason = "reference: compares fmath with std min/max on x86_64 (D9, KP-067)"
+                reason = "reference: compares fmath with std min/max on x86_64 (KP-067)"
             )]
             {
                 assert_eq!(min_f32(a, b).to_bits(), a.min(b).to_bits(), "std min {ctx}");
@@ -280,7 +280,7 @@ fn d9_req_web_002_exhaustive_special_table() {
             #[cfg(target_arch = "x86_64")]
             #[allow(
                 clippy::disallowed_methods,
-                reason = "reference: compares fmath with std min/max on x86_64 (D9, KP-067)"
+                reason = "reference: compares fmath with std min/max on x86_64 (KP-067)"
             )]
             {
                 assert_eq!(min_f64(a, b).to_bits(), a.min(b).to_bits(), "std min {ctx}");
@@ -301,11 +301,11 @@ fn d9_req_web_002_exhaustive_special_table() {
     assert_eq!(pairs, 2 * 17 * 17);
 }
 
-/// D9: the portable reference rule itself equals std on x86_64 for the special table.
+/// The portable reference rule itself equals std on x86_64 for the special table.
 #[cfg(target_arch = "x86_64")]
 #[allow(
     clippy::disallowed_methods,
-    reason = "reference: checks the reference rule against std min/max on x86_64 (D9, KP-067)"
+    reason = "reference: checks the reference rule against std min/max on x86_64 (KP-067)"
 )]
 #[test]
 fn d9_reference_rule_matches_std_x86_64() {
@@ -323,7 +323,7 @@ fn d9_reference_rule_matches_std_x86_64() {
     }
 }
 
-/// D9, issue #159: signed-zero ties, second operand wins (f32). Also pins commutativity as
+/// Issue #159: signed-zero ties, second operand wins (f32). Also pins commutativity as
 /// values only: bits differ for the +0/-0 ties.
 #[test]
 fn d9_signed_zero_ties_second_operand_wins_f32() {
@@ -337,7 +337,7 @@ fn d9_signed_zero_ties_second_operand_wins_f32() {
     assert!(max_f32(0.0, -0.0) == max_f32(-0.0, 0.0));
 }
 
-/// D9, issue #159: signed-zero ties, second operand wins (f64).
+/// Issue #159: signed-zero ties, second operand wins (f64).
 #[test]
 fn d9_signed_zero_ties_second_operand_wins_f64() {
     assert_eq!(min_f64(0.0, -0.0).to_bits(), (-0.0f64).to_bits());
@@ -350,7 +350,7 @@ fn d9_signed_zero_ties_second_operand_wins_f64() {
     assert!(max_f64(0.0, -0.0) == max_f64(-0.0, 0.0));
 }
 
-/// D9, issue #159: a NaN operand yields the other operand (f32 and f64), both orders.
+/// Issue #159: a NaN operand yields the other operand (f32 and f64), both orders.
 #[test]
 fn d9_single_nan_yields_other_operand() {
     for nan in [0x7fc0_0000u32, 0xffc0_0000, 0x7fc1_2345, 0x7fa0_0001].map(f32::from_bits) {
@@ -373,7 +373,7 @@ fn d9_single_nan_yields_other_operand() {
     }
 }
 
-/// D9, issue #159: both NaN returns the first operand's bits (measured x86_64 behaviour).
+/// Issue #159: both NaN returns the first operand's bits (measured x86_64 behaviour).
 #[test]
 fn d9_both_nan_returns_first_operand_bits() {
     let n32 = [0x7fc0_0000u32, 0xffc0_0000, 0x7fc1_2345, 0x7fa0_0001];
@@ -399,7 +399,7 @@ fn d9_both_nan_returns_first_operand_bits() {
     }
 }
 
-/// D9, issue #159: infinities and subnormal ordering.
+/// Issue #159: infinities and subnormal ordering.
 #[test]
 fn d9_infinities_and_subnormals() {
     for x in [

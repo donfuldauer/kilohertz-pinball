@@ -1,4 +1,4 @@
-//! Offscreen debug-line rendering (gpu-tests; D30: analytic pixel assertions
+//! Offscreen debug-line rendering (gpu-tests: analytic pixel assertions
 //! first, then a regression snapshot).
 //!
 //! Without an adapter every test prints a SKIP note and passes, unless

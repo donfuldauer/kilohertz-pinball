@@ -1,4 +1,4 @@
-//! KP-128, REQ-FEEL-001. Use the KP-007 cradle and stroke measurements
+//! KP-128. Use the KP-007 cradle and stroke measurements
 //! from `feel_util.rs` and sample the full restated contact range.
 #[path = "feel_util.rs"]
 mod feel;
@@ -7,7 +7,7 @@ use feel::*;
 use pin_core::PhysicsDefaults;
 
 /// Cradled full shot at 35, 50, 70 and 85 % of the bat, left and right:
-/// inside the Appendix C exit-speed window, the mirror flipper within
+/// inside the exit-speed window, the mirror flipper within
 /// 0.01 m/s of the left one.
 #[test]
 fn cradled_full_shot_is_inside_the_exit_window_left_and_right() {

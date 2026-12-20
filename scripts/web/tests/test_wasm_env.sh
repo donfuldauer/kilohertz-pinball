@@ -1,5 +1,5 @@
 #!/bin/sh
-# #178 KP-084 AC4 (REQ-WEB-011, REQ-WEB-026): wasm_env.sh with Homebrew-style host values.
+# #178 KP-084 AC4: wasm_env.sh with Homebrew-style host values.
 # Every host setting of the removal list (CFLAGS, TARGET_CFLAGS, CPATH, C_INCLUDE_PATH,
 # CCC_OVERRIDE_OPTIONS, RUSTFLAGS, ... set to -I/opt/homebrew/include / -L/opt/homebrew/lib junk)
 # is gone after sourcing, the hyphenated CC_/CFLAGS_/AR_wasm32-unknown-unknown are removed by the

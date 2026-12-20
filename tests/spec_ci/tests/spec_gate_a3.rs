@@ -1,4 +1,4 @@
-//! REQ-GATE-001, REQ-TBL-004 and REQ-TBL-005. The release screenshot
+//! The release screenshot
 //! roster expands independently of the long-running A2 matrix.
 use spec_ci::workflow_text;
 use yaml_rust2::YamlLoader;

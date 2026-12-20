@@ -1,4 +1,4 @@
-//! The Lua C-stack check of the self-test (REQ-WEB-009, S10 §8 (c)):
+//! The Lua C-stack check of the self-test (S10 §8 (c)):
 //! case `cstack_pcall_nest` of the S2 sandbox corpus (200 nested `pcall`,
 //! Lua's deepest legal C recursion), run exactly as the corpus runner of
 //! `crate::headless::corpus` runs it (`LuaConfig::engine()`, plan

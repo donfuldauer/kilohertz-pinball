@@ -1,4 +1,4 @@
-//! SPEC §2.2–2.5. Ball-free collisions between independently mounted
+//! Ball-free collisions between independently mounted
 //! assemblies. Every trial runs through the solver's shared time line.
 use glam::Vec3;
 use pin_core::{Material, MaterialPair, PhysicsDefaults, SwitchId};

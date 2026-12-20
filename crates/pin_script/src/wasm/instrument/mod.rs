@@ -1,4 +1,4 @@
-//! Load-time rewriting of a rules module (D10, SPEC §3.4, REQ-WEB-006):
+//! Load-time rewriting of a rules module:
 //! the rewritten module carries its own fuel counter, so any engine
 //! (wasmtime natively, wasmi in the browser) kills a callback at exactly
 //! the point native wasmtime would.
@@ -54,7 +54,7 @@
 //! canonicalises (`add`, `sub`, `mul`, `div`, `min`, `max`, `sqrt`, `ceil`,
 //! `floor`, `trunc`, `nearest`, `f32.demote_f64`, `f64.promote_f32`) a NaN
 //! result is replaced by the canonical NaN (`0x7fc00000`,
-//! `0x7ff8000000000000`) through `x == x ? x : canonical` on a scratch
+//! `0x7ff8000000000000`) through `x == x ? x: canonical` on a scratch
 //! local, so the bits equal wasmtime with `cranelift_nan_canonicalization`
 //! on any engine. Other operators (neg, abs, copysign, reinterpret, loads,
 //! stores, constants, select) keep their bits, as natively. Uncharged.
@@ -100,7 +100,7 @@ pub const WHY_FUEL: i32 = 1;
 /// The `why` global value after a call-depth trap.
 pub const WHY_DEPTH: i32 = 2;
 
-/// Default call-depth limit: 256 KiB of estimated frame bytes (SPEC §3.4).
+/// Default call-depth limit: 256 KiB of estimated frame bytes.
 pub const DEPTH_LIMIT_BYTES: u32 = 262_144;
 
 /// Largest memory maximum after the rewrite, in 64 KiB pages (2 MiB, the

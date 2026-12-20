@@ -1,5 +1,5 @@
-//! The weighted call-depth counter (#172 KP-078; SPEC §3.4 instrumented-
-//! module rule, REQ-WEB-006, spike S4-3): weights, the limit on the spike's
+//! The weighted call-depth counter (#172 KP-078; instrumented-
+//! module rule, spike S4-3): weights, the limit on the spike's
 //! recursion shape, the counter back to 0 on every exit path, the reset in
 //! `begin`, and that the counter costs no fuel.
 
@@ -77,11 +77,11 @@ fn max_ok_depth(inst: &Instrumented) -> i32 {
     lo
 }
 
-/// SPEC §3.4 / S4-3 acceptance numbers: the largest recursion depth that
+/// S4-3 acceptance numbers: the largest recursion depth that
 /// completes is 2 338 / 711 / 229 / 78 / 15 for 0 / 16 / 64 / 200 / 1 000
 /// live locals, on any engine (the counter decides, not the stack).
 #[test]
-fn recursion_limit_matches_spike_req_web_006() {
+fn recursion_limit_matches_spike() {
     for (locals, expected) in [(0, 2338), (16, 711), (64, 229), (200, 78), (1000, 15)] {
         let bin = recursion_module(locals);
         let inst = instrument(&bin, &Config::engine(100_000_000)).expect("instrument");
@@ -92,7 +92,7 @@ fn recursion_limit_matches_spike_req_web_006() {
 /// S4-3: weights are `16 * (params + locals + max operand stack) + 64`,
 /// imports excluded, in function-index order.
 #[test]
-fn frame_weights_formula_req_web_006() {
+fn frame_weights_formula() {
     let inst = instrument(&recursion_module(16), &Config::engine(1000)).expect("instrument");
     // $r: 1 param + 16 locals, stack peak 2; two empty callbacks; the
     // callback: 2 params, peak 1.
@@ -111,7 +111,7 @@ fn frame_weights_formula_req_web_006() {
 /// `with_depth_limit` moves the limit: the recursion fits exactly
 /// `(limit - callback) / weight - 1` frames deep.
 #[test]
-fn depth_limit_is_configurable_req_web_006() {
+fn depth_limit_is_configurable() {
     assert_eq!(Config::engine(1).depth_limit, DEPTH_LIMIT_BYTES);
     assert_eq!(DEPTH_LIMIT_BYTES, 256 * 1024);
     let bin = recursion_module(0);
@@ -212,11 +212,11 @@ fn probe_linker(depth_name: String) -> Linker<Vec<i32>> {
     l
 }
 
-/// SPEC §3.4: the counter goes back to its value before the call on every
+/// The counter goes back to its value before the call on every
 /// exit path (fallthrough, `return`, `br` / `br_if` / `br_table` to the
 /// function label from inside loops and ifs, `br` to an inner block).
 #[test]
-fn counter_restored_on_every_exit_path_req_web_006() {
+fn counter_restored_on_every_exit_path() {
     let inst = instrument(&wat(EXITS), &Config::engine(10_000_000)).expect("instrument");
     let (w_callee, w_run) = (inst.frame_weights[0], inst.frame_weights[1]);
     let w_callee = i32::try_from(w_callee).expect("small");
@@ -259,7 +259,7 @@ fn counter_restored_on_every_exit_path_req_web_006() {
 
 /// A trap leaves the counter dirty; `begin` resets it and `why`.
 #[test]
-fn begin_resets_depth_and_why_req_web_006() {
+fn begin_resets_depth_and_why() {
     let bin = recursion_module(0);
     let inst = instrument(&bin, &Config::engine(100_000_000)).expect("instrument");
     let (mut store, instance) = instantiate(&inst, plain_engine());
@@ -290,10 +290,10 @@ fn begin_resets_depth_and_why_req_web_006() {
     assert_eq!(global_i32(&mut store, &instance, &inst.names.depth), 0);
 }
 
-/// REQ-WEB-006: the depth code costs no fuel: deep (but legal) recursion
+/// The depth code costs no fuel: deep (but legal) recursion
 /// uses exactly native wasmtime's fuel and dies at the same fuel kill point.
 #[test]
-fn depth_code_is_uncharged_req_web_006() {
+fn depth_code_is_uncharged() {
     for locals in [0, 3] {
         let pair = Pair::new(&recursion_module(locals));
         for n in [0, 1, 7, 200] {

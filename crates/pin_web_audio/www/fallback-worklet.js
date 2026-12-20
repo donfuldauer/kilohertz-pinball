@@ -1,4 +1,4 @@
-// pin_web_audio fallback processor `pin-web-audio-fallback` (REQ-WEB-022, U6).
+// pin_web_audio fallback processor `pin-web-audio-fallback` (U6).
 //
 // For browsers that cannot instantiate wasm inside an AudioWorklet: the
 // same mixer runs in a wasm instance on the main thread (audio.js) and this

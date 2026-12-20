@@ -1,4 +1,4 @@
-//! Subphase 2.8 verification 1 and 3 (PLAN 2.8): a 79.4 mm ball against a
+//! Subphase 2.8 verification 1 and 3: a 79.4 mm ball against a
 //! 15.88 mm ball conserves momentum to the 2.2 tolerances, and the XL ball
 //! never tunnels through a flipper, up to the fastest bat the coil model
 //! produces.

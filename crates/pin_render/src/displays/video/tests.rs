@@ -237,7 +237,7 @@ fn lcd_layers_reuse_frames_motion_blink_and_fallback() {
     );
 }
 
-/// SPEC 5.3: two same-size samples of the same slot in one submission.
+/// Two same-size samples of the same slot in one submission.
 #[cfg(feature = "gpu-tests")]
 #[test]
 fn recorded_lcd_video_keeps_each_frame() {

@@ -1,4 +1,4 @@
-//! Thread orchestrator (main, sim, render, audio, I/O) — PLAN §2.2, D5, D6.
+//! Thread orchestrator (main, sim, render, audio, I/O) —.
 //!
 //! * [`SimClock`]: pure accumulator turning a monotonic nanosecond clock into
 //!   1 ms ticks with a catch-up cap of [`MAX_CATCH_UP_TICKS`]; whole ticks
@@ -8,7 +8,7 @@
 //!   simulated time without allocating.
 //! * [`run_headless`]: `pin_app --headless-ticks N` (no SDL, GPU or sleep).
 //! * [`spawn_threads`] / [`Threads`]: the sim, render, audio and I/O
-//!   threads. The main thread stays the SDL pump (D6).
+//!   threads. The main thread stays the SDL pump.
 //! * [`HybridTimer`]: sleep + spin wait used on the real-time sim path.
 //! * [`sched`]: the priorities of the input, sim and audio threads and the
 //!   sim thread's wake-lateness report.
@@ -26,7 +26,7 @@
 //!   and the 5.3 displays ([`TableRenderer`], presented by [`AppSurfaces`]:
 //!   directly for the playfield and non-blocking secondary windows, through a
 //!   per-surface presenter thread and a latest-frame hand-off for blocking
-//!   (`Fifo`-only) backglass / score windows, D19).
+//!   (`Fifo`-only) backglass / score windows).
 //! * Profiler wiring (7.1 hooks): [`ThreadsConfig::with_profiled_sim`]
 //!   wraps the step in a tick-time-only
 //!   [`ProfiledSim`](crate::profiler::ProfiledSim) on the sim loop's clock
@@ -239,8 +239,8 @@ impl<S: SimStep> SimLoop<S> {
         self.nudges = Some(nudges);
     }
 
-    /// Installs the sim thread's latency-trace writer (`--latency-trace`,
-    /// REQ-LAT-003): from now on every executed tick records its scheduling
+    /// Installs the sim thread's latency-trace writer (`--latency-trace`): from now on every
+    /// executed tick records its scheduling
     /// marks, every delivered button event a row and every watched press
     /// its bat's first move ([`trace::SimTraceWriter`]; allocation-free).
     /// Without it (the default) nothing is recorded and the ticks are
@@ -283,7 +283,7 @@ impl<S: SimStep> SimLoop<S> {
     /// only gates the raw timestamps in [`run_ticks`](Self::run_ticks); the
     /// step itself always sees the tick clock (tick `k` ends at
     /// `k · TICK_NS`), because every delivered event is re-stamped to
-    /// `raw − epoch_ns` (REQ-LAT-004). An epoch of 0 (the default) makes the
+    /// `raw − epoch_ns`. An epoch of 0 (the default) makes the
     /// re-stamp the identity.
     ///
     /// The epoch may change at any time, also between executed ticks. An
@@ -311,7 +311,7 @@ impl<S: SimStep> SimLoop<S> {
     /// cap was hit) so input timestamps keep mapping onto the wall clock.
     /// The epoch absorbs the drop: an event stamped inside the dropped time
     /// is re-stamped onto the tick clock at or before the end of the next
-    /// executed tick, so that tick applies it (REQ-LAT-004).
+    /// executed tick, so that tick applies it.
     pub fn skip_ticks(&mut self, ticks: u64) {
         self.epoch_ns = self.epoch_ns.saturating_add(ticks.saturating_mul(TICK_NS));
         if let Some(t) = self.trace.as_mut() {
@@ -326,7 +326,7 @@ impl<S: SimStep> SimLoop<S> {
     /// effective axis value. Expirations at the start of a tick use slots
     /// in the same bounded batch, before new FIFO inputs. Allocation-free.
     ///
-    /// **Tick clock (REQ-LAT-004).** Each delivered event reaches the step
+    /// **Tick clock.** Each delivered event reaches the step
     /// re-stamped to `timestamp_ns − epoch` (saturating at 0), so the step
     /// sees the tick clock on which tick `k` ends at `k · TICK_NS`; kind and
     /// order are untouched. A re-stamped event is therefore never after the
@@ -342,13 +342,13 @@ impl<S: SimStep> SimLoop<S> {
     /// latency trace ([`set_latency_trace`](Self::set_latency_trace)) keeps
     /// a stall window across the ticks of one call; a late first tick of
     /// the next call starts a new window and never extends the old one
-    /// (REQ-LAT-004, [`trace::SimTraceWriter::begin_tick`]).
+    /// ([`trace::SimTraceWriter::begin_tick`]).
     pub fn run_ticks(&mut self, n: u32) {
         self.run_ticks_inner(n, None::<(&mut LoopProfiler, &mut fn() -> u64)>);
     }
 
-    /// [`run_ticks`](Self::run_ticks) that also measures input latency
-    /// (REQ-LAT-005): at the start of each tick it reads `clock` (the input
+    /// [`run_ticks`](Self::run_ticks) that also measures input latency: at the start of each tick
+    /// it reads `clock` (the input
     /// timestamp clock, SDL's ns clock in the app) once and records into
     /// `profiler`, for every coil-driving button event the tick delivers
     /// ([`drives_coil`](crate::profiler::drives_coil)), the latency from the
@@ -398,7 +398,7 @@ impl<S: SimStep> SimLoop<S> {
                     Some(ev) if ev.timestamp_ns <= end => {
                         let _ = self.input.pop();
                         if let Some((profiler, _)) = probe.as_mut() {
-                            // Latency from the raw SDL stamp (REQ-LAT-005).
+                            // Latency from the raw SDL stamp.
                             profiler.record_inputs(core::slice::from_ref(&ev), start);
                         }
                         if let Some(t) = self.trace.as_mut() {
@@ -553,7 +553,7 @@ impl HybridTimer {
 #[cfg(test)]
 mod tests;
 
-/// Input-epoch unit tests (issue #81, REQ-LAT-004 / REQ-LAT-005): the loop
+/// Input-epoch unit tests (issue #81): the loop
 /// gates on the raw stamp and hands the step the tick clock; it measures
 /// input latency from the raw stamp.
 #[cfg(test)]
@@ -593,11 +593,11 @@ mod epoch_tests {
         (SimLoop::new(sim, rx, w), tx, r)
     }
 
-    /// REQ-LAT-004 (a): with epoch E and D dropped ticks the step sees
+    /// With epoch E and D dropped ticks the step sees
     /// `raw − epoch` stamps, never above its tick's end on the tick clock;
     /// events stamped later stay queued; epoch 0 is the identity.
     #[test]
-    fn req_lat_004_run_ticks_restamps_onto_the_tick_clock() {
+    fn run_ticks_restamps_onto_the_tick_clock() {
         for epoch in [0u64, 1_000_000_000, 10_000_000_000] {
             for drops in [0u64, 120] {
                 let (mut l, mut tx, _r) = setup(Stamps::default(), 64);
@@ -643,10 +643,10 @@ mod epoch_tests {
         }
     }
 
-    /// REQ-LAT-004 (b): a raw stamp below the epoch re-stamps to 0 and is
+    /// A raw stamp below the epoch re-stamps to 0 and is
     /// delivered in the next executed tick.
     #[test]
-    fn req_lat_004_stamp_before_the_epoch_saturates_to_zero() {
+    fn stamp_before_the_epoch_saturates_to_zero() {
         let (mut l, mut tx, _r) = setup(Stamps::default(), 8);
         l.set_epoch_ns(5_000_000_000);
         l.run_ticks(2);
@@ -657,11 +657,11 @@ mod epoch_tests {
         assert_eq!(l.inputs_delivered(), 1);
     }
 
-    /// REQ-LAT-004: an event pushed after its own tick ran is applied in
+    /// An event pushed after its own tick ran is applied in
     /// the next executed tick, re-stamped at or before that tick's end;
     /// events inside skipped time land in the first tick after the skip.
     #[test]
-    fn req_lat_004_late_and_dropped_time_events_go_to_the_next_tick() {
+    fn late_and_dropped_time_events_go_to_the_next_tick() {
         let epoch = 1_000_000_000;
         let (mut l, mut tx, _r) = setup(Stamps::default(), 8);
         l.set_epoch_ns(epoch);
@@ -735,13 +735,13 @@ mod epoch_tests {
         }
     }
 
-    /// REQ-LAT-005 (d): the profiler's latency sample is taken in the tick
+    /// The profiler's latency sample is taken in the tick
     /// the flipper coil is energised, and equals SDL now − raw stamp, for
     /// raw stamps at or after the epoch (several epochs, with and without
     /// drops): the loop records it ([`SimLoop::run_ticks_profiled`]) and
     /// the tick-time-only step wrapper records tick time only.
     #[test]
-    fn req_lat_005_latency_is_measured_to_the_energising_tick() {
+    fn latency_is_measured_to_the_energising_tick() {
         for (epoch, drops) in [
             (0u64, 0u64),
             (1_000_000_000, 0),
@@ -786,13 +786,13 @@ mod epoch_tests {
         }
     }
 
-    /// REQ-LAT-005 (F1, startup): epoch 1000 ms, a press stamped at 990 ms
+    /// F1, startup: epoch 1000 ms, a press stamped at 990 ms
     /// (queued before the sim started), applying tick 1 starts at 1001 ms:
     /// the recorded latency is the full SDL-clock 11 ms, not the 1 ms of
-    /// the re-stamped value; not clamped. Delivery is unchanged (REQ-LAT-004):
+    /// the re-stamped value; not clamped. Delivery is unchanged:
     /// tick 1, re-stamped to 0.
     #[test]
-    fn req_lat_005_stamp_before_the_epoch_at_startup_records_full_sdl_latency() {
+    fn stamp_before_the_epoch_at_startup_records_full_sdl_latency() {
         const MS: u64 = 1_000_000;
         let p = Profiler::new();
         let mut lp = p.sim_loop;
@@ -805,21 +805,21 @@ mod epoch_tests {
         ))
         .unwrap();
         l.run_ticks_profiled(1, &mut lp, || 1001 * MS);
-        assert_eq!(l.sim().seen[0], (1, vec![0]), "REQ-LAT-004 delivery");
+        assert_eq!(l.sim().seen[0], (1, vec![0]), "delivery");
         let s = p.reader.snapshot();
         assert_eq!(s.input.count, 1);
         assert_eq!(s.input.max, 11 * MS, "1001 ms − 990 ms, not 1001 − 1000");
         assert_eq!(s.input_clamped, 0);
     }
 
-    /// REQ-LAT-005 (F1, dropped time): after a 30 ms stall the catch-up cap
+    /// F1, dropped time: after a 30 ms stall the catch-up cap
     /// drops 22 ticks (`skip_ticks(22)`), so a press stamped 5 ms into the
     /// stall is below the new epoch. It is applied in the first catch-up
-    /// tick (re-stamped to 0, REQ-LAT-004) and its latency is the full SDL
+    /// tick (re-stamped to 0) and its latency is the full SDL
     /// now at that tick's start minus the raw stamp (25 ms), not the
     /// clipped `now − epoch` (18 ms).
     #[test]
-    fn req_lat_005_stamp_in_dropped_time_records_full_sdl_latency() {
+    fn stamp_in_dropped_time_records_full_sdl_latency() {
         for epoch in [0u64, 1_000_000_000, 10_000_000_000] {
             let p = Profiler::new();
             let mut lp = p.sim_loop;
@@ -842,7 +842,7 @@ mod epoch_tests {
             l.skip_ticks(dropped);
             assert!(raw < l.epoch_ns(), "the stamp lies below the new epoch");
             l.run_ticks_profiled(MAX_CATCH_UP_TICKS, &mut lp, || wake);
-            assert_eq!(l.sim().seen[10], (11, vec![0]), "REQ-LAT-004 delivery");
+            assert_eq!(l.sim().seen[10], (11, vec![0]), "delivery");
             let s = p.reader.snapshot();
             assert_eq!(s.input.count, 1, "epoch {epoch}");
             assert_eq!(s.input.max, wake - raw, "SDL now − raw stamp, in full");
@@ -851,11 +851,11 @@ mod epoch_tests {
         }
     }
 
-    /// REQ-LAT-005 (F1): a raw stamp after the applying tick's start (but
+    /// F1: a raw stamp after the applying tick's start (but
     /// not after its end, so it is delivered) records 0 and is counted as
     /// clamped exactly once; buttons that drive no coil are not measured.
     #[test]
-    fn req_lat_005_future_raw_stamp_is_clamped_once() {
+    fn future_raw_stamp_is_clamped_once() {
         let p = Profiler::new();
         let mut lp = p.sim_loop;
         let (mut l, mut tx, _r) = setup(Stamps::default(), 8);
@@ -872,9 +872,9 @@ mod epoch_tests {
     }
 
     /// `run_ticks_profiled` hands the step exactly what `run_ticks` does
-    /// (REQ-LAT-004 delivery is unchanged by measuring).
+    /// (delivery is unchanged by measuring).
     #[test]
-    fn req_lat_004_profiled_run_delivers_like_run_ticks() {
+    fn profiled_run_delivers_like_run_ticks() {
         let raws = [
             3u64,
             1_000_000_500,
@@ -904,11 +904,11 @@ mod epoch_tests {
     }
 
     proptest::proptest! {
-        /// REQ-LAT-005 (F1): for any epoch, raw stamp and clock reading the
+        /// F1: for any epoch, raw stamp and clock reading the
         /// loop records `start − raw` (or a counted clamp) for a delivered
         /// coil-driving press, where the re-stamp would saturate at 0.
         #[test]
-        fn prop_req_lat_005_latency_is_start_minus_raw(
+        fn prop_latency_is_start_minus_raw(
             epoch in 0u64..1_000_000_000_000,
             raw_off in 0u64..2_000_000_000,
             start_off in 0u64..2_000_000_000,
@@ -947,8 +947,8 @@ mod epoch_tests {
     }
 }
 
-/// Late latency-trace install (gate 163 round 11, review 6070807835;
-/// REQ-LAT-003 / REQ-LAT-004, SPEC §7.5): a writer is installed only before
+/// Late latency-trace install (gate 163 round 11, review 6070807835): a writer is installed only
+/// before
 /// the first tick, so no row ever takes the startup epoch as the mark of a
 /// tick that is not tick 1.
 #[cfg(test)]
@@ -1011,7 +1011,7 @@ mod late_trace_tests {
     /// Installed at tick 0 (after the epoch is set), the writer records the
     /// epoch as tick 1's previous marks and real marks afterwards.
     #[test]
-    fn req_lat_003_install_at_tick_0_records_the_epoch() {
+    fn install_at_tick_0_records_the_epoch() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH);
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
@@ -1030,7 +1030,7 @@ mod late_trace_tests {
     /// `set_epoch_ns` after the install restarts the writer at the new
     /// epoch, as before.
     #[test]
-    fn req_lat_004_set_epoch_after_install_restarts_the_writer() {
+    fn set_epoch_after_install_restarts_the_writer() {
         let (mut tx, mut l) = new_loop();
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
         l.set_latency_trace(sim);
@@ -1047,7 +1047,7 @@ mod late_trace_tests {
     /// Installed after ticks have run, the writer is refused (counted, no
     /// panic) and records nothing; the loop still runs its ticks.
     #[test]
-    fn req_lat_003_install_after_a_tick_is_refused() {
+    fn install_after_a_tick_is_refused() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH);
         run_with_presses(&mut tx, &mut l, 1, 20);
@@ -1068,7 +1068,7 @@ mod late_trace_tests {
     /// A late second install leaves the installed writer recording
     /// unchanged: tick 21's previous marks are tick 20's, never the epoch.
     #[test]
-    fn req_lat_004_late_reinstall_keeps_the_installed_writer() {
+    fn late_reinstall_keeps_the_installed_writer() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH);
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
@@ -1092,11 +1092,11 @@ mod late_trace_tests {
         );
     }
 
-    /// REQ-LAT-003, gate 163 round 12 finding 9: epoch changes before the
+    /// Gate 163 round 12 finding 9: epoch changes before the
     /// first tick (in either order with the install) restart the writer, so
     /// tick 1 records the last epoch as its previous tick end and drain.
     #[test]
-    fn req_lat_003_epoch_change_before_tick_one_restarts_the_writer() {
+    fn epoch_change_before_tick_one_restarts_the_writer() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH - 7 * TICK_NS);
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
@@ -1110,13 +1110,13 @@ mod late_trace_tests {
         assert_prev_marks(&t, EPOCH);
     }
 
-    /// REQ-LAT-003, REQ-LAT-004, gate 163 round 12 finding 9: an epoch
+    /// Gate 163 round 12 finding 9: an epoch
     /// change between two executed ticks updates the epoch (the next tick's
     /// end and gate) but keeps the writer's marks: a press applied by tick 2
     /// records tick 1's end and drain as its previous marks, never the new
     /// epoch, and is not flagged as a stall.
     #[test]
-    fn req_lat_003_epoch_change_after_tick_one_keeps_marks() {
+    fn epoch_change_after_tick_one_keeps_marks() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH);
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
@@ -1154,12 +1154,12 @@ mod late_trace_tests {
         assert!(!r.stall, "1.5 ms after tick 1's drain is no stall");
     }
 
-    /// REQ-LAT-003, REQ-LAT-004, gate 163 round 12 finding 9: a stall
+    /// Gate 163 round 12 finding 9: a stall
     /// recorded by tick 1 survives an epoch change before tick 2: a press
     /// stamped in that stall and applied by tick 2 (same catch-up batch)
     /// keeps the stall's start (the sim start) and end (tick 1's drain).
     #[test]
-    fn req_lat_004_epoch_change_after_tick_one_keeps_the_stall() {
+    fn epoch_change_after_tick_one_keeps_the_stall() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH);
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
@@ -1192,7 +1192,7 @@ mod late_trace_tests {
         assert_eq!(r.prev_tick_end_sdl_ns, tick_end_ns(EPOCH, 1));
     }
 
-    /// REQ-LAT-003, REQ-LAT-004, gate review round 14 (thread
+    /// Gate review round 14 (thread
     /// r4713880938): an epoch change between two executed ticks keeps the
     /// writer's marks, and the next `run_ticks` call is a new scheduler
     /// batch. Tick 1 drains 20 ms after the sim start (a stall); after the
@@ -1204,7 +1204,7 @@ mod late_trace_tests {
     /// stamped in the new window and applied by a later tick of the batch
     /// is.
     #[test]
-    fn req_lat_004_late_batch_after_an_epoch_change_starts_its_own_window() {
+    fn late_batch_after_an_epoch_change_starts_its_own_window() {
         let (mut tx, mut l) = new_loop();
         l.set_epoch_ns(EPOCH);
         let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);

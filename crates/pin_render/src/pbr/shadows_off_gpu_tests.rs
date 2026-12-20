@@ -1,5 +1,5 @@
 //! Shadows off is byte-identical to the renderer before #96 KP-016
-//! (REQ-VIS-004, brief requirement 7).
+//! (brief requirement 7).
 //!
 //! The oracle is a same-adapter A/B: the fixed scenes are rendered with
 //! the head renderer and with a renderer built from the frozen base
@@ -562,15 +562,14 @@ fn render_scenes(ctx: &GpuContext, r: &mut PbrRenderer) -> [HdrImage; 4] {
     [untextured, msaa, textured, reflected]
 }
 
-/// REQ-VIS-004 (#96 KP-016, requirement 7): with shadows OFF, no key
+/// #96 KP-016, requirement 7: with shadows OFF, no key
 /// light and no contact spheres, the render is bit-identical to the code
 /// before shadows existed (the base shader rendered on the same adapter,
 /// plus per-adapter pinned digests), and explicitly
 /// configuring that state equals never configuring it.
 #[test]
-fn req_vis_004_shadows_off_is_byte_identical_to_base() {
-    let Some(ctx) = shared_context_for_tests("req_vis_004_shadows_off_is_byte_identical_to_base")
-    else {
+fn shadows_off_is_byte_identical_to_base() {
+    let Some(ctx) = shared_context_for_tests("shadows_off_is_byte_identical_to_base") else {
         return;
     };
     let mut fresh = PbrRenderer::new(ctx, W, H).unwrap();
@@ -676,9 +675,9 @@ fn img2(a: [f32; 4], b: [f32; 4]) -> HdrImage {
     }
 }
 
-/// REQ-VIS-004 (#413): equal values are 0 ULP apart.
+/// #413: equal values are 0 ULP apart.
 #[test]
-fn req_vis_004_ulp_distance_of_equal_values_is_zero() {
+fn ulp_distance_of_equal_values_is_zero() {
     for x in [
         0.0f32,
         1.0,
@@ -692,10 +691,10 @@ fn req_vis_004_ulp_distance_of_equal_values_is_zero() {
     }
 }
 
-/// REQ-VIS-004 (#413): adjacent `f32`s are 1 ULP apart, both orders and
+/// #413: adjacent `f32`s are 1 ULP apart, both orders and
 /// signs.
 #[test]
-fn req_vis_004_ulp_distance_of_adjacent_values_is_one() {
+fn ulp_distance_of_adjacent_values_is_one() {
     for x in [1.0f32, 0.5, 3.0, 1.0e-3, 60_000.0, f32::MIN_POSITIVE] {
         let next = f32::from_bits(x.to_bits() + 1);
         assert_eq!(ulp_distance(x, next), Some(1), "{x}");
@@ -704,18 +703,18 @@ fn req_vis_004_ulp_distance_of_adjacent_values_is_one() {
     }
 }
 
-/// REQ-VIS-004 (#413): +0.0 and -0.0 are 0 ULP apart.
+/// #413: +0.0 and -0.0 are 0 ULP apart.
 #[test]
-fn req_vis_004_ulp_distance_of_signed_zeros_is_zero() {
+fn ulp_distance_of_signed_zeros_is_zero() {
     assert_eq!(ulp_distance(0.0, -0.0), Some(0));
     assert_eq!(ulp_distance(-0.0, 0.0), Some(0));
 }
 
-/// REQ-VIS-004 (#413): the distance is continuous across zero: the
+/// #413: the distance is continuous across zero: the
 /// smallest positive and smallest negative subnormals are 2 ULP apart,
 /// each 1 ULP from zero.
 #[test]
-fn req_vis_004_ulp_distance_straddling_zero_is_two() {
+fn ulp_distance_straddling_zero_is_two() {
     let tiny = f32::from_bits(1);
     assert_eq!(ulp_distance(tiny, -tiny), Some(2));
     assert_eq!(ulp_distance(-tiny, tiny), Some(2));
@@ -724,9 +723,9 @@ fn req_vis_004_ulp_distance_straddling_zero_is_two() {
     assert_eq!(ulp_distance(-tiny, -0.0), Some(1));
 }
 
-/// REQ-VIS-004 (#413): large distances are exact and do not overflow.
+/// #413: large distances are exact and do not overflow.
 #[test]
-fn req_vis_004_ulp_distance_large_is_exact_without_overflow() {
+fn ulp_distance_large_is_exact_without_overflow() {
     let max_key = u64::from(f32::MAX.to_bits());
     assert_eq!(ulp_distance(f32::MAX, -f32::MAX), Some(2 * max_key));
     assert_eq!(ulp_distance(-f32::MAX, f32::MAX), Some(2 * max_key));
@@ -736,10 +735,10 @@ fn req_vis_004_ulp_distance_large_is_exact_without_overflow() {
     assert_eq!(ulp_distance(1.0, 1.0 + 1.0 / 1024.0), Some(1 << 13));
 }
 
-/// REQ-VIS-004 (#413): NaN and infinity have no ULP distance, and the
+/// #413: NaN and infinity have no ULP distance, and the
 /// bounded checker rejects them on either side even at an unlimited bound.
 #[test]
-fn req_vis_004_ulp_checker_rejects_non_finite() {
+fn ulp_checker_rejects_non_finite() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert_eq!(ulp_distance(bad, 1.0), None);
         assert_eq!(ulp_distance(1.0, bad), None);
@@ -785,10 +784,10 @@ fn bumped(base: &HdrImage, count: usize, ulp: u32) -> HdrImage {
     h
 }
 
-/// REQ-VIS-004 (#413): the half-ULP bound is inclusive: 1 half ULP passes
+/// #413: the half-ULP bound is inclusive: 1 half ULP passes
 /// at `max_f16_ulp: 1`, 2 fail; the exact checker rejects any bit change.
 #[test]
-fn req_vis_004_bounded_checker_half_ulp_bound_is_inclusive() {
+fn bounded_checker_half_ulp_bound_is_inclusive() {
     let o = halves(4);
     let bound = |max_f16_ulp| Oracle::Bounded {
         max_f16_ulp,
@@ -813,10 +812,10 @@ fn req_vis_004_bounded_checker_half_ulp_bound_is_inclusive() {
     assert!(check_scene(bound(2), 0, &h, &o, &d).is_ok());
 }
 
-/// REQ-VIS-004 (#413): the differing-channel cap is inclusive: 16
+/// #413: the differing-channel cap is inclusive: 16
 /// differing channels pass at `max_differing: 16`, 17 fail.
 #[test]
-fn req_vis_004_bounded_checker_differing_cap_is_inclusive() {
+fn bounded_checker_differing_cap_is_inclusive() {
     let o = halves(32);
     let cap = |max_differing| Oracle::Bounded {
         max_f16_ulp: 1,
@@ -834,10 +833,10 @@ fn req_vis_004_bounded_checker_differing_cap_is_inclusive() {
     assert!(check_scene(cap(17), 0, &h, &o, &d).is_ok());
 }
 
-/// REQ-VIS-004 (#413): the bounded checker rejects images of different
+/// #413: the bounded checker rejects images of different
 /// sizes and differing channels a half cannot hold, at any limit.
 #[test]
-fn req_vis_004_bounded_checker_rejects_size_and_non_half() {
+fn bounded_checker_rejects_size_and_non_half() {
     let o = halves(2);
     let small = halves(1);
     let d = diff_images(&o, &small);
@@ -850,7 +849,7 @@ fn req_vis_004_bounded_checker_rejects_size_and_non_half() {
     assert!(check_scene(UNLIMITED, 0, &h, &o, &d).is_err());
 }
 
-/// REQ-VIS-004 (#413): software adapters (device type `Cpu` or a known
+/// #413: software adapters (device type `Cpu` or a known
 /// software rasteriser name, on any backend but Metal) keep exact
 /// bit-identity; Metal and every hardware adapter get the bounded oracle
 /// at `METAL_MAX_F16_ULP` (1) and `METAL_MAX_DIFFERING_CHANNELS` (16),
@@ -858,7 +857,7 @@ fn req_vis_004_bounded_checker_rejects_size_and_non_half() {
 /// channel at 1 half ULP per scene; Vulkan: 1 channel at 1 half ULP in
 /// scene 2).
 #[test]
-fn req_vis_004_oracle_is_exact_except_on_metal() {
+fn oracle_is_exact_except_on_metal() {
     use wgpu::{Backend, DeviceType};
     assert_eq!((METAL_MAX_F16_ULP, METAL_MAX_DIFFERING_CHANNELS), (1, 16));
     let bounded = Oracle::Bounded {
@@ -958,11 +957,11 @@ fn req_vis_004_oracle_is_exact_except_on_metal() {
     }
 }
 
-/// REQ-VIS-004 (#413): the half-ULP diagnostic matches the read-back
+/// #413: the half-ULP diagnostic matches the read-back
 /// conversion (every finite half maps to its ordered half key) and
 /// rejects values a half cannot hold.
 #[test]
-fn req_vis_004_f16_ordered_key_matches_half_readback() {
+fn f16_ordered_key_matches_half_readback() {
     use super::renderer::f16_to_f32;
     for h in 0u16..=0xffff {
         let x = f16_to_f32(h);

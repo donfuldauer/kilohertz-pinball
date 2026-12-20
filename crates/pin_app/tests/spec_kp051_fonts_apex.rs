@@ -1,5 +1,5 @@
 //! Independent spec tests for issue #132 (KP-051), GPU-free: the app loads the DMD / LCD
-//! font sheets from the bundle (SPEC Subphase 4.6, D32; Subphase 5.3) and derives the persist
+//! font sheets from the bundle (Subphase 5.3) and derives the persist
 //! key names from the table manifest.
 //!
 //! Written from the brief alone (black box): `pin_app::orchestrator::{load_display_fonts,

@@ -1,4 +1,4 @@
-// #178 KP-084 AC6(d) (REQ-WEB-012): writes the WAT text of a module whose size is dominated by
+// #178 KP-084 AC6(d): writes the WAT text of a module whose size is dominated by
 // one data segment of BYTES pseudo-random (incompressible) bytes, for check_module.sh's brotli
 // budget tests. Deterministic: xorshift32 seeded with SEED. The module imports only from the
 // wasm-bindgen glue, so the size check is the only one that can fail.

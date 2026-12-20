@@ -1,5 +1,5 @@
 //! Shared helpers of the Subphase 5.5 tablegen tests (`backbox_*.rs`):
-//! the Appendix A example bundle (`apex`) with a generated backbox.
+//! the example bundle (`apex`) with a generated backbox.
 //! Included with `#[path]`; an empty test crate on its own.
 #![allow(dead_code)]
 
@@ -54,7 +54,7 @@ switch = "bb_vuk_switch"
 at = 160.0
 "#;
 
-/// The Appendix A example bundle of pin_assets (read-only).
+/// The example bundle of pin_assets (read-only).
 pub fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")
 }

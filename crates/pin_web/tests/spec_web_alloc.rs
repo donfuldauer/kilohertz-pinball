@@ -1,4 +1,4 @@
-//! #177 KP-083 Independent Tester: REQ-WEB-003, R4, D5. Through the public
+//! #177 KP-083 Independent Tester: R4. Through the public
 //! `pin_web` loader and engine path (`headless::load_for`, the per-tick
 //! `headless::Player`), every `step_1ms` of a 60 000-tick bot game makes 0
 //! heap allocations, for each included table with `rules.lua` (the Lua VM's
@@ -44,10 +44,10 @@ fn r4_guard_is_installed_and_counts() {
     assert!(n >= 1, "an allocation inside the guard is counted");
 }
 
-/// REQ-WEB-003, R4: 0 allocations in `step_1ms` over 60 000 ticks of a bot
+/// R4: 0 allocations in `step_1ms` over 60 000 ticks of a bot
 /// game, per included table, with the Lua and the wasmi backend.
 #[test]
-fn req_web_003_zero_allocations_per_step_60000_ticks_every_table_both_backends() {
+fn zero_allocations_per_step_60000_ticks_every_table_both_backends() {
     big_stack(|| {
         for table in TABLES {
             let rec = bot_recording(table, 60_000, SEED + 20);
@@ -58,7 +58,7 @@ fn req_web_003_zero_allocations_per_step_60000_ticks_every_table_both_backends()
                 assert_eq!(
                     allocs,
                     0,
-                    "REQ-WEB-003 {table}/{}: {allocs} allocation(s) inside step_1ms, first at \
+                    "{table}/{}: {allocs} allocation(s) inside step_1ms, first at \
                      tick {first:?}",
                     rules.name()
                 );
@@ -69,10 +69,10 @@ fn req_web_003_zero_allocations_per_step_60000_ticks_every_table_both_backends()
     });
 }
 
-/// REQ-WEB-003, R4: the same for input recordings and the multiball
+/// R4: the same for input recordings and the multiball
 /// recording (input ingestion and 8 more balls).
 #[test]
-fn req_web_003_zero_allocations_input_and_multiball() {
+fn zero_allocations_input_and_multiball() {
     big_stack(|| {
         for table in TABLES {
             let inp = input_recording(table, 20_000, SEED + 21);
@@ -85,7 +85,7 @@ fn req_web_003_zero_allocations_input_and_multiball() {
                     assert_eq!(
                         allocs,
                         0,
-                        "REQ-WEB-003 {table}/{}/{what}: first allocating tick {first:?}",
+                        "{table}/{}/{what}: first allocating tick {first:?}",
                         rules.name()
                     );
                     let line = alloc_check(zip, rec, kind.web()).expect("alloc_check");

@@ -1,4 +1,4 @@
-//! REQ-WEB-022 / R4 allocation guard: after `pwa_new` (and load-time
+//! R4 allocation guard: after `pwa_new` (and load-time
 //! registration), `pwa_render`, `pwa_trigger` and `pwa_submit` make zero
 //! heap allocations (counting global allocator, per thread), including when
 //! the ring and the pending list overflow.
@@ -38,9 +38,9 @@ fn count<R>(f: impl FnOnce() -> R) -> (R, u64) {
     (r, COUNT.with(Cell::get) - before)
 }
 
-/// REQ-WEB-022: zero allocations in render, trigger and submit.
+/// Zero allocations in render, trigger and submit.
 #[test]
-fn req_web_022_zero_alloc_render_trigger_submit() {
+fn zero_alloc_render_trigger_submit() {
     let e = pwa_new(48_000, 128, 8, 4);
     assert!(!e.is_null());
     let mono: Vec<f32> = (0..6_000).map(|i| (i % 50) as f32 / 100.0).collect();
@@ -93,7 +93,7 @@ fn req_web_022_zero_alloc_render_trigger_submit() {
     }
 }
 
-/// REQ-MEDIA-001. Submitting scene cues, including fade and ownership
+/// Submitting scene cues, including fade and ownership
 /// changes, must not grow the heap from the worklet callback.
 #[test]
 fn scene_channels_never_allocate_in_live_audio() {
@@ -118,7 +118,7 @@ fn scene_channels_never_allocate_in_live_audio() {
     assert_eq!(n, 0);
 }
 
-/// REQ-WEB-022. No allocation when physical impacts, rolling updates and
+/// No allocation when physical impacts, rolling updates and
 /// invalid records share the worklet's fixed command staging area.
 #[test]
 fn mechanical_batches_do_not_allocate_when_the_ring_overflows() {

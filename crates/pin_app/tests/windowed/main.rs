@@ -1,7 +1,6 @@
-//! The windowed latency harness (KP-002, SPEC §7.5).
+//! The windowed latency harness (KP-002).
 //!
-//! * `verdict`: the pure checks a to d on a trace and the shutdown line
-//!   (REQ-LAT-001, REQ-LAT-002, REQ-LAT-004), unit-tested here without a
+//! * `verdict`: the pure checks a to d on a trace and the shutdown line, unit-tested here without a
 //!   display.
 //! * `driver`: the real windowed run (Xvfb, lavapipe, XTest key presses).
 //!   `windowed_latency_60s` is `#[ignore]`d: it needs Xvfb, a release
@@ -263,10 +262,10 @@ fn ok_shutdown_for(t: &Trace) -> Shutdown {
     }
 }
 
-/// REQ-LAT-004 check a: an on-time press passes; one applied in a tick
+/// Check a: an on-time press passes; one applied in a tick
 /// ending before its timestamp fails; 700 ms late with `stall = 0` fails.
 #[test]
-fn req_lat_004_check_a_on_time_early_and_late() {
+fn check_a_on_time_early_and_late() {
     let ts = T0 + 1_234_567_891;
     let v = evaluate(
         &joined(vec![press(0, ts, 765_432)], frames(600)),
@@ -301,10 +300,10 @@ fn req_lat_004_check_a_on_time_early_and_late() {
     assert!(!v.a.passed());
 }
 
-/// REQ-LAT-004 check a inside a stall: the observed stall
+/// Check a inside a stall: the observed stall
 /// (`drain - prev_drain`) is added to the bound and no more.
 #[test]
-fn req_lat_004_check_a_stall_adds_the_observed_stall_only() {
+fn check_a_stall_adds_the_observed_stall_only() {
     let ts = T0 + 2_000_000_000;
     let stall_ns = 20_000_000;
     let mut r = press(0, ts, 15_000_000);
@@ -330,7 +329,7 @@ fn req_lat_004_check_a_stall_adds_the_observed_stall_only() {
 /// marked `stall = 1` without an observed scheduling gap gets no extra
 /// allowance, and a late press with a gap but `stall = 0` none either.
 #[test]
-fn req_lat_004_stall_flag_is_not_inferred_from_lateness() {
+fn stall_flag_is_not_inferred_from_lateness() {
     let ts = T0 + 3_000_000_000;
     let mut liar = press(0, ts, 700_000_000);
     liar.stall = true; // drain gap stays 1 ms
@@ -358,7 +357,7 @@ fn stalled(seq: u64, input: &str, ts_ms: u64, end_ms: u64, window: (u64, u64)) -
     r
 }
 
-/// REQ-LAT-004 check a (gate 30 round 12, finding 12): the stall allowance
+/// Check a (gate 30 round 12, finding 12): the stall allowance
 /// is given only to a flagged press whose timestamp lies in the stall
 /// window `[prev_drain_sdl_ns, drain_sdl_ns)`. The review's case (press at
 /// 100 ms, stall 120 to 140 ms, applying tick ending at 120 ms: 20 ms late,
@@ -367,7 +366,7 @@ fn stalled(seq: u64, input: &str, ts_ms: u64, end_ms: u64, window: (u64, u64)) -
 /// inclusive, the upper exclusive; two presses of one catch-up batch (the
 /// second delivered in a later tick of the batch) keep it.
 #[test]
-fn req_lat_004_verdict_stall_allowance_needs_the_press_in_the_stall_window() {
+fn verdict_stall_allowance_needs_the_press_in_the_stall_window() {
     let base = 5_000; // ms after T0, on the 100 ms frame grid
     let win = (base + 120, base + 140);
     let ordinary = TICK_NS + params().tolerance_ns;
@@ -437,7 +436,7 @@ fn req_lat_004_verdict_stall_allowance_needs_the_press_in_the_stall_window() {
     assert_eq!(v.summary.stalled_presses, 2);
 }
 
-/// REQ-LAT-001 check b (gate 30 round 12, finding 3): a frame presented
+/// Check b (gate 30 round 12, finding 3): a frame presented
 /// before the press cannot show it. The review's case (press at 100 ms,
 /// moved in tick 101, the trace's frame drew tick 101 at 99 ms, both
 /// tables agree) fails check b with the press, frame and both times named,
@@ -447,7 +446,7 @@ fn req_lat_004_verdict_stall_allowance_needs_the_press_in_the_stall_window() {
 /// finding 14: a frame presented before the drain is rejected too, so the
 /// equal-time case needs a drain no later than the present).
 #[test]
-fn req_lat_001_verdict_rejects_frame_presented_before_the_press() {
+fn verdict_rejects_frame_presented_before_the_press() {
     let ts = T0 + 100 * TICK_NS;
     let row = || {
         let mut r = press(0, ts, TICK_NS);
@@ -492,12 +491,12 @@ fn req_lat_001_verdict_rejects_frame_presented_before_the_press() {
     assert!(v.passed(), "{}", v.report());
 }
 
-/// REQ-LAT-004 / REQ-LAT-005: the press must take effect in the applying
+/// The press must take effect in the applying
 /// tick: with the coil energised in the delivering tick, a bat raised 1
 /// degree more than `coil_to_move_ticks` after it fails check a (the pre-#81
 /// re-stamp bug delivered on time but energised hundreds of ms late).
 #[test]
-fn req_lat_004_check_a_coil_takes_effect_in_the_applying_tick() {
+fn check_a_coil_takes_effect_in_the_applying_tick() {
     let ts = T0 + 4_000_000_000;
     // The bound is `Params::coil_to_move_ticks` (8: 1 degree needs about 4
     // ticks) after a coil energised in the applying tick (#148).
@@ -509,9 +508,9 @@ fn req_lat_004_check_a_coil_takes_effect_in_the_applying_tick() {
     }
 }
 
-/// REQ-LAT-001 check b: a raw count of 1 and 2 frames passes, 3 fails.
+/// Check b: a raw count of 1 and 2 frames passes, 3 fails.
 #[test]
-fn req_lat_001_check_b_frame_counts() {
+fn check_b_frame_counts() {
     // Frames present every 100 ms; frame k draws tick (k-1)*100. A press
     // at T0 + 950 ms + x: F0 = frame 9 (due time well before frame 10).
     for (move_ms, want) in [(950u64, 2u64), (1000, 2), (1001, 3)] {
@@ -541,14 +540,14 @@ fn req_lat_001_check_b_frame_counts() {
     assert!(v.b.passed(), "{:?}", v.b);
 }
 
-/// REQ-LAT-001, REQ-LAT-003 check b (O1): a press before the first
+/// Check b (O1): a press before the first
 /// presented frame counts from frame index 0, so a bat first shown in frame
 /// 2 is 3 frames after it (not 2: "no frame before the press" is not
 /// "frame 0 was"); a press after frame 0 presented, shown in frame 2, is 2.
 /// There is no in-flight allowance (#149): frame 0, in flight at the press
 /// and presented 5 ms after it, is counted, so the raw 3 fails.
 #[test]
-fn req_lat_001_check_b_press_before_the_first_frame() {
+fn check_b_press_before_the_first_frame() {
     let fr = frames_at(&[10, 20, 30], &[4, 4, 5]);
     let before = T0 + 5 * TICK_NS;
     let after = T0 + 15 * TICK_NS;
@@ -591,7 +590,7 @@ fn req_lat_001_check_b_press_before_the_first_frame() {
 }
 
 /// Check b failed for press `seq` with raw count `n`: some failure names
-/// the press's sequence number and the count (REQ-LAT-001).
+/// the press's sequence number and the count.
 fn assert_b_names_press(v: &verdict::Verdict, seq: u64, n: u64) {
     assert!(!v.b.failures.is_empty(), "{}", v.report());
     assert!(
@@ -604,11 +603,11 @@ fn assert_b_names_press(v: &verdict::Verdict, seq: u64, n: u64) {
     );
 }
 
-/// REQ-LAT-003 check d (O2): the shutdown line's `input dropped N` is
+/// Check d (O2): the shutdown line's `input dropped N` is
 /// parsed and required; dropped input events (each a missing trace row)
 /// fail completeness, none passes.
 #[test]
-fn req_lat_003_check_d_fails_on_dropped_input_events() {
+fn check_d_fails_on_dropped_input_events() {
     let line = "pin_app: 60000 sim ticks (0 dropped), 600 frames, input dropped 4, 0 haptic \
                 events\n";
     assert_eq!(
@@ -655,11 +654,11 @@ fn req_lat_003_check_d_fails_on_dropped_input_events() {
     );
 }
 
-/// REQ-LAT-001 check b: a raw count of 3 fails even when frame 10, in
+/// Check b: a raw count of 3 fails even when frame 10, in
 /// flight at the press, presents 0.5 ms after it (before the coil
 /// deadline): the frame in flight is not skipped, there is no allowance.
 #[test]
-fn req_lat_001_check_b_in_flight_frame_before_the_deadline() {
+fn check_b_in_flight_frame_before_the_deadline() {
     // Frame 10 presents 0.5 ms after the press; the bat moves 1 ms after.
     let ts = T0 + 1_000_000_000 - 500_000;
     let mut r = press(0, ts, 800_000);
@@ -693,7 +692,7 @@ fn frames_at(present_ms: &[u64], snap: &[u64]) -> Vec<Frame> {
         .collect()
 }
 
-/// REQ-LAT-001 check b (table-driven): the raw count from the press is
+/// Check b (table-driven): the raw count from the press is
 /// gated (`n_raw <= 2`) with no allowance: the frame in flight at the press
 /// counts wherever it presented. Raw 1 and 2 pass; raw 3 fails with the
 /// in-flight frame inside the old window `(ts, ts + bound_a + coil ticks]`
@@ -701,7 +700,7 @@ fn frames_at(present_ms: &[u64], snap: &[u64]) -> Vec<Frame> {
 /// at 340 ms), at its edge and outside it; raw 4 fails; a press 700 ms late
 /// fails check a and check b, rescued by nothing.
 #[test]
-fn req_lat_001_check_b_raw_count_with_one_in_flight_frame() {
+fn check_b_raw_count_with_one_in_flight_frame() {
     let p = Params {
         coil_energise_ticks: 0,
         coil_to_move_ticks: 2,
@@ -789,14 +788,14 @@ fn in_flight_table(ts: u64, inflight_ns: u64, raised: u64) -> Vec<Frame> {
     fr
 }
 
-/// REQ-LAT-001 (#149, CI form, table-driven): the bat first shown raised
+/// #149, CI form, table-driven: the bat first shown raised
 /// at raw count 1 or 2 passes check b and at 3 or 4 fails it, whether the
 /// frame in flight at the press presented 0.2 ms, 1 ms, 4.7 ms or 30 ms
 /// after the press (0.2 to 4.7 ms lie inside the removed allowance window
 /// `(ts, ts + bound_a + 8 ticks]`, 30 ms outside it): the verdict does not
 /// depend on when the in-flight frame presented.
 #[test]
-fn req_lat_001_check_b_raw_count_table_ignores_in_flight_present_time() {
+fn check_b_raw_count_table_ignores_in_flight_present_time() {
     let ts = T0 + 100 * TICK_NS;
     for inflight_ns in [200_000u64, 1_000_000, 4_700_000, 30_000_000] {
         for raised in 1u64..=4 {
@@ -843,12 +842,12 @@ const ALLOWANCE_WORDS: [&str; 5] = [
     "in-flight",
 ];
 
-/// REQ-LAT-001 (#149): the summary and check b's info line print the raw
+/// #149: the summary and check b's info line print the raw
 /// max and p99 only: no "in-flight shifted", no "adjusted" (nor any other
 /// allowance wording) in a passing or a failing verdict, in the report, the
 /// info line or the failures.
 #[test]
-fn req_lat_001_report_has_no_in_flight_or_adjusted_wording() {
+fn report_has_no_in_flight_or_adjusted_wording() {
     let ts = T0 + 100 * TICK_NS;
     for (inflight_ns, raised) in [(1_000_000u64, 2u64), (1_000_000, 3), (30_000_000, 4)] {
         let mut r = press(0, ts, TICK_NS);
@@ -885,7 +884,7 @@ fn req_lat_001_report_has_no_in_flight_or_adjusted_wording() {
     }
 }
 
-/// REQ-LAT-001 (#149): the rest of check b behaves as before under the
+/// #149: the rest of check b behaves as before under the
 /// raw-count rule. A press stamped less than 500 ms before `run_end_ns` is
 /// excluded and counted even with a raw count of 3 (at exactly 500 ms it is
 /// checked and fails); a press whose bat never moved fails; a trace whose
@@ -893,7 +892,7 @@ fn req_lat_001_report_has_no_in_flight_or_adjusted_wording() {
 /// old shifted value, raw - 1, and a press before the first frame written
 /// as `frame` instead of `frame + 1`).
 #[test]
-fn req_lat_001_check_b_exclusion_no_move_mismatch_and_first_frame_unchanged() {
+fn check_b_exclusion_no_move_mismatch_and_first_frame_unchanged() {
     let ts = T0 + 100 * TICK_NS;
     let raw3 = |run_end_ns: u64| {
         let mut r = press(0, ts, TICK_NS);
@@ -1110,7 +1109,7 @@ fn build_timeline(tl: &Timeline) -> (Trace, Vec<(u64, bool)>) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-LAT-001 (#149, CI form): over generated press and frame
+    /// #149, CI form: over generated press and frame
     /// timelines (frames placed 0.05 to 12 ms after presses, inside the
     /// removed allowance window, among them), check b passes if and only
     /// if every press not stamped within 500 ms of `run_end_ns` has a raw
@@ -1118,7 +1117,7 @@ proptest! {
     /// excluded presses are counted; every failing press is named with its
     /// raw count. When the in-flight frame presented plays no part.
     #[test]
-    fn req_lat_001_check_b_passes_iff_every_raw_count_is_at_most_two(tl in timeline()) {
+    fn check_b_passes_iff_every_raw_count_is_at_most_two(tl in timeline()) {
         let (t, counts) = build_timeline(&tl);
         let v = evaluate(&t, &ok_shutdown_for(&t), &params());
         prop_assert!(v.a.passed(), "{}", v.report());
@@ -1155,11 +1154,11 @@ proptest! {
     }
 }
 
-/// REQ-LAT-004, REQ-LAT-005 check a: a press whose bat never moved fails,
+/// Check a: a press whose bat never moved fails,
 /// unless its applying tick ended within `coil_energise_ticks +
 /// coil_to_move_ticks + 2` ticks of the run's end.
 #[test]
-fn req_lat_004_check_a_press_that_never_moved() {
+fn check_a_press_that_never_moved() {
     let p = params();
     let mut r = press(0, T0 + 30_000_000_000, 500_000);
     r.move_tick = None;
@@ -1187,14 +1186,14 @@ fn req_lat_004_check_a_press_that_never_moved() {
     assert!(!v.a.passed(), "{:?}", v.a);
 }
 
-/// REQ-LAT-001 (F4): the final-500 ms exclusion counts from the trace's
+/// F4: the final-500 ms exclusion counts from the trace's
 /// `run_end_ns`, not the last frame: a render freeze (no frames in the
 /// last 5 s) still checks the presses made during it and fails them; a
 /// marker earlier than a press is handled without underflow and (gate 30
 /// round 13, finding 13) fails check d for each such press, which is not
 /// excluded from check b.
 #[test]
-fn req_lat_001_render_freeze_cannot_hide_presses() {
+fn render_freeze_cannot_hide_presses() {
     let frozen: Vec<Frame> = frames(550); // last present at T0 + 54.9 s
     let run_end = T0 + 60_000_000_000;
     let rows = vec![
@@ -1239,11 +1238,11 @@ fn req_lat_001_render_freeze_cannot_hide_presses() {
     );
 }
 
-/// REQ-LAT-003 (F10): the parser wants the frame header right after the
+/// F10: the parser wants the frame header right after the
 /// event table, each overflow counter exactly once, and the run-end line;
 /// an empty frame table stays valid.
 #[test]
-fn req_lat_003_parser_is_strict_about_headers_and_trailer() {
+fn parser_is_strict_about_headers_and_trailer() {
     let (c, mut sim, mut fw) = latency_trace(bindings(), now);
     set_now(T0);
     sim.start(T0);
@@ -1308,7 +1307,7 @@ fn trace_with_frame_ids(ids: &[u64]) -> String {
     t
 }
 
-/// REQ-LAT-001 check b (gate 30 round 11): frame ids must be consecutive
+/// Check b (gate 30 round 11): frame ids must be consecutive
 /// from 0. A gap, a start at 1, a duplicate and a decreasing id are
 /// rejected naming the line, the expected and the found id; an empty table
 /// and two concatenated engine traces (second engine offset by the first's
@@ -1317,7 +1316,7 @@ fn trace_with_frame_ids(ids: &[u64]) -> String {
 /// would pass as raw 4 less one allowance of two frames) never reaches
 /// check b.
 #[test]
-fn req_lat_001_parse_trace_rejects_non_consecutive_frame_ids() {
+fn parse_trace_rejects_non_consecutive_frame_ids() {
     for (ids, line, want, found) in [
         (&[0u64, 1, 3][..], 6, 2, 3),
         (&[1, 2, 3][..], 4, 0, 1),
@@ -1363,10 +1362,10 @@ fn req_lat_001_parse_trace_rejects_non_consecutive_frame_ids() {
     assert!(e.contains("frame id 2, expected 1"), "{e}");
 }
 
-/// REQ-LAT-001 check b: a press whose bat never moved, or that no frame
+/// Check b: a press whose bat never moved, or that no frame
 /// drew, fails; in the final 500 ms it is excluded and counted.
 #[test]
-fn req_lat_001_check_b_missing_move_and_end_exclusion() {
+fn check_b_missing_move_and_end_exclusion() {
     let fr = frames(600); // last frame at T0 + 59.9 s
     let ts = T0 + 30_000_000_000;
     let mut r = press(0, ts, 500_000);
@@ -1400,7 +1399,7 @@ fn req_lat_001_check_b_missing_move_and_end_exclusion() {
 /// Check b: a row whose `frame` or `frames_to_photon` disagrees with the
 /// frame table fails (the app's join is checked, not trusted).
 #[test]
-fn req_lat_001_check_b_recomputes_the_join() {
+fn check_b_recomputes_the_join() {
     let ts = T0 + 5_000_000_000;
     let mut t = joined(vec![press(0, ts, 500_000)], frames(600));
     t.rows[0].frame = Some(t.rows[0].frame.unwrap() + 1);
@@ -1411,13 +1410,13 @@ fn req_lat_001_check_b_recomputes_the_join() {
     assert!(!evaluate(&t, &OK_SHUTDOWN, &params()).b.passed());
 }
 
-/// REQ-LAT-001 check b (B3): the app picks the first candidate frame whose
+/// Check b (B3): the app picks the first candidate frame whose
 /// snapshot shows the bat raised (the angles are not in the file), so a
 /// later candidate passes when it is consistent with the frame table; a
 /// frame before the move, before the first candidate or disagreeing with
 /// its frame-table row fails, and a press without a frame fails.
 #[test]
-fn req_lat_001_check_b_accepts_a_later_candidate_frame_only() {
+fn check_b_accepts_a_later_candidate_frame_only() {
     let ts = T0 + 5_000_000_000;
     let base = joined(vec![press(0, ts, 500_000)], frames(600));
     assert_eq!(base.rows[0].frame, Some(51));
@@ -1460,10 +1459,10 @@ fn req_lat_001_check_b_accepts_a_later_candidate_frame_only() {
     );
 }
 
-/// REQ-LAT-002 check c: 60 dropped of 60 060 passes, 61 of 60 061 fails;
+/// Check c: 60 dropped of 60 060 passes, 61 of 60 061 fails;
 /// a short run fails.
 #[test]
-fn req_lat_002_check_c_dropped_ratio_and_run_length() {
+fn check_c_dropped_ratio_and_run_length() {
     let t = joined(vec![press(0, T0 + 5_000_000_000, 500_000)], frames(600));
     let c = |ticks, dropped| {
         evaluate(
@@ -1487,13 +1486,13 @@ fn req_lat_002_check_c_dropped_ratio_and_run_length() {
     assert!(!c(0, 0).passed());
 }
 
-/// REQ-LAT-002 check c (gate 30, M14): the arithmetic cannot overflow.
+/// Check c (gate 30, M14): the arithmetic cannot overflow.
 /// Counters from a malformed shutdown line (`2^61` dropped) or `u64::MAX`
 /// for both are rejected with the check's message, never a panic or a
 /// wrap; the 0.1 % boundary (`dropped * 1000 <= ticks + dropped`) is
 /// unchanged for normal values.
 #[test]
-fn req_lat_002_check_c_counters_never_overflow() {
+fn check_c_counters_never_overflow() {
     let t = joined(vec![press(0, T0 + 5_000_000_000, 500_000)], frames(600));
     let c = |ticks, dropped, expected| {
         evaluate(
@@ -1522,7 +1521,7 @@ fn req_lat_002_check_c_counters_never_overflow() {
     let (tc, ..) = latency_trace(bindings(), now);
     let v = verdict::evaluate_text(&tc.collect(T0).to_csv(), line, &params()).unwrap();
     assert!(!v.c.passed() && dropped_msg(&v.c), "{:?}", v.c);
-    assert!(v.report().contains("check c real time (REQ-LAT-002): FAIL"));
+    assert!(v.report().contains("check c real time: FAIL"));
     let m = c(u64::MAX, u64::MAX, u64::MAX);
     assert!(!m.passed() && dropped_msg(&m), "{m:?}");
     let m = c(u64::MAX, 0, 1);
@@ -1545,7 +1544,7 @@ fn req_lat_002_check_c_counters_never_overflow() {
 /// and keeps the measurement report; a successful exit leaves the report
 /// unchanged.
 #[test]
-fn req_lat_002_summary_carries_the_app_exit_status() {
+fn summary_carries_the_app_exit_status() {
     let pass = "check a: PASS\n| m | v |\nverdict: PASS\n";
     let fail = "check a: FAIL\nverdict: FAIL (checks a)\n";
     fn overall(s: &str) -> Vec<&str> {
@@ -1611,7 +1610,7 @@ fn check_d_completeness() {
 /// the harness's independent parser; the shutdown line is found among
 /// other stderr lines; the report names the failed checks.
 #[test]
-fn req_lat_003_text_round_trip_and_report() {
+fn text_round_trip_and_report() {
     let (c, mut sim, mut fw) = latency_trace(bindings(), now);
     set_now(T0);
     sim.start(T0);
@@ -1653,11 +1652,11 @@ fn req_lat_003_text_round_trip_and_report() {
     let v = verdict::evaluate_text(&text, stderr, &Params::default()).unwrap();
     let report = v.report();
     assert!(
-        report.contains("check b key to photon in frames (REQ-LAT-001): FAIL"),
+        report.contains("check b key to photon in frames: FAIL"),
         "{report}"
     );
     // The press never moved its bat, 1 s before the run's end: checks a
-    // (never moved, REQ-LAT-005) and b fail; d wants 100 presses.
+    // (never moved) and b fail; d wants 100 presses.
     assert!(
         report.contains("verdict: FAIL (checks a, b, d)"),
         "{report}"
@@ -1878,13 +1877,13 @@ fn oracle_frame_bound(rows: &[Row]) -> Vec<u64> {
         .collect()
 }
 
-/// REQ-LAT-001, REQ-LAT-004 (round 14, thread 4713880962): a left press at
+/// Round 14, thread 4713880962: a left press at
 /// 137 ns, its release at 3_000_274 ns and a re-press at 3_000_411 ns with
 /// wakes at 2, 4 and 6 ms: the release and re-press both apply in tick 4 and
 /// the first frame (5 ms) draws tick 4. The first press's frame is empty (the
 /// release tick is excluded), the re-press's frame is that frame.
 #[test]
-fn req_lat_004_same_tick_repress_excludes_release_tick_from_oracle() {
+fn same_tick_repress_excludes_release_tick_from_oracle() {
     let row = |seq: u64, down: bool, ts: u64, tick: u64, mv: Option<u64>| Row {
         seq,
         input: "left_flipper".into(),
@@ -1921,7 +1920,7 @@ fn req_lat_004_same_tick_repress_excludes_release_tick_from_oracle() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// REQ-LAT-004, REQ-LAT-001: on a controlled clock with stalls and
+    /// On a controlled clock with stalls and
     /// dropped ticks, every row's applying tick ends at or after its stamp
     /// and is the first executed tick that had received it (drained at or
     /// after its arrival) and whose end is not before its stamp;
@@ -1931,7 +1930,7 @@ proptest! {
     /// bat is raised at least 1 degree from the applying tick's base
     /// (re-derived here from the frames' own snapshots).
     #[test]
-    fn req_lat_004_first_executed_tick_and_req_lat_001_frames(s in scenario()) {
+    fn first_executed_tick_and_frames(s in scenario()) {
         let (text, executed, evs, frame_angles) = run_scenario(&s);
         let t = parse_trace(&text).unwrap();
         prop_assert_eq!(t.rows.len(), evs.len());
@@ -1992,11 +1991,11 @@ proptest! {
 // ---------------------------------------------------------------------------
 // Allocation guard and "tracing does not change the sim".
 
-/// REQ-LAT-003 (D5): with the trace installed, the sim loop's ticks (input
+/// With the trace installed, the sim loop's ticks (input
 /// rows, bat-move tracking, dropped ticks) and the frame writer do not
 /// allocate.
 #[test]
-fn req_lat_003_trace_record_paths_do_not_allocate() {
+fn trace_record_paths_do_not_allocate() {
     let (_, n) = guarded(|| std::hint::black_box(Box::new(1u8)));
     assert!(n >= 1, "allocator guard not armed");
     let (mut tx, rx) = channel::<InputEvent>(4096);
@@ -2037,15 +2036,15 @@ fn req_lat_003_trace_record_paths_do_not_allocate() {
     let t = c.collect(0);
     assert!(t.rows.len() > 500, "{}", t.rows.len());
     assert!(t.rows.iter().any(|r| r.move_tick.is_some()));
-    // The coil watch (#148, REQ-LAT-005) ran under the guard too.
+    // The coil watch (#148) ran under the guard too.
     assert!(t.rows.iter().any(|r| r.coil_tick.is_some()));
 }
 
-/// REQ-LAT-003: tracing does not change what the simulation computes: the
+/// Tracing does not change what the simulation computes: the
 /// same inputs give the same snapshot every tick with and without the
 /// trace installed.
 #[test]
-fn req_lat_003_tracing_leaves_the_simulation_unchanged() {
+fn tracing_leaves_the_simulation_unchanged() {
     let run = |traced: bool| {
         let (mut tx, rx) = channel::<InputEvent>(1024);
         let (w, mut r) = TripleBuffer::new(FrameStateSnapshot::default());
@@ -2136,13 +2135,13 @@ fn run_on_time(l: &mut SimLoop<Bats>, ticks: u64) {
     }
 }
 
-/// REQ-LAT-004, REQ-LAT-003 (#147): one tick of overflow through `SimLoop`:
+/// #147: one tick of overflow through `SimLoop`:
 /// 256 + 10 eligible events received before tick 1's drain: tick 1 delivers
 /// 256 (first eligible = apply = 1, not deferred), tick 2 the other 10
 /// (first eligible 1, `buffer_deferred = 1`); the verdict counts the
 /// deferred presses and check a passes.
 #[test]
-fn req_lat_004_one_tick_of_input_overflow_is_buffer_deferred() {
+fn one_tick_of_input_overflow_is_buffer_deferred() {
     let (mut l, mut tx, mut stx, c) = stamped_loop();
     push_burst(&mut tx, &mut stx, 266);
     run_on_time(&mut l, 3);
@@ -2179,13 +2178,13 @@ fn shutdown_line() -> String {
     "pin_app: 60000 sim ticks (0 dropped), 0 frames, input dropped 0\n".to_owned()
 }
 
-/// REQ-LAT-004, REQ-LAT-003 (#147): a multi-tick backlog through
+/// #147: a multi-tick backlog through
 /// `SimLoop`: 600 eligible events (input ring 1,024) span three executed
 /// ticks (256, 256, 88); the rows applied in ticks 2 and 3 have first
 /// eligible tick 1 and `buffer_deferred = 1`; the full CSV passes check a
 /// with `buffer_deferred_presses` equal to the deferred press count.
 #[test]
-fn req_lat_004_multi_tick_backlog_is_buffer_deferred() {
+fn multi_tick_backlog_is_buffer_deferred() {
     let (mut l, mut tx, mut stx, c) = stamped_loop();
     push_burst(&mut tx, &mut stx, 600);
     run_on_time(&mut l, 4);
@@ -2237,7 +2236,7 @@ fn published_loop() -> (
     (l, tx, stx, ptx, c)
 }
 
-/// REQ-LAT-004, REQ-LAT-003 (#374, CI run 47592272367 press #33): the
+/// #374, CI run 47592272367 press #33: the
 /// forwarder reads the receipt stamp (`T0 + 1.2 ms`), is pre-empted across
 /// tick 2's drain (`T0 + 2.05 ms`), then pushes the press (`T0 + 1.15 ms`)
 /// and its publish stamp (`T0 + 2.3 ms`). Through `SimLoop` and the
@@ -2245,7 +2244,7 @@ fn published_loop() -> (
 /// and check a passes. Without the publish ring the same run gives first
 /// eligible tick 2 and check a fails with the CI message (the false skip).
 #[test]
-fn req_lat_004_preempted_forwarder_is_not_an_engine_skip() {
+fn preempted_forwarder_is_not_an_engine_skip() {
     for publish in [true, false] {
         let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
         let (mut l_old, mut tx_old, mut stx_old, c_old) = stamped_loop();
@@ -2293,14 +2292,14 @@ fn req_lat_004_preempted_forwarder_is_not_an_engine_skip() {
     }
 }
 
-/// REQ-LAT-004 (#374): the sim pops press A before the forwarder pushed
+/// #374: the sim pops press A before the forwarder pushed
 /// its publish stamp (A is first eligible in its applying tick 1 and owes
 /// the stamp); the stale stamp (`T0 + 0.99 ms`) arrives, then release B
 /// (`T0 + 0.6 ms`, receipt `T0 + 1.4 ms`, publish `T0 + 1.5 ms`): B pairs
 /// with its own publish stamp, first eligible 2 = apply 2 (the stale stamp
 /// would give 1). Every row keeps 20 fields and check a passes.
 #[test]
-fn req_lat_004_owed_publish_stamp_keeps_pairing_on_the_loop() {
+fn owed_publish_stamp_keeps_pairing_on_the_loop() {
     let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
     stx.push(T0 + 400_000).unwrap();
     tx.push(InputEvent::button(
@@ -2346,11 +2345,11 @@ fn req_lat_004_owed_publish_stamp_keeps_pairing_on_the_loop() {
     assert!(v.a.passed(), "{}", v.report());
 }
 
-/// REQ-LAT-004 (#374): a 300-event burst whose publish stamps are all
+/// #374: a 300-event burst whose publish stamps are all
 /// before tick 1's drain: tick 1 applies 256 (first eligible 1), tick 2
 /// the other 44 (first eligible 1, `buffer_deferred = 1`); check a passes.
 #[test]
-fn req_lat_004_burst_with_publish_stamps_is_buffer_deferred() {
+fn burst_with_publish_stamps_is_buffer_deferred() {
     let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
     push_burst(&mut tx, &mut stx, 300);
     for _ in 0..300 {
@@ -2475,7 +2474,7 @@ fn wakes() -> impl Strategy<Value = Vec<Wake>> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// REQ-LAT-004, REQ-LAT-003 (#147): for random bursts (up to 600
+    /// #147: for random bursts (up to 600
     /// events), timestamps, receipt times and drain times with stalls:
     /// `first_eligible_tick <= apply_tick` and equals the first executed
     /// tick drained at or after the receipt whose end is not before the
@@ -2484,7 +2483,7 @@ proptest! {
     /// events; otherwise the event was applied in its first eligible tick
     /// (the loop never skips); the CSV round-trips through both parsers.
     #[test]
-    fn req_lat_004_first_eligible_and_buffer_deferred_property(
+    fn first_eligible_and_buffer_deferred_property(
         epoch in 0u64..20_000_000_000,
         ws in wakes(),
     ) {
@@ -2530,11 +2529,11 @@ proptest! {
     }
 }
 
-/// REQ-LAT-003, REQ-LAT-004 (#147, D5): the receipt-stamp pop and the
+/// #147: the receipt-stamp pop and the
 /// first-eligible / buffer-full bookkeeping in `delivered` (with bursts
 /// that overflow the per-tick input buffer) do not allocate.
 #[test]
-fn req_lat_003_receipt_stamp_paths_do_not_allocate() {
+fn receipt_stamp_paths_do_not_allocate() {
     let (_, n) = guarded(|| std::hint::black_box(Box::new(1u8)));
     assert!(n >= 1, "allocator guard not armed");
     let (mut tx, rx) = channel::<InputEvent>(4096);
@@ -2579,10 +2578,10 @@ fn req_lat_003_receipt_stamp_paths_do_not_allocate() {
 // ---------------------------------------------------------------------------
 // CLI (no display needed: these never open a window).
 
-/// REQ-LAT-003: an unwritable `--latency-trace` path fails before the app
+/// An unwritable `--latency-trace` path fails before the app
 /// starts, with `pin_app: --latency-trace: <error>` and a non-zero exit.
 #[test]
-fn req_lat_003_unwritable_trace_path_fails_before_start() {
+fn unwritable_trace_path_fails_before_start() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_pin_app"))
         .args([
             "--latency-trace",
@@ -2607,10 +2606,10 @@ fn req_lat_003_unwritable_trace_path_fails_before_start() {
     );
 }
 
-/// REQ-LAT-003: a headless run is unaffected by `--latency-trace` (same
+/// A headless run is unaffected by `--latency-trace` (same
 /// output, no trace written).
 #[test]
-fn req_lat_003_headless_run_is_unaffected() {
+fn headless_run_is_unaffected() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("kp002_headless");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("t.csv");
@@ -2634,13 +2633,13 @@ fn req_lat_003_headless_run_is_unaffected() {
 // ---------------------------------------------------------------------------
 // The driver's pure parts (no display needed).
 
-/// REQ-LAT-001 (F8g): the press plan holds every press at least three
+/// F8g: the press plan holds every press at least three
 /// frame intervals (capped at 1 s) plus jitter, gaps 100 to 250 ms per key,
 /// never a whole number of ticks, keys alternating and overlapping, the
 /// two solo screenshot holds and the two rest shots, every down released,
 /// and at least 100 presses in a 55 s span; same seed, same plan.
 #[test]
-fn req_lat_001_press_plan_bounds() {
+fn press_plan_bounds() {
     use driver::{Action, Key, Step};
     let span = 55_000_000u64;
     let plan = driver::press_plan(driver::DEFAULT_SEED, span, 125);
@@ -2763,11 +2762,11 @@ impl Waitable for StubChild {
     }
 }
 
-/// REQ-LAT-001 harness (R11 / F8a, R6): a helper that does not exit is
+/// Harness (R11 / F8a, R6): a helper that does not exit is
 /// killed and reaped once when the fake clock reaches the deadline. No real
 /// process, sleep or wall clock.
 #[test]
-fn req_lat_001_harness_bounded_wait_kills_at_the_deadline() {
+fn harness_bounded_wait_kills_at_the_deadline() {
     let clock = std::cell::Cell::new(0u64);
     let mut child = StubChild::new(None, false);
     let e = wait_with(
@@ -2787,10 +2786,10 @@ fn req_lat_001_harness_bounded_wait_kills_at_the_deadline() {
     );
 }
 
-/// REQ-LAT-001 harness: a child that exits at the third poll returns its
+/// Harness: a child that exits at the third poll returns its
 /// status and is never killed.
 #[test]
-fn req_lat_001_harness_bounded_wait_returns_an_exit() {
+fn harness_bounded_wait_returns_an_exit() {
     let clock = std::cell::Cell::new(0u64);
     let mut child = StubChild::new(Some(3), false);
     let st = wait_with(
@@ -2805,9 +2804,9 @@ fn req_lat_001_harness_bounded_wait_returns_an_exit() {
     assert_eq!((child.polls, child.kills, child.reaps), (3, 0, 0));
 }
 
-/// REQ-LAT-001 harness: a failing poll kills, reaps and returns the error.
+/// Harness: a failing poll kills, reaps and returns the error.
 #[test]
-fn req_lat_001_harness_bounded_wait_poll_error_kills() {
+fn harness_bounded_wait_poll_error_kills() {
     let mut child = StubChild::new(None, true);
     let e = wait_with(
         &mut child,
@@ -2821,11 +2820,11 @@ fn req_lat_001_harness_bounded_wait_poll_error_kills() {
     assert_eq!((child.kills, child.reaps), (1, 1));
 }
 
-/// REQ-LAT-001 harness (R2 finding): a failing key-down for the second key
+/// Harness (R2 finding): a failing key-down for the second key
 /// still releases the first and the second, and the original error is the
 /// one returned.
 #[test]
-fn req_lat_001_harness_failed_keydown_releases_every_key() {
+fn harness_failed_keydown_releases_every_key() {
     use driver::{Key, finish_injection, key_down, release_held};
     let mut held = [false; 2];
     key_down(&mut held, Key::Left, |_| Ok(())).unwrap();
@@ -2849,13 +2848,13 @@ fn req_lat_001_harness_failed_keydown_releases_every_key() {
     assert_eq!(e, "x server gone");
 }
 
-/// REQ-LAT-001 harness: a failing key-up for the first key does not stop
+/// Harness: a failing key-up for the first key does not stop
 /// the second's key-up; a key whose release keeps failing stays marked
 /// held (C7: never silently cleared) and is returned; the original
 /// injection error is kept over the release failure, and a release failure
 /// alone is reported.
 #[test]
-fn req_lat_001_harness_failed_keyup_does_not_stop_the_rest() {
+fn harness_failed_keyup_does_not_stop_the_rest() {
     use driver::{Key, finish_injection, release_held};
     let mut held = [true, true];
     let mut ups = Vec::new();
@@ -2886,11 +2885,11 @@ fn req_lat_001_harness_failed_keyup_does_not_stop_the_rest() {
     assert!(finish_injection(Ok(()), &[]).is_ok());
 }
 
-/// REQ-LAT-001 harness (C7): a key whose first release fails and second
+/// Harness (C7): a key whose first release fails and second
 /// succeeds ends released (held cleared), retried after one injected
 /// pause; the other key is released in the first round and not sent again.
 #[test]
-fn req_lat_001_harness_failed_release_is_retried() {
+fn harness_failed_release_is_retried() {
     use driver::{Key, release_held};
     let clock = std::cell::Cell::new(0u64);
     let mut held = [true, true];
@@ -2918,13 +2917,13 @@ fn req_lat_001_harness_failed_release_is_retried() {
     assert_eq!(clock.get(), 50, "one injected pause");
 }
 
-/// REQ-LAT-001 harness (C7, gate 30 M7): a key whose release always fails
+/// Harness (C7, gate 30 M7): a key whose release always fails
 /// is retried while the injected clock is below the budget (never by
 /// waiting: the pause only advances the fake clock; no retry once the
 /// budget is reached), then returned with its flag still set; the other key
 /// is released; the original injection error is kept.
 #[test]
-fn req_lat_001_harness_release_retry_budget_is_bounded() {
+fn harness_release_retry_budget_is_bounded() {
     use driver::{Key, finish_injection, release_held};
     let clock = std::cell::Cell::new(0u64);
     let mut held = [true, true];
@@ -2974,13 +2973,13 @@ fn req_lat_001_harness_release_retry_budget_is_bounded() {
     assert_eq!(held, [true, false]);
 }
 
-/// REQ-LAT-001 harness (gate 30, M7): the cleanup key-ups share one
+/// Harness (gate 30, M7): the cleanup key-ups share one
 /// deadline. Each attempt is bounded by the budget left (capped at the
 /// helper timeout, floored at `KEY_RELEASE_MIN_TIMEOUT`): a first key-up
 /// that hangs for its whole bound spends the budget, the second key still
 /// gets its first attempt with the floor, and nothing is retried.
 #[test]
-fn req_lat_001_harness_release_shares_one_deadline() {
+fn harness_release_shares_one_deadline() {
     use driver::{HELPER_TIMEOUT, KEY_RELEASE_BUDGET, KEY_RELEASE_MIN_TIMEOUT, Key, release_held};
     let clock = std::cell::Cell::new(Duration::ZERO);
     let mut held = [true, true];
@@ -3051,12 +3050,12 @@ fn req_lat_001_harness_release_shares_one_deadline() {
     assert_eq!(held, [false, true]);
 }
 
-/// REQ-LAT-004 harness (gate 30 round 2): timing fields above 2^60 ns are
+/// Harness (gate 30 round 2): timing fields above 2^60 ns are
 /// rejected by the parser (unreadable output), exactly 2^60 parses, and the
 /// check-a bound cannot overflow, so a stalled row with a huge drain gap
 /// never panics or wraps.
 #[test]
-fn req_lat_004_harness_out_of_range_timing_is_unreadable() {
+fn harness_out_of_range_timing_is_unreadable() {
     use verdict::{MAX_TIMING_NS, coil_bound_ns, evaluate_text, parse_trace};
     let csv = |ts: u64, drain: u64, prev: u64, stall: u8, present: u64, run_end: u64| {
         format!(
@@ -3093,12 +3092,12 @@ fn req_lat_004_harness_out_of_range_timing_is_unreadable() {
     );
 }
 
-/// REQ-LAT-001 harness (gate 30 round 2): a retry after the budget is spent
+/// Harness (gate 30 round 2): a retry after the budget is spent
 /// is skipped. Left's first attempt and retry spend the budget; Right had
 /// its first attempt in round 1 and gets no second one. A spent budget at
 /// the start still gives both keys a first attempt with the floor.
 #[test]
-fn req_lat_001_harness_release_retry_respects_the_deadline() {
+fn harness_release_retry_respects_the_deadline() {
     use driver::{KEY_RELEASE_BUDGET, KEY_RELEASE_MIN_TIMEOUT, Key, release_held};
     let clock = std::cell::Cell::new(Duration::ZERO);
     let mut held = [true, true];
@@ -3150,13 +3149,13 @@ fn req_lat_001_harness_release_retry_respects_the_deadline() {
     assert_eq!(failed.len(), 2);
 }
 
-/// REQ-LAT-001 harness (gate 30 round 3): a retry is bounded by the budget
+/// Harness (gate 30 round 3): a retry is bounded by the budget
 /// left with no 50 ms floor, so a retry that starts 1 ms before the shared
 /// deadline is sent with exactly 1 ms; a retry at the start is capped by
 /// the helper timeout and the budget; first attempts keep the floor even
 /// when the budget is spent.
 #[test]
-fn req_lat_001_harness_release_retry_has_no_floor() {
+fn harness_release_retry_has_no_floor() {
     use driver::{
         HELPER_TIMEOUT, KEY_RELEASE_BUDGET, KEY_RELEASE_MIN_TIMEOUT, Key, key_up_retry_timeout,
         key_up_timeout, release_held,
@@ -3254,11 +3253,11 @@ fn req_lat_001_harness_release_retry_has_no_floor() {
     assert_eq!(failed.len(), 2);
 }
 
-/// REQ-LAT-003 harness (gate 30 round 2): the stderr capture decodes
+/// Harness (gate 30 round 2): the stderr capture decodes
 /// lossily and keeps going after a non-UTF-8 line; a read error is logged
 /// as a failure line, EOF is silent.
 #[test]
-fn req_lat_003_harness_capture_survives_non_utf8_and_reports_read_errors() {
+fn harness_capture_survives_non_utf8_and_reports_read_errors() {
     use driver::capture_lines;
     use std::sync::{Arc, Mutex};
     let log = Arc::new(Mutex::new(String::new()));
@@ -3294,10 +3293,10 @@ fn req_lat_003_harness_capture_survives_non_utf8_and_reports_read_errors() {
     );
 }
 
-/// REQ-LAT-001 harness: a key-up that fails keeps the key marked held (so
+/// Harness: a key-up that fails keeps the key marked held (so
 /// the final release retries it); one that succeeds clears it.
 #[test]
-fn req_lat_001_harness_keyup_tracks_held() {
+fn harness_keyup_tracks_held() {
     use driver::{Key, key_up};
     let mut held = [true, true];
     assert!(key_up(&mut held, Key::Left, |_| Err("e".into())).is_err());
@@ -3387,14 +3386,14 @@ impl std::io::Read for StuckReader {
     }
 }
 
-/// REQ-LAT-003 harness (gate 30, I3): the stderr drain after the app was
+/// Harness (gate 30, I3): the stderr drain after the app was
 /// reaped is bounded. A pipe that never reaches its end (a process the app
 /// started holds it) returns at the bound on the injected clock with every
 /// line captured so far and a timeout note; a pipe that ends returns the
 /// complete text without a note. No sleep and no wall-clock assertion
 /// (R6): the clock is a fake and only the pause advances it.
 #[test]
-fn req_lat_003_harness_stderr_drain_is_bounded() {
+fn harness_stderr_drain_is_bounded() {
     use driver::{STDERR_DRAIN_TIMEOUT, capture_lines, drain_timeout_note, finish_capture};
     use std::sync::{Arc, Mutex, mpsc};
     let (reached_tx, reached_rx) = mpsc::channel();
@@ -3495,12 +3494,12 @@ impl std::io::Read for LateReader {
     }
 }
 
-/// REQ-LAT-003 harness (gate 30 round 11): after a drain timeout the saved
+/// Harness (gate 30 round 11): after a drain timeout the saved
 /// snapshot is a copy taken under the lock with the note appended to the
 /// copy; a line the detached reader appends afterwards reaches the live
 /// buffer only, so the saved file ends with the note.
 #[test]
-fn req_lat_003_harness_timeout_snapshot_excludes_late_reader_lines() {
+fn harness_timeout_snapshot_excludes_late_reader_lines() {
     use driver::{STDERR_DRAIN_TIMEOUT, capture_lines, drain_timeout_note, finish_capture};
     use std::sync::{Arc, Mutex, mpsc};
     let (reached_tx, reached_rx) = mpsc::channel();
@@ -3550,12 +3549,12 @@ fn req_lat_003_harness_timeout_snapshot_excludes_late_reader_lines() {
     assert!(!saved.contains("late"));
 }
 
-/// REQ-LAT-001: a down that wakes on time keeps the planned 375 ms hold, a
+/// A down that wakes on time keeps the planned 375 ms hold, a
 /// down that wakes 200 ms late keeps the same hold (the slip grows by the
 /// measured lateness after the sleep), and a step that is already late
 /// grows the slip by `now - due`, exactly once per step.
 #[test]
-fn req_lat_001_harness_oversleep_shifts_later_steps() {
+fn harness_oversleep_shifts_later_steps() {
     use driver::schedule_step;
     let plan = [Duration::from_millis(1000), Duration::from_millis(1375)];
     let run = |oversleep: Duration| {
@@ -3597,12 +3596,12 @@ fn req_lat_001_harness_oversleep_shifts_later_steps() {
     assert_eq!(slip, Duration::from_millis(300));
 }
 
-/// REQ-LAT-003 harness (gate 30 round 11): the verdict summary is written
+/// Harness (gate 30 round 11): the verdict summary is written
 /// through a function that reports the failure with the path (a parent that
 /// is a regular file cannot be written under), and the good case writes
 /// exactly the text.
 #[test]
-fn req_lat_003_harness_summary_write_failure_is_reported() {
+fn harness_summary_write_failure_is_reported() {
     let dir = driver_dir("summary_write");
     std::fs::create_dir_all(&dir).unwrap();
     write_summary(&dir, "verdict: PASS\n").unwrap();
@@ -3642,7 +3641,7 @@ fn driver_dir(tag: &str) -> std::path::PathBuf {
 /// …)`), so a stale passing summary never survives a run that could not
 /// start.
 #[test]
-fn req_lat_002_harness_preflight_replaces_stale_artifacts() {
+fn harness_preflight_replaces_stale_artifacts() {
     let dir = driver_dir("preflight");
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
@@ -3701,7 +3700,7 @@ fn req_lat_002_harness_preflight_replaces_stale_artifacts() {
 /// preflight (Xvfb, or an app that cannot execute) writes a failure
 /// `summary.txt` through the same writer and no `pin_app_stderr.log`.
 #[test]
-fn req_lat_002_harness_startup_failure_writes_a_summary() {
+fn harness_startup_failure_writes_a_summary() {
     let dir = driver_dir("startup");
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
@@ -3750,7 +3749,7 @@ fn req_lat_002_harness_startup_failure_writes_a_summary() {
 /// path; an absolute value (what `scripts/windowed/run.sh` exports) is
 /// unchanged. Nothing is executed (the bare name does not exist).
 #[test]
-fn req_lat_001_harness_app_path_is_resolved_once_for_check_and_launch() {
+fn harness_app_path_is_resolved_once_for_check_and_launch() {
     let cwd = std::env::current_dir().unwrap();
     let name = format!("kp_no_such_pin_app_wrapper_{}", std::process::id());
     let lookup = |k: &str| (k == "KP_PIN_APP").then(|| name.clone());
@@ -3798,7 +3797,7 @@ fn req_lat_001_harness_app_path_is_resolved_once_for_check_and_launch() {
 /// error; drive failed and write failed: the drive failure first
 /// (primary), then the write failure on its own line.
 #[test]
-fn req_lat_003_harness_stderr_log_write_failure_is_reported() {
+fn harness_stderr_log_write_failure_is_reported() {
     use driver::with_log_write;
     let path = std::path::Path::new("/out/pin_app_stderr.log");
     let disk_full = || std::io::Error::other("disk full");
@@ -3851,7 +3850,7 @@ fn write_error_text(path: &std::path::Path) -> String {
 /// overflow panic or a wrapped 2 ms hold); the default 125 ms interval
 /// keeps its 375 ms hold.
 #[test]
-fn req_lat_001_harness_base_hold_cap_cannot_overflow() {
+fn harness_base_hold_cap_cannot_overflow() {
     assert_eq!(driver::base_hold_us(125), 375_000);
     assert_eq!(
         driver::base_hold_us(driver::DEFAULT_FRAME_INTERVAL_MS),
@@ -3878,7 +3877,7 @@ fn req_lat_001_harness_base_hold_cap_cannot_overflow() {
 /// writes a failure summary; an absent artifact is fine, and so are
 /// removable ones (the preflight then passes with everything removed).
 #[test]
-fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
+fn harness_preflight_stops_when_old_evidence_stays() {
     let dir = driver_dir("cleanup");
     // A screenshot name that cannot be removed.
     let out = dir.join("out_frame");
@@ -3938,7 +3937,7 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
 /// summary path and the I/O error (the shared writer and the startup path);
 /// a successful write returns the failure text unchanged.
 #[test]
-fn req_lat_003_harness_failure_summary_write_error_is_reported() {
+fn harness_failure_summary_write_error_is_reported() {
     let dir = driver_dir("failure_summary");
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
@@ -3977,7 +3976,7 @@ fn req_lat_003_harness_failure_summary_write_error_is_reported() {
 /// `verdict: PASS` never survives it; a passing self-check writes nothing.
 /// The self-check is injected (nothing runs, no wall clock).
 #[test]
-fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
+fn harness_self_check_failure_replaces_a_stale_pass() {
     let dir = driver_dir("self_check");
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
@@ -4007,7 +4006,7 @@ fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// REQ-LAT-003 / REQ-LAT-004 (gate 30 round 13, finding 13): a run-end
+/// Gate 30 round 13, finding 13: a run-end
 /// marker that predates a delivered press contradicts the app's causal
 /// order (the marker is read after the last pump). The review's case
 /// (a valid press at 30 s; a press at 57 s whose bat never moved; marker at
@@ -4016,7 +4015,7 @@ fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
 /// genuinely close to the end keep both exceptions (marker 57.1 s with the
 /// press at 57.095 s, and a marker equal to the press's stamp).
 #[test]
-fn req_lat_003_verdict_rejects_a_run_end_marker_before_a_press() {
+fn verdict_rejects_a_run_end_marker_before_a_press() {
     let rows = |second_ms: u64| {
         let mut late = press(1, T0 + second_ms * TICK_NS, 300_000);
         late.input = "right_flipper".into();
@@ -4067,14 +4066,14 @@ fn req_lat_003_verdict_rejects_a_run_end_marker_before_a_press() {
     }
 }
 
-/// REQ-LAT-001 check b (gate 30 round 13, finding 14): the response frame
+/// Check b (gate 30 round 13, finding 14): the response frame
 /// cannot show a snapshot of input the sim had not drained yet. Press at
 /// 100 ms, drained at 102 ms, the trace's frame presented at 101 ms with
 /// both tables agreeing: check b fails (press, frame, present and drain
 /// times named) and the frame is not counted; presented at the drain time
 /// (the causal bound, equal passes): accepted.
 #[test]
-fn req_lat_001_verdict_rejects_frame_presented_before_the_drain() {
+fn verdict_rejects_frame_presented_before_the_drain() {
     let ts = T0 + 100 * TICK_NS;
     let row = || {
         let mut r = press(0, ts, TICK_NS);
@@ -4110,14 +4109,14 @@ fn req_lat_001_verdict_rejects_frame_presented_before_the_drain() {
     assert!(v.passed(), "{}", v.report());
 }
 
-/// REQ-LAT-003 check d (gate 30 round 13, finding 15): in the windowed run
+/// Check d (gate 30 round 13, finding 15): in the windowed run
 /// (one playfield surface) the shutdown line's frame count is the number
 /// of playfield presents, so a trace whose frame table is shorter or
 /// longer (a missing last row without a recorded overflow) fails check d;
 /// equal counts pass; a trace with recorded overflows fails once, for the
 /// overflow.
 #[test]
-fn req_lat_003_check_d_frame_rows_match_the_shutdown_count() {
+fn check_d_frame_rows_match_the_shutdown_count() {
     let t = joined(vec![press(0, T0 + 1_234_567_891, 765_432)], frames(600));
     let v = evaluate(&t, &OK_SHUTDOWN, &params());
     assert!(v.passed(), "{}", v.report());
@@ -4151,7 +4150,7 @@ fn req_lat_003_check_d_frame_rows_match_the_shutdown_count() {
 // ---------------------------------------------------------------------------
 // The 60 s windowed run.
 
-/// REQ-LAT-001, REQ-LAT-002, REQ-LAT-003, REQ-LAT-004 end to end: the
+/// End to end: the
 /// release app with the grey-box table under Xvfb on lavapipe, flipper
 /// presses through XTest for 60 s, checks a to d on its trace and shutdown
 /// line. Artifacts (trace, stderr, screenshots, summary) go to
@@ -4616,7 +4615,7 @@ mod kp094 {
     }
 }
 
-/// REQ-LAT-001 / KP-094: the OLD loop (stop at the first late Down, release
+/// KP-094: the OLD loop (stop at the first late Down, release
 /// all) cuts a hold when 600 ms of slip lands in the last steps, so the
 /// scenario in the regression test is real.
 #[test]
@@ -4632,7 +4631,7 @@ fn kp094_spec_old_loop_cuts_a_hold() {
     );
 }
 
-/// REQ-LAT-001 / KP-094: with 600 ms of slip at any of the last ~40 steps,
+/// KP-094: with 600 ms of slip at any of the last ~40 steps,
 /// `run_plan` realises every injected hold at full base length and releases
 /// every key.
 #[test]
@@ -4658,7 +4657,7 @@ fn kp094_spec_run_plan_regression() {
     }
 }
 
-/// REQ-LAT-001 / KP-094: a Down is injected only when its whole planned hold
+/// KP-094: a Down is injected only when its whole planned hold
 /// fits before `press_end`; a press that does not fit is skipped whole.
 #[test]
 fn kp094_spec_fit_rule() {
@@ -4713,7 +4712,7 @@ fn kp094_spec_fit_rule() {
     }
 }
 
-/// REQ-LAT-001 / KP-094: a hold begun in time is released even after
+/// KP-094: a hold begun in time is released even after
 /// `press_end` has passed, and even when a later Down is skipped.
 #[test]
 fn kp094_spec_up_pending_past_press_end() {
@@ -4788,7 +4787,7 @@ fn kp094_spec_up_pending_past_press_end() {
     }
 }
 
-/// REQ-LAT-001 / KP-094: a skipped hold takes its inner Shot and its Up with
+/// KP-094: a skipped hold takes its inner Shot and its Up with
 /// it; Shots outside holds run; a Down with no Up is skipped.
 #[test]
 fn kp094_spec_skipped_hold_takes_its_shot() {
@@ -4847,7 +4846,7 @@ fn kp094_spec_skipped_hold_takes_its_shot() {
     assert!(s.log.is_empty());
 }
 
-/// REQ-LAT-001 / KP-094: an exec error on a Down or an Up aborts at once with
+/// KP-094: an exec error on a Down or an Up aborts at once with
 /// "key injection: ..." and the key stays marked held.
 #[test]
 fn kp094_spec_exec_error() {
@@ -4880,7 +4879,7 @@ fn kp094_spec_exec_error() {
     assert_eq!(s.log.len(), 1, "run_plan did not stop at once");
 }
 
-/// REQ-LAT-001 / KP-094: the summary line is exact.
+/// KP-094: the summary line is exact.
 #[test]
 fn kp094_spec_press_summary() {
     assert_eq!(
@@ -4939,7 +4938,7 @@ fn kp094_check_no_short_hold(
     Ok(())
 }
 
-/// REQ-LAT-001 / KP-094: a solo screenshot Down (hold SHOT_HOLD + 1 us, shorter
+/// KP-094: a solo screenshot Down (hold SHOT_HOLD + 1 us, shorter
 /// than base_hold_us at 324 ms) injected near press_end is legal.
 #[test]
 fn kp094_spec_prop_regression_solo_hold_near_press_end() {
@@ -4957,7 +4956,7 @@ fn kp094_spec_prop_regression_solo_hold_near_press_end() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// REQ-LAT-001 / KP-094: over seed, span, frame interval, exec cost,
+    /// KP-094: over seed, span, frame interval, exec cost,
     /// slips and oversleep, no realised hold is shorter than `base_hold_us`.
     #[test]
     fn kp094_spec_prop_no_short_hold(
@@ -5039,13 +5038,13 @@ fn re_press_case(re_press_tick: Option<u64>) -> verdict::Verdict {
     evaluate(&t, &ok_shutdown_for(&t), &params())
 }
 
-/// REQ-LAT-001 (gate review round 14, thread r4713880969): press A moves in
+/// Gate review round 14, thread r4713880969: press A moves in
 /// tick 102 and is released and re-pressed in tick 105; the tick-105
 /// snapshot belongs to the re-press, so check b rejects A's claim of the
 /// frame that drew it. Without a re-press in that tick (none, or one in
 /// tick 106) the release tick stays eligible and A's claim passes.
 #[test]
-fn req_lat_001_check_b_rejects_a_frame_owned_by_a_same_tick_re_press() {
+fn check_b_rejects_a_frame_owned_by_a_same_tick_re_press() {
     let v = re_press_case(Some(105));
     assert!(!v.b.passed(), "{:?}", v.b);
     assert_eq!(v.b.failures.len(), 1, "{:?}", v.b);
@@ -5063,12 +5062,12 @@ fn req_lat_001_check_b_rejects_a_frame_owned_by_a_same_tick_re_press() {
     }
 }
 
-/// REQ-LAT-001 (thread r4713880969): the release bounds carry the same-tick
+/// Thread r4713880969: the release bounds carry the same-tick
 /// re-press flag, and both candidate checks use it: `frame_showing` skips
 /// the release tick's frame after a same-tick re-press and keeps it
 /// otherwise.
 #[test]
-fn req_lat_001_release_bounds_carry_the_same_tick_re_press() {
+fn release_bounds_carry_the_same_tick_re_press() {
     use verdict::ReleaseBound;
     let mut rows = vec![
         left_row(0, 100, true),
@@ -5115,14 +5114,14 @@ fn req_lat_001_release_bounds_carry_the_same_tick_re_press() {
     assert!(ReleaseBound::admits(None, u64::MAX));
 }
 
-/// REQ-LAT-003 (gate review round 14, thread r4713880973): without
+/// Gate review round 14, thread r4713880973: without
 /// reported overflows a trace whose `event_seq` skips an interior id (a
 /// lost release) fails check d naming the first missing id; with an
 /// overflow reported the numbering is not checked (the overflow already
 /// fails); a duplicate id is reported as unexpected; an empty event table
 /// is not a numbering error.
 #[test]
-fn req_lat_003_check_d_requires_contiguous_event_seq() {
+fn check_d_requires_contiguous_event_seq() {
     let rows = vec![
         left_row(0, 100, true),
         left_row(2, 300, true),
@@ -5174,10 +5173,10 @@ fn req_lat_003_check_d_requires_contiguous_event_seq() {
 }
 
 proptest! {
-    /// REQ-LAT-003: `event_seq_gap` accepts exactly the numberings `0..n`
+    /// `event_seq_gap` accepts exactly the numberings `0..n`
     /// and otherwise names the first row whose id is not its position.
     #[test]
-    fn req_lat_003_event_seq_gap_names_the_first_bad_row(
+    fn event_seq_gap_names_the_first_bad_row(
         seqs in proptest::collection::vec(0u64..12, 0..12)
     ) {
         let rows: Vec<Row> = seqs.iter().map(|&s| Row { seq: s, ..Row::default() }).collect();
@@ -5190,14 +5189,14 @@ proptest! {
     }
 }
 
-/// REQ-LAT-001 (gate review round 14, thread r4713880956): the press cutoff
+/// Gate review round 14, thread r4713880956: the press cutoff
 /// and the exit grace are measured from the app's run start, not the spawn.
 /// The finding's numbers: setup takes 65 s, the run 60 s; the press cutoff
 /// is 123.5 s after the spawn (not 58.5 s) and the app is not killed at
 /// 120 s, before its run ends at 125 s, but only after 185 s. Injected
 /// times only (R6).
 #[test]
-fn req_lat_001_harness_deadlines_from_the_run_start() {
+fn harness_deadlines_from_the_run_start() {
     use driver::{EXIT_MARGIN, PRESS_END_MARGIN, RunDeadlines};
     use std::time::Duration;
     let s = Duration::from_secs;
@@ -5234,12 +5233,12 @@ fn req_lat_001_harness_deadlines_from_the_run_start() {
     );
 }
 
-/// REQ-LAT-001 (gate review round 14, thread r4713880953): the display is
+/// Gate review round 14, thread r4713880953: the display is
 /// chosen once from `DISPLAY` (set: used as is; unset or empty: the driver
 /// starts Xvfb) and Xvfb is a required tool only when the driver starts
 /// it; the other tools are always required.
 #[test]
-fn req_lat_001_harness_requires_xvfb_only_when_it_starts_it() {
+fn harness_requires_xvfb_only_when_it_starts_it() {
     use driver::{DisplayChoice, missing_tool};
     let existing = DisplayChoice::from_env(Some(":7"));
     assert_eq!(existing, DisplayChoice::Existing(":7".into()));

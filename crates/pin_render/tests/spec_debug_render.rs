@@ -1,5 +1,5 @@
 //! Independent spec tests for the GPU side of `pin_render::debug` and for
-//! `pin_render::gpu::GpuContext` (Subphase 1.4 verification criterion 2, D30: analytic
+//! `pin_render::gpu::GpuContext` (Subphase 1.4 verification criterion 2: analytic
 //! pixel assertions).
 //!
 //! Every test here needs an adapter, so the whole file is behind the `gpu-tests` feature.
@@ -47,7 +47,7 @@ fn new_context() -> Option<GpuContext> {
 /// Tests hold this shared while they render on the shared context; the one test that
 /// creates and drops its own contexts holds it exclusively, so no device is created or
 /// torn down while another test renders (Wave 5 gate fix: lavapipe crashed in CI when
-/// devices were created and dropped per test thread; see DECISIONS "Wave 5 gate fix").
+/// devices were created and dropped per test thread).
 static DEVICE_LIFECYCLE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 /// The process-wide shared context, with a shared hold on [`DEVICE_LIFECYCLE`] for the

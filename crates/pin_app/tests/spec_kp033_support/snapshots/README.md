@@ -1,13 +1,13 @@
-# KP-033 preset luma snapshots (D30 b)
+# KP-033 preset luma snapshots (b)
 
 Regression snapshots of `spec_kp033_view.rs`
-(`req_view_001_req_cam_001_preset_luma_snapshots`, #114 KP-033): presets 1
+(`preset_luma_snapshots`, #114 KP-033): presets 1
 (Standard), 3 (Full Machine) and 10 (Left Three-Quarter) of the grey box,
 rendered at 960×540 with `TableRenderOptions::default()` and reduced to 96×54
 luma (Rec. 709 weights on the 8-bit sRGB values, 10×10 box average, rounded).
 Binary PGM (`P5`), one byte per pixel.
 
-They are the second evidence of D30, never the only one: the test runs the
+They are the second evidence, never the only one: the test runs the
 analytic preset checks on the same frames first and compares no snapshot
 while one of them fails.
 
@@ -22,7 +22,7 @@ analytic checks passing), on lavapipe:
 ```sh
 WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 KP033_BLESS=1 \
   cargo test -p pin_app --features gpu-tests --test spec_kp033_view \
-  -- req_view_001_req_cam_001_preset_luma_snapshots
+  -- preset_luma_snapshots
 ```
 
 Blessing refuses to run on any other adapter. Look at the written frames

@@ -183,7 +183,7 @@ impl<'a> Ctx<'a> {
             path,
             format!(
                 "{what} `{owner}` has no visual node `{VISUAL_PREFIX}{owner}` in {glb} \
-                 (REQ-VIS-001: every collider is drawn)"
+                 (every collider is drawn)"
             ),
         );
     }
@@ -329,7 +329,7 @@ impl<'a> Ctx<'a> {
                     "static visual `{name}` is drawn for collider `{owner}`, which is bound to \
                      the {kind} mech `{id}` and drawn by the mech's moving node \
                      `{MECH_PREFIX}{id}.<part>`: the static copy shows the wall where the mech \
-                     has moved it (REQ-VIS-001, REQ-VIS-002)"
+                     has moved it"
                 ),
             );
         }
@@ -367,7 +367,7 @@ impl<'a> Ctx<'a> {
                     format!(
                         "detail `{name}` vertex {k} at {} is {:.3} mm from the axis of `{owner}`, \
                          beyond its collider radius {:.3} mm + {VISUAL_TOLERANCE_MM} mm \
-                         (REQ-VIS-006: nothing is drawn where the ball can go)",
+                         (nothing is drawn where the ball can go)",
                         mm(points[k]),
                         r * 1.0e3,
                         radius * 1.0e3
@@ -583,7 +583,7 @@ impl<'a> Ctx<'a> {
                     format!("mechs[{i}]"),
                     format!(
                         "mech `{owner}` has no visual node (`{owner}.<part>` or \
-                         `{VISUAL_PREFIX}{owner}#<detail>`) in {glb} (REQ-VIS-001: every \
+                         `{VISUAL_PREFIX}{owner}#<detail>`) in {glb} (every \
                          mechanism is drawn)"
                     ),
                 );
@@ -644,7 +644,7 @@ impl<'a> Ctx<'a> {
                     format!("mechs[{i}]"),
                     format!(
                         "mech `{owner}` has no contact node `{name}`: its collider is not drawn \
-                         (REQ-VIS-001)"
+"
                     ),
                 );
                 return;
@@ -701,7 +701,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Every vertex of the mech's nodes inside its collider grown by the
-    /// tolerance, or flush with its playfield (REQ-VIS-006).
+    /// tolerance, or flush with its playfield.
     fn mech_vertices(
         &mut self,
         owner: &str,
@@ -732,7 +732,7 @@ impl<'a> Ctx<'a> {
                     format!(
                         "vertex {v} of `{name}` at {} is neither within {VISUAL_TOLERANCE_MM} mm \
                          of the collider of `{owner}` nor flush (at most {FLUSH_MM} mm above its \
-                         playfield) (REQ-VIS-006: nothing is drawn where the ball can go)",
+                         playfield) (nothing is drawn where the ball can go)",
                         mm(points[v])
                     ),
                 );
@@ -740,7 +740,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// REQ-VIS-006: ramps, wireforms and decks over drawn layer-0 walls.
+    /// Ramps, wireforms and decks over drawn layer-0 walls.
     fn pass_through(&mut self) {
         let d = ball_diameter_m(self.table);
         let walls: Vec<Wall> = self
@@ -878,8 +878,8 @@ impl<'a> Ctx<'a> {
             path,
             format!(
                 "`{part}` passes over the drawn wall `{}` with its lowest point {:.2} mm above \
-                 the playfield, below the {:.2} mm REQ-VIS-006 requires (wall top {:.2} mm + \
-                 ball diameter {:.2} mm)",
+                 the playfield, below the {:.2} mm the drawn pass-through rule requires \
+                 (wall top {:.2} mm + ball diameter {:.2} mm)",
                 w.name,
                 lowest * 1.0e3,
                 required * 1.0e3,

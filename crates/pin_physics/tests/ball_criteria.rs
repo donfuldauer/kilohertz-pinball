@@ -1,4 +1,4 @@
-//! Subphase 2.2 verification criteria (PLAN.md §4, 2.2) and behaviour tests
+//! Subphase 2.2 verification criteria (2.2) and behaviour tests
 //! of the ball solver against real `pin_physics::world` geometry.
 
 #[path = "ball_util.rs"]

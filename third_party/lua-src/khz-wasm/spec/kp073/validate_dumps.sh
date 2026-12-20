@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# KP-073 (#167), REQ-WEB-005, D9: validates the NATIVE dumps of
+# KP-073 (#167): validates the NATIVE dumps of
 # spec_kp073_dumps.rs against independent oracles before their digests are
 # trusted as the golden (spec_fixtures/kp073/dump_digests.txt):
 #   - format dump: Python '%'-formatting (decimal conversions, tostring) and
 #     glibc snprintf via fmt_oracle.c ('%a' family and %q);
 #   - parse dump: Python float() / float.fromhex with Lua 5.4's tonumber rules;
 #   - libm dump: the Rust libm crate, asserted inside the test itself
-#     (req_web_005_libm_dump_equals_libm_crate_and_native_golden panics with
+#     (libm_dump_equals_libm_crate_and_native_golden panics with
 #     "LIBM_MISMATCH" on any difference).
 # The test is run with KHZ_KP073_DUMP_DIR so it writes its dumps; the golden
 # comparison in the test may fail (for example when regenerating) without

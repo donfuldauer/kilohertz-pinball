@@ -320,7 +320,7 @@ TString *luaS_new (lua_State *L, const char *str) {
      first KHZ_CACHE_PREFIX bytes when it is longer: hashing all of a 64 KiB
      string costs about 60 times its 'strcmp', and an uncharged cache hit
      would turn that into a stall of hundreds of ms per callback (see
-     docs/DECISIONS.md, KP-068). A hit still costs one 'strcmp'. */
+     KP-068). A hit still costs one 'strcmp'. */
   size_t n = 0;
   unsigned int i;
   int j;

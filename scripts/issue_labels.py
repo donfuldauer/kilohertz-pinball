@@ -6,19 +6,20 @@ Usage:
                                     [--skip-if label ...]
 
 Examples:
-    python3 scripts/issue_labels.py 100 +in-progress -ready        # claim (work-issue §1 step 4)
-    python3 scripts/issue_labels.py 101 +ready -blocked \
-        --skip-if status:blocked-failure                           # unblock (work-issue §7 step 3)
-    python3 scripts/issue_labels.py 100 -in-progress               # close-out (work-issue §7 step 4)
+    python3 scripts/issue_labels.py 100 +status:blocked-failure    # P7 hold (work-issue §4)
+    python3 scripts/issue_labels.py 100 +type:fix -type:feature    # swap a classification label
 
 The script reads the issue's current labels (GET) and writes the whole new list in one
-`PUT repos/<repo>/issues/<n>/labels` call, so the issue is never left without its status label in
-between. It never sends `DELETE`: `.claude/settings.json` denies `gh api -X DELETE *` for
-unattended sessions, and this script is the sanctioned way for agents to remove a label
-(DECISIONS.md "Process — Label changes go through scripts/issue_labels.py"). It works on open and
-closed issues. `--skip-if` leaves the issue unchanged when it carries any of the named labels (for
-example a person's `status:blocked-failure` hold). Exit status is 0 on success or skip, 1 on a
-GitHub error, 2 on bad arguments.
+`PUT repos/<repo>/issues/<n>/labels` call, so the issue is never left half-edited in between. It
+never sends `DELETE`: `.claude/settings.json` denies `gh api -X DELETE *` for unattended sessions,
+and this script is the sanctioned way for agents to remove a label (docs/PROCESS.md P1 "Labels").
+It works on open and closed issues. `--skip-if` leaves the issue unchanged when it carries any of
+the named labels (for example a person's `status:blocked-failure` hold). Exit status is 0 on
+success or skip, 1 on a GitHub error, 2 on bad arguments.
+
+Work-unit progress is not a label: it is the issue's GitHub status, read and changed with
+`scripts/issue_status.py` (docs/PROCESS.md P1 "Statuses"), which reuses `put_labels` below for
+its one-time label migration.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ DEFAULT_REPO = "donfuldauer/kilohertz-pinball"
 
 
 def gh_api(args: list[str], stdin: str | None = None) -> object:
+    """Run `gh api <args>` and return its decoded JSON (exit 1 on a GitHub error)."""
     proc = subprocess.run(
         ["gh", "api", *args],
         input=stdin,
@@ -44,7 +46,22 @@ def gh_api(args: list[str], stdin: str | None = None) -> object:
     return json.loads(proc.stdout) if proc.stdout.strip() else None
 
 
+def put_labels(repo: str, issue: str, target: list[str], api=None) -> list[str]:
+    """Write the whole label list `target` on `issue` with one `PUT` (never `DELETE`).
+
+    `api` is the GitHub call (`gh_api` by default; `scripts/issue_status.py` passes its own so its
+    tests can fake it). Returns the sorted label names GitHub reports after the write.
+    """
+    call = api or gh_api
+    result = call(
+        ["-X", "PUT", f"repos/{repo}/issues/{issue}/labels", "--input", "-"],
+        stdin=json.dumps({"labels": target}),
+    )
+    return sorted(label["name"] for label in result)  # type: ignore[union-attr]
+
+
 def parse(argv: list[str]) -> tuple[str, str, list[str], list[str], list[str]]:
+    """Parse the command line into (repo, issue, add, remove, skip_if); exit 2 when invalid."""
     repo = DEFAULT_REPO
     issue = ""
     add: list[str] = []
@@ -79,6 +96,7 @@ def parse(argv: list[str]) -> tuple[str, str, list[str], list[str], list[str]]:
 
 
 def main(argv: list[str]) -> int:
+    """Apply the label edit described by `argv`; return the exit status."""
     repo, issue, add, remove, skip_if = parse(argv)
     current = gh_api([f"repos/{repo}/issues/{issue}/labels?per_page=100"])
     names = [label["name"] for label in current]  # type: ignore[union-attr]
@@ -91,11 +109,7 @@ def main(argv: list[str]) -> int:
     if target == names:
         print(f"#{issue}: unchanged {names}")
         return 0
-    result = gh_api(
-        ["-X", "PUT", f"repos/{repo}/issues/{issue}/labels", "--input", "-"],
-        stdin=json.dumps({"labels": target}),
-    )
-    got = sorted(label["name"] for label in result)  # type: ignore[union-attr]
+    got = put_labels(repo, issue, target)
     if got != sorted(target):
         sys.stderr.write(f"#{issue}: wrote {sorted(target)} but GitHub reports {got}\n")
         return 1

@@ -1,4 +1,4 @@
-//! KP-105 / #216 (SPEC §4 Subphase 3.4, `docs/TELEMETRY_PROTOCOL.md` §4.6):
+//! KP-105 / #216 (`docs/TELEMETRY_PROTOCOL.md` §4.6):
 //! telemetry has a single path (encoded on the sim thread, sent by one
 //! sender thread). The audio thread only feeds haptic impulses into the SSF
 //! exciter mixer. `pin_app::ui` re-exports the telemetry and DOF config
@@ -32,7 +32,7 @@ fn sim_clock() -> u64 {
     NOW.fetch_add(250_000, Ordering::Relaxed)
 }
 
-/// SPEC §4 3.4, #216 deliverable 3: the config types are reachable from
+/// #216 deliverable 3: the config types are reachable from
 /// `pin_app::ui` (no `config::` path) with their documented defaults.
 #[test]
 fn ui_reexports_telemetry_and_dof_config() {
@@ -62,7 +62,7 @@ fn ui_reexports_telemetry_and_dof_config() {
     assert_eq!(back, long);
 }
 
-/// SPEC §4 3.4, TELEMETRY_PROTOCOL §4.6, #216 deliverable 1: the audio
+/// TELEMETRY_PROTOCOL §4.6, #216 deliverable 1: the audio
 /// thread feeds the SSF mixer from the haptics ring but opens no socket and
 /// sends nothing. No telemetry endpoint is configured for these threads, so
 /// the zero datagrams on the loopback listener is the black-box result of
@@ -118,7 +118,7 @@ fn audio_thread_sends_no_telemetry_but_still_feeds_ssf() {
     }
 }
 
-/// SPEC §4 3.4, TELEMETRY_PROTOCOL §4.6, #216 acceptance: the sim-thread
+/// TELEMETRY_PROTOCOL §4.6, #216 acceptance: the sim-thread
 /// telemetry path still delivers a full-state datagram over loopback.
 #[test]
 fn sim_thread_telemetry_path_still_delivers() {

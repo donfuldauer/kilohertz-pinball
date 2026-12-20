@@ -1,4 +1,4 @@
-//! KP-159 (#374), REQ-LAT-004 / REQ-LAT-003 (SPEC section 7.5): the trace's
+//! KP-159 (#374): the trace's
 //! `first_eligible_tick` is computed from the post-push publish stamp t1 when
 //! one is installed, so a press whose receipt stamp t0 precedes a tick's drain
 //! but whose event only became visible after that drain is not reported as
@@ -131,7 +131,7 @@ fn late_visibility(publish: bool) -> Vec<(u64, u64, bool, u64)> {
     r.rows()
 }
 
-/// REQ-LAT-004: a press published after tick 2's drain is not first eligible
+/// A press published after tick 2's drain is not first eligible
 /// in tick 2; without a publish ring the old rule (from t0) applies.
 #[test]
 fn kp159_publish_stamp_after_the_drain_defers_first_eligible() {
@@ -141,7 +141,7 @@ fn kp159_publish_stamp_after_the_drain_defers_first_eligible() {
     assert_eq!(control, vec![(3, 2, false, T0 + 1_200 * US)]);
 }
 
-/// REQ-LAT-004: an event popped before its publish stamp arrived is eligible
+/// An event popped before its publish stamp arrived is eligible
 /// in its applying tick, and the late stamp is discarded rather than used
 /// for the next event.
 #[test]
@@ -165,7 +165,7 @@ fn kp159_event_popped_before_its_publish_stamp_is_owed() {
     );
 }
 
-/// REQ-LAT-004: t0 and t1 before the drain; the overflow beyond the input
+/// t0 and t1 before the drain; the overflow beyond the input
 /// buffer is the only reason a press waits (a genuine skip stays visible as
 /// first_eligible < apply with buffer_deferred set).
 #[test]
@@ -203,7 +203,7 @@ fn kp159_publish_stamp_before_the_drain_keeps_a_real_skip_visible() {
     }
 }
 
-/// REQ-LAT-004: an ordinary press has first eligible == apply, whether its
+/// An ordinary press has first eligible == apply, whether its
 /// stamps fall before tick 1's drain or between tick 1's and tick 2's.
 #[test]
 fn kp159_normal_press_first_eligible_equals_apply() {
@@ -223,7 +223,7 @@ fn kp159_normal_press_first_eligible_equals_apply() {
     );
 }
 
-/// REQ-LAT-004: every delivered event, axis or button, consumes one publish
+/// Every delivered event, axis or button, consumes one publish
 /// stamp, so a button after an axis event pairs with its own t1.
 #[test]
 fn kp159_axis_events_consume_their_publish_stamps() {
@@ -275,7 +275,7 @@ fn key(down: bool, ts: u64) -> sdl3::event::Event {
     }
 }
 
-/// REQ-LAT-003: the forwarder hands out its receipt and publish rings once
+/// The forwarder hands out its receipt and publish rings once
 /// each, only after stamping is enabled, and stamps t0 <= t1 around the push.
 #[test]
 fn kp159_forwarder_publish_ring_handout() {
@@ -301,7 +301,7 @@ fn kp159_forwarder_publish_ring_handout() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// REQ-LAT-004: with a publish stamp for every event, first eligible is
+    /// With a publish stamp for every event, first eligible is
     /// never after the applying tick and matches the first tick whose drain
     /// is at or after t1 (events may become visible some ticks late).
     #[test]

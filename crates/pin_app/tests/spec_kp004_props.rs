@@ -1,6 +1,6 @@
-//! KP-004 (#84) property tests, REQ-VIEW-006 (SPEC section 7.1) acceptance 2
+//! KP-004 (#84) property tests, acceptance 2
 //! (held inputs released on open, nothing forwarded while open) and the R11
-//! parser rule for `config.toml` (bounded random bytes, SPEC 4.4).
+//! parser rule for `config.toml` (bounded random bytes).
 
 #[path = "spec_kp004_support/mod.rs"]
 mod support;
@@ -28,11 +28,11 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// REQ-VIEW-006 acceptance 2 (property): over random press / release / axis /
+/// Acceptance 2 (property): over random press / release / axis /
 /// toggle sequences the forwarded stream is time-ordered, silent while open,
 /// edge-consistent, and ends fully neutral when the menu ends open.
 #[test]
-fn req_view_006_acc2_prop_forwarded_stream_invariants() {
+fn acc2_prop_forwarded_stream_invariants() {
     let cfg = ProptestConfig::with_cases(256);
     let mut runner = proptest::test_runner::TestRunner::new(cfg);
     let dir = support::scratch("prop_seq");
@@ -166,11 +166,11 @@ fn req_view_006_acc2_prop_forwarded_stream_invariants() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// REQ-VIEW-006 acceptance 2 (property): opening releases exactly the inputs
+/// Acceptance 2 (property): opening releases exactly the inputs
 /// the sim last saw held (buttons in ALL order, then axes), all with the
 /// toggling timestamp.
 #[test]
-fn req_view_006_acc2_prop_open_releases_exactly_what_sim_holds() {
+fn acc2_prop_open_releases_exactly_what_sim_holds() {
     let cfg = ProptestConfig::with_cases(256);
     let mut runner = proptest::test_runner::TestRunner::new(cfg);
     let dir = support::scratch("prop_open");
@@ -224,11 +224,11 @@ fn req_view_006_acc2_prop_open_releases_exactly_what_sim_holds() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-VIEW-006 / R11 / SPEC 4.4: `MenuController::load` survives bounded
+    /// R11 /: `MenuController::load` survives bounded
     /// random bytes (up to 64 KiB): no panic, a usable controller; a file
     /// whose content was dropped leaves a `.bak` sibling with the original.
     #[test]
-    fn req_view_006_prop_load_random_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..65536)) {
+    fn prop_load_random_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..65536)) {
         let dir = support::scratch("prop_bytes");
         let path = dir.join("config.toml");
         std::fs::write(&path, &bytes).unwrap();
@@ -251,10 +251,10 @@ proptest! {
     }
 }
 
-/// REQ-VIEW-006 / SPEC 4.4: a corrupt file yields defaults plus a `.bak`
+/// A corrupt file yields defaults plus a `.bak`
 /// copy of the original, and an existing `.bak` is kept.
 #[test]
-fn req_view_006_corrupt_file_leaves_bak_and_keeps_existing_bak() {
+fn corrupt_file_leaves_bak_and_keeps_existing_bak() {
     let dir = support::scratch("bak");
     let path = dir.join("config.toml");
     let bak = dir.join("config.toml.bak");

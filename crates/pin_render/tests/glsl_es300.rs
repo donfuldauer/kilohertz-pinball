@@ -1,10 +1,10 @@
-//! REQ-WEB-013 / REQ-WEB-015 / REQ-WEB-016: the GL artifact must have
+//! The GL artifact must have
 //! a graphics-only path without storage bindings on GLSL ES 3.00.
 use naga::back::glsl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 #[test]
-fn req_web_013_all_webgl_stages_translate_to_es300() {
+fn all_webgl_stages_translate_to_es300() {
     let options = glsl::Options {
         version: glsl::Version::Embedded {
             version: 300,

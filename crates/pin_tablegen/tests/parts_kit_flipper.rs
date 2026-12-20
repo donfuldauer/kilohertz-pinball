@@ -1,4 +1,4 @@
-//! REQ-VIS-001 (SPEC §7.4, issue #104 acceptance 1), Independent Tester,
+//! (issue #104 acceptance 1), Independent Tester,
 //! black box: the generated flipper visual (`pin_tablegen::parts::flipper_visual`)
 //! agrees with the physics bat within 0.5 mm at the 9 angles
 //! `rest + k·sweep/8` (k = 0..8) and at both zipper offsets.
@@ -427,12 +427,12 @@ fn assert_all(results: Vec<Result<(), String>>) {
 
 // ------------------------------------------------------------------ tests
 
-/// REQ-VIS-001 acceptance 1: every straight-capsule silhouette vertex is
+/// Every straight-capsule silhouette vertex is
 /// within 0.5 mm of the physics bat at the 9 angles and both zipper offsets;
 /// the silhouette is closed, CCW about the normal, on the mounting plane,
 /// reaches `length + tip radius` and covers the collider.
 #[test]
-fn req_vis_001_straight_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
+fn straight_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
     let cases = straight_cases();
     let results = poses(&cases)
         .into_iter()
@@ -441,10 +441,10 @@ fn req_vis_001_straight_silhouette_matches_physics_bat_at_nine_angles_and_both_s
     assert_all(results);
 }
 
-/// REQ-VIS-001 acceptance 1: the same for curved bananas (reach
+/// The same for curved bananas (reach
 /// `length + tube radius`, at least 48 silhouette vertices).
 #[test]
-fn req_vis_001_banana_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
+fn banana_silhouette_matches_physics_bat_at_nine_angles_and_both_slides() {
     let cases = banana_cases();
     let results = poses(&cases)
         .into_iter()
@@ -453,10 +453,10 @@ fn req_vis_001_banana_silhouette_matches_physics_bat_at_nine_angles_and_both_sli
     assert_all(results);
 }
 
-/// REQ-VIS-001: bat, rubber and shaft meshes are well formed and never
+/// Bat, rubber and shaft meshes are well formed and never
 /// outside the physics bat; the rubber's outer surface is the bat surface.
 #[test]
-fn req_vis_001_flipper_meshes_stay_inside_the_physics_bat_and_rubber_is_on_its_surface() {
+fn flipper_meshes_stay_inside_the_physics_bat_and_rubber_is_on_its_surface() {
     let mut cases = straight_cases();
     cases.extend(banana_cases());
     let results = poses(&cases)
@@ -466,11 +466,11 @@ fn req_vis_001_flipper_meshes_stay_inside_the_physics_bat_and_rubber_is_on_its_s
     assert_all(results);
 }
 
-/// REQ-VIS-001: the visual is the same rigid body in every pose: the mesh at
+/// The visual is the same rigid body in every pose: the mesh at
 /// angle a + Δ is the mesh at a turned by Δ about the pivot axis, and a slide
 /// moves every vertex by exactly the slide vector (1e-4 m).
 #[test]
-fn req_vis_001_flipper_mesh_is_rigid_under_rotation_and_slide() {
+fn flipper_mesh_is_rigid_under_rotation_and_slide() {
     let mut cases = straight_cases();
     cases.extend(banana_cases());
     let mut errors = Vec::new();
@@ -548,11 +548,11 @@ fn req_vis_001_flipper_mesh_is_rigid_under_rotation_and_slide() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// REQ-VIS-001 / R11: a shape the physics cannot build is an error, never a
+/// R11: a shape the physics cannot build is an error, never a
 /// panic or a mesh (NaN length, non-positive radius, a banana arc shorter
 /// than its chord allows).
 #[test]
-fn req_vis_001_invalid_flipper_shapes_are_errors() {
+fn invalid_flipper_shapes_are_errors() {
     for shape in [
         straight(f32::NAN, 11.0, 6.5),
         straight(76.0, -1.0, 6.5),

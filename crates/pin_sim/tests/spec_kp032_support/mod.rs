@@ -1,5 +1,5 @@
-//! Helpers of the KP-032 (#113) independent tests (REQ-CAB-008): the
-//! analytic gravity formula, a hand computation of the Appendix A.4
+//! Helpers of the KP-032 (#113) independent tests: the
+//! analytic gravity formula, a hand computation of the
 //! attitude, `cabinet.toml` texts, an open-deck bundle generated with
 //! `pin_tablegen`, ball-run sampling and a least-squares fit.
 #![allow(dead_code)]
@@ -14,7 +14,7 @@ use std::path::Path;
 pub const G: f64 = 9.81;
 /// Radius of the built-in `standard_steel` ball, m (27 mm diameter).
 pub const R: f32 = 0.0135;
-/// The default playfield pitch, degrees (SPEC §7 REQ-CAB-008, A.4).
+/// The default playfield pitch, degrees (A.4).
 pub const DEFAULT_PITCH_DEG: f64 = 6.5;
 
 /// Gravity contract of #113 (D-1): `9.81·(−sin φ, −cos φ·sin θ, −cos φ·cos θ)`
@@ -65,7 +65,7 @@ pub struct PresetData {
     pub mount_deg: [f64; 2],
 }
 
-/// The three presets of Appendix A.4 / E.
+/// The three presets.
 pub const PRESETS: [PresetData; 3] = [
     PresetData {
         id: "classic_standard",
@@ -181,7 +181,7 @@ impl Extensions {
     }
 }
 
-/// Independent hand computation of the Appendix A.4 attitude for a preset
+/// Independent hand computation of the attitude for a preset
 /// whose four legs share length and corner inset: returns `(pitch, roll)`
 /// in radians.
 ///

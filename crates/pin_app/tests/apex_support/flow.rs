@@ -1,5 +1,4 @@
-//! The exit and shot measurement of `apex_flow` (#118 KP-037, SPEC
-//! Appendix F.1 item 2, REQ-TBL-001; REQ-TBL-002; REQ-VIS-006): replays the
+//! The exit and shot measurement of `apex_flow` (#118 KP-037): replays the
 //! games of an Expert soak tick by tick and classifies what every ramp,
 //! deck and orbit exit leads to, for any soak seed.
 //!
@@ -27,8 +26,7 @@ pub const EXIT_TIMEOUT_MS: u64 = 20_000;
 /// Ball radius, m.
 const R: f32 = 0.0135;
 
-/// The exit kinds whose every exit must reach an inlane or a flipper
-/// (Appendix F.1 item 2).
+/// The exit kinds whose every exit must reach an inlane or a flipper.
 pub const EXIT_KINDS: [&str; 4] = ["left_orbit", "right_orbit", "ramp", "deck_exit"];
 
 /// The declared shots, `table.toml` `[[shots]]`: name, switch sequence and
@@ -122,7 +120,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// Whether the outcome meets Appendix F.1 item 2 (a flipper or an
+    /// Whether the outcome meets (a flipper or an
     /// inlane).
     pub fn is_good(self) -> bool {
         matches!(self, Self::Flipper | Self::UpperFlipper | Self::Inlane)
@@ -423,7 +421,7 @@ pub fn observe_game(bundle: &Path, cfg: &SoakConfig, game: u32) -> Stats {
                 st.magnet_on_plunge_path += 1;
             }
         }
-        // REQ-VIS-006: never under the ramp or the deck with its top above
+        // Never under the ramp or the deck with its top above
         // their underside.
         for p in &balls {
             if let Some(low) = ramp_underside(p[0] * 1.0e3, p[1] * 1.0e3)

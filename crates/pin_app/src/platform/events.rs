@@ -1,4 +1,4 @@
-//! SDL event translation and forwarding into the SPSC rings (PLAN §2.2).
+//! SDL event translation and forwarding into the SPSC rings.
 //!
 //! [`translate`] is pure (no SDL calls), so the mapping is unit-testable without
 //! initialising SDL. [`EventForwarder`] owns the producer ends of the two rings
@@ -11,7 +11,7 @@
 //! [`HeldInputs`](super::HeldInputs), and a cabinet edge reaches the input
 //! ring only when `HeldInputs::set` reports one (issue #9b).
 //!
-//! Menu (issue #84, REQ-VIEW-006): with a [`MenuController`]
+//! Menu (issue #84): with a [`MenuController`]
 //! ([`EventForwarder::set_menu`]), `Esc` and the controller menu button
 //! toggle the menu before the router sees them, and every cabinet event goes
 //! through [`MenuController::route`] (consumed while the menu is open)
@@ -22,7 +22,7 @@
 //! Rescan is reachable without a pointer (#246). While the menu is closed
 //! they go to the router untouched.
 //!
-//! Camera (issue #101, SPEC §7.2 REQ-CAM-002): the router consumes the
+//! Camera (issue #101): the router consumes the
 //! camera keys and buttons (`F1`–`F12`, `V`, `B`, D-pad right/left) before
 //! any profile and records a [`CameraAction`]; after routing each event the
 //! forwarder drains them ([`InputRouter::take_camera_action`]) and applies
@@ -41,7 +41,7 @@
 //! event overtakes it: later releases and resets join the store, other events
 //! are dropped and counted as before.
 //!
-//! Receipt stamps (#147, REQ-LAT-003, REQ-LAT-004): with
+//! Receipt stamps (#147): with
 //! [`EventForwarder::enable_receipt_stamps`] (the app does it only with
 //! `--latency-trace`) every event that enters the input ring is preceded by
 //! a stamp in a parallel side ring of `u64`
@@ -391,7 +391,7 @@ impl EventForwarder {
         }
     }
 
-    /// Starts stamping (#147, REQ-LAT-003): creates a receipt-stamp ring of
+    /// Starts stamping (#147): creates a receipt-stamp ring of
     /// `RECEIPT_STAMP_RING_CAPACITY` and, from now on, reads `clock` (the
     /// app passes `SDL_GetTicksNS`) at each push into the input ring and
     /// pushes that stamp into the side ring first (module docs). Its
@@ -430,7 +430,7 @@ impl EventForwarder {
         self.stamp_rx.take()
     }
 
-    /// The consumer end of the publish-stamp ring (#374, REQ-LAT-004), once
+    /// The consumer end of the publish-stamp ring (#374), once
     /// (`None` when stamping is disabled or the consumer was already
     /// taken). Each event pushed into the input ring is followed by one
     /// publish stamp: the clock read right after the event push, an upper
@@ -758,7 +758,7 @@ impl EventForwarder {
             } else {
                 router.route(event, &mut route)
             };
-            // Camera keys and buttons the router consumed (REQ-CAM-002).
+            // Camera keys and buttons the router consumed.
             while let Some(action) = router.take_camera_action() {
                 if let Some(m) = menu.as_mut() {
                     apply_camera_action(m, action, event.get_timestamp(), &mut |e| {
@@ -829,8 +829,8 @@ pub fn camera_target(current: CameraPreset, action: CameraAction) -> CameraPrese
     }
 }
 
-/// Applies one camera key or button `action` to `menu`'s settings (SPEC
-/// §7.2 REQ-CAM-002): the target is [`camera_target`] of the preset in
+/// Applies one camera key or button `action` to `menu`'s settings: the target is [`camera_target`]
+/// of the preset in
 /// effect for the current table ([`MenuController::effective_camera`]); a
 /// table with an override gets
 /// [`SettingChange::TableCameraPreset`]`(Some(target))`, otherwise the
@@ -1313,7 +1313,7 @@ mod tests {
         }
     }
 
-    /// Gate #163 round 11, thread 4705691340 (REQ-LAT-004 timestamps kept):
+    /// Gate #163 round 11, thread 4705691340 (timestamps kept):
     /// the sim has applied a flipper press, the ring is full, Escape opens
     /// the menu. The synthetic releases are retained, not dropped, the open
     /// menu consumes the physical key-up, and once the ring drains the
@@ -1576,7 +1576,7 @@ mod tests {
         (f, irx)
     }
 
-    /// Round 13 finding 8 (REQ-LAT-003): a press the full ring dropped is
+    /// Round 13 finding 8: a press the full ring dropped is
     /// reported as `Ignored`, on the router, router + menu, menu only and
     /// keymap paths; an accepted press is still `Input`.
     #[test]
@@ -1642,12 +1642,12 @@ mod tests {
         std::iter::from_fn(|| rx.pop()).collect()
     }
 
-    /// REQ-LAT-003, REQ-LAT-004 (#147): with stamping enabled every event
+    /// #147: with stamping enabled every event
     /// pushed into the input ring is preceded by one stamp, the clock read
     /// at the push, in the same order; the stamp ring has
     /// `RECEIPT_STAMP_RING_CAPACITY` (`INPUT_RING_CAPACITY + 4`) slots.
     #[test]
-    fn req_lat_003_stamps_are_pushed_in_lockstep_with_events() {
+    fn stamps_are_pushed_in_lockstep_with_events() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1678,12 +1678,12 @@ mod tests {
         assert_eq!(drain_stamps(&mut srx), vec![5_000, 5_007, 5_014]);
     }
 
-    /// REQ-LAT-003 (#147): a full input ring takes neither the event nor a
+    /// #147: a full input ring takes neither the event nor a
     /// stamp; a release the ring rejected and the forwarder retained gets
     /// its stamp at the retry push that succeeded (the retry time, not the
     /// original SDL event's), still in lockstep.
     #[test]
-    fn req_lat_003_full_ring_pushes_no_stamp_and_retry_is_stamped_at_retry() {
+    fn full_ring_pushes_no_stamp_and_retry_is_stamped_at_retry() {
         let (itx, mut irx) = channel(1);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1713,11 +1713,11 @@ mod tests {
         assert_eq!(irx.pop(), None);
     }
 
-    /// REQ-LAT-003 (#147): `replace_channels` with stamping enabled creates
+    /// #147: `replace_channels` with stamping enabled creates
     /// a fresh stamp ring for the new input ring (the new engine's trace
     /// writer takes its consumer); the old ring gets nothing more.
     #[test]
-    fn req_lat_003_replace_channels_creates_a_fresh_stamp_ring() {
+    fn replace_channels_creates_a_fresh_stamp_ring() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1738,10 +1738,10 @@ mod tests {
         assert!(f.take_receipt_stamps().is_none());
     }
 
-    /// REQ-LAT-003 (#147): stamping is off by default: no stamp ring,
+    /// #147: stamping is off by default: no stamp ring,
     /// events flow as before (also after `replace_channels`).
     #[test]
-    fn req_lat_003_stamping_disabled_has_no_stamp_ring() {
+    fn stamping_disabled_has_no_stamp_ring() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1757,12 +1757,12 @@ mod tests {
         assert_eq!(f.stats().input_forwarded, 2);
     }
 
-    /// REQ-LAT-003 (#147): with stamping, the stamp ring never fills while
+    /// #147: with stamping, the stamp ring never fills while
     /// the input ring has room: 1,024 pushes fill the input ring with 1,024
     /// stamps, a consumer that pops an event and then its stamp keeps them in
     /// lockstep, and pushing never fails for the stamp alone.
     #[test]
-    fn req_lat_003_stamp_ring_never_full_while_the_input_ring_has_room() {
+    fn stamp_ring_never_full_while_the_input_ring_has_room() {
         let (itx, mut irx) = channel(INPUT_RING_CAPACITY);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1809,13 +1809,13 @@ mod tests {
         PROBE_RING.with(|r| r.borrow_mut().as_mut().and_then(SpscConsumer::pop))
     }
 
-    /// REQ-LAT-004 (#374): with stamping on, every event sent into the
+    /// #374: with stamping on, every event sent into the
     /// input ring gets exactly one publish stamp t1, read and pushed after
     /// the event (the clock already sees the event in the ring) and after
     /// its receipt stamp t0 (`t1 > t0`); nothing is in the publish ring
     /// before the send. The consumer is handed out once.
     #[test]
-    fn req_lat_004_publish_stamp_follows_each_event() {
+    fn publish_stamp_follows_each_event() {
         let (itx, irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         PROBE_READS.with(|c| c.set(0));
@@ -1844,11 +1844,11 @@ mod tests {
         PROBE_RING.with(|r| *r.borrow_mut() = None);
     }
 
-    /// REQ-LAT-004 (#374): a full input ring takes neither the event nor
+    /// #374: a full input ring takes neither the event nor
     /// either stamp; the retained release's retry goes through the same
     /// send and gets its own publish stamp, after the event.
     #[test]
-    fn req_lat_004_full_ring_and_retry_publish_stamps() {
+    fn full_ring_and_retry_publish_stamps() {
         let (itx, irx) = channel(1);
         let (wtx, _wrx) = channel(1);
         PROBE_READS.with(|c| c.set(0));
@@ -1883,11 +1883,11 @@ mod tests {
         PROBE_RING.with(|r| *r.borrow_mut() = None);
     }
 
-    /// REQ-LAT-004 (#374): `replace_channels` with stamping on makes a
+    /// #374: `replace_channels` with stamping on makes a
     /// fresh publish ring whose consumer can be taken (once); the old one
     /// gets nothing more. Stamping off: never a publish consumer.
     #[test]
-    fn req_lat_004_replace_channels_creates_a_fresh_publish_ring() {
+    fn replace_channels_creates_a_fresh_publish_ring() {
         let (itx, mut irx) = channel(8);
         let (wtx, _wrx) = channel(1);
         let mut f = EventForwarder::new(itx, wtx);
@@ -1967,7 +1967,7 @@ mod tests {
         assert!(irx.pop().is_none());
     }
 
-    /// SPEC §4 4.4 (table browser), REQ-LAT-003, #246 / PR #197 thread
+    /// (table browser), #246 / PR #197 thread
     /// r4713880943: with a table running (a flipper held in the sim) and
     /// the menu opened over it, the rescan key `R` and the controller's
     /// D-pad down reach `MenuController` as `MenuInput::Rescan` (the
@@ -2045,7 +2045,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4 4.4, #246: with the menu closed the rescan key and button are
+    /// #246: with the menu closed the rescan key and button are
     /// not consumed: they go to the router as before (no shipped profile
     /// binds them, so nothing reaches the sim) and ask for no scan (every
     /// menu input except the toggle is ignored while closed).
@@ -2078,7 +2078,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4 4.4, #246: in a `--table` run (browser disabled) the rescan
+    /// #246: in a `--table` run (browser disabled) the rescan
     /// key scans `tables_dir` and the open menu shows the new table list.
     #[test]
     fn spec_4_4_rescan_key_rescans_tables_dir_in_a_table_run() {

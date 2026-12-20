@@ -1,5 +1,5 @@
 //! Window events forwarded from the main thread to the render thread through
-//! a `pin_core::spsc` ring (PLAN §2.2).
+//! a `pin_core::spsc` ring.
 
 /// What happened to a window.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

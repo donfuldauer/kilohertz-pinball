@@ -2,13 +2,11 @@
 //! reconfiguring never report a dropped `map_async` callback (gpu-tests;
 //! SDL windows under Xvfb on Linux CI, pattern of `gpu_surface_hooks_window.rs`).
 //!
-//! Requirement sources: SPEC §4 Subphase 5.4 (device-loss rebuild: one
-//! shared device, presenter threads configuring surfaces while other threads
-//! read back) and SPEC §4 Subphase 7.1 deliverable 1 (the GPU frame timer
-//! reads its timestamps through the same receive path).
+//! Covers the device-loss rebuild (one shared device, presenter threads
+//! configuring surfaces while other threads read back) and the GPU frame timer
+//! (it reads its timestamps through the same receive path).
 //!
-//! Background (DECISIONS "#318 KP-144 — Surface-configuring test moved out
-//! of the shared lib-test context"): wgpu-core 30.0.1
+//! Background: wgpu-core 30.0.1
 //! `Device::configure_surface` runs `maintain(wait_indefinitely)`, which
 //! collects the finished buffer-mapping callbacks of every thread on the
 //! device and drops them uncalled when the configure then fails
@@ -39,7 +37,7 @@
 //! Without a native video driver it reports the target as skipped in
 //! libtest's `ignored` form, or fails when `PIN_REQUIRE_GPU=1`; the dummy
 //! driver is never used (sdl3's raw-window-handle impl panics on it,
-//! DECISIONS 0.1 Q4). The target accepts libtest filters and `--list`
+//! 0.1 Q4). The target accepts libtest filters and `--list`
 //! through `pin_testmain`.
 #![cfg(feature = "gpu-tests")]
 

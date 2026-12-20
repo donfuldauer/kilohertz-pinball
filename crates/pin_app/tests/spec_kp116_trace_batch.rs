@@ -1,4 +1,4 @@
-//! KP-116 (#246), REQ-LAT-004 and REQ-LAT-003 (SPEC §7.5): the latency
+//! KP-116 (#246): the latency
 //! trace's stall allowance follows the scheduler's batch boundary (CodeRabbit
 //! gate-review round 14, deferred finding). A stall record opened by a late
 //! tick is kept through the catch-up of the same scheduler batch, but the
@@ -162,7 +162,7 @@ impl Rig {
         self.snap.tick = self.tick;
         self.writer.end_tick(self.tick, &self.snap);
         let after = allocs();
-        assert_eq!(after_begin - before, 0, "begin_tick allocated (R4, D5)");
+        assert_eq!(after_begin - before, 0, "begin_tick allocated (R4)");
         self.allocs += after - before;
     }
 
@@ -223,7 +223,7 @@ fn stalled_batch(r: &mut Rig) {
 
 // ------------------------------------------------------------ case 1
 
-/// REQ: REQ-LAT-004, REQ-LAT-003 (SPEC §7.5); KP-116 finding case 1.
+/// KP-116 finding case 1.
 /// The previous batch woke at 30 ms and its last tick drained at 39.9 ms; the
 /// next tick wakes at 40 ms and starts a NEW scheduler batch on time (its end,
 /// 40 ms, is after the previous drain: the catch-up is over). A press stamped
@@ -234,7 +234,7 @@ fn stalled_batch(r: &mut Rig) {
 /// previous batch's record across it, so this row was flagged with the old
 /// window `[8.9 ms, 40 ms)` and an allowance of ~31 ms.
 #[test]
-fn req_lat_004_new_batch_on_time_first_tick_gets_normal_allowance() {
+fn new_batch_on_time_first_tick_gets_normal_allowance() {
     let mut r = Rig::new();
     stalled_batch(&mut r);
     // Tick 40: a new batch, woken at 40 ms.
@@ -257,7 +257,7 @@ fn req_lat_004_new_batch_on_time_first_tick_gets_normal_allowance() {
     assert_eq!(bounds[2], (at(39, 950), NORMAL_BOUND_NS), "verdict bound");
 }
 
-/// REQ: REQ-LAT-004 (SPEC §7.5); KP-116 finding case 1, late variant.
+/// KP-116 finding case 1, late variant.
 /// After the same ~31 ms stalled batch, the next batch's first tick wakes
 /// LATE (45 ms, 5.1 ms after the previous drain). It opens its own window
 /// `[39.9 ms, 45 ms)`: a release stamped at 40 ms in it gets the 5.1 ms stall,
@@ -265,7 +265,7 @@ fn req_lat_004_new_batch_on_time_first_tick_gets_normal_allowance() {
 /// gets none. Pre-fix the old record was extended to 45 ms, so both rows
 /// carried the ~36 ms window starting at 8.9 ms.
 #[test]
-fn req_lat_004_new_batch_late_first_tick_opens_its_own_window() {
+fn new_batch_late_first_tick_opens_its_own_window() {
     let mut r = Rig::new();
     stalled_batch(&mut r);
     r.tick(at(45, 0), true, &[(at(35, 0), true), (at(40, 0), false)]);
@@ -305,14 +305,14 @@ fn req_lat_004_new_batch_late_first_tick_opens_its_own_window() {
 
 // ------------------------------------------------------------ case 2
 
-/// REQ: REQ-LAT-004 (SPEC §7.5); KP-116 finding case 2.
+/// KP-116 finding case 2.
 /// A delay between two ticks of the SAME scheduler batch keeps the existing
 /// stall window: the press stamped at 20 ms (applied in catch-up tick 20) and
 /// the release stamped at 35 ms (applied in tick 39, delayed 7.1 ms after tick
 /// 38) both keep the window that starts at the batch's original start (tick
 /// 9's drain, 8.9 ms); tick 39's window ends at its own drain (39.9 ms).
 #[test]
-fn req_lat_004_delay_inside_one_batch_keeps_the_stall_window() {
+fn delay_inside_one_batch_keeps_the_stall_window() {
     let mut r = Rig::new();
     stalled_batch(&mut r);
     let (rows, csv, allocs) = r.finish(at(40, 0));
@@ -338,7 +338,7 @@ fn req_lat_004_delay_inside_one_batch_keeps_the_stall_window() {
 
 // ------------------------------------------------------------ SimLoop path
 
-/// REQ: REQ-LAT-004, REQ-LAT-003 (SPEC §7.5); KP-116 finding case 1 through
+/// KP-116 finding case 1 through
 /// the app's own batching: one `SimLoop::run_ticks(n)` call is one scheduler
 /// batch (its first tick has `batch_start = true`). Batch 10..=39 wakes at
 /// 30 ms (late) and drains its ticks 0.33 ms apart (last at 39.57 ms); the
@@ -346,7 +346,7 @@ fn req_lat_004_delay_inside_one_batch_keeps_the_stall_window() {
 /// A press stamped at 20 ms (inside the stall) keeps the stall; a release
 /// stamped at 39.8 ms applied in tick 40 gets the normal 3 ms bound.
 #[test]
-fn req_lat_004_run_ticks_call_is_the_batch_boundary() {
+fn run_ticks_call_is_the_batch_boundary() {
     set_step(0);
     set_now(EPOCH);
     let (mut input, rx): (SpscProducer<InputEvent>, _) = channel::<InputEvent>(64);
@@ -400,10 +400,10 @@ fn req_lat_004_run_ticks_call_is_the_batch_boundary() {
     assert_eq!(bounds[1], (at(39, 800), NORMAL_BOUND_NS));
 }
 
-/// REQ: REQ-LAT-003 (SPEC §7.5): the run-start marker the windowed harness
+/// The run-start marker the windowed harness
 /// waits for is the documented line.
 #[test]
-fn req_lat_003_run_start_marker_text() {
+fn run_start_marker_text() {
     assert_eq!(RUN_START_MARKER, "pin_app: latency trace: run started");
 }
 
@@ -464,7 +464,7 @@ enum Expect {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ: REQ-LAT-004, REQ-LAT-003 (SPEC §7.5), R4; KP-116 finding case 3.
+    /// R4; KP-116 finding case 3.
     /// For random schedules of scheduler batches (simulated ns), the first
     /// tick of every batch never inherits the previous batch's stall window:
     /// a LATE first tick (drain gap over `STALL_GAP_NS`, or ticks newly
@@ -473,7 +473,7 @@ proptest! {
     /// previous drain) has none. `begin_tick` (and the whole tick) never
     /// allocates.
     #[test]
-    fn req_lat_004_first_tick_of_a_batch_never_inherits(
+    fn first_tick_of_a_batch_never_inherits(
         batches in prop::collection::vec(batch(), 1..24),
         first_drain_us in 0u64..=900,
     ) {

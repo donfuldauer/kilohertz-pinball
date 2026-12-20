@@ -1,4 +1,4 @@
-//! Post anti-aliasing (`AaMode::Fxaa`) on a real adapter (gpu-tests; skips
+//! Post anti-aliasing (`AaMode::PostAa`) on a real adapter (gpu-tests; skips
 //! without an adapter unless `PIN_REQUIRE_GPU=1`).
 //!
 //! Analytic pixel assertions first: CPU-made HDR images through the post
@@ -177,7 +177,7 @@ fn post_aa_reduces_stair_steps_on_diagonal_edges() {
         let c = 30.37;
         let (cover, img) = edge(slope, c);
         let off = run(ctx, &img, AaMode::Off);
-        let fxaa = run(ctx, &img, AaMode::Fxaa);
+        let fxaa = run(ctx, &img, AaMode::PostAa);
         let (e_off, l_off) = edge_error(&off, &cover, slope, c);
         let (e_aa, l_aa) = edge_error(&fxaa, &cover, slope, c);
         println!(
@@ -203,7 +203,7 @@ fn post_aa_reduces_stair_steps_on_diagonal_edges() {
     let vertical = image(|x, _| if x < 50 { 0.8 } else { 0.05 });
     let grey = image(|_, _| 0.18);
     for img in [vertical, grey] {
-        assert_eq!(run(ctx, &img, AaMode::Fxaa), run(ctx, &img, AaMode::Off));
+        assert_eq!(run(ctx, &img, AaMode::PostAa), run(ctx, &img, AaMode::Off));
     }
 }
 
@@ -233,7 +233,7 @@ fn post_aa_keeps_thin_strokes_sharp() {
     };
     let img = image(|x, y| if stroke(x, y) { 0.9 } else { 0.02 });
     let off = run(ctx, &img, AaMode::Off);
-    let fxaa = run(ctx, &img, AaMode::Fxaa);
+    let fxaa = run(ctx, &img, AaMode::PostAa);
     save("strokes_off", &off);
     save("strokes_fxaa", &fxaa);
     let (v_off, v_aa) = (variance(&off), variance(&fxaa));
@@ -266,7 +266,7 @@ fn post_aa_mode_switches_cleanly() {
     let Some(ctx) = ctx() else {
         return;
     };
-    assert_eq!(AaMode::Fxaa.samples(), 1);
+    assert_eq!(AaMode::PostAa.samples(), 1);
     let (_, img) = edge(0.2, 30.37);
     let mut chain = PostChain::new(
         ctx,
@@ -297,7 +297,7 @@ fn post_aa_mode_switches_cleanly() {
         chain.render_to_ldr(ctx, &input.view, &frame).unwrap()
     };
     let a = render(AaMode::Off);
-    let b = render(AaMode::Fxaa);
+    let b = render(AaMode::PostAa);
     let c = render(AaMode::Off);
     assert_eq!(a, c);
     assert_ne!(a, b);

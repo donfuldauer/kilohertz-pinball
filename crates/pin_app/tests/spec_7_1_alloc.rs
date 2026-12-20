@@ -1,5 +1,5 @@
 //! 7.1 requirement 6: recording from the sim thread performs no heap
-//! allocation (D5). A counting global allocator armed only on the calling
+//! allocation. A counting global allocator armed only on the calling
 //! thread, scoped to the record calls.
 
 use pin_app::profiler::{CommandQueueOverflows, ProfiledSim, Profiler};

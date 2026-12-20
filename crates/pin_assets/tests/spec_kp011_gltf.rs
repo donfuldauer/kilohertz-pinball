@@ -1,5 +1,5 @@
 //! KP-011 / #91 Independent Tester spec tests (GPU-free): glTF `doubleSided` parsing
-//! and hostile/malformed `doubleSided` fuzzing (REQ-VIS-001, docs/SPEC.md §7.4, R11).
+//! and hostile/malformed `doubleSided` fuzzing (R11).
 
 #[path = "spec_fixtures/mod.rs"]
 mod fx;
@@ -24,13 +24,13 @@ fn load_single_glb(json: &str) -> Result<GltfScene, AssetError> {
     load_gltf(&v, "scene.glb")
 }
 
-/// REQ-VIS-001: glTF 2.0 `doubleSided` material property parsing:
+/// glTF 2.0 `doubleSided` material property parsing:
 /// - omitted -> `false` (glTF 2.0 default)
 /// - `"doubleSided": false` -> `false`
 /// - `"doubleSided": true` -> `true`
 /// - mixed materials in a single scene preserve per-material `double_sided`.
 #[test]
-fn req_vis_001_gltf_double_sided_parsing() {
+fn gltf_double_sided_parsing() {
     let base = scene_json(BufferRef::Embedded, DECK_EXTRAS, INSERT_EXTRAS);
 
     // (a) Omitted in both materials ("wood" and "glow" in standard scene).
@@ -97,10 +97,10 @@ fn req_vis_001_gltf_double_sided_parsing() {
     assert!(scene_mixed.materials[3].double_sided);
 }
 
-/// REQ-VIS-001 (also via text `.gltf` + external buffer): `doubleSided` parses identically
+/// Also via text `.gltf` + external buffer: `doubleSided` parses identically
 /// for `.gltf` text assets, not only `.glb`.
 #[test]
-fn req_vis_001_text_gltf_double_sided_parsing() {
+fn text_gltf_double_sided_parsing() {
     let base = scene_json(BufferRef::Uri("buf.bin"), DECK_EXTRAS, INSERT_EXTRAS);
     let json = fx::sub(
         &base,
@@ -116,10 +116,10 @@ fn req_vis_001_text_gltf_double_sided_parsing() {
     assert!(scene.materials[1].double_sided);
 }
 
-/// REQ-VIS-001 / R11: non-boolean `"doubleSided"` values never panic `load_gltf`
+/// R11: non-boolean `"doubleSided"` values never panic `load_gltf`
 /// (return `Err(AssetError::Gltf(_))` or `Ok` cleanly).
 #[test]
-fn req_vis_001_hostile_non_boolean_double_sided_never_panics() {
+fn hostile_non_boolean_double_sided_never_panics() {
     let base = scene_json(BufferRef::Embedded, DECK_EXTRAS, INSERT_EXTRAS);
     for bad_value in [
         "1",
@@ -195,9 +195,9 @@ fn mutate_bytes(mut bytes: Vec<u8>, edits: &[(usize, u8)]) -> Vec<u8> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 96, .. ProptestConfig::default() })]
 
-    /// REQ-VIS-001 / R11: arbitrary JSON values in `"doubleSided"` never panic `load_gltf`.
+    /// R11: arbitrary JSON values in `"doubleSided"` never panic `load_gltf`.
     #[test]
-    fn req_vis_001_random_json_in_double_sided_never_panics(val in json_value_strategy(2)) {
+    fn random_json_in_double_sided_never_panics(val in json_value_strategy(2)) {
         let base = scene_json(BufferRef::Embedded, DECK_EXTRAS, INSERT_EXTRAS);
         let json = fx::sub(
             &base,
@@ -207,10 +207,10 @@ proptest! {
         let _ = load_single_glb(&json);
     }
 
-    /// REQ-VIS-001 / R11: bounded random-byte mutations around a glTF JSON containing
+    /// R11: bounded random-byte mutations around a glTF JSON containing
     /// `"doubleSided"` never panic `load_gltf`, and any accepted scene keeps finite materials.
     #[test]
-    fn req_vis_001_mutated_double_sided_glb_never_panics(
+    fn mutated_double_sided_glb_never_panics(
         ds in any::<bool>(),
         edits in prop::collection::vec((any::<usize>(), any::<u8>()), 1..10),
     ) {
@@ -231,10 +231,10 @@ proptest! {
         }
     }
 
-    /// REQ-VIS-001 / R11: bounded random-byte mutations on text `.gltf` JSON containing
+    /// R11: bounded random-byte mutations on text `.gltf` JSON containing
     /// `"doubleSided"` never panic `load_gltf`.
     #[test]
-    fn req_vis_001_mutated_double_sided_text_gltf_never_panics(
+    fn mutated_double_sided_text_gltf_never_panics(
         ds in any::<bool>(),
         edits in prop::collection::vec((any::<usize>(), any::<u8>()), 1..10),
     ) {

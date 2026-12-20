@@ -2,8 +2,8 @@
 //! 6.5 degree playfield accelerates at 5/7 g sin(theta) (1.07 m in about
 //! 1.64 s), and the drop-bounce height ratio equals e^2 within 2 %.
 //!
-//! The rolling check is evaluated two ways (orchestrator ruling, DECISIONS
-//! "Gate A1 criterion 1a"): with rolling resistance 0 against the literal
+//! The rolling check is evaluated two ways (orchestrator ruling): with rolling resistance 0
+//! against the literal
 //! formula, and with the default resistance c against
 //! 5/7 g (sin(theta) - c cos(theta)); both within 1 %.
 

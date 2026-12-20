@@ -1,4 +1,4 @@
-//! Native-only fixture builder (REQ-WEB-002, REQ-WEB-003): the included
+//! Native-only fixture builder: the included
 //! tables' bundle zips, the CI fixture's zip and the replay recordings,
 //! for the tests and the `pin_web_fixtures` binary (which writes what the
 //! Node parity check reads).

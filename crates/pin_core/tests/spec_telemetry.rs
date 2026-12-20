@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::telemetry` (PLAN.md Appendix B, normative).
+//! Black-box spec tests for `pin_core::telemetry` (normative).
 
 use pin_core::telemetry::{
     ENTRY_LEN, FLAG_FULL_STATE, HEADER_LEN, MAGIC, MAX_ENTRIES_PER_DATAGRAM, TelemetryEntry,
@@ -46,7 +46,7 @@ fn sample(n: usize) -> Vec<(u8, u16, f32)> {
         .collect()
 }
 
-/// Hand-built reference encoder following Appendix B literally.
+/// Hand-built reference encoder following literally.
 fn reference_bytes(tick: u64, flags: u8, raw: &[(u8, u16, f32)]) -> Vec<u8> {
     let mut v = Vec::new();
     v.extend_from_slice(b"PNTL");

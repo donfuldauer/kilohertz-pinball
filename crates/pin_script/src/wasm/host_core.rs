@@ -1,4 +1,4 @@
-//! The `pinball` host functions, engine-neutral (D10, SPEC §3.4, #170
+//! The `pinball` host functions, engine-neutral (#170
 //! KP-076): argument validation, the command-queue writes, the name → id
 //! tables ([`IdTables`]), the held-coil bookkeeping ([`Book`]), the
 //! command-queue rollback mark ([`QueueMark`]), the host-PCG `random` call
@@ -7,7 +7,7 @@
 //! (`host.rs` for wasmtime) converts the guest's arguments, calls one
 //! [`HostCore`] method per import and turns a [`HostTrap`] into its own
 //! trap carrying [`HostTrap::text`], so every engine reports the same
-//! message for the same failure (REQ-WEB-006).
+//! message for the same failure.
 //!
 //! Every function validates its arguments exactly as the Lua API does
 //! (`crate::lua` `api.rs`): ids must lie in `0..=65535`, booleans must be `0`
@@ -798,7 +798,7 @@ mod tests {
         HostCore::new(Arc::default())
     }
 
-    /// SPEC §3.4, REQ-WEB-006: each command import writes its command, and
+    /// Each command import writes its command, and
     /// a full list drops the command and counts it instead of trapping.
     #[test]
     fn commands_are_written_and_overflow_is_counted_spec_3_4() {
@@ -881,7 +881,7 @@ mod tests {
         assert_eq!(c.book.overflow, 1);
     }
 
-    /// SPEC §3.4: the read imports see the host view.
+    /// The read imports see the host view.
     #[test]
     fn reads_see_the_view_spec_3_4() {
         let mut c = core();
@@ -900,7 +900,7 @@ mod tests {
         assert!(x.cmd.is_empty());
     }
 
-    /// SPEC §3.4, R3: `random` draws from the host PCG exactly like the
+    /// R3: `random` draws from the host PCG exactly like the
     /// shared helper (the Lua `pinball.random` sequence); `m > n` traps
     /// without drawing.
     #[test]
@@ -928,7 +928,7 @@ mod tests {
         );
     }
 
-    /// SPEC §3.4: every context import traps outside a callback, after its
+    /// Every context import traps outside a callback, after its
     /// arguments are validated.
     #[test]
     fn context_imports_trap_outside_callbacks_spec_3_4() {
@@ -958,7 +958,7 @@ mod tests {
         ));
     }
 
-    /// SPEC §3.4, REQ-WEB-006: each validation failure of each import is
+    /// Each validation failure of each import is
     /// the expected trap, and nothing is queued.
     #[test]
     fn validation_traps_spec_3_4() {
@@ -1044,7 +1044,7 @@ mod tests {
         assert_eq!(c.book.overflow, 0);
     }
 
-    /// SPEC §3.4: `QueueMark` drops what a faulting callback queued, keeps
+    /// `QueueMark` drops what a faulting callback queued, keeps
     /// what was there before, restores the overflow count and marks every
     /// dropped hold as held so the tilt release covers it.
     #[test]
@@ -1148,10 +1148,10 @@ mod tests {
         }
     }
 
-    /// SPEC §3.4, REQ-WEB-006: `id_of` finds names, returns −1 for unknown
+    /// `id_of` finds names, returns −1 for unknown
     /// ones and charges exactly `len + 1` fuel per call.
     #[test]
-    fn id_of_looks_up_and_charges_len_plus_one_req_web_006() {
+    fn id_of_looks_up_and_charges_len_plus_one() {
         let mut m = mock(1000);
         assert_eq!(id_of(&mut m, 1, 10, 4), Ok(12));
         assert_eq!(m.fuel, 1000 - 5);
@@ -1169,7 +1169,7 @@ mod tests {
         assert_eq!(m.fuel, 0);
     }
 
-    /// SPEC §3.4: `id_of` traps on a bad kind, a missing memory and a name
+    /// `id_of` traps on a bad kind, a missing memory and a name
     /// outside guest memory, in that order and without charging fuel.
     #[test]
     fn id_of_traps_spec_3_4() {
@@ -1210,11 +1210,11 @@ mod tests {
         );
     }
 
-    /// SPEC §3.4, REQ-WEB-006: each trap kind has one fixed text (one
+    /// Each trap kind has one fixed text (one
     /// assertion per variant), the messages the native backend has always
     /// reported.
     #[test]
-    fn trap_texts_are_fixed_req_web_006() {
+    fn trap_texts_are_fixed() {
         use HostTrap as T;
         let cases: [(HostTrap, &str); 13] = [
             (
@@ -1300,7 +1300,7 @@ mod tests {
         assert!(matches!(T::IdOfNoMemory.text(), Cow::Borrowed(_)));
     }
 
-    /// D10: `IdTables::new` uses the kind order of the Lua tables (`id_of`
+    /// `IdTables::new` uses the kind order of the Lua tables (`id_of`
     /// kind i is the i-th Lua table) in every build, also when it reads the
     /// public fields because no native backend is built.
     #[test]
@@ -1360,12 +1360,12 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-WEB-006: a trap's text depends only on the trap: the same on
+        /// A trap's text depends only on the trap: the same on
         /// every call, through `Display` as through `text`, and an engine
         /// whose error is built from it (the mock here, wasmtime in
         /// `host.rs`) reports exactly it.
         #[test]
-        fn trap_text_is_a_pure_function_of_the_trap_req_web_006(t in any_trap()) {
+        fn trap_text_is_a_pure_function_of_the_trap(t in any_trap()) {
             let a = t.text();
             prop_assert_eq!(&a, &t.text());
             prop_assert_eq!(a.as_ref(), t.to_string());
@@ -1379,7 +1379,7 @@ mod tests {
             }
         }
 
-        /// SPEC §3.4, R11: `id_of` never panics and charges `len + 1` fuel
+        /// R11: `id_of` never panics and charges `len + 1` fuel
         /// exactly when it gets past the bounds check, for any arguments.
         #[test]
         fn id_of_never_panics_and_charges_exactly_r11(

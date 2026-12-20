@@ -1,5 +1,5 @@
-//! Black-box flipper-strike tests for balls of any size (SPEC §4 Subphase 2.8,
-//! large balls; Subphase 2.3, no tunnelling), written from the brief alone.
+//! Black-box flipper-strike tests for balls of any size (large balls; Subphase 2.3, no
+//! tunnelling), written from the brief alone.
 //!
 //! Invariant: the ball is never inside the bat (tick-end overlap within 5 % of
 //! the radius), never crosses the bat from the struck side while it is within
@@ -129,7 +129,7 @@ fn check_end(label: &str, o: &Outcome, require_struck: bool) -> Result<(), Strin
     }
 }
 
-/// SPEC §4 2.8: the CI case. A weak flip on a 78 mm ball near the tip leaves
+/// The CI case. A weak flip on a 78 mm ball near the tip leaves
 /// past the tip, toward the struck side.
 #[test]
 fn tip_exit_fixed_case() {
@@ -148,7 +148,7 @@ fn tip_exit_fixed_case() {
     );
 }
 
-/// SPEC §4 2.8, 2.3: deterministic sweep over sizes, torques, strike points
+/// Deterministic sweep over sizes, torques, strike points
 /// and gaps (375 cases).
 #[test]
 fn tip_exit_grid_any_size() {
@@ -176,7 +176,7 @@ fn tip_exit_grid_any_size() {
     );
 }
 
-/// SPEC §4 2.3: a strong flip on mid-bat strikes keeps the ball on the struck
+/// A strong flip on mid-bat strikes keeps the ball on the struck
 /// side (or leaving toward it) and never lets it cross the bat.
 #[test]
 fn strong_flip_stays_on_the_struck_side() {

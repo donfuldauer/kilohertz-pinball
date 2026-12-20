@@ -1,4 +1,4 @@
-//! D30a. Regions come from geometry, not screenshot-specific rectangles.
+//! Regions come from geometry, not screenshot-specific rectangles.
 use super::{CameraPreset, MachineFrame, RgbaImage, regions};
 use pin_core::snapshot::BallState;
 use pin_render::pbr::PbrCamera;

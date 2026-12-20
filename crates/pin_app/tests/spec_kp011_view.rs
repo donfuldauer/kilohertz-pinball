@@ -1,6 +1,6 @@
 //! KP-011 / #91 Independent Tester GPU spec tests: Apex Circuit player-view
 //! two-sidedness acceptance criterion and `TableRenderer` end-to-end oblique
-//! back-face propagation (REQ-VIS-001, docs/SPEC.md §7.4, D30a).
+//! back-face propagation.
 #![cfg(feature = "gpu-tests")]
 #![allow(clippy::needless_range_loop)]
 
@@ -97,8 +97,7 @@ fn with_replaced_reversed_winding(visuals: &TableVisuals) -> TableVisuals {
 /// Appends a reversed-winding copy (`[a, c, b]` with negated normals) alongside the
 /// original for every opaque `VisualMesh` (`!m.transparent`). Transparent `ClearAcrylic`
 /// meshes keep a single copy because they already render two-pass back+front with depth
-/// writes disabled (duplicating them would double-blend the same translucent layer;
-/// see DECISIONS.md "KP-011 (#91)").
+/// writes disabled (duplicating them would double-blend the same translucent layer).
 fn with_opaque_reversed_winding_copies(visuals: &TableVisuals) -> TableVisuals {
     let mut meshes = Vec::with_capacity(visuals.meshes.len() * 2);
     for m in &visuals.meshes {
@@ -264,13 +263,13 @@ fn diff_pct(
     )
 }
 
-/// REQ-VIS-001: Every `VisualMesh` generated from Apex Circuit's `playfield.glb`
+/// Every `VisualMesh` generated from Apex Circuit's `playfield.glb`
 /// has `double_sided == true`, and an angled player-view render of Apex Circuit
 /// changes fewer than 0.1 % of pixels both when reversed-winding copies of all
 /// opaque meshes are appended alongside the originals and when every mesh (opaque
 /// and transparent) has its winding replaced by the reverse.
 #[test]
-fn req_vis_001_apex_player_view_matches_with_reversed_winding_copies() {
+fn apex_player_view_matches_with_reversed_winding_copies() {
     let ctx = gpu();
     let (visuals, _snap) = apex_visuals();
     assert!(
@@ -312,7 +311,7 @@ fn req_vis_001_apex_player_view_matches_with_reversed_winding_copies() {
     let (hdr_opq_dbl, ldr_opq_dbl) = render_player_view(ctx, &opaque_doubled, VIEW_W, VIEW_H);
     let (hdr_all_rep, ldr_all_rep) = render_player_view(ctx, &all_replaced, VIEW_W, VIEW_H);
 
-    // (a) Analytic sanity (D30a): the angled player view is genuinely lit and non-uniform.
+    // (a) Analytic sanity: the angled player view is genuinely lit and non-uniform.
     let mut lums = Vec::with_capacity(hdr_orig.pixels.len());
     for p in &hdr_orig.pixels {
         assert!(
@@ -638,14 +637,14 @@ fn render_synthetic_table(
     (visuals, img, p_bot, p_top)
 }
 
-/// REQ-VIS-001: End-to-end `TableRenderer` test verifying `TableVisuals::of` and
+/// End-to-end `TableRenderer` test verifying `TableVisuals::of` and
 /// `TableRenderer::new` propagate `double_sided` from glTF to GPU draw items.
 /// A single-winding vertical wall near the right edge of `table_camera`'s perspective
 /// frustum has its back face angled toward the camera:
 /// - with `"doubleSided": false`, the wall's back face is culled (shows dark floor/clear);
 /// - with `"doubleSided": true`, the wall's back face is drawn (bright red wall pixels appear).
 #[test]
-fn req_vis_001_table_renderer_propagates_double_sided_for_oblique_back_face() {
+fn table_renderer_propagates_double_sided_for_oblique_back_face() {
     let ctx = gpu();
 
     let (vis_false, img_false, p_bot, p_top) =

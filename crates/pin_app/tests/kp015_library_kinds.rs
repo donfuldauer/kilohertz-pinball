@@ -1,5 +1,5 @@
-//! Library-to-kind mapping on generated tables, GPU-free (REQ-BUILD-004,
-//! REQ-VIS-004; #95 KP-015). The generator names each part's glTF material
+//! Library-to-kind mapping on generated tables, GPU-free (#95 KP-015). The generator names each
+//! part's glTF material
 //! after its material-library id, so the render material of every grey-box
 //! mesh must be the library-mapped kind with the glTF factors applied:
 //! rubber renders as rubber, steel as steel, wood as lacquered wood and
@@ -92,11 +92,11 @@ fn check_bundle(dir: &'static std::path::Path) -> Vec<MaterialKind> {
     kinds
 }
 
-/// REQ-BUILD-004 / REQ-VIS-004 (#95 KP-015): every grey-box mesh gets its
+/// #95 KP-015: every grey-box mesh gets its
 /// library-mapped kind; rubber parts are rubber (no clear coat, weak
 /// specular), steel parts are metal, and acrylic decks stay transparent.
 #[test]
-fn req_build_004_kp015_greybox_meshes_get_library_kinds() {
+fn kp015_greybox_meshes_get_library_kinds() {
     let kinds = check_bundle(greybox_bundle());
     println!("[kp015] grey-box kinds: {kinds:?}");
     assert!(kinds.contains(&MaterialKind::PlayfieldWood));
@@ -109,10 +109,10 @@ fn req_build_004_kp015_greybox_meshes_get_library_kinds() {
     );
 }
 
-/// REQ-BUILD-004 (#95 KP-015): the rubber meshes of the grey box render
+/// #95 KP-015: the rubber meshes of the grey box render
 /// as rubber: no clear coat, specular <= 0.5, rough.
 #[test]
-fn req_vis_004_kp015_greybox_rubber_has_no_clear_coat() {
+fn kp015_greybox_rubber_has_no_clear_coat() {
     let (c, v) = checked(greybox_bundle());
     let mut rubber = 0;
     for vm in &v.meshes {
@@ -133,10 +133,10 @@ fn req_vis_004_kp015_greybox_rubber_has_no_clear_coat() {
     assert!(rubber > 0, "the grey box has no rubber mesh");
 }
 
-/// REQ-VIS-003 / REQ-VIS-004 (#95 KP-015): with inserts, lamp-tagged
+/// #95 KP-015: with inserts, lamp-tagged
 /// meshes stay light inserts and everything else keeps its library kind.
 #[test]
-fn req_vis_004_kp015_inserts_bundle_kinds() {
+fn kp015_inserts_bundle_kinds() {
     let kinds = check_bundle(greybox_inserts_bundle());
     assert_eq!(
         kinds

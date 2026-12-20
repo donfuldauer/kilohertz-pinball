@@ -58,7 +58,7 @@
 //!   [`NudgeConfig::max_bob_fraction`] of its ring gap, so a normal game
 //!   cannot tilt. `action` and `tilt` are never pressed.
 //!
-//! No branch names a table or a behaviour (PLAN.md §2.3 rule 6): everything
+//! No branch names a table or a behaviour: everything
 //! comes from the geometry and the seeded PCG. The skill levels differ only
 //! by [`SkillParams`] (reaction jitter and miss rate); every other knob is
 //! in [`BotConfig`] and shared.
@@ -68,7 +68,7 @@
 //! The bot owns one [`Pcg32`] seeded from its seed and draws from it in a
 //! fixed order (flippers by snapshot order, then launch, then nudge), so a
 //! given (seed, skill, table) gives the same button presses and the same
-//! `state_hash` sequence (D9). It never reads the wall clock.
+//! `state_hash` sequence. It never reads the wall clock.
 
 use arrayvec::ArrayVec;
 use glam::{Vec2, Vec3};

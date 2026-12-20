@@ -1,5 +1,5 @@
 //! The table as the render thread draws it (Subphase 6.0 wiring; the room
-//! frame of KP-019, SPEC §7.1 REQ-VIEW-001 / REQ-VIEW-004).
+//! frame of KP-019).
 //!
 //! * [`TableVisuals`] (GPU-free): the playfield glTF's meshes with their
 //!   materials (5.1 [`MaterialKind`](pin_render::pbr::MaterialKind) by glTF
@@ -24,7 +24,7 @@
 //!   and are then drawn through a `LayerCompositor`
 //!   ([`TableRenderer::encode_composited`]).
 //! * [`TableRenderer::render_to_image`]: the same frame offscreen, read
-//!   back (analytic pixel tests, D30).
+//!   back (analytic pixel tests).
 //! * [`TableParts`] (GPU-free, #108 KP-027): the moving parts (mech nodes
 //!   posed from their dynamic-mesh slots, true flipper bats, balls with
 //!   their orientation), the held-ball rule and the `[backbox]` scene.
@@ -52,10 +52,10 @@
 //! camera is [`table_camera`] (top-down over the table) mapped into the
 //! room, recomputed by [`TableRenderer::resize`].
 //!
-//! The camera presets of SPEC §7.2 (KP-020) produce those room-frame
+//! The camera presets (KP-020) produce those room-frame
 //! cameras: [`MachineFrame`] places the cabinet, side panels and backbox
 //! around the playfield; [`CameraRig`] holds the current
-//! [`CameraPreset`] (the twelve desktop presets of REQ-CAM-001, Custom with
+//! [`CameraPreset`] (the twelve desktop presets, Custom with
 //! [`CustomCameraParams`] and Cabinet with [`CabinetCameraParams`] /
 //! [`ScreenRotation`]), follows the lowest live ball for the following
 //! presets and blends preset switches; its
@@ -85,7 +85,7 @@ pub use materials::{
     lamp_radius_is_valid, lamp_range_m, lamp_srgb_to_linear,
 };
 // #108: the moving-parts API (re-exported from `orchestrator` by a later
-// unit; DECISIONS "#108 KP-027 — Moving parts bound by mesh index").
+// unit).
 pub use mechs::{BAT_SWEEP_COPIES, MAX_BAT_SWEEP_RAD, MIN_BAT_SWEEP_RAD, bat_sweep};
 #[allow(unused_imports)]
 pub use mechs::{

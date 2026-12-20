@@ -140,7 +140,7 @@ fn b2_output_within_gltf_budgets() {
         .collect();
     assert_eq!(colliders.len(), 2002);
     assert!(colliders.iter().all(|n| !n.starts_with("visual:")));
-    // #104 (REQ-VIS-001): the wall and every post get a `visual:` node, every
+    // #104: the wall and every post get a `visual:` node, every
     // steel post a `#cap` detail, and the base table's parts their visuals.
     let visual = |prefix: &str| {
         scene
@@ -173,7 +173,7 @@ fn b2_output_within_gltf_budgets() {
         .count();
     assert_eq!(tubes, 1);
     // The posts of the first row stand on the front edge (y = 0) and reach
-    // in front of it: a ball could be there, so no apron (REQ-VIS-006).
+    // in front of it: a ball could be there, so no apron.
     assert_eq!(visual("visual:apron"), 0);
     assert_eq!(scene.meshes.len(), 2002 + 1 + 2 * 2000 + base_parts);
     assert!(scene.meshes.len() <= pin_assets::GltfLimits::default().max_meshes);

@@ -1,5 +1,5 @@
-//! Shared helpers of the Parts kit I spec tests (issue #104, KP-024,
-//! SPEC §7.4 REQ-VIS-001 / REQ-VIS-006), written by the Independent Tester
+//! Shared helpers of the Parts kit I spec tests (issue #104, KP-024), written by the Independent
+//! Tester
 //! from the brief and the published APIs alone: point-to-triangle distance,
 //! the bat-frame mapping and physics-bat oracle, the fixture bundle writer
 //! and loader. Included with `#[path]`; an empty test crate on its own.
@@ -19,7 +19,7 @@ use pin_tablegen::layout::{GeneratedTable, generate, parse_layout, write_bundle}
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// SPEC §7.4 REQ-VIS-001: visual and collision surfaces agree within 0.5 mm.
+/// Visual and collision surfaces agree within 0.5 mm.
 pub const TOL_MM: f64 = 0.5;
 /// The same tolerance in metres (physics oracle units).
 pub const TOL_M: f32 = 0.0005;
@@ -252,7 +252,7 @@ pub fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts_kit")
 }
 
-/// The Appendix A example bundle of pin_assets (read-only): its rules,
+/// The example bundle of pin_assets (read-only): its rules,
 /// backglass, audio and display files back every bundle written here.
 pub fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")

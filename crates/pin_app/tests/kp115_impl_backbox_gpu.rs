@@ -1,8 +1,7 @@
 //! #115 KP-034 Implementer GPU tests: the backglass and the score display
-//! drawn on the 3D backbox (SPEC §7.1 REQ-VIEW-002, REQ-VIEW-003; R12 /
-//! D30).
+//! drawn on the 3D backbox (R12).
 //!
-//! D30 order: every test asserts analytic pixel properties first (pixels
+//! Order: every test asserts analytic pixel properties first (pixels
 //! outside a projected quad unchanged within 1/255, region mean radiance
 //! ratios against the texture's own ratio, quadrant orderings); only then
 //! are the images written as PNGs under `<target dir>/images/kp115/`
@@ -103,6 +102,32 @@ fn renderer(v: &TableVisuals, size: (u32, u32), opts: TableRenderOptions) -> Tab
 
 fn render(r: &mut TableRenderer, s: &FrameStateSnapshot) -> RgbaImage {
     r.render_to_image(gpu(), &[], s).expect("render")
+}
+
+/// Failure evidence for image identity: the number of differing pixels and
+/// their bounding box (`x0,y0..x1,y1`, inclusive).
+fn diff_report(a: &RgbaImage, b: &RgbaImage) -> String {
+    if (a.width, a.height) != (b.width, b.height) {
+        return format!("size {}x{} vs {}x{}", a.width, a.height, b.width, b.height);
+    }
+    let (mut n, mut x0, mut y0, mut x1, mut y1) = (0usize, u32::MAX, u32::MAX, 0u32, 0u32);
+    for (i, (pa, pb)) in a
+        .pixels
+        .chunks_exact(4)
+        .zip(b.pixels.chunks_exact(4))
+        .enumerate()
+    {
+        if pa != pb {
+            let (x, y) = (i as u32 % a.width, i as u32 / a.width);
+            n += 1;
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if n == 0 {
+        "0 differing pixels".to_string()
+    } else {
+        format!("{n} differing pixels, bounding box {x0},{y0}..{x1},{y1}")
+    }
 }
 
 fn out_dir() -> PathBuf {
@@ -373,12 +398,12 @@ fn image_mean_linear(img: &RgbaImage) -> f64 {
     s / px.len() as f64
 }
 
-/// REQ-VIEW-002: the grey box shows both displays on its backbox by
+/// The grey box shows both displays on its backbox by
 /// default; nothing is on the backbox with `backbox_displays = false`, for
 /// a table without a cabinet, or with a `cabinet.glb` that lacks the two
 /// nodes (those quads then keep their glTF material and the PiPs stay).
 #[test]
-fn kp115_impl_req_view_002_backbox_shows_displays() {
+fn kp115_impl_backbox_shows_displays() {
     let (v, _) = greybox();
     assert!(TableRenderOptions::default().backbox_displays);
     assert_eq!(BACKBOX_TRANSLITE_NODE, "cabinet.backbox.translite");
@@ -416,7 +441,7 @@ fn kp115_impl_req_view_002_backbox_shows_displays() {
     assert_eq!(r.backbox_shows_displays(), (false, false));
 }
 
-/// REQ-VIEW-002 (the issue's first acceptance criterion): with the DMD
+/// The issue's first acceptance criterion: with the DMD
 /// all lit versus all off (content override), only pixels inside the
 /// projected `cabinet.backbox.display` quad change (outside: every channel
 /// within 1/255), and inside the mean linear radiance ratio lit / off
@@ -424,7 +449,7 @@ fn kp115_impl_req_view_002_backbox_shows_displays() {
 /// at the texture's size (`render_dmd_to_image`, decoded sRGB → linear)
 /// within 10 %.
 #[test]
-fn kp115_impl_req_view_002_dmd_lit_vs_off_changes_only_the_display_quad() {
+fn kp115_impl_dmd_lit_vs_off_changes_only_the_display_quad() {
     let (v, snap) = greybox();
     let cam = front_camera(v, BACKBOX_DISPLAY_NODE);
     let mut r = renderer(v, (W, H), analytic_options());
@@ -514,12 +539,12 @@ fn solid(w: u32, h: u32, px: [u8; 4]) -> RgbaImage {
     i
 }
 
-/// REQ-VIEW-002: a translite lamp toggle changes only pixels inside the
+/// A translite lamp toggle changes only pixels inside the
 /// projected translite (outside within 1/255), and inside the translite
 /// only the projected mask area (fractions 0.25..0.75 of the sheet) and a
 /// filter margin around it; the masked area brightens.
 #[test]
-fn kp115_impl_req_view_002_translite_lamp_changes_only_its_mask() {
+fn kp115_impl_translite_lamp_changes_only_its_mask() {
     let (v, snap) = greybox();
     let mut v = v.clone();
     v.displays.as_mut().expect("displays").backglass =
@@ -557,12 +582,12 @@ fn kp115_impl_req_view_002_translite_lamp_changes_only_its_mask() {
     save(&dark, "translite_lamp_off");
 }
 
-/// REQ-VIEW-002: the translite is upright and not mirrored: art bright in
+/// The translite is upright and not mirrored: art bright in
 /// its upper-left quadrant appears in the upper-left of the projected
 /// translite seen from the front (sample boxes at 35 % / 65 % of the sheet,
 /// inside the translite opening).
 #[test]
-fn kp115_impl_req_view_002_translite_orientation() {
+fn kp115_impl_translite_orientation() {
     let (v, snap) = greybox();
     let mut v = v.clone();
     let mut art = solid(64, 48, [20, 20, 20, 255]);
@@ -590,7 +615,7 @@ fn kp115_impl_req_view_002_translite_orientation() {
     save(&img, "translite_orientation");
 }
 
-/// REQ-VIS-004: probe faces sample the backbox before the main pass.
+/// Probe faces sample the backbox before the main pass.
 /// Verify ordering even on GPUs where the ball's small reflection
 /// rounds to the same byte with a stale display.
 #[test]
@@ -609,12 +634,12 @@ fn probes_see_the_current_backbox_before_the_main_pass() {
     }
 }
 
-/// REQ-VIEW-002: the textures redraw only when their content changes:
+/// The textures redraw only when their content changes:
 /// rendering the same snapshot again redraws neither; a lamp change of the
 /// translite's lamp redraws the translite only; a new score content
 /// redraws the score display only.
 #[test]
-fn kp115_impl_req_view_002_textures_redraw_only_on_change() {
+fn kp115_impl_textures_redraw_only_on_change() {
     let (v, snap) = greybox();
     let mut v = v.clone();
     v.displays.as_mut().expect("displays").backglass =
@@ -656,13 +681,13 @@ fn frame_of(v: &TableVisuals) -> MachineFrame {
     )
 }
 
-/// REQ-VIEW-003 and the byte-identity rule: with `backbox_displays = false`
+/// And the byte-identity rule: with `backbox_displays = false`
 /// (the app's multi-monitor cabinet mode) the playfield frame is
 /// byte-identical to the frame of the same table without any displays
 /// (nothing of the displays reaches the 3D scene); a table without a
 /// cabinet renders byte-identically with the option on or off.
 #[test]
-fn kp115_impl_req_view_003_multi_mode_frame_is_unchanged() {
+fn kp115_impl_multi_mode_frame_is_unchanged() {
     let (v, snap) = greybox();
     let aspect = 480.0 / 270.0;
     let cam = CameraRig::static_camera(&frame_of(v), CameraPreset::FullMachine, aspect);
@@ -676,8 +701,33 @@ fn kp115_impl_req_view_003_multi_mode_frame_is_unchanged() {
     no_displays.displays = None;
     let mut b = renderer(&no_displays, (480, 270), TableRenderOptions::default());
     b.set_camera(cam);
+    // On Metal the first renders on a fresh context are not stable for
+    // identical input (frames two and three differ, then stabilise): use a
+    // fixed warm-up, then require a repeat of `a` to match `fa` exactly.
+    let metal = cfg!(target_os = "macos") && gpu().adapter_info().backend == wgpu::Backend::Metal;
+    if metal {
+        let mut warm = renderer(v, (480, 270), multi);
+        warm.set_camera(cam);
+        for _ in 0..4 {
+            let _ = render(&mut warm, snap);
+        }
+    }
     let (fa, fb) = (render(&mut a, snap), render(&mut b, snap));
-    assert!(fa.pixels == fb.pixels, "multi-mode frame differs");
+    if metal {
+        let mut repeat = renderer(v, (480, 270), multi);
+        repeat.set_camera(cam);
+        let fr = render(&mut repeat, snap);
+        assert!(
+            fa.pixels == fr.pixels,
+            "Metal multi-mode frame changed with identical input after warm-up: {}",
+            diff_report(&fa, &fr)
+        );
+    }
+    assert!(
+        fa.pixels == fb.pixels,
+        "multi-mode frame differs: {}",
+        diff_report(&fa, &fb)
+    );
     let mut c = renderer(v, (480, 270), TableRenderOptions::default());
     c.set_camera(cam);
     let fc = render(&mut c, snap);
@@ -690,7 +740,12 @@ fn kp115_impl_req_view_003_multi_mode_frame_is_unchanged() {
     bare.cabinet_geometry = None;
     let mut on = renderer(&bare, (160, 90), TableRenderOptions::default());
     let mut offr = renderer(&bare, (160, 90), multi);
-    assert!(render(&mut on, snap).pixels == render(&mut offr, snap).pixels);
+    let (bon, boff) = (render(&mut on, snap), render(&mut offr, snap));
+    assert!(
+        bon.pixels == boff.pixels,
+        "bare table differs with the option on/off: {}",
+        diff_report(&bon, &boff)
+    );
     save(&fa, "multi_mode_full_machine");
     save(&fc, "single_full_machine");
 }
@@ -752,10 +807,10 @@ fn kp115_impl_visual_checklist_images() {
     save(&img, "checklist_backbox_front");
 }
 
-/// REQ-VIEW-002: the app's surfaces take `show_pip` from the menu state
+/// The app's surfaces take `show_pip` from the menu state
 /// the render thread receives (live), default off.
 #[test]
-fn kp115_impl_req_view_002_surfaces_take_show_pip_from_the_menu_state() {
+fn kp115_impl_surfaces_take_show_pip_from_the_menu_state() {
     let (v, _) = greybox();
     let mut s = AppSurfaces::new(
         gpu(),
@@ -779,7 +834,7 @@ fn kp115_impl_req_view_002_surfaces_take_show_pip_from_the_menu_state() {
     assert!(!s.show_pip());
 }
 
-/// REQ-VIEW-001 / REQ-VIEW-002: in the player's Standard view of a
+/// In the player's Standard view of a
 /// 1280 × 720 window (the windowed script's Xvfb screen) the score display
 /// quad and the translite project inside the frame, the display's centre
 /// below the translite's. With `KP115_REGIONS=<file>` the projected boxes are written
@@ -863,7 +918,7 @@ fn dmd_pattern(v: &TableVisuals, on: impl Fn(u32, u32) -> bool) -> DmdFrame {
     f
 }
 
-/// #115 KP-034 fix 1, REQ-VIEW-002 (SPEC §7.1): the backbox display
+/// #115 KP-034 fix 1: the backbox display
 /// textures are built with linear-light mips, so a heavily minified DMD
 /// (Standard preset at 960 × 540: the quad is about 86 × 14 px for a
 /// 1024 × 256 texture, so the sampler reads high mip levels) keeps its
@@ -872,11 +927,11 @@ fn dmd_pattern(v: &TableVisuals, on: impl Fn(u32, u32) -> bool) -> DmdFrame {
 /// over the middle of the projected display quad is within 10 % of 0.5
 /// (the linear fraction of lit dots). Encoded-space mips gave about 0.29
 /// here. This is the Implementer's own measurement (the Independent
-/// Tester's `req_view_002_dmd_hdr_ratio_matches_texture_ratio` is the
+/// Tester's `dmd_hdr_ratio_matches_texture_ratio` is the
 /// acceptance); the region is the central 60 % × 40 % of the quad's
 /// projected bounding box, away from its edges and frame.
 #[test]
-fn kp115_impl_req_view_002_minified_dmd_checkerboard_is_half_bright_in_linear_light() {
+fn kp115_impl_minified_dmd_checkerboard_is_half_bright_in_linear_light() {
     let (v, snap) = greybox();
     let (w, h) = (960u32, 540u32);
     let mut snap = *snap;
@@ -937,6 +992,6 @@ fn kp115_impl_req_view_002_minified_dmd_checkerboard_is_half_bright_in_linear_li
     );
     assert!(
         (q / 0.5 - 1.0).abs() <= 0.10,
-        "REQ-VIEW-002: Q {q:.4} is not within 10 % of 0.5 (linear-light mips)"
+        "Q {q:.4} is not within 10 % of 0.5 (linear-light mips)"
     );
 }

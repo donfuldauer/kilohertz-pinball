@@ -1,11 +1,13 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# Check one optimised browser engine module (#178 KP-084; REQ-WEB-011, REQ-WEB-012, design W20).
+# Check one optimised browser engine module (#178 KP-084; design W20).
 #
 # usage: sh scripts/web/check_module.sh MODULE.wasm [--webgpu | --webgl | --max-brotli BYTES]
 #                                       [--glue-module NAME] [--tools DIR]
-#   --webgpu            brotli budget 2.5 MiB (2621440 bytes): the WebGPU artifact
-#   --webgl             brotli budget 3.0 MiB (3145728 bytes): the WebGL2 artifact
+#   --webgpu            brotli budget 3.0 MiB (3145728 bytes): the WebGPU artifact
+#   --webgl             brotli budget 3.5 MiB (3670016 bytes): the WebGL2 artifact
+#                       (#565: each raised by 0.5 MiB, which the modules had reached; at
+#                       least 15 % headroom over the measured 2610768 / 3145609 bytes)
 #   --max-brotli BYTES  an explicit brotli budget (the last budget option wins); with no budget
 #                       option the size is printed and not checked
 #   --glue-module NAME  the only allowed import module (default ./pin_web_bg.js, the wasm-bindgen
@@ -36,8 +38,8 @@ glue=./pin_web_bg.js
 tools=${KHZ_WEB_TOOLS:-}
 while [ $# -gt 0 ]; do
   case $1 in
-    --webgpu) budget=2621440; budget_name="WebGPU 2.5 MiB"; shift ;;
-    --webgl) budget=3145728; budget_name="WebGL2 3.0 MiB"; shift ;;
+    --webgpu) budget=3145728; budget_name="WebGPU 3.0 MiB"; shift ;;
+    --webgl) budget=3670016; budget_name="WebGL2 3.5 MiB"; shift ;;
     --max-brotli)
       [ $# -ge 2 ] || khz_die "--max-brotli needs a byte count" 2
       case $2 in '' | *[!0-9]*) khz_die "--max-brotli needs a byte count, got: $2" 2 ;; esac

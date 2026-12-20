@@ -1,5 +1,5 @@
 #![cfg(feature = "lua")]
-//! KP-073 (#167) black-box spec tests, REQ-WEB-005, D9 / SPEC §2.4, SPEC §3.4
+//! KP-073 (#167) black-box spec tests
 //! (KHZ 32): Lua's transcendental math gives the bits of the Rust `libm`
 //! crate (0.2.16) on every target, independent of the C library and the CPU;
 //! `x ^ 2` is `x * x`; the exact functions (`sqrt floor ceil abs fmod`, `%`,
@@ -160,9 +160,9 @@ fn compare(
 
 const N: usize = 20_000;
 
-/// REQ-WEB-005, D9, KHZ 32: the one-argument functions equal the libm crate.
+/// KHZ 32: the one-argument functions equal the libm crate.
 #[test]
-fn req_web_005_one_argument_math_equals_libm_crate() {
+fn one_argument_math_equals_libm_crate() {
     let l = lua();
     type F = fn(f64) -> f64;
     let cases: [(&str, F, u64, f64, f64); 9] = [
@@ -241,11 +241,11 @@ fn pairs(
     (xs, ys)
 }
 
-/// REQ-WEB-005, D9, KHZ 32: `math.atan(y, x)` is libm `atan2(y, x)`;
+/// KHZ 32: `math.atan(y, x)` is libm `atan2(y, x)`;
 /// `math.log(x, b)` for another base is `log(x) / log(b)`; `x ^ y` is libm
 /// `pow(x, y)`, except `x ^ 2`, which is `x * x` exactly.
 #[test]
-fn req_web_005_two_argument_math_equals_libm_crate() {
+fn two_argument_math_equals_libm_crate() {
     let l = lua();
     let mut bad = Vec::new();
     let mut total = 0;
@@ -292,11 +292,11 @@ fn req_web_005_two_argument_math_equals_libm_crate() {
     assert_eq!(total, 0, "Lua math differs from the libm crate: {bad:#?}");
 }
 
-/// REQ-WEB-005, KHZ 32: the compatibility functions (`math.sinh cosh tanh pow
+/// KHZ 32: the compatibility functions (`math.sinh cosh tanh pow
 /// ldexp frexp`) exist only in a compat build; where present, the
 /// transcendental ones equal libm. The test reports which are present.
 #[test]
-fn req_web_005_compat_math_functions_equal_libm_where_present() {
+fn compat_math_functions_equal_libm_where_present() {
     let l = lua();
     let present: Vec<String> = ["sinh", "cosh", "tanh", "pow", "ldexp", "frexp", "log10"]
         .iter()
@@ -355,12 +355,12 @@ fn req_web_005_compat_math_functions_equal_libm_where_present() {
     assert_eq!(total, 0, "{bad:#?}");
 }
 
-/// REQ-WEB-005, KHZ 32: the exact functions keep the C library's (exact)
+/// KHZ 32: the exact functions keep the C library's (exact)
 /// results: `math.sqrt`, `math.floor`, `math.ceil`, `math.abs`, `math.fmod`,
 /// `%` and `//` on floats equal the plain Rust std results; `math.ldexp` and
 /// `math.frexp` (compat build) equal the libm crate's exact results.
 #[test]
-fn req_web_005_exact_math_functions_equal_rust_std() {
+fn exact_math_functions_equal_rust_std() {
     let l = lua();
     let mut bad = Vec::new();
     let mut total = 0;

@@ -44,7 +44,7 @@ const CLOSE_SNAP_M: f32 = 1.0e-6;
 /// Most through-points per spline. Real guides and wireforms have tens of
 /// points; 4096 at the finest sensible spacing (1 mm) is 4 m of rail, more
 /// than any playfield holds. It bounds the spline build and the lints
-/// (DECISIONS.md, 4.1 fix task H round 2).
+/// (4.1 fix task H round 2).
 pub(super) const MAX_SPLINE_POINTS: usize = 4096;
 /// Farthest a spline through-point may lie from the origin (m). With
 /// [`guide_lint::MAX_SPLINE_LENGTH_M`] it keeps the guide lints' work linear
@@ -1071,12 +1071,12 @@ impl<'v> Checker<'v> {
         };
 
         // A wireform centerline whose speed nearly vanishes: a warning
-        // (#137; DECISIONS.md "2.1 — fix task W" known limit).
+        // (#137; known limit).
         if let Some(c) = near_cusp {
             self.warn(TABLE_FILE, p.clone(), wireform_lint::message(c));
         }
 
-        // Uneven through-point spacing: a warning (2.1 HUMAN_QUEUE item).
+        // Uneven through-point spacing: a warning (2.1 item).
         let spacing: Vec<f32> = through.windows(2).map(|w| w[0].distance(w[1])).collect();
         let (lo, hi) = spacing
             .iter()
@@ -1202,7 +1202,7 @@ impl<'v> Checker<'v> {
             // about 0.1 mm of the guide's own wall, or the guide is a long
             // coil whose clearance (lane) table ran out of budget. The physics
             // API cannot tell these apart, so the text covers both and names
-            // no location (4.1-H follow-ups (b), (c); DECISIONS.md 4.3).
+            // no location (4.1-H follow-ups (b), (c); 4.3).
             Some(GapLint::DoublesBack { t: None }) => self.warn(
                 TABLE_FILE,
                 p,
@@ -1273,7 +1273,7 @@ impl<'v> Checker<'v> {
                     f,
                     "backbox.collision_layer",
                     format!(
-                        "layer {} must be 4..=7 (layers 0-3 are the playfield, upper deck, wireform and subway; PLAN §5.5)",
+                        "layer {} must be 4..=7 (layers 0-3 are the playfield, upper deck, wireform and subway)",
                         bb.collision_layer
                     ),
                 );
@@ -1371,7 +1371,7 @@ mod tests {
         );
         assert_eq!(checker.errors[9_999].message, "unknown coil \"c0000x\"");
     }
-    /// SPEC §2.1 (#137): a wireform whose centerline nearly stops (61 mm
+    /// #137: a wireform whose centerline nearly stops (61 mm
     /// then 300 mm along one line) loads with one near-cusp warning at its
     /// own `splines[i]` path; the same points as a guide, or a wireform of
     /// equal steps, draw none. Warnings only: no error.

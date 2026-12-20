@@ -1,5 +1,5 @@
 //! KP-131 (issue #282), Independent Tester, black box: the stand-up target is
-//! a real collider (SPEC §7.4 REQ-VIS-001, REQ-VIS-006). A `standup_target`
+//! a real collider. A `standup_target`
 //! `[[mechs]]` entry is a static plastic box (thickness along the face normal
 //! u = (cos a, sin a, 0), length along side = (-sin a, cos a, 0), height
 //! along z, standing on `position`). A ball hits it and rebounds; its
@@ -8,7 +8,7 @@
 //! never moves; a ball on another layer does not touch it; hostile parameters
 //! are errors, never panics; everything is bit-deterministic.
 //!
-//! Operational readings (see docs/DECISIONS.md `## #282 tester`): "a tick of
+//! Operational readings: "a tick of
 //! the impact" is a tick up to and including the first one in which the
 //! ball's velocity along u is positive; the gap is the distance from the ball
 //! centre to the solid box minus the ball radius.
@@ -321,14 +321,14 @@ fn mm(x: f64) -> f64 {
 
 // ------------------------------------------------------------------ (a)
 
-/// REQ-VIS-001 (a): a steel ball fired at the face from the +u side at 0.3, 1
+/// A steel ball fired at the face from the +u side at 0.3, 1
 /// and 3 m/s, 0, 20 and 45 degrees off the normal, for four angles: the
 /// switch closes on a tick of the impact, the ball's velocity along u
 /// reverses, and its centre never gets nearer than radius - 0.1 mm to the
 /// box. Also the switch is closed on every tick whose gap is at most 0.1 mm
-/// (REQ-VIS-006: nothing passes through).
+/// (nothing passes through).
 #[test]
-fn req_vis_001_ball_hits_closes_switch_and_rebounds() {
+fn ball_hits_closes_switch_and_rebounds() {
     let mut bad = Vec::new();
     for angle in [0.0f32, 30.0, 90.0, 200.0] {
         let d = def(angle);
@@ -367,11 +367,11 @@ fn req_vis_001_ball_hits_closes_switch_and_rebounds() {
 
 // ------------------------------------------------------------------ (b)
 
-/// REQ-VIS-001 (b): a ball passing the target with at least two ball radii
+/// A ball passing the target with at least two ball radii
 /// of clearance (in front of the face, behind it, and past either end) never
 /// closes the switch and is not deflected.
 #[test]
-fn req_vis_001_ball_passing_with_clearance_never_closes() {
+fn ball_passing_with_clearance_never_closes() {
     let mut bad = Vec::new();
     for angle in [0.0f32, 30.0, 90.0, 200.0] {
         let d = def(angle);
@@ -415,11 +415,11 @@ fn req_vis_001_ball_passing_with_clearance_never_closes() {
 
 // ------------------------------------------------------------------ (c)
 
-/// REQ-VIS-001 (c): after the ball has left (three ticks without a touch) the
+/// After the ball has left (three ticks without a touch) the
 /// switch is open again, `edges()` reported exactly one closing and one
 /// opening edge for the touch, and the closed ticks are the touching ticks.
 #[test]
-fn req_vis_001_switch_opens_after_the_ball_leaves_with_one_edge_pair() {
+fn switch_opens_after_the_ball_leaves_with_one_edge_pair() {
     let mut bad = Vec::new();
     for angle in [0.0f32, 30.0, 90.0, 200.0] {
         let d = def(angle);
@@ -469,11 +469,11 @@ fn req_vis_001_switch_opens_after_the_ball_leaves_with_one_edge_pair() {
 
 // ------------------------------------------------------------------ (d)
 
-/// REQ-VIS-001 (d): the target never moves: `drop_target_down` is `None`, a
+/// The target never moves: `drop_target_down` is `None`, a
 /// mech set with no ball has its switch open and reports no edge on any tick,
 /// and firing a coil that is wired to it changes nothing.
 #[test]
-fn req_vis_001_target_is_static() {
+fn target_is_static() {
     let defaults = PhysicsDefaults::builtin();
     let mut spec = spec_of(&def(90.0));
     spec = spec.with_coil(CoilId(3));
@@ -498,12 +498,12 @@ fn req_vis_001_target_is_static() {
     }
 }
 
-/// REQ-VIS-001 (d): a ball bouncing off the target does not move it: the same
+/// A ball bouncing off the target does not move it: the same
 /// shot gives the same rebound whether or not a coil is wired and fired, and
 /// the target is never a drop target. `coil`, `threshold_speed_m_s` and
 /// `kick_speed_m_s` are ignored.
 #[test]
-fn req_vis_001_coil_and_speed_parameters_are_ignored() {
+fn coil_and_speed_parameters_are_ignored() {
     let plain = def(30.0);
     let mut noisy = def(30.0);
     noisy.coil = Some("coil".into());
@@ -529,11 +529,11 @@ fn req_vis_001_coil_and_speed_parameters_are_ignored() {
 
 // ------------------------------------------------------------------ (e)
 
-/// REQ-VIS-001 (e): layers: a layer-0 ball flies straight through a target on
+/// Layers: a layer-0 ball flies straight through a target on
 /// layer 1 and a layer-1 ball through a layer-0 target without closing the
 /// switch; a layer-1 ball on a layer-1 target closes it (positive control).
 #[test]
-fn req_vis_001_layers_separate_ball_and_target() {
+fn layers_separate_ball_and_target() {
     let head_on = |d: &MechDef, ball_layer: u8| {
         let bx = Bx::of(d);
         let t = bx.half[0];
@@ -629,12 +629,12 @@ fn probe_edges(d: &MechDef, margin_mm: f64) -> Vec<String> {
     bad
 }
 
-/// REQ-VIS-001 (f): with size overrides (length 40, height 20, thickness 8
+/// With size overrides (length 40, height 20, thickness 8
 /// and others) a ball aimed 1 mm inside the face's edge hits, one aimed two
 /// ball radii outside along side misses, and one arriving over the top at
 /// more than height + radius does not touch it.
 #[test]
-fn req_vis_001_size_overrides_set_the_box() {
+fn size_overrides_set_the_box() {
     let mut bad = Vec::new();
     for (l, h, t) in [
         (40.0f32, 20.0f32, 8.0f32),
@@ -709,11 +709,11 @@ fn req_vis_001_size_overrides_set_the_box() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001 (g): with no size overrides the box is 25 x 32 x 5 mm: balls
+/// With no size overrides the box is 25 x 32 x 5 mm: balls
 /// aimed at its length, thickness and height edges to within 0.5 mm hit
 /// inside the contact range and miss outside it.
 #[test]
-fn req_vis_001_defaults_are_25_by_32_by_5_mm() {
+fn defaults_are_25_by_32_by_5_mm() {
     let mut bad = Vec::new();
     for angle in [0.0f32, 30.0, 90.0, 200.0] {
         let d = def(angle);
@@ -728,13 +728,13 @@ fn req_vis_001_defaults_are_25_by_32_by_5_mm() {
 
 // ------------------------------------------------------------------ (h)
 
-/// REQ-VIS-001 (h), R11: non-finite, zero, negative and absurd (10 m)
+/// (h), R11: non-finite, zero, negative and absurd (10 m)
 /// `length`, `height` and `thickness`, and a non-finite `angle_deg`, are
 /// `Err(MechError::BadParameter)`; a non-finite `position` is an error
 /// (`BadParameter`, or `BadPosition` which the existing mech API uses for
 /// positions). None panics, and the failing mech's index is reported.
 #[test]
-fn req_vis_001_hostile_parameters_are_errors() {
+fn hostile_parameters_are_errors() {
     let defaults = PhysicsDefaults::builtin();
     let bad_values = [
         f32::NAN,
@@ -786,11 +786,11 @@ fn req_vis_001_hostile_parameters_are_errors() {
 
 // ------------------------------------------------------------------ (i)
 
-/// REQ-VIS-001 (i), R3: the same scenario twice (including one with gravity
+/// (i), R3: the same scenario twice (including one with gravity
 /// on a floor, a ball resting against the face) gives bit-identical ball
 /// states and switch histories.
 #[test]
-fn req_vis_001_scenarios_are_bit_deterministic() {
+fn scenarios_are_bit_deterministic() {
     for angle in [0.0f32, 37.0, 200.0] {
         let d = def(angle);
         let a = shot(&d, 1.7, 20.0, mm(3.0), R, 0, 500);

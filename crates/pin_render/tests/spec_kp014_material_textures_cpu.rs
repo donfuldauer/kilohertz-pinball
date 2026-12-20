@@ -1,7 +1,7 @@
 //! #94 KP-014 independent spec tests (CPU, GPU-free): the public shape of
 //! `pin_render::pbr::MaterialTextureSet` (normal, metallic-roughness and
-//! occlusion texture slots of the textured PBR material binding, REQ-VIS-004,
-//! docs/SPEC.md §7) and a reference model of the tangent-space normal decode
+//! occlusion texture slots of the textured PBR material binding) and a reference model of the
+//! tangent-space normal decode
 //! the brief specifies, property-tested here and used as the oracle of the GPU
 //! file `spec_kp014_material_textures_gpu.rs` (an identical copy lives there).
 //!
@@ -39,10 +39,10 @@ fn tilt_texel(deg: f64) -> [u8; 4] {
     ]
 }
 
-/// REQ-VIS-004 (API shape): `MaterialTextureSet::default()` has every image
+/// API shape: `MaterialTextureSet::default()` has every image
 /// `None`, `emissive_scale` 1, `normal_scale` 1 and `occlusion_strength` 1.
 #[test]
-fn req_vis_004_material_texture_set_default_values() {
+fn material_texture_set_default_values() {
     let d = MaterialTextureSet::default();
     assert!(d.base_color.is_none(), "base_color");
     assert!(d.emissive.is_none(), "emissive");
@@ -54,11 +54,11 @@ fn req_vis_004_material_texture_set_default_values() {
     assert_eq!(d.occlusion_strength.to_bits(), 1.0f32.to_bits());
 }
 
-/// REQ-VIS-004 (API shape): every field is public and holds a `TextureImage`
+/// API shape: every field is public and holds a `TextureImage`
 /// or an `f32`; the set is `Copy + Clone + Debug`, and struct-update syntax
 /// over `Default` keeps the defaults of the unnamed fields.
 #[test]
-fn req_vis_004_material_texture_set_shape() {
+fn material_texture_set_shape() {
     let px = [128u8, 128, 255, 255];
     let img = TextureImage {
         width: 1,
@@ -98,12 +98,12 @@ fn req_vis_004_material_texture_set_shape() {
     assert_eq!(partial.emissive_scale, 1.0);
 }
 
-/// REQ-VIS-004 (normal decode model, fixed points): byte 128 is exactly 0,
+/// Normal decode model, fixed points: byte 128 is exactly 0,
 /// 255 exactly 1, the identity texel (128, 128, 255) is +z, a zero-length
 /// vector falls back to +z, and the 8-bit 30-degree texel of brief item 1
 /// decodes within 1 degree of 30 degrees.
 #[test]
-fn req_vis_004_normal_decode_model_fixed_points() {
+fn normal_decode_model_fixed_points() {
     assert_eq!(decode_normal([128, 128, 255, 255], 1.0), [0.0, 0.0, 1.0]);
     assert_eq!(decode_normal([128, 128, 128, 255], 1.0), [0.0, 0.0, 1.0]);
     assert_eq!(decode_normal([128, 128, 0, 255], 1.0), [0.0, 0.0, 1.0]);
@@ -127,10 +127,10 @@ fn req_vis_004_normal_decode_model_fixed_points() {
 }
 
 proptest! {
-    /// REQ-VIS-004 (normal decode model): every texel and scale decodes to a
+    /// Normal decode model: every texel and scale decodes to a
     /// finite unit vector with z >= 0.
     #[test]
-    fn req_vis_004_normal_decode_is_unit(
+    fn normal_decode_is_unit(
         bx in any::<u8>(), by in any::<u8>(), bz in any::<u8>(), a in any::<u8>(),
         scale in 0.0f64..8.0,
     ) {
@@ -141,21 +141,21 @@ proptest! {
         prop_assert!(n[2] >= 0.0);
     }
 
-    /// REQ-VIS-004 (normal decode model): byte 128 in x or y gives exactly 0
+    /// Normal decode model: byte 128 in x or y gives exactly 0
     /// in that component, for any other bytes and scale.
     #[test]
-    fn req_vis_004_normal_decode_128_is_zero(
+    fn normal_decode_128_is_zero(
         b in any::<u8>(), bz in any::<u8>(), scale in 0.0f64..8.0,
     ) {
         prop_assert_eq!(decode_normal([128, b, bz, 255], scale)[0], 0.0);
         prop_assert_eq!(decode_normal([b, 128, bz, 255], scale)[1], 0.0);
     }
 
-    /// REQ-VIS-004 (normal decode model): the decoded x (y) component is
+    /// Normal decode model: the decoded x (y) component is
     /// monotone non-decreasing in the x (y) byte, and mirrored bytes give
     /// mirrored components (128 +- k, for k <= 127).
     #[test]
-    fn req_vis_004_normal_decode_monotone(
+    fn normal_decode_monotone(
         b0 in any::<u8>(), b1 in any::<u8>(), other in any::<u8>(), bz in any::<u8>(),
         scale in 0.01f64..8.0,
     ) {
@@ -174,10 +174,10 @@ proptest! {
         prop_assert!((p[0] + m[0]).abs() < 1e-12 && (p[2] - m[2]).abs() < 1e-12);
     }
 
-    /// REQ-VIS-004 (normal decode model): `normal_scale` multiplies the
+    /// Normal decode model: `normal_scale` multiplies the
     /// pre-normalisation x and y, so x/z and y/z scale exactly with it.
     #[test]
-    fn req_vis_004_normal_decode_scale_is_linear_in_xy_over_z(
+    fn normal_decode_scale_is_linear_in_xy_over_z(
         bx in any::<u8>(), by in any::<u8>(), bz in 129u8..=255, scale in 0.0f64..8.0,
     ) {
         let one = decode_normal([bx, by, bz, 255], 1.0);

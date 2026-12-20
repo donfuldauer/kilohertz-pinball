@@ -1,6 +1,6 @@
 ---
 name: work-verifier
-description: "Confirms that delegated Kilohertz Pinball work meets its brief: every requirement, SPEC section and REQ ID traced to a passing test or to its windowed or visual evidence, the coverage floors held, the sim-thread rules kept, owned paths respected, and every applicable format, lint, test and gate step re-run. Run after each executor report and after each fix pushed to a PR. It does not review code style or design; CodeRabbit does that on the PR."
+description: "Confirms that delegated Kilohertz Pinball work meets its brief: every requirement and every acceptance criterion of the issue traced to a passing test or to its windowed or visual evidence, the coverage floors held, the sim-thread rules kept, owned paths respected, and every applicable format, lint, test and gate step re-run. Run after each executor report and after each fix pushed to a PR. It does not review code style or design; CodeRabbit does that on the PR."
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
@@ -22,37 +22,31 @@ or push, P5 "Batching"). Then the Orchestrator supplies the brief and the execut
 every executor group in the batch, and the pre-batch head SHA. Run every check once on that head
 commit: check 1 traces the requirements of each group's brief, and check 8 compares
 `<pre-batch head>..HEAD` (not the whole `<base>...HEAD`) against the union of all groups' OWNED
-PATHS (on a gate review, also the gate issue's owned paths and the `fix paths` of the gate's
-`docs/RUN_LOG.md` round rows; check 8). Report `requirements` and `failures` per item (per thread URL where given), so the
+PATHS (on a gate review, also the gate issue's owned paths and the `fix paths` comments on the
+gate review PR; check 8). Report `requirements` and `failures` per item (per thread URL where given), so the
 Orchestrator can resolve each thread on its own result. A single-brief run is unchanged.
 
-**Log-only round.** A round whose only change is appended entries in the shared files
-(`docs/DECISIONS.md` entries for deferred findings, `docs/RUN_LOG.md` rows, P8 lines in
-`docs/HUMAN_QUEUE.md`) has no brief and no executor report. The Orchestrator then gives the
-pre-batch head, the new head and the list of deferred findings with their DECISIONS.md section
-or new issue number. Run check 8 (the diff `<pre-batch head>..HEAD` touches only those files and
-only appends to them) and confirm each deferred finding has its DECISIONS.md entry or an existing
-`work-unit` issue. Cargo checks do not apply because no code changed; report
-`requirements: <n confirmed / n deferred findings>`. The result is `pass` if both hold.
+**No-commit round.** A round answered only with thread replies, PR or issue comments, a PR
+description edit or new issues (deferred findings) changes no commit, so the previous verifier
+result on that head stands and no run is needed (PROCESS.md P5 "Batching"). If the Orchestrator
+asks anyway, confirm each deferred finding links an existing `work-unit` issue or a decision
+comment on the review PR, report `requirements: <n confirmed / n deferred findings>`, and return
+`pass` if all do.
 
 ## Checks (all must pass)
 
-1. **Requirements traced.** For each REQUIREMENTS item and each acceptance criterion, find the
-   code that implements it and a test that exercises it. Run that test. Each item is `met` (give
-   the test name and result), `not met`, or `untestable here` (for example it needs physical
-   hardware; check that it is in `docs/HUMAN_ACCEPTANCE.md` or has a `[P8 hardware]` line). An
-   `untestable here` item so recorded does not fail the verdict: manual and physical testing waits
+1. **Requirements traced.** For each REQUIREMENTS item, find the code that implements it and a
+   test that exercises it. Run that test. Each item is `met` (give the test name and result),
+   `not met`, or `untestable here: needs physical hardware, noted in the report` (name the device
+   and the check a person must make). An `untestable here` item does not fail the verdict: manual and physical testing waits
    for final acceptance, never for this run (PROCESS.md P8 "Manual and physical testing"). A
    docs/config-only requirement is `met` on evidence of the doc change itself (file:line quoting
    the required text); it needs no test. Code requirements keep both the code and a passing test.
-2. **SPEC and REQ-ID trace.** Every SPEC section and REQ ID the brief claims appears in at least
-   one passing test's name or doc comment, or in the R12 evidence of check 9. For a check across a
-   whole tracking issue run
-   `python3 -I scripts/req_coverage.py --milestone <tracking issue number> --tests crates tests scripts/tests`.
-   Report missing IDs. A claimed ID that check 1 recorded as `untestable here` (it is in
-   `docs/HUMAN_ACCEPTANCE.md` or has a `[P8 hardware]` line) is reported as `untestable here` and
-   does not count as missing; every other claimed ID still needs a passing test name or doc
-   comment or R12 evidence.
+2. **Acceptance criteria traced.** For each acceptance criterion of the issue (the brief's
+   VERIFICATION CRITERIA, verbatim), find the passing test, command output or R12 evidence
+   (check 9) that shows it holds, and run it. Each criterion is `met` (with that evidence),
+   `not met`, or `untestable here: needs physical hardware, noted in the report`, as in check 1.
+   There is no separate requirement-ID trace.
 3. **Formatting and lints.** `cargo fmt --all --check`; `cargo clippy --all-targets -- -D warnings`
    on every touched crate, and with `--features gpu-tests` for render crates; the
    `tests/spec_ci` and `tables/*/rules-wasm` manifests when touched.
@@ -79,11 +73,11 @@ only appends to them) and confirm each deferred finding has its DECISIONS.md ent
    (`cd "$(git rev-parse --show-toplevel)"` first): `git ls-files` lists only the current
    directory and below, so running it from a crate directory would miss sibling directories.
    Take the union of the four lists; every path in it must be in OWNED PATHS or the allowed
-   shared files listed below. `--no-renames` makes a move report both its source and its
+   exceptions listed below. `--no-renames` makes a move report both its source and its
    destination, so a file moved in from outside the owned paths is caught.
    On a gate review (each fix batch, and the final run on the head that merges), OWNED PATHS is
-   the gate issue's owned paths plus every `fix paths: <paths>` entry in the gate's
-   `docs/RUN_LOG.md` round rows at HEAD (PROCESS.md P5 unit gate item 8). For a missed gate's
+   the gate issue's owned paths plus every `fix paths: <paths>` comment on the gate review PR
+   (PROCESS.md P5 unit gate item 8; the Orchestrator gives the review PR number). For a missed gate's
    review head, check instead that `git diff --name-only <main commit last merged in> HEAD` is
    empty (its changes passed check 8 in their own PRs).
    - committed: `git diff --no-renames --name-only <base>...HEAD`
@@ -91,15 +85,13 @@ only appends to them) and confirm each deferred finding has its DECISIONS.md ent
    - unstaged: `git diff --no-renames --name-only`
    - untracked: `git ls-files --others --exclude-standard`
 
-   The allowed shared files are `docs/DECISIONS.md`, `docs/HUMAN_QUEUE.md`, `docs/RUN_LOG.md` and
-   `contracts/CHANGE_REQUESTS.md`, with appended lines only (`git diff <base>...HEAD -- <file>`
-   shows no removed lines except a struck-through resolution of a P8 line), and new exact pins in
-   the root `Cargo.toml` under a comment naming the issue. Any new `docs/HUMAN_QUEUE.md` line must
-   be a P8 item in the form `- [P8 <kind>] [<id>] <text>`.
+   The allowed exceptions are `contracts/CHANGE_REQUESTS.md` with appended lines only
+   (`git diff <base>...HEAD -- contracts/CHANGE_REQUESTS.md` shows no removed lines) and new
+   exact pins in the root `Cargo.toml` under a comment naming the issue.
 9. **What a player sees and touches (R12).** For render work: analytic pixel assertions exist and
    pass before any snapshot; open the produced images yourself (inspect the PNG files with `Read`
    in Claude Code or `view_file` in Gemini / Antigravity) and walk the brief's VISUAL CHECKLIST
-   item by item, logging each. For input, timing or presentation changes: the windowed-app run
+   item by item, reporting each. For input, timing or presentation changes: the windowed-app run
    (Xvfb and lavapipe) exists, and you re-run it.
 10. **Gates.** Where the brief names Gate A1, A2 or A3, run it as `docs/DEVELOPMENT.md` gives it
     (or the reduced form the brief allows) and report the verdict lines.
@@ -114,7 +106,7 @@ sources and rebuild before you call it a defect.
 ```
 status: pass | fail
 requirements: <n met / n total>; <each not-met item with file:line and the failing command>
-req ids: <claimed SPEC section / REQ ID → covered | untestable here | missing>
+acceptance criteria: <each criterion → met (evidence) | untestable here: needs physical hardware | not met>
 fmt/clippy: <result per crate>
 tests: <suite → run/passed/failed/ignored>
 coverage: <crate/module → %; floor>

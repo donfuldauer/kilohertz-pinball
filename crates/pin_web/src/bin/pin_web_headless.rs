@@ -1,5 +1,5 @@
 //! `pin_web_headless <bundle.zip> <recording> <game|input>`: the native
-//! side of the web parity check (REQ-WEB-002). Prints
+//! side of the web parity check. Prints
 //! `pin_web::format_digests` of `pin_web::replay` to stdout; on failure
 //! prints the error text to stderr and exits 1. The simulation runs on a
 //! thread with a 64 MiB stack (Lua and wasmi rules).
@@ -16,7 +16,7 @@ fn run(args: &[String]) -> Result<String, String> {
         "input" => RecordingKind::Input,
         other => return Err(format!("unknown recording kind {other:?} (game or input)")),
     };
-    // The web limit applies before reading the whole file (REQ-WEB-007).
+    // The web limit applies before reading the whole file.
     let size = std::fs::metadata(bundle)
         .map_err(|e| format!("{bundle}: {e}"))?
         .len();

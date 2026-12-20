@@ -1,10 +1,10 @@
 //! KP-131 (issue #282), Independent Tester, black box. A `[[mechs]]` entry of
 //! kind `standup_target` is drawn by the generator from the same parameters
-//! as its collider (SPEC §7.4 REQ-VIS-001): the moving node
+//! as its collider: the moving node
 //! `mech:<id>.face` has the collider box as its bounds (0.1 mm), every
 //! vertex of the mech lies within 0.5 mm of the box or is flush, the vertex
 //! count is within `MAX_MECH_VERTICES`, the bundle loads and a `MechSet` can
-//! be built from it; the stand-up keeps its `[[mechs]]` slot (REQ-VIS-002);
+//! be built from it; the stand-up keeps its `[[mechs]]` slot;
 //! hostile parameters are generator errors naming `mechs[i]` (R11); tables
 //! without a stand-up are unchanged (sim neutrality).
 
@@ -68,12 +68,12 @@ fn sweep() -> (Vec<MechDef>, pin_tablegen::layout::GeneratedTable) {
 
 // ------------------------------------------------------------------ (a)(b)
 
-/// REQ-VIS-001 (a), (b): `mech:<id>.face` exists exactly once per stand-up,
+/// (a), (b): `mech:<id>.face` exists exactly once per stand-up,
 /// and its vertex bounds equal the collider box on all six faces within
 /// 0.1 mm, for every angle and size of the sweep (defaults 25 x 32 x 5 mm
 /// included).
 #[test]
-fn req_vis_001_face_node_once_and_bounds_equal_collider() {
+fn face_node_once_and_bounds_equal_collider() {
     let (defs, g) = sweep();
     let (_b, _t, scene) = bundle_of(&g, "faces");
     let mut bad = Vec::new();
@@ -95,10 +95,10 @@ fn req_vis_001_face_node_once_and_bounds_equal_collider() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001: the defaults of the face are the `[mechs.drop_target]`
+/// The defaults of the face are the `[mechs.drop_target]`
 /// values 25 x 32 x 5 mm (checked against literals, not the helper).
 #[test]
-fn req_vis_001_default_face_is_25_by_32_by_5_mm() {
+fn default_face_is_25_by_32_by_5_mm() {
     let g = gen_ok(&layout(), &base_table());
     assert_eq!(g.table.mechs[1].kind, MechKind::StandupTarget);
     assert!(g.table.mechs[1].length.is_none(), "fixture uses defaults");
@@ -122,11 +122,11 @@ fn req_vis_001_default_face_is_25_by_32_by_5_mm() {
 
 // ------------------------------------------------------------------ (c)
 
-/// REQ-VIS-001 (c), REQ-VIS-006: every vertex of every node of the mech
+/// Every vertex of every node of the mech
 /// (`mech:<id>.*`, `visual:mech:<id>`, `visual:mech:<id>#*`) is within
 /// 0.5 mm of the collider box or flush with the playfield.
 #[test]
-fn req_vis_006_every_vertex_of_the_mech_is_on_the_box_or_flush() {
+fn every_vertex_of_the_mech_is_on_the_box_or_flush() {
     let (defs, g) = sweep();
     let (_b, _t, scene) = bundle_of(&g, "tol");
     let mut bad = Vec::new();
@@ -153,11 +153,11 @@ fn req_vis_006_every_vertex_of_the_mech_is_on_the_box_or_flush() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// REQ-VIS-001: the face is the only part named `mech:<id>.*` (the moving and
+/// The face is the only part named `mech:<id>.*` (the moving and
 /// contact part) and the base, if any, is a static `visual:mech:<id>#...`
 /// node; nothing else carries the mech's name.
 #[test]
-fn req_vis_001_only_face_and_static_details_carry_the_mech_name() {
+fn only_face_and_static_details_carry_the_mech_name() {
     let (defs, g) = sweep();
     let (_b, _t, scene) = bundle_of(&g, "names");
     for d in &defs {
@@ -171,9 +171,9 @@ fn req_vis_001_only_face_and_static_details_carry_the_mech_name() {
 
 // ------------------------------------------------------------------ (d)
 
-/// REQ-VIS-001 (d): at most `MAX_MECH_VERTICES` vertices per mech.
+/// At most `MAX_MECH_VERTICES` vertices per mech.
 #[test]
-fn req_vis_001_vertex_count_within_budget() {
+fn vertex_count_within_budget() {
     let (defs, g) = sweep();
     let (_b, _t, scene) = bundle_of(&g, "budget");
     for d in &defs {
@@ -189,10 +189,10 @@ fn req_vis_001_vertex_count_within_budget() {
 
 // ------------------------------------------------------------------ (e)
 
-/// REQ-VIS-001 (e): the generated bundle loads with `load_table`, keeps every
+/// The generated bundle loads with `load_table`, keeps every
 /// stand-up def, and a `MechSet` can be built from the mech defs.
 #[test]
-fn req_vis_001_bundle_loads_and_mechset_builds() {
+fn bundle_loads_and_mechset_builds() {
     let (defs, g) = sweep();
     let (_b, table, _scene) = bundle_of(&g, "load");
     let loaded = &table.manifest.mechs;
@@ -214,11 +214,11 @@ fn req_vis_001_bundle_loads_and_mechset_builds() {
 
 // ------------------------------------------------------------------ slots
 
-/// REQ-VIS-002: the generated `table.toml` keeps `[[mechs]]` order, so the
+/// The generated `table.toml` keeps `[[mechs]]` order, so the
 /// stand-up between a bumper and a sling is slot 1; the in-memory manifest
 /// and the text agree.
 #[test]
-fn req_vis_002_mech_order_is_preserved_in_the_output() {
+fn mech_order_is_preserved_in_the_output() {
     let g = generated();
     let ids: Vec<&str> = g.table.mechs.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["bumper_1", "standup_1", "sling_1"]);
@@ -237,9 +237,9 @@ fn req_vis_002_mech_order_is_preserved_in_the_output() {
     assert!(a < b && b < c, "text order {a} {b} {c}");
 }
 
-/// REQ-VIS-002: the sweep keeps its 21 stand-ups in input order.
+/// The sweep keeps its 21 stand-ups in input order.
 #[test]
-fn req_vis_002_sweep_order_is_preserved() {
+fn sweep_order_is_preserved() {
     let (defs, g) = sweep();
     let want: Vec<&str> = defs.iter().map(|d| d.id.as_str()).collect();
     let got: Vec<&str> = g.table.mechs.iter().map(|d| d.id.as_str()).collect();
@@ -248,11 +248,11 @@ fn req_vis_002_sweep_order_is_preserved() {
 
 // ------------------------------------------------------------------ hostile
 
-/// REQ-VIS-001, R11: non-finite, zero, negative and absurd (10 m) sizes and
+/// R11: non-finite, zero, negative and absurd (10 m) sizes and
 /// non-finite position or angle are `GenError`s naming `mechs[1]`, never a
 /// panic.
 #[test]
-fn req_vis_001_hostile_parameters_are_generator_errors_naming_the_mech() {
+fn hostile_parameters_are_generator_errors_naming_the_mech() {
     let mut cases: Vec<Case> = Vec::new();
     for v in [
         f32::NAN,
@@ -328,10 +328,10 @@ fn shipped(name: &str) -> (pin_core::schema::LayoutManifest, TableManifest) {
     )
 }
 
-/// REQ-VIS-001 (sim neutrality): no shipped table contains a stand-up, and
+/// Sim neutrality: no shipped table contains a stand-up, and
 /// each generates deterministically.
 #[test]
-fn req_vis_001_no_shipped_table_has_a_standup_target() {
+fn no_shipped_table_has_a_standup_target() {
     for name in SHIPPED {
         let (l, t) = shipped(name);
         assert!(
@@ -349,12 +349,12 @@ fn req_vis_001_no_shipped_table_has_a_standup_target() {
     }
 }
 
-/// REQ-VIS-001 (sim neutrality): the Feature Lab `playfield.glb` has the
+/// Sim neutrality: the Feature Lab `playfield.glb` has the
 /// length and FNV-1a-64 pinned for both the original and hanging gates
 /// (the `pin_tablegen build` output, which maps the playfield art since
 /// KP-028 (#109): `generate_with_art`).
 #[test]
-fn req_vis_001_feature_lab_playfield_matches_the_pinned_digest() {
+fn feature_lab_playfield_matches_the_pinned_digest() {
     let (l, mut t) = shipped("feature_lab");
     // The pinned build includes the backbox entrance cup on layer zero.
     let source = shipped_dir("feature_lab").join("backbox_layout.toml");
@@ -403,11 +403,11 @@ fn without_nodes_of(scene: &GltfScene, id: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// REQ-VIS-001 (sim neutrality): adding a stand-up changes no other node:
+/// Sim neutrality: adding a stand-up changes no other node:
 /// every other primitive of the fixture (and every other `[[mechs]]` entry
 /// of `table.toml`) is identical to the table without it.
 #[test]
-fn req_vis_001_a_standup_changes_no_other_node() {
+fn a_standup_changes_no_other_node() {
     let with = generated();
     let mut t = base_table();
     t.mechs.retain(|m| m.id != "standup_1");
@@ -431,10 +431,10 @@ fn req_vis_001_a_standup_changes_no_other_node() {
     assert!(s1.meshes.len() > s2.meshes.len());
 }
 
-/// REQ-VIS-001: a target switch with a position and no stand-up mech is not
+/// A target switch with a position and no stand-up mech is not
 /// drawn (the generator adds no node for it).
 #[test]
-fn req_vis_001_plain_target_switch_is_not_drawn() {
+fn plain_target_switch_is_not_drawn() {
     let mut t = base_table();
     t.mechs.retain(|m| m.id != "standup_1");
     let g = gen_ok(&layout(), &t);

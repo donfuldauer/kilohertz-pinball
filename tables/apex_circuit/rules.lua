@@ -13,7 +13,7 @@
 -- ms after the press) the auto-plunger coil is pulsed for PLUNGE_PULSE ms,
 -- just long enough to pull the rod fully back, so it lets go before the ball
 -- rolls back after it and strikes it once, at full speed, at the end of its
--- stroke (docs/DECISIONS.md "#118 KP-037 — Autoplunger single strike"; the
+-- stroke (#118 KP-037, the autoplunger single strike; the
 -- old 300 ms pulse let go while the ball was rolling back onto the rod and
 -- struck it twice). Ball 2
 -- of every game is the ceramic Powerball, balls 1 and 3 are steel. A ball
@@ -34,7 +34,7 @@
 -- * Powerball Mania: the detector opto closes with no eddy-sensor edge
 --   within 30 ms (a non-conductive ball: the Powerball) -> `powerball_mania`,
 --   x2 scoring until the ball drains. Total multiplier capped at 10.
--- * Apex Magnet (REQ-TBL-002): armed only while Overdrive Ready is lit, and
+-- * Apex Magnet: armed only while Overdrive Ready is lit, and
 --   then shown by its own insert `magnet_lamp`. Armed, a ball closing the
 --   lock-lane opto gets a 40 ms magnet pulse that helps it into the lock
 --   scoop. The magnet is in front of the scoop, off the plunge path; the

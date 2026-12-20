@@ -1,5 +1,5 @@
-//! Independent spec tests for issue #132 (KP-051), GPU-free: SPEC Subphase 5.3 (dual-mode
-//! score display) and Subphase 4.6 / D32 (fonts and scene persist placeholders from the bundle).
+//! Independent spec tests for issue #132 (KP-051), GPU-free: (dual-mode
+//! score display) and Subphase 4.6 / (fonts and scene persist placeholders from the bundle).
 //!
 //! Written from the brief alone (black box): `PersistValues`, `expand_text_with`, bundle fonts
 //! through `DisplayFonts` / `compose_with`, and the scripted Apex Circuit bonus and jackpot
@@ -332,7 +332,7 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------------------
-// D32: bundle fonts replace the DMD font (analytic pixel test first, R12 / D30)
+// bundle fonts replace the DMD font (analytic pixel test first, R12)
 // ---------------------------------------------------------------------------------------
 
 fn font_with_solid(layout: &BitmapFont, ch: char) -> BitmapFont {

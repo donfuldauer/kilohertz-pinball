@@ -1,4 +1,4 @@
-//! Regressions for the 4.1 review round 2 hardening (fix task 4.1-H, D25):
+//! Regressions for the 4.1 review round 2 hardening (fix task 4.1-H):
 //! N-a Zip64 entry count and the in-memory archive cap, N-b the
 //! archive-level ratio rule, N-c the per-image decode budget, N-d glTF
 //! buffers charged and capped by the bytes actually read.
@@ -423,7 +423,7 @@ fn nc_icc_profile_bomb_is_bounded_in_the_header_phase() {
     // buffers now get IMAGE_HEADER_ALLOC (4 MiB) while the header is read, so
     // the profile stops inflating at 4 MiB and is dropped (the PNG decoder
     // treats an ancillary chunk over its limit as absent); the pixels load.
-    // (Peak memory is measured outside the test suite, see DECISIONS.md.)
+    // (Peak memory is measured outside the test suite.)
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut z, &vec![0u8; 8 << 20]).unwrap();
     let mut iccp = b"icc\0\0".to_vec();

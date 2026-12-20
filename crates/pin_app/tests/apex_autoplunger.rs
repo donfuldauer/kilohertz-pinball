@@ -1,4 +1,4 @@
-//! #118 KP-037 (deliverable 4, REQ-TBL-002, SPEC Appendix F.1 item 4): the
+//! #118 KP-037 (deliverable 4): the
 //! Apex Circuit autoplunger and the plunge path.
 //!
 //! * The rod strikes the ball exactly once on every launch (balls 1..3 of
@@ -219,8 +219,7 @@ fn launches(bundle: &Path, old_pulse: Option<u32>) -> Vec<Launch> {
 
 /// Deliverable 4: with the shipped rules the rod strikes every ball exactly
 /// once (102 launches, steel and the Powerball) and every ball reaches the
-/// top of the table (the plunge feeds the top lanes and the left orbit,
-/// Appendix F.1 item 4).
+/// top of the table (the plunge feeds the top lanes and the left orbit).
 #[test]
 fn autoplunger_strikes_every_ball_exactly_once() {
     let ls = launches(&variant(None, false), None);
@@ -270,7 +269,7 @@ fn old_300_ms_pulse_strikes_twice() {
     );
 }
 
-/// REQ-TBL-002, Appendix F.1 item 4: across every launch the rules never
+/// Across every launch the rules never
 /// energise the magnet, and the plunged ball's speed profile equals the one
 /// with the magnet's strength scaled by 1e-6 within 0.1 %.
 #[test]

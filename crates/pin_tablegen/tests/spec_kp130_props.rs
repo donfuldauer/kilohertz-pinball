@@ -1,4 +1,4 @@
-//! REQ-VIS-001 / REQ-VIS-002 (SPEC §7.4, issue #281, KP-130), Independent
+//! (issue #281, KP-130), Independent
 //! Tester. O5: properties and robustness. Random wall counts, mech
 //! placements and collider-name sets: generation is deterministic and
 //! clean; the diverter-at-rest invariants hold for random ribbons; the
@@ -37,11 +37,11 @@ fn kind_of(b: bool) -> MechKind {
 proptest! {
     #![proptest_config(cfg())]
 
-    /// REQ-VIS-001: any wall count, any bound wall(s), either kind:
+    /// Any wall count, any bound wall(s), either kind:
     /// identical glb bytes twice, one moving node per bound wall, no static
     /// drawing of it, and a clean validator report.
     #[test]
-    fn req_vis_001_generation_is_deterministic_and_clean(
+    fn generation_is_deterministic_and_clean(
         n in 3usize..16,
         picks in proptest::collection::vec((any::<u8>(), any::<bool>()), 1..4),
     ) {
@@ -71,10 +71,10 @@ proptest! {
         prop_assert!(f.is_empty(), "{}", dump(&f));
     }
 
-    /// REQ-VIS-002 / REQ-VIS-006: the diverter-at-rest invariants for random
+    /// The diverter-at-rest invariants for random
     /// ribbons and random subsets of `{id, id.on, id.off}`.
     #[test]
-    fn req_vis_002_diverter_rest_invariants(
+    fn diverter_rest_invariants(
         mask in 0u8..8,
         ang in 0.0f64..180.0,
         cx in 80.0f64..400.0,
@@ -136,11 +136,11 @@ impl Rng {
     }
 }
 
-/// R11 (REQ-VIS-001): 200 mutations of the glb of a table with a gate- and
+/// R11: 200 mutations of the glb of a table with a gate- and
 /// a diverter-bound wall: the loader, `validate_visuals` and
 /// `validate_bundle` return Ok or Err and never panic.
 #[test]
-fn req_vis_001_mutated_glb_never_panics() {
+fn mutated_glb_never_panics() {
     let g = gen_n(
         8,
         vec![

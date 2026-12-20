@@ -1,4 +1,4 @@
-//! KP-007 (#87) independent spec tests, REQ-FEEL-002 (SPEC §7.4a): the
+//! KP-007 (#87) independent spec tests: the
 //! physics checks that showed the solver correct, kept as regressions on
 //! the shipped defaults:
 //! (a) deck acceleration of a rolling ball within 0.1 % of
@@ -88,11 +88,11 @@ fn slip(b: &Ball) -> Vec3 {
 
 // --- (a) deck acceleration --------------------------------------------------
 
-/// REQ-FEEL-002 (a): a ball rolling without slipping down the 6.5° deck
+/// A ball rolling without slipping down the 6.5° deck
 /// accelerates within 0.1 % of 5/7·g·(sin θ − c cos θ), c the shipped
 /// `rolling_resistance`, measured over more than 1 m of travel.
 #[test]
-fn req_feel_002_a_deck_acceleration_of_rolling_ball() {
+fn a_deck_acceleration_of_rolling_ball() {
     let c = f64::from(shipped().rolling_resistance);
     let th = pitch_rad();
     let want = 5.0 / 7.0 * G * (libm::sin(th) - c * libm::cos(th));
@@ -122,7 +122,7 @@ fn req_feel_002_a_deck_acceleration_of_rolling_ball() {
     let a = (end.1 - start.1) / (end.0 - start.0);
     let rel = (a - want) / want;
     println!(
-        "REQ-FEEL-002 (a): a = {a:.6} m/s² over {:.3} m, want {want:.6} (rel {rel:+.2e}), max slip {max_slip:.2e} m/s",
+        "a: a = {a:.6} m/s² over {:.3} m, want {want:.6} (rel {rel:+.2e}), max slip {max_slip:.2e} m/s",
         end.2 - start.2
     );
     assert!(rel.abs() <= 1.0e-3, "deck acceleration {a} vs {want}");
@@ -130,12 +130,12 @@ fn req_feel_002_a_deck_acceleration_of_rolling_ball() {
 
 // --- (b) slide-to-roll time ---------------------------------------------------
 
-/// REQ-FEEL-002 (b): a ball launched sliding without spin across the 6.5°
+/// A ball launched sliding without spin across the 6.5°
 /// deck (along x, level, so the downhill pull does not lie along the
 /// launch) starts rolling within 5 % of 2v/(7 μ g cos θ), μ the steel–wood
 /// pair friction, for 0.5, 1 and 2 m/s.
 #[test]
-fn req_feel_002_b_slide_to_roll_time() {
+fn b_slide_to_roll_time() {
     let d = PhysicsDefaults::builtin();
     let mu = f64::from(
         d.material_pair(Material::Steel, Material::Wood)
@@ -172,7 +172,7 @@ fn req_feel_002_b_slide_to_roll_time() {
         let t = t_roll.expect("ball starts rolling");
         let rel = (t - want) / want;
         println!(
-            "REQ-FEEL-002 (b): v0 {v0} m/s: slide-to-roll {:.2} ms, want {:.2} ms (rel {rel:+.3})",
+            "b: v0 {v0} m/s: slide-to-roll {:.2} ms, want {:.2} ms (rel {rel:+.3})",
             t * 1.0e3,
             want * 1.0e3
         );
@@ -190,12 +190,12 @@ fn req_feel_002_b_slide_to_roll_time() {
 
 const APPROACH: [f32; 5] = [0.1, 0.5, 1.0, 2.0, 5.0];
 
-/// REQ-FEEL-002 (c): a standard steel ball meeting a static surface head-on
+/// A standard steel ball meeting a static surface head-on
 /// (no gravity, no spin) at 0.1, 0.5, 1, 2 and 5 m/s rebounds with the
 /// pair-table restitution ±0.005: steel–wood (the playfield drop),
 /// steel–steel and steel–plastic.
 #[test]
-fn req_feel_002_c_normal_restitution_matches_pair_table() {
+fn c_normal_restitution_matches_pair_table() {
     let d = PhysicsDefaults::builtin();
     let mut out = Vec::new();
     for m in [Material::Wood, Material::Steel, Material::Plastic] {
@@ -219,7 +219,7 @@ fn req_feel_002_c_normal_restitution_matches_pair_table() {
             });
             let b = solver.ball(h).expect("ball");
             let got = b.velocity.z / u;
-            println!("REQ-FEEL-002 (c): steel–{m:?} u {u} m/s: e {got:.5} (table {e})");
+            println!("c: steel–{m:?} u {u} m/s: e {got:.5} (table {e})");
             assert!(bounced >= 5, "steel–{m:?} u {u}: no rebound");
             assert!(
                 b.velocity.x == 0.0 && b.velocity.y == 0.0,
@@ -233,11 +233,11 @@ fn req_feel_002_c_normal_restitution_matches_pair_table() {
     assert!(out.is_empty(), "restitution off the pair table: {out:?}");
 }
 
-/// REQ-FEEL-002 (c): two standard steel balls meeting head-on (no gravity)
+/// Two standard steel balls meeting head-on (no gravity)
 /// at a closing speed of 0.1–5 m/s separate with the steel ball-on-ball
 /// restitution ±0.005.
 #[test]
-fn req_feel_002_c_ball_ball_restitution_matches_pair_table() {
+fn c_ball_ball_restitution_matches_pair_table() {
     // Two balls use the ball-on-ball table (two hardened balls), not the
     // steel–steel material pair of a ball on a wire or guide.
     let e = BallSolverConfig::from_defaults(&PhysicsDefaults::builtin())
@@ -271,7 +271,7 @@ fn req_feel_002_c_ball_ball_restitution_matches_pair_table() {
             solver.ball(b).unwrap().velocity.x,
         );
         let got = (vb - va) / u;
-        println!("REQ-FEEL-002 (c): ball–ball u {u} m/s: e {got:.5} (table {e})");
+        println!("c: ball–ball u {u} m/s: e {got:.5} (table {e})");
         if (got - e).abs() > 0.005 {
             out.push(format!("u {u}: {got} vs {e}"));
         }
@@ -319,12 +319,12 @@ fn flipper_scene(cfg: &FlipperConfig, gravity: Vec3) -> Scene {
     s
 }
 
-/// REQ-FEEL-002 (d): balls dropped and thrown on de-energised flippers (on
+/// Balls dropped and thrown on de-energised flippers (on
 /// the 6.5° deck: onto the bat from above, against its upper side into the
 /// rest stop, against its lower side knocking it up to the EOS stop) never
 /// gain energy between ticks beyond 1e-6 J.
 #[test]
-fn req_feel_002_d_no_passive_energy_gain_deenergised_flipper() {
+fn d_no_passive_energy_gain_deenergised_flipper() {
     let cfg = left_cfg([0.0, 0.0, 0.0]);
     let inertia = shipped().flipper_inertia;
     let g = common::table_gravity(Quat::IDENTITY);
@@ -340,7 +340,7 @@ fn req_feel_002_d_no_passive_energy_gain_deenergised_flipper() {
             .add_ball(common::ball(p, Vec3::ZERO))
             .expect("ball");
         let gain = max_energy_gain(&mut s, g, inertia, 1500);
-        println!("REQ-FEEL-002 (d): drop at f {f}: max gain {gain:.3e} J");
+        println!("d: drop at f {f}: max gain {gain:.3e} J");
         if gain > 1.0e-6 {
             out.push(format!("drop f {f}: {gain:e} J"));
         }
@@ -354,7 +354,7 @@ fn req_feel_002_d_no_passive_energy_gain_deenergised_flipper() {
             let p = touching_position(&s.set, &cfg, 0.6 * L, side, 0.010);
             s.solver.add_ball(common::ball(p, side * -u)).expect("ball");
             let gain = max_energy_gain(&mut s, g, inertia, 1500);
-            println!("REQ-FEEL-002 (d): {name} side u {u}: max gain {gain:.3e} J");
+            println!("d: {name} side u {u}: max gain {gain:.3e} J");
             if gain > 1.0e-6 {
                 out.push(format!("{name} u {u}: {gain:e} J"));
             }
@@ -363,12 +363,12 @@ fn req_feel_002_d_no_passive_energy_gain_deenergised_flipper() {
     assert!(out.is_empty(), "passive energy gain: {out:?}");
 }
 
-/// REQ-FEEL-002 (d): a flipper raised and held, then released, falls back
+/// A flipper raised and held, then released, falls back
 /// onto a ball resting on a level deck in its path; from the release on the
 /// total energy (with the drive's work counted) never increases between
 /// ticks beyond 1e-6 J.
 #[test]
-fn req_feel_002_d_no_passive_energy_gain_released_flipper_on_resting_ball() {
+fn d_no_passive_energy_gain_released_flipper_on_resting_ball() {
     let cfg = left_cfg([0.0, 0.0, 0.0]);
     let inertia = shipped().flipper_inertia;
     let g = v(0.0, 0.0, -9.81);
@@ -419,9 +419,7 @@ fn req_feel_002_d_no_passive_energy_gain_released_flipper_on_resting_ball() {
             }
             e_prev = e;
         }
-        println!(
-            "REQ-FEEL-002 (d): release onto ball at {along}·L: hit {hit}, max gain {worst:.3e} J"
-        );
+        println!("d: release onto ball at {along}·L: hit {hit}, max gain {worst:.3e} J");
         assert!(hit, "the falling bat reaches the ball");
         if worst > 1.0e-6 {
             out.push(format!("{along}·L: {worst:e} J"));
@@ -443,7 +441,7 @@ impl ExternalForce for SubstepProbe {
     }
 }
 
-/// REQ-FEEL-002 (e): free flight for at least 2 s in a world with no
+/// Free flight for at least 2 s in a world with no
 /// geometry within 40 m (the only collider is a 2 cm box at (50, 50, 50) m),
 /// gravity on (6.5° table gravity, 9.81 m/s²). Three launches: a toss
 /// straight up against gravity at 10 m/s (still above its launch point
@@ -451,8 +449,7 @@ impl ExternalForce for SubstepProbe {
 /// same toss with 1 m/s sideways and 50 rad/s of spin, and an oblique
 /// launch at (1, 2, 5) m/s falling for 2.5 s.
 ///
-/// Energy per tick (DECISIONS "#87 KP-007 tester — free-flight drift
-/// measure"): translational + rotational kinetic energy plus potential
+/// Energy per tick: translational + rotational kinetic energy plus potential
 /// energy, with each velocity paired with the position of the same instant
 /// (`x − v·h/2`, h the sub-step length read by a zero-force hook, as the
 /// fixed-step integrator's velocity belongs to the middle of the sub-step's
@@ -462,7 +459,7 @@ impl ExternalForce for SubstepProbe {
 /// |E(t) − E(0)| / E(0): at most 0.1 %. The tick-end sampled value and the
 /// drift relative to the launch kinetic energy are printed too.
 #[test]
-fn req_feel_002_e_free_flight_energy_drift() {
+fn e_free_flight_energy_drift() {
     let world = common::empty_world();
     let g = common::table_gravity(Quat::IDENTITY);
     let gn = f64::from(g.length());
@@ -521,7 +518,7 @@ fn req_feel_002_e_free_flight_energy_drift() {
             };
         }
         println!(
-            "REQ-FEEL-002 (e): v0 {v0}, ω0 {w0}, {ticks} ms, lowest {low:.3} m: drift {drift:.3e} \
+            "e: v0 {v0}, ω0 {w0}, {ticks} ms, lowest {low:.3} m: drift {drift:.3e} \
              (tick-end sampling {drift_end:.3e}; relative to launch kinetic energy {drift_launch:.3e})"
         );
         if drift > 1.0e-3 {
@@ -535,10 +532,10 @@ fn req_feel_002_e_free_flight_energy_drift() {
 
 const SPEEDS: [f32; 6] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0];
 
-/// REQ-FEEL-002 (f): a ball fired at a 1 mm thick static wall at 1–20 m/s
+/// A ball fired at a 1 mm thick static wall at 1–20 m/s
 /// (no gravity) never reaches the far side.
 #[test]
-fn req_feel_002_f_no_tunnelling_through_thin_wall() {
+fn f_no_tunnelling_through_thin_wall() {
     let mut b = StaticWorldBuilder::new();
     b.add_collider(
         StaticShape::Cuboid {
@@ -564,7 +561,7 @@ fn req_feel_002_f_no_tunnelling_through_thin_wall() {
         });
         let end = solver.ball(h).expect("ball");
         println!(
-            "REQ-FEEL-002 (f): wall u {u}: max x {max_x:.4} m, end x {:.4}, vx {:.3}",
+            "f: wall u {u}: max x {max_x:.4} m, end x {:.4}, vx {:.3}",
             end.position.x, end.velocity.x
         );
         assert!(max_x < 0.0, "u {u}: centre reached x = {max_x}");
@@ -585,14 +582,14 @@ fn bat_local(s: &Scene, cfg: &FlipperConfig, p: Vec3) -> (f32, f32) {
     (d.dot(e), d.dot(side))
 }
 
-/// REQ-FEEL-002 (f): a ball fired at a flipper bat (energised and held at
+/// A ball fired at a flipper bat (energised and held at
 /// EOS, and de-energised at rest), at either face, at 1–20 m/s (no
 /// gravity, level deck) never crosses the bat: between two ticks with the
 /// ball centre over the bat's length its side never flips; where the hit
 /// presses the bat into a stop (upper face at rest, lower face at EOS) the
 /// ball ends on its own side, moving away.
 #[test]
-fn req_feel_002_f_no_tunnelling_through_flipper_bat() {
+fn f_no_tunnelling_through_flipper_bat() {
     let cfg = left_cfg([0.0, 0.0, 0.0]);
     let mut out = Vec::new();
     for energised in [false, true] {
@@ -627,7 +624,7 @@ fn req_feel_002_f_no_tunnelling_through_flipper_bat() {
                 let (_, perp_end) = bat_local(&s, &cfg, end.position);
                 let stop_backed = (face == "upper") != energised;
                 println!(
-                    "REQ-FEEL-002 (f): bat energised {energised} {face} face u {u}: crossed {crossed:?}, end perp {:.4} m",
+                    "f: bat energised {energised} {face} face u {u}: crossed {crossed:?}, end perp {:.4} m",
                     perp_end
                 );
                 if let Some(k) = crossed {

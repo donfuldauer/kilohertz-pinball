@@ -1,4 +1,4 @@
-//! KP-041, REQ-VIS-002. Observe the actual cabinet texture in the PBR scene.
+//! KP-041. Observe the actual cabinet texture in the PBR scene.
 //! No separate display or picture-in-picture route participates in this test.
 #![cfg(feature = "gpu-tests")]
 

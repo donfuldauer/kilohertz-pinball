@@ -1,6 +1,6 @@
 //! #171 KP-077 spec tests: the instrumented module's fuel equals native
 //! wasmtime's, callback by callback, over the three production rules
-//! modules (REQ-WEB-006, SPEC 3.4, D10).
+//! modules.
 //!
 //! For each committed `tables/{apex_circuit,sky_deck,feature_lab}/rules.wasm`
 //! the original module runs on wasmtime with its own fuel and the module
@@ -13,8 +13,7 @@
 //! fuel used and the same host-call log (so the same path ran); memory is
 //! compared every 1 000 ticks and at the end.
 //!
-//! The traffic is synthetic rather than the app's recorded games:
-//! DECISIONS "#171 KP-077 — recorded-game traffic in spec_instr_fuel_exact".
+//! The traffic is synthetic rather than the app's recorded games.
 
 mod spec_instr_support;
 
@@ -88,16 +87,14 @@ fn both(nat: &mut Harness, ins: &mut Harness, cb: Cb, at: &str) -> u64 {
         (Outcome::Ok(x), Outcome::Ok(y)) => {
             assert_eq!(
                 y, x,
-                "REQ-WEB-006 {at} {cb:?}: instrumented fuel used {y} != wasmtime {x}"
+                "{at} {cb:?}: instrumented fuel used {y} != wasmtime {x}"
             );
             *x
         }
-        _ => panic!(
-            "REQ-WEB-006 {at} {cb:?}: callback did not return: native {a:?}, instrumented {b:?}"
-        ),
+        _ => panic!("{at} {cb:?}: callback did not return: native {a:?}, instrumented {b:?}"),
     };
     let (la, lb) = (nat.take_log(), ins.take_log());
-    assert_eq!(la, lb, "REQ-WEB-006 {at} {cb:?}: host-call logs differ");
+    assert_eq!(la, lb, "{at} {cb:?}: host-call logs differ");
     used
 }
 
@@ -151,7 +148,7 @@ fn run(table: &str, seed: u64) -> Stats {
             assert_eq!(
                 nat.memory_digest(),
                 ins.memory_digest(),
-                "REQ-WEB-006 {}: guest memory differs",
+                "{}: guest memory differs",
                 at(t)
             );
         }
@@ -174,29 +171,29 @@ fn check(table: &str) {
     }
 }
 
-/// REQ-WEB-006, SPEC 3.4, D10: every callback of `apex_circuit`'s rules
+/// Every callback of `apex_circuit`'s rules
 /// module uses exactly the same fuel instrumented as on native wasmtime.
 #[test]
-fn apex_circuit_instrumented_fuel_equals_wasmtime_req_web_006() {
+fn apex_circuit_instrumented_fuel_equals_wasmtime() {
     check("apex_circuit");
 }
 
-/// REQ-WEB-006, SPEC 3.4, D10: as above for `sky_deck`.
+/// As above for `sky_deck`.
 #[test]
-fn sky_deck_instrumented_fuel_equals_wasmtime_req_web_006() {
+fn sky_deck_instrumented_fuel_equals_wasmtime() {
     check("sky_deck");
 }
 
-/// REQ-WEB-006, SPEC 3.4, D10: as above for `feature_lab`.
+/// As above for `feature_lab`.
 #[test]
-fn feature_lab_instrumented_fuel_equals_wasmtime_req_web_006() {
+fn feature_lab_instrumented_fuel_equals_wasmtime() {
     check("feature_lab");
 }
 
-/// REQ-WEB-006: the `table.toml` switch scan finds the tables' switches
+/// The `table.toml` switch scan finds the tables' switches
 /// (the traffic's game-like half depends on it).
 #[test]
-fn switch_lists_are_read_req_web_006() {
+fn switch_lists_are_read() {
     for t in TABLES {
         let s = switch_list(t);
         assert!(s.len() >= 4, "{t}: {s:?}");

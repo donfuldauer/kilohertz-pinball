@@ -227,7 +227,7 @@
 //!   slip within the Coulomb cone. It limits friction if needed to avoid
 //!   supplying work or exceeding the normal impulse cap. Subsequent sweeps
 //!   and contacts constrained by stops use the directional solve below.
-//! * **The directional two-body impulse** (PLAN.md §3.3). With `w_n` =
+//! * **The directional two-body impulse**. With `w_n` =
 //!   [`inverse_mass_at`](MovingBodies::inverse_mass_at) along the normal
 //!   impulse change the body receives (`−n`, or `+n` when taken back), the normal impulse is `J = (u_target − u_n) / (1/m + w_n)` on the
 //!   relative normal velocity `u_n = (v_ball − v_body(point))·n`, and `−J·n`

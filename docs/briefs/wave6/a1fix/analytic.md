@@ -5,12 +5,12 @@ BRANCH: a1/fix (worktree /home/user/wt/a1fix, from main 43712fb). Do not commit.
 OWNED PATHS: crates/pin_physics/tests/a1_analytic.rs (new file only). Must not touch crates/pin_physics/src/**, existing tests, physics_defaults.toml.
 
 GOAL
-Two new black-box tests in the `pin_physics` crate that implement PLAN Gate A1 criterion 1 exactly as written, so a Gate A1 run can cite them: (a) a ball rolling without slipping down the 6.5 degree playfield for 1.07 m, (b) the drop-bounce height ratio against e^2 within 2 %.
+Two new black-box tests in the `pin_physics` crate that implement the plan criterion 1 exactly as written, so a Gate A1 run can cite them: (a) a ball rolling without slipping down the 6.5 degree playfield for 1.07 m, (b) the drop-bounce height ratio against e^2 within 2 %.
 
 CONTEXT
-PLAN Gate A1 criterion 1: "A ball rolling without slipping down the 6.5 degree playfield accelerates at 5/7 g sin(theta) within 1 % (1.07 m in about 1.64 s). Drop-bounce height ratio equals e^2 within 2 %." Existing, unchanged tests to mimic (read them for the solver/geometry API and fixtures): crates/pin_physics/tests/ball_criteria.rs: `ball_rolls_down_an_incline_at_five_sevenths_g_sin` (line ~487, expected a = 5/7 g (sin p - 0.002 cos p), looser tolerance and a shorter run), `drop_bounce_follows_the_pair_table` (line ~380, about 8 % tolerance), `rolling_ball_decelerates_by_rolling_resistance_and_stops`.
+the plan criterion 1: "A ball rolling without slipping down the 6.5 degree playfield accelerates at 5/7 g sin(theta) within 1 % (1.07 m in about 1.64 s). Drop-bounce height ratio equals e^2 within 2 %." Existing, unchanged tests to mimic (read them for the solver/geometry API and fixtures): crates/pin_physics/tests/ball_criteria.rs: `ball_rolls_down_an_incline_at_five_sevenths_g_sin` (line ~487, expected a = 5/7 g (sin p - 0.002 cos p), looser tolerance and a shorter run), `drop_bounce_follows_the_pair_table` (line ~380, about 8 % tolerance), `rolling_ball_decelerates_by_rolling_resistance_and_stops`.
 Measured by an investigator with the default rolling resistance c = 0.002: the 1.07 m run takes 1.6566 s (a = 0.77978 m/s^2), which is -1.70 % against the literal 5/7 g sin(theta) = 0.79323 m/s^2; with c = 0 it is +0.06 %; against the model 5/7 g (sin(theta) - c cos(theta)) it is +0.06 %.
-ORCHESTRATOR RULING (DECISIONS section "Orchestrator — Gate A1 criterion 1a: the analytic rolling check validates the solver"): the check is evaluated two ways and both must pass: (i) with rolling resistance 0: the distance-time relation matches the literal 5/7 g sin(theta) within 1 %; (ii) with the default parameters (c = 0.002): matches 5/7 g (sin(theta) - c cos(theta)) within 1 %. Do not change the default c, and do not loosen either 1 %.
+ORCHESTRATOR RULING: the check is evaluated two ways and both must pass: (i) with rolling resistance 0: the distance-time relation matches the literal 5/7 g sin(theta) within 1 %; (ii) with the default parameters (c = 0.002): matches 5/7 g (sin(theta) - c cos(theta)) within 1 %. Do not change the default c, and do not loosen either 1 %.
 
 REQUIREMENTS
 1. `rolling_107m_literal_formula_with_zero_rolling_resistance`: pitch 6.5 degrees, g = 9.81 (use the same g constant the solver uses), ball released at rest and already rolling without slipping (the existing test shows how to start a ball with the right spin, or from rest on the incline and wait for the spin to converge; if the latter, measure the acceleration over the 1.07 m after convergence is complete and state which you chose). Rolling resistance forced to 0 through the public solver/parameter API (find how `rolling_ball_decelerates_by_rolling_resistance...` sets it). Measure the time to travel 1.07 m (or the acceleration from a distance-time fit) in simulated ticks, with sub-tick interpolation of the crossing; assert the acceleration is within 1 % of 5/7 g sin(theta), and that the time is within 1 % of sqrt(2 * 1.07 / a_literal) (about 1.64 s for the literal formula).
@@ -30,18 +30,18 @@ REPORT FORMAT: see COMMON.
 
 ## COMMON (binding for every Gate A1 fix brief)
 
-RULES (PLAN §2.3, in full)
+RULES (in full)
  1. Crate and module boundaries. An agent edits only its OWNED PATHS. Anything else you need is a REQUEST in your report; do not edit it.
- 2. Contract-change protocol (D4). Only Subphase 1.1 writes `pin_core` freely. A later agent that needs a contract change appends a request to `contracts/CHANGE_REQUESTS.md` and stops that part; do not edit `pin_core` in this work.
- 3. GPU-free core tests. `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`, `pin_tablegen` and `pin_sim` pass `cargo test` with no display server and no GPU. Render tests live behind `gpu-tests` (D20).
- 4. No blocking on the sim thread (D5). No heap allocation, mutex or file I/O in `step_1ms()` in Rust engine code. Tests wrap the tick in a panicking-allocator guard. Exemptions: the Lua VM arena; a hot-reload swap tick.
- 5. Simulated time in tests (D8). Headless tests never sleep and never assert on wall-clock time. (The Gate A1 runner script, not a cargo test, may read the soak's wall-clock tick-time report.)
+ 2. Contract-change protocol. Only Subphase 1.1 writes `pin_core` freely. A later agent that needs a contract change appends a request to `contracts/CHANGE_REQUESTS.md` and stops that part; do not edit `pin_core` in this work.
+ 3. GPU-free core tests. `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`, `pin_tablegen` and `pin_sim` pass `cargo test` with no display server and no GPU. Render tests live behind `gpu-tests`.
+ 4. No blocking on the sim thread. No heap allocation, mutex or file I/O in `step_1ms()` in Rust engine code. Tests wrap the tick in a panicking-allocator guard. Exemptions: the Lua VM arena; a hot-reload swap tick.
+ 5. Simulated time in tests. Headless tests never sleep and never assert on wall-clock time. (The Gate A1 runner script, not a cargo test, may read the soak's wall-clock tick-time report.)
  6. No test-shaped special cases. Solver code must not branch on named behaviours. Tests assert emergent results across parameter sweeps. Tests are never weakened, loosened, deleted or `#[ignore]`d to get green; a failing existing test is a finding to report.
- 7. Agent roles (D34, D35). Work is classified by the work-classifier, done by a task-executor, checked by the work-verifier, diagnosed by the issue-investigator.
- 8. Never wait on a person (D28). When the brief is ambiguous, choose the option most consistent with the decision log (PLAN D1–D38, docs/DECISIONS.md), append a `## <id> — <topic>` section (Decision / Rationale / Alternatives) to docs/DECISIONS.md and one line to docs/HUMAN_QUEUE.md, and continue. Append only; never rewrite other entries. (Only if docs/DECISIONS.md and docs/HUMAN_QUEUE.md are not in your OWNED PATHS: put the text in your report instead.)
- 9. No self-review (D36, D37). Do not review code for style or design. The work-verifier checks objective facts only; CodeRabbit reviews the PR; the Orchestrator resolves review threads, not you.
+ 7. Agent roles. Work is classified by the work-classifier, done by a task-executor, checked by the work-verifier, diagnosed by the issue-investigator.
+ 8. Never wait on a person. When the brief is ambiguous, choose the option most consistent with the decision log, append a `## <id> — <topic>` section (Decision / Rationale / Alternatives) to the decision log and one line to the human queue, and continue. Append only; never rewrite other entries. (Only if the decision log are not in your OWNED PATHS: put the text in your report instead.)
+ 9. No self-review. Do not review code for style or design. The work-verifier checks objective facts only; CodeRabbit reviews the PR; the Orchestrator resolves review threads, not you.
 
-DETERMINISM (D9): same binary + same machine => identical replay. No fast-math, no FMA contraction, `libm` for transcendentals, fixed iteration order (no HashMap iteration), one seeded PCG. UNITS (D17): SI internally; TOML uses mm / g / deg, converted at load.
+DETERMINISM: same binary + same machine => identical replay. No fast-math, no FMA contraction, `libm` for transcendentals, fixed iteration order (no HashMap iteration), one seeded PCG. UNITS: SI internally; TOML uses mm / g / deg, converted at load.
 
 WORKTREE AND GIT: work only in `/home/user/wt/a1fix` (local branch `a1/fix`, based on main 43712fb). Do NOT commit, push, stash, reset, check out, or create branches; the Orchestrator does git. Report the list of changed files. Several executors may work in this worktree at once on disjoint OWNED PATHS: touch nothing outside yours, and if another executor's file breaks your build, report it instead of editing it.
 
@@ -68,8 +68,8 @@ REPORT FORMAT (final message)
  status: done | blocked
  gate results: <per step, with numbers: tests run/passed, measurements, timings>
  files changed: <list>
- decisions logged: <DECISIONS.md section titles, or text for the Orchestrator>
+ decisions logged: <the decision log section titles, or text for the Orchestrator>
  contract-change requests: <none>
  requests outside owned paths: <list or none>
  findings: <anything the verifier or Orchestrator must know; every number asked for in the brief>
- For any CodeRabbit follow-up the Orchestrator resolves threads (D37).
+ For any CodeRabbit follow-up the Orchestrator resolves threads.

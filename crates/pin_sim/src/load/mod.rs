@@ -25,13 +25,12 @@
 //!   backbox layer is the backbox's alone: a playfield collider, a guide or
 //!   wireform, or a flipper whose base is outside the backbox geometry on
 //!   one is a load error (it would lose its glass).
-//!   DECISIONS.md "w7pre-backbox-colliders".
 //! * **Splines**: guides become [`GuideCurve`]s with the bound guide height or playfield wall height
 //!   (`[playfield] wall_height` of a `layout.toml` in the bundle, else
 //!   [`DEFAULT_WALL_HEIGHT_MM`]); wireforms become [`Wireform`]s (gauge,
 //!   `roll_deg`, up hint `+z`). Each collides on its own layer only.
 //! * **Gravity** `9.81 m/s²` along the playfield attitude derived from the
-//!   cabinet (REQ-CAB-008): the bundle's optional `cabinet.toml` resolved
+//!   cabinet: the bundle's optional `cabinet.toml` resolved
 //!   against its preset, or preset `classic_standard` when the bundle has
 //!   none; [`playfield_attitude`] gives pitch `θ` (rear up pulls toward
 //!   `−y`) and roll `φ` (right side up pulls toward `−x`) from the legs,
@@ -46,7 +45,6 @@
 //!   ([`FlipperSet`], body set 0) with the input staging router, **mechs**
 //!   ([`MechSet`], body set 1) with the tilt bob on the `tilt` cabinet
 //!   switch, and the diverter / gate / Newton-ball bindings described in
-//!   DECISIONS.md "2.5 — diverters, gates and Newton balls".
 //! * **Script**: Lua or Wasm by the extension of `meta.script_entry`, with
 //!   [`SimConfig::lua`] / [`SimConfig::wasm`] (the engine limits by
 //!   default); `on_init` runs at tick 0 and its commands are applied.
@@ -117,14 +115,14 @@ use crate::sim::{
 };
 
 /// Builds a host-supplied rules backend for
-/// [`Simulation::load_from_vfs_with_script`] (D43, REQ-WEB-001) from the
+/// [`Simulation::load_from_vfs_with_script`] from the
 /// table's `meta.script_entry`, that file's bytes and the table's name
 /// tables. An `Err` aborts the load as [`SimError::Script`].
 pub type ScriptFactory<'a> =
     &'a mut dyn FnMut(&str, &[u8], &NameTables) -> Result<Box<dyn ExternalScript>, ScriptError>;
 
 /// Guide wall height when the bundle has no `layout.toml`, mm (the
-/// Appendix A.3 example's `wall_height`).
+/// example's `wall_height`).
 pub const DEFAULT_WALL_HEIGHT_MM: f32 = 28.0;
 
 /// Margin around the table's geometry beyond which a ball has escaped, m.
@@ -595,7 +593,7 @@ fn glass_height_m(vfs: &Vfs) -> Result<Option<f32>, SimError> {
     Ok(Some(glass.height * 1.0e-3))
 }
 
-/// The bundle's cabinet geometry (REQ-CAB-008): its optional `cabinet.toml`
+/// The bundle's cabinet geometry: its optional `cabinet.toml`
 /// resolved against its preset, or preset `classic_standard` when the file
 /// is absent. Setup-time only. Errors name `cabinet.toml`.
 fn cabinet_geometry(vfs: &Vfs) -> Result<CabinetGeometry, SimError> {
@@ -611,11 +609,10 @@ fn cabinet_geometry(vfs: &Vfs) -> Result<CabinetGeometry, SimError> {
 }
 
 /// The gravity vector for a playfield attitude, playfield frame (`x` across,
-/// `y` up the table, `z` up from the surface), m/s² (REQ-CAB-008):
+/// `y` up the table, `z` up from the surface), m/s²:
 /// `GRAVITY_M_S2 · (−sin φ, −cos φ·sin θ, −cos φ·cos θ)` with pitch `θ` and
 /// roll `φ`. Unit-norm composition (pitch, then roll), computed in `f64` with
-/// `libm` and cast to `f32` per component. DECISIONS.md "#113 KP-032 —
-/// Gravity vector from pitch and roll".
+/// `libm` and cast to `f32` per component..
 pub fn attitude_gravity(att: Attitude) -> Vec3 {
     let g = f64::from(GRAVITY_M_S2);
     let (sp, cp) = (libm::sin(att.pitch_rad), libm::cos(att.pitch_rad));
@@ -899,7 +896,7 @@ impl Simulation {
     }
 
     /// [`load_from_vfs`](Self::load_from_vfs) with a host-supplied rules
-    /// backend (D43, REQ-WEB-001): `factory` receives `meta.script_entry`,
+    /// backend: `factory` receives `meta.script_entry`,
     /// that file's bytes and the table's name tables, instead of the
     /// built-in Lua / Wasm backend being chosen by extension. Everything
     /// else is identical: physics, ids, table hash, and `on_init` at tick 0
@@ -937,7 +934,7 @@ impl Simulation {
         let glass_m = glass_height_m(vfs)?;
         let mut bounds = Bounds::new();
 
-        // Backbox colliders (DECISIONS.md "w7pre-backbox-colliders"): only
+        // Backbox colliders: only
         // when the bundle has the file. Their geometry and the flippers on
         // their layers feed the escape box, never the playfield glass. A
         // backbox layer is the backbox's alone: a playfield collider, a
@@ -1275,7 +1272,7 @@ impl Simulation {
         // The mech index of each gate binding, in binding order.
         let mut gate_mechs = Vec::new();
         let mut newtons = Vec::new();
-        // Dynamic mesh slots (SPEC Appendix A): one per mech, in manifest
+        // Dynamic mesh slots: one per mech, in manifest
         // order, at most MAX_DYNAMIC_MESHES.
         let mut slots: Vec<SlotPlan> =
             Vec::with_capacity(table.mechs.len().min(MAX_DYNAMIC_MESHES));
@@ -1650,7 +1647,7 @@ mod tests {
 
     #[test]
     fn material_extra_beats_the_gltf_material_name() {
-        // SPEC 4.1 glTF extras: `material` overrides the material-name rule.
+        // GlTF extras: `material` overrides the material-name rule.
         let (scene, mesh) = collider_scene(Some("Paint"), Some(Material::Rubber));
         assert_eq!(mesh_collider(&scene, &mesh).material, Material::Rubber);
         let (scene, mesh) = collider_scene(Some("steel"), Some(Material::Ceramic));

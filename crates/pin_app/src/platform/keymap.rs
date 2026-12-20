@@ -1,4 +1,4 @@
-//! Minimal default keymap (PLAN §4 Subphase 1.3). Full, data-driven input
+//! Minimal default keymap. Full, data-driven input
 //! profiles arrive in Subphase 3.2.
 //!
 //! Keyboard (by scancode, so it is layout independent):
@@ -16,7 +16,7 @@
 //! launch, East = action, Start = start, Back = tilt. Triggers drive the analog
 //! flipper axes, left stick down drives the plunger, the right stick nudges.
 //!
-//! Camera keys and buttons (SPEC §7.2 REQ-CAM-002, issue #101): never a
+//! Camera keys and buttons (issue #101): never a
 //! cabinet input ([`key_input`] returns `None` for each, and no shipped input
 //! profile binds them); the [`InputRouter`](super::InputRouter) consumes them
 //! before any device profile and records a [`CameraAction`]
@@ -24,7 +24,7 @@
 //!
 //! | Key / button | Camera action |
 //! |---|---|
-//! | F1 .. F12 (scancodes 58..=69) | select desktop preset 1 .. 12 ([`CameraAction::Select`] `0..=11`, the REQ-CAM-001 order) |
+//! | F1 .. F12 (scancodes 58..=69) | select desktop preset 1 .. 12 ([`CameraAction::Select`] `0..=11`, the F1 .. F12 order) |
 //! | V (scancode 25) | next desktop preset ([`CameraAction::Next`]) |
 //! | B (scancode 5) | previous desktop preset ([`CameraAction::Previous`]) |
 //! | D-pad right | next desktop preset |
@@ -50,10 +50,10 @@ pub const CAMERA_SELECT_KEYS: usize = 12;
 /// when full, a newer action is dropped.
 pub const CAMERA_ACTION_CAPACITY: usize = 8;
 
-/// What a camera key or button asks for (SPEC §7.2 REQ-CAM-002).
+/// What a camera key or button asks for.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CameraAction {
-    /// Select desktop preset `i` (`0..12`, an index into the REQ-CAM-001
+    /// Select desktop preset `i` (`0..12`, an index into the
     /// order, `crate::ui::CameraPreset::DESKTOP`).
     Select(usize),
     /// The next desktop preset (wraps).
@@ -184,10 +184,10 @@ mod tests {
         assert_eq!(gamepad_button_input(Button::North), None);
     }
 
-    /// SPEC §7.2 REQ-CAM-002: every camera key maps to its action, every
+    /// Every camera key maps to its action, every
     /// other scancode to none, and the cabinet keymap ignores camera keys.
     #[test]
-    fn req_cam_002_camera_keys() {
+    fn camera_keys() {
         let f_keys = [
             Scancode::F1,
             Scancode::F2,
@@ -222,10 +222,10 @@ mod tests {
         }
     }
 
-    /// SPEC §7.2 REQ-CAM-002: D-pad right/left are next/previous; no other
+    /// D-pad right/left are next/previous; no other
     /// button is a camera button, and neither is a default cabinet button.
     #[test]
-    fn req_cam_002_camera_buttons() {
+    fn camera_buttons() {
         use pin_input::GamepadButton as G;
         for b in G::ALL {
             let want = match b {

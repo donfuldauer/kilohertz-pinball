@@ -1,4 +1,4 @@
-//! KP-029 (#110) property tests (R3, R11, REQ-CAB-001, REQ-CAB-003):
+//! KP-029 (#110) property tests (R3, R11):
 //! random valid geometries give deterministic, loadable, finite models with
 //! the stable node list and legs on the floor; random `cabinet.toml` bytes
 //! and random field values never make the generator panic.

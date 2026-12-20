@@ -1,8 +1,7 @@
 //! #133 (KP-052): black-box tests of the GPU device-loss work.
 //!
 //! - Pure (no GPU, always compiled): `device_features`, the one feature
-//!   policy every context uses (SPEC §4 Subphase 5.4 item 4, SPEC §4
-//!   Subphase 1.4), and the `GpuError::DeviceLost` message.
+//!   policy every context uses, and the `GpuError::DeviceLost` message.
 //! - `gpu-tests` (lavapipe on CI): after `Device::destroy` a ray-query
 //!   reflection source returns `GpuError::DeviceLost` from `prepare`,
 //!   `add_mesh` and `read_layer` and never panics; headless and windowed
@@ -12,8 +11,7 @@
 //! Its own test binary, because tests here destroy devices: each destroying
 //! test builds its own context and never shares it. Every test that creates
 //! or destroys a device holds [`GPU_LOCK`] for its whole body, because
-//! lavapipe crashes when devices are created and destroyed concurrently
-//! (DECISIONS "1.4 — CI fix: lavapipe SIGSEGV").
+//! lavapipe crashes when devices are created and destroyed concurrently.
 
 use pin_render::gpu::{GpuError, device_features, wgpu};
 use proptest::prelude::*;
@@ -43,7 +41,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// SPEC §4 Subphase 5.4 item 4 / SPEC §4 Subphase 1.4: the requested
+    /// The requested
     /// device features never exceed the adapter's (a missing optional
     /// feature such as ray queries is dropped, never requested), every
     /// wanted feature the adapter has is kept, the timestamp pair is present
@@ -68,7 +66,7 @@ proptest! {
     }
 }
 
-/// SPEC §4 Subphase 5.4 item 4: fixed points of the feature policy (the
+/// Fixed points of the feature policy (the
 /// full and empty adapter).
 #[test]
 fn device_features_edges() {
@@ -91,7 +89,7 @@ fn device_features_edges() {
     );
 }
 
-/// SPEC §4 Subphase 5.4 item 4: the device-lost error names the loss and
+/// The device-lost error names the loss and
 /// its reason.
 #[test]
 fn device_lost_error_display() {
@@ -322,7 +320,7 @@ mod gpu {
         }
     }
 
-    /// SPEC §4 Subphase 5.4 item 4 (acceptance 1): after `Device::destroy`
+    /// Acceptance 1: after `Device::destroy`
     /// the ray-query source's `prepare`, `add_mesh` (new and registered id)
     /// and `read_layer` return `GpuError::DeviceLost`, never panic, report
     /// the probes, and nothing runs on the dead device.
@@ -385,7 +383,7 @@ mod gpu {
         drop(ctx);
     }
 
-    /// SPEC §4 Subphase 5.4 item 4 (acceptance 1, the non-traced path): a
+    /// Acceptance 1, the non-traced path: a
     /// source already on the permanent probe fallback also returns
     /// `GpuError::DeviceLost` after the loss and does not run its probes.
     #[test]
@@ -427,7 +425,7 @@ mod gpu {
         drop(ctx);
     }
 
-    /// SPEC §4 Subphase 1.4 deliverable 1 (acceptance 3): the headless and
+    /// Acceptance 3: the headless and
     /// the windowed constructor request device features through the same
     /// path, `device_features(adapter, wanted)`, for no wish and for ray
     /// queries; `with_instance` equals the windowed one with no wish.
@@ -508,7 +506,7 @@ mod gpu {
         );
     }
 
-    /// SPEC §4 Subphase 5.4 item 4: a live context never reports a loss,
+    /// A live context never reports a loss,
     /// and dropping one is not a loss.
     #[test]
     fn live_context_reports_no_loss() {

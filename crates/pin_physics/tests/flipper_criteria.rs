@@ -1,4 +1,4 @@
-//! Subphase 2.3 verification criteria (PLAN.md 2.3, Appendix C defaults):
+//! Subphase 2.3 verification criteria (defaults):
 //! timing sweep, drop catch, shot spread, zipper, stroke time, exit speed.
 //! Every number is printed so the report can quote it
 //! (`cargo test -p pin_physics --test flipper_criteria -- --nocapture`).
@@ -171,8 +171,7 @@ fn timing_sweep_has_a_dead_spot_and_no_unexplained_jumps() {
             if min <= 0.25 * held { "met" } else { "not met" }
         );
         assert!(held > 1.0, "a held flipper returns the ball: {held}");
-        // Gate (DECISIONS "Orchestrator — 2.3 criterion 1: the 25 % depth
-        // moves to Gate A1"): a dead spot of at most half the held rebound.
+        // Gate: a dead spot of at most half the held rebound.
         assert!(min <= 0.5 * held, "dead spot {min} vs held {held}");
         assert!(max > held, "a well-timed flip beats a held flipper");
         // Continuity: every step above 0.75 m/s between neighbouring
@@ -311,8 +310,8 @@ fn dead_spot_robustness_report() {
         rows.len(),
         rows.len()
     );
-    // A report: the bound is not robust (see DECISIONS "2.3 — fix round
-    // 1"). What every variant does have is a rebound below the held one
+    // A report: the bound is not robust. What every variant does have is a rebound below the held
+    // one
     // somewhere in the wide sweep.
     for r in &rows {
         assert!(r.1 < 0.8 && r.1.is_finite(), "{rows:?}");

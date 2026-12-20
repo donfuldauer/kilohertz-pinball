@@ -1,8 +1,8 @@
-//! Independent GPU image tests for #397 (KP-171), REQ-CAM-004 (SPEC §7.2) lighting half: with
+//! Independent GPU image tests for #397 (KP-171), lighting half: with
 //! an off-axis (Cabinet-style) projection, a point light near each screen edge lights the
 //! same pixels as an unclustered brute-force reference.
 //!
-//! Image test policy D30: (a) analytic assertions on pixels first (patch lit, outside the
+//! Image test policy: (a) analytic assertions on pixels first (patch lit, outside the
 //! range exactly dark, patch centred on the projected light, mirrored light pairs give
 //! mirrored profiles, analytic Lambert mean); then the brute-force reference comparison.
 //! No snapshot is stored: the reference render is the oracle.
@@ -540,7 +540,7 @@ fn analytic_checks(
 
 // ---- reference comparison --------------------------------------------------------------
 
-/// Compares the off-axis image with the cropped reference (D30 per-backend tolerance) and
+/// Compares the off-axis image with the cropped reference (per-backend tolerance) and
 /// checks there is no coherent run of large differences inside the lit patches.
 fn compare_with_reference(
     ctx: &GpuContext,
@@ -674,7 +674,7 @@ fn run_case(c: Case) {
     let mut rscene = Scene::new(ctx, rw, rh);
 
     // Frames: each light alone, then all four. All analytic assertions of every frame come
-    // before any reference comparison (D30 order).
+    // before any reference comparison (order).
     let mut frames: Vec<(String, Lights)> = all
         .iter()
         .enumerate()
@@ -695,35 +695,35 @@ fn run_case(c: Case) {
     }
 }
 
-/// REQ-CAM-004: Cabinet-style off-axis projection at 9:16, shift (0.5, 0).
+/// Cabinet-style off-axis projection at 9:16, shift (0.5, 0).
 #[test]
-fn req_cam_004_edge_lights_portrait_shift_x() {
+fn edge_lights_portrait_shift_x() {
     run_case(CASES[0]);
 }
 
-/// REQ-CAM-004: Cabinet-style off-axis projection at 9:16, shift (0.4, -0.3).
+/// Cabinet-style off-axis projection at 9:16, shift (0.4, -0.3).
 #[test]
-fn req_cam_004_edge_lights_portrait_shift_xy() {
+fn edge_lights_portrait_shift_xy() {
     run_case(CASES[1]);
 }
 
-/// REQ-CAM-004: Cabinet-style off-axis projection at 16:9, shift (0.5, 0).
+/// Cabinet-style off-axis projection at 16:9, shift (0.5, 0).
 #[test]
-fn req_cam_004_edge_lights_landscape_shift_x() {
+fn edge_lights_landscape_shift_x() {
     run_case(CASES[2]);
 }
 
-/// REQ-CAM-004: Cabinet-style off-axis projection at 16:9, shift (0.4, -0.3).
+/// Cabinet-style off-axis projection at 16:9, shift (0.4, -0.3).
 #[test]
-fn req_cam_004_edge_lights_landscape_shift_xy() {
+fn edge_lights_landscape_shift_xy() {
     run_case(CASES[3]);
 }
 
-/// REQ-CAM-004 (D30 a, symmetry): a light pair mirrored about the screen centre under the
+/// A, symmetry: a light pair mirrored about the screen centre under the
 /// mirrored shift gives mirrored luminance profiles: the world is mirrored, so the whole
 /// image is the mirror image, whatever the cluster layout does.
 #[test]
-fn req_cam_004_mirrored_light_pairs_give_mirrored_images() {
+fn mirrored_light_pairs_give_mirrored_images() {
     let ctx = need_gpu!();
     for c in CASES {
         for mirror in [[true, false], [false, true], [true, true]] {

@@ -8,7 +8,7 @@
 //! (`CollectedTrace::parse`) so a formatting bug in the app cannot hide
 //! behind a shared parser.
 //!
-//! # Checks (DECISIONS "#82 — Windowed latency check definitions")
+//! # Checks
 //!
 //! Only presses are checked: down events of the four flipper inputs.
 //! `move_tick` (the app's trace) is the first tick at whose end a bound bat
@@ -19,12 +19,11 @@
 //! published snapshot shows one of the press's flippers with its coil
 //! energised (`FlipperState::coil_energised`).
 //!
-//! * **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** For every press:
+//! * **a. Key to coil.** For every press:
 //!   `apply_tick_end_sdl_ns >= sdl_ts_ns` (never applied before its
 //!   timestamp); the lateness is split at the press's receipt
 //!   (`received_sdl_ns`, the main-thread forwarder's push into the input
-//!   ring; #243, DECISIONS "#243 — Windowed check a attributes forwarding
-//!   delay separately (KP-114)"): the **engine part**
+//!   ring; #243): the **engine part**
 //!   `apply_tick_end_sdl_ns - max(sdl_ts_ns, received_sdl_ns)` (saturating,
 //!   [`engine_late_ns`]) is at most [`TICK_NS`] + [`Params::tolerance_ns`]
 //!   (the sim thread's wake-up latency and the last share of forwarding),
@@ -34,15 +33,14 @@
 //!   drain_sdl_ns)` fails and gets no allowance: the press predates or
 //!   follows the stall); a failure says `after receipt`. The **forwarding
 //!   part** `received_sdl_ns - sdl_ts_ns` (saturating, [`forwarding_ns`]:
-//!   the main thread's forwarding delay, which REQ-LAT-004 adds on top of
+//!   the main thread's forwarding delay, which adds on top of
 //!   the 1 ms engine bound) is at most [`Params::forwarding_bound_ns`]; a
 //!   failure says `forwarding delay`. A row without a receipt stamp
 //!   (`received_sdl_ns == sdl_ts_ns`) has no forwarding part and its engine
 //!   part is the whole lateness, as before #243. Both parts' max, p99 and
 //!   p99.9 over all presses are reported (check a's third info line and the
 //!   summary table); and the press took
-//!   effect in the applying tick, in two legs (#148; DECISIONS "#148 — Check
-//!   a splits into apply-to-coil and coil-to-move"): (i) apply to coil:
+//!   effect in the applying tick, in two legs (#148): (i) apply to coil:
 //!   `coil_tick` is present, `coil_tick >= apply_tick` and `coil_tick -
 //!   apply_tick <= `[`Params::coil_energise_ticks`] (0: the coil is
 //!   energised in the applying tick); (ii) coil to move: `move_tick` is
@@ -55,14 +53,12 @@
 //!   ended within `coil_energise_ticks + coil_to_move_ticks + 2` ticks of
 //!   the run's end (`run_end_ns`) and the press is stamped at or before
 //!   `run_end_ns` (see check d).
-//!   **First eligible tick** (#147, REQ-LAT-004; DECISIONS "#147 — Receipt
-//!   stamp and first eligible tick in the windowed trace"): a press with
+//!   **First eligible tick** (#147): a press with
 //!   `first_eligible_tick > apply_tick` fails (inconsistent); one with
 //!   `apply_tick > first_eligible_tick` fails unless `buffer_deferred = 1`
 //!   (it was applied after the first executed tick that could see it in
 //!   the input ring and whose end was not before its timestamp). Since
-//!   #374 (DECISIONS "#374 — First eligible tick uses a post-push publish
-//!   stamp (KP-159)") "could see it" is `drain >= t1`, the forwarder's
+//!   #374 "could see it" is `drain >= t1`, the forwarder's
 //!   publish stamp: the clock read right after the event push. The
 //!   receipt stamp `received_sdl_ns` (t0, read before the push) is only a
 //!   lower bound on publication: a main-thread pre-emption between that
@@ -80,7 +76,7 @@
 //!   [`Summary::buffer_deferred_presses`], reported on its own
 //!   `buffer-deferred` line. A late arrival (received after its own tick
 //!   drained) has `first_eligible_tick == apply_tick` and passes.
-//! * **b. Key to photon in frames (REQ-LAT-001, CI form).** For every press
+//! * **b. Key to photon in frames (CI form).** For every press
 //!   except those stamped within [`Params::end_exclusion_ns`] of `run_end_ns`
 //!   (excluded and counted): `frame` is the first presented frame whose
 //!   snapshot tick is in `[move_tick, release_tick]` (the next release of the
@@ -105,7 +101,7 @@
 //!   The raw count is the only gate: there is no in-flight allowance (#149;
 //!   the app latches its snapshot late, so the frame after the one in
 //!   flight at the press shows it).
-//! * **c. Real time (REQ-LAT-002, CI form).** From the shutdown line:
+//! * **c. Real time (CI form).** From the shutdown line:
 //!   `D / (N + D) <= 0.001`, and `N` within 1 % of the expected run length
 //!   (so a run that died early cannot pass).
 //! * **d. Completeness.** No trace overflow; without one, `event_seq`
@@ -448,7 +444,7 @@ pub struct Params {
     pub tolerance_ns: u64,
     /// Cap on check a's forwarding part: `received_sdl_ns - sdl_ts_ns`, the
     /// main thread's delay from SDL's timestamp to the push into the input
-    /// ring (#243; REQ-LAT-004 counts it on top of the engine bound).
+    /// ring (#243; counts it on top of the engine bound).
     pub forwarding_bound_ns: u64,
     /// Ticks after the applying tick within which the press's coil must be
     /// energised (`coil_tick - apply_tick`, #148).
@@ -475,17 +471,13 @@ impl Default for Params {
             // Over 101 CI runs (16,535 presses) the main thread's largest
             // stamped forwarding delay was 2.40 ms (p99.9 0.55 ms); the cap
             // is over four times that and
-            // under a third of REQ-LAT-001's 33 ms, so a starved main thread
-            // still fails (DECISIONS "#243 — Windowed check a attributes
-            // forwarding delay separately (KP-114)").
+            // under a third of the 33 ms, so a starved main thread
+            // still fails.
             forwarding_bound_ns: 10_000_000,
-            // REQ-LAT-005: the coil is energised in the applying tick
-            // (DECISIONS "#148 — Check a splits into apply-to-coil and
-            // coil-to-move").
+            // The coil is energised in the applying tick.
             coil_energise_ticks: 0,
             // Measured max 6 ticks (1 degree raise) over 500 presses of
-            // three 60 s head runs, plus 2 ticks of margin (DECISIONS "#82 —
-            // Windowed latency check definitions"). The sum of the two legs
+            // three 60 s head runs, plus 2 ticks of margin. The sum of the two legs
             // stays at most 8: the render thread's 11 ms late-latch lag is
             // justified by that total press-to-raise bound (#149).
             coil_to_move_ticks: 8,
@@ -732,7 +724,7 @@ pub fn frame_showing(
 }
 
 /// Without trace overflows the event table must number its rows `0, 1,
-/// 2, ...` in order (`event_seq`, REQ-LAT-003): the first row whose id
+/// 2, ...` in order (`event_seq`): the first row whose id
 /// differs from its position is reported, as a missing id when the row's id
 /// is larger (rows were lost before it) and as an unexpected id otherwise
 /// (a duplicate or out-of-order row). `None` when the numbering is
@@ -1374,9 +1366,9 @@ impl Verdict {
     pub fn report(&self) -> String {
         let mut out = String::new();
         for (name, title, c) in [
-            ("a", "key to coil (REQ-LAT-004)", &self.a),
-            ("b", "key to photon in frames (REQ-LAT-001)", &self.b),
-            ("c", "real time (REQ-LAT-002)", &self.c),
+            ("a", "key to coil", &self.a),
+            ("b", "key to photon in frames", &self.b),
+            ("c", "real time", &self.c),
             ("d", "trace complete", &self.d),
         ] {
             let _ = writeln!(
@@ -1471,7 +1463,7 @@ impl Verdict {
 
 #[cfg(test)]
 mod tests {
-    //! Check b gates the raw count only (#149, REQ-LAT-001).
+    //! Check b gates the raw count only (#149).
     use super::*;
     use proptest::prelude::*;
 
@@ -1546,11 +1538,11 @@ mod tests {
         evaluate(&trace, &shutdown, &p)
     }
 
-    /// REQ-LAT-001: a press 0.5 ms before frame 1 presents (frame 1 is in
+    /// A press 0.5 ms before frame 1 presents (frame 1 is in
     /// flight, `F0` = frame 0); with the late latch frame 2 drew tick 260,
     /// after the bat moved (tick 255): `n_raw` = 2 passes.
     #[test]
-    fn req_lat_001_check_b_raw_count_two_passes() {
+    fn check_b_raw_count_two_passes() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let v = verdict(fr.clone(), press(ts, &fr[2], 2));
@@ -1560,14 +1552,14 @@ mod tests {
         assert_eq!(v.summary.p99_frames_raw, 2);
     }
 
-    /// REQ-LAT-001 (#149 removes the in-flight allowance): the same press,
+    /// #149 removes the in-flight allowance: the same press,
     /// but frame 2 drew tick 250 (read when frame 1's present returned,
     /// before the move), so frame 3 is the first to show it: `n_raw` = 3
     /// fails, although the frame in flight at the press (frame 1) presented
     /// 0.5 ms after it, inside the old coil-deadline window
     /// (`sdl_ts_ns + bound_a + coil_ticks`) that used to allow one frame.
     #[test]
-    fn req_lat_001_check_b_raw_count_three_fails_even_with_in_flight_frame_in_window() {
+    fn check_b_raw_count_three_fails_even_with_in_flight_frame_in_window() {
         let fr = frames(&[100, 225, 250, 380]);
         let ts = 250 * MS - MS / 2;
         let row = press(ts, &fr[3], 3);
@@ -1592,11 +1584,11 @@ mod tests {
         assert_eq!(v.failed_checks(), vec!["b"]);
     }
 
-    /// REQ-LAT-001: a press before the first presented frame counts from
+    /// A press before the first presented frame counts from
     /// frame index 0 (`n_raw = frame + 1`): frame 1 gives 2 (pass), frame
     /// 2 gives 3 (fail).
     #[test]
-    fn req_lat_001_check_b_press_before_first_frame_counts_frame_plus_one() {
+    fn check_b_press_before_first_frame_counts_frame_plus_one() {
         let ts = 10 * MS;
         let fr = frames(&[5, 130, 255]);
         assert_eq!(raw_frames(&fr, ts, 1), 2);
@@ -1610,10 +1602,10 @@ mod tests {
         assert_eq!(v.summary.max_frames_raw, 3);
     }
 
-    /// REQ-LAT-001: the trace's `frames_to_photon` is still recomputed from
+    /// The trace's `frames_to_photon` is still recomputed from
     /// the frame table and a mismatch fails.
     #[test]
-    fn req_lat_001_check_b_frames_to_photon_mismatch_fails() {
+    fn check_b_frames_to_photon_mismatch_fails() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let v = verdict(fr.clone(), press(ts, &fr[2], 1));
@@ -1625,10 +1617,10 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-001: the summary and check b's info line name the raw max
+    /// The summary and check b's info line name the raw max
     /// and p99 only; no in-flight shifted or adjusted counts remain.
     #[test]
-    fn req_lat_001_summary_reports_the_raw_count_only() {
+    fn summary_reports_the_raw_count_only() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let v = verdict(fr.clone(), press(ts, &fr[2], 2));
@@ -1721,12 +1713,12 @@ mod tests {
         r
     }
 
-    /// REQ-LAT-004 (#147): a press already in the ring (received before the
+    /// #147: a press already in the ring (received before the
     /// drain of its first eligible tick, whose end is after its timestamp)
     /// but applied one tick later fails check a, naming the press, the
     /// first eligible tick and the applying tick; also on the CSV text.
     #[test]
-    fn req_lat_004_check_a_skipped_in_ring_press_fails() {
+    fn check_a_skipped_in_ring_press_fails() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let base = press(ts, &fr[2], 2);
@@ -1754,12 +1746,12 @@ mod tests {
         assert!(check_a_both_ways(&fr, ok).passed());
     }
 
-    /// REQ-LAT-004 (#147): a genuine late arrival (received after the drain
+    /// #147: a genuine late arrival (received after the drain
     /// of the tick that would have taken it, so its first eligible tick is
     /// the next one, which applied it) passes, also on the CSV text, and is
     /// counted as a late arrival.
     #[test]
-    fn req_lat_004_check_a_late_arrival_passes() {
+    fn check_a_late_arrival_passes() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let base = press(ts, &fr[2], 2);
@@ -1773,13 +1765,13 @@ mod tests {
         assert_eq!(v.summary.buffer_deferred_presses, 0);
     }
 
-    /// REQ-LAT-004 (#147): a buffer-deferred press 1 to 3 ticks after its
+    /// #147: a buffer-deferred press 1 to 3 ticks after its
     /// first eligible tick passes the first-eligible sub-check and is counted
     /// (reported on a `buffer-deferred` line and in the summary table); 0 or
     /// more than 3 ticks, or a first eligible tick after the applying tick,
     /// fails check a naming the press.
     #[test]
-    fn req_lat_004_check_a_buffer_deferred_bound() {
+    fn check_a_buffer_deferred_bound() {
         let fr = frames(&[100, 225, 260, 380]);
         // Stamped near its first eligible tick's end, so a 2-tick deferral
         // stays inside the lateness bound.
@@ -1854,12 +1846,12 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-004 (#147): a stalled press keeps the existing stall
+    /// #147: a stalled press keeps the existing stall
     /// allowance and is held to the first-eligible rule: applied in its first
     /// eligible tick it passes; applied a tick after it (not buffer-full) it
     /// fails with the first-eligible message only.
     #[test]
-    fn req_lat_004_check_a_stalled_press_keeps_allowance_and_rule() {
+    fn check_a_stalled_press_keeps_allowance_and_rule() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let mut r = press(ts, &fr[2], 2);
@@ -1887,7 +1879,7 @@ mod tests {
     /// and a 0/1 `buffer_deferred`; anything else is an error, never a
     /// panic.
     #[test]
-    fn req_lat_003_parse_trace_checks_the_receipt_columns() {
+    fn parse_trace_checks_the_receipt_columns() {
         let fr = frames(&[100]);
         let trace = Trace {
             rows: vec![press(250 * MS, &fr[0], 1)],
@@ -1944,11 +1936,11 @@ mod tests {
             .is_some_and(|m| m >= r.apply_tick && m - r.apply_tick <= 8)
     }
 
-    /// REQ-LAT-005: the default legs are 0 (apply to coil) and 8 (coil to
+    /// The default legs are 0 (apply to coil) and 8 (coil to
     /// move), summing to today's 8-tick press-to-raise bound that justifies
     /// the render thread's late-latch lag (#149).
     #[test]
-    fn req_lat_005_default_coil_bounds() {
+    fn default_coil_bounds() {
         let p = Params::default();
         assert_eq!(p.coil_energise_ticks, 0);
         assert_eq!(p.coil_to_move_ticks, 8);
@@ -1956,11 +1948,11 @@ mod tests {
         assert_eq!(tail_ns(&p), 10 * TICK_NS);
     }
 
-    /// REQ-LAT-005, REQ-LAT-004: the head-shaped row (coil in the applying
+    /// The head-shaped row (coil in the applying
     /// tick, the bat raised 6 ticks later) passes check a and b, through the
     /// text path too, and the summary records both legs.
     #[test]
-    fn req_lat_005_head_shaped_press_passes() {
+    fn head_shaped_press_passes() {
         let (fr, r) = coil_press(Some(0), Some(6));
         let a = check_a_both_ways(&fr, r.clone());
         assert!(a.passed(), "{a:?}");
@@ -1990,13 +1982,13 @@ mod tests {
         );
     }
 
-    /// REQ-LAT-005 (the issue's acceptance criterion): a coil energised 3
+    /// The issue's acceptance criterion: a coil energised 3
     /// ticks after the applying tick, with the bat still raised within
     /// today's total bound (8 ticks after the applying tick), fails check a
     /// on the apply-to-coil leg, naming the press, `coil_tick` and the
     /// applying tick; the same row passes the old rule. Check b still passes.
     #[test]
-    fn req_lat_005_late_coil_within_old_total_bound_fails_check_a() {
+    fn late_coil_within_old_total_bound_fails_check_a() {
         let (fr, r) = coil_press(Some(3), Some(8));
         assert!(old_rule_passes(&r), "the old rule would pass it");
         let a = check_a_both_ways(&fr, r.clone());
@@ -2019,10 +2011,10 @@ mod tests {
         assert_eq!(v.summary.max_coil_ticks, 8);
     }
 
-    /// REQ-LAT-005: coil to move above `coil_to_move_ticks` fails on the
+    /// Coil to move above `coil_to_move_ticks` fails on the
     /// coil-to-move leg (the coil in time); at the bound it passes.
     #[test]
-    fn req_lat_005_coil_to_move_above_bound_fails() {
+    fn coil_to_move_above_bound_fails() {
         let (fr, r) = coil_press(Some(0), Some(9));
         let a = check_a_both_ways(&fr, r.clone());
         assert_eq!(a.failures.len(), 1, "{a:?}");
@@ -2060,13 +2052,13 @@ mod tests {
         assert!(evaluate(&trace, &sd, &p).a.passed());
     }
 
-    /// REQ-LAT-005: a press with no `coil_tick` fails ("the coil was never
+    /// A press with no `coil_tick` fails ("the coil was never
     /// energised"), unless its applying tick ended within
     /// `coil_energise_ticks + coil_to_move_ticks + 2` ticks of the run's end
     /// and it is stamped at or before it; a coil without a move keeps the
     /// never-moved rule with the same tail.
     #[test]
-    fn req_lat_005_missing_coil_tick_fails_outside_the_end_tail() {
+    fn missing_coil_tick_fails_outside_the_end_tail() {
         let (fr, r) = coil_press(None, Some(6));
         let a = check_a_both_ways(&fr, r.clone());
         assert_eq!(a.failures.len(), 1, "{a:?}");
@@ -2114,11 +2106,11 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-005: `coil_tick < apply_tick` and `move_tick < coil_tick`
+    /// `coil_tick < apply_tick` and `move_tick < coil_tick`
     /// fail as inconsistent; check b still passes for such rows (it keeps
     /// `move_tick`) when their frame data are fine.
     #[test]
-    fn req_lat_005_inconsistent_coil_ticks_fail_check_a_only() {
+    fn inconsistent_coil_ticks_fail_check_a_only() {
         let (fr, mut r) = coil_press(Some(0), Some(6));
         r.coil_tick = Some(r.apply_tick - 1);
         let a = check_a_both_ways(&fr, r.clone());
@@ -2150,10 +2142,10 @@ mod tests {
         assert!(v.b.passed(), "{:?}", v.b);
     }
 
-    /// REQ-LAT-005, REQ-LAT-004: a stalled press keeps its lateness
+    /// A stalled press keeps its lateness
     /// allowance but gets none on the coil legs (tick counts of the sim).
     #[test]
-    fn req_lat_005_stalled_press_gets_no_coil_allowance() {
+    fn stalled_press_gets_no_coil_allowance() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let mut r = press(ts, &fr[2], 2);
@@ -2178,11 +2170,11 @@ mod tests {
         assert!(a.failures[0].contains("coil to move"), "{a:?}");
     }
 
-    /// REQ-LAT-005, R11: the 19-column header (the #147 format) and a
+    /// R11: the 19-column header (the #147 format) and a
     /// 19-field row are parse errors; `coil_tick` must be empty or an
     /// unsigned integer.
     #[test]
-    fn req_lat_005_parse_wants_the_coil_tick_column() {
+    fn parse_wants_the_coil_tick_column() {
         let (fr, r) = coil_press(Some(0), Some(6));
         let trace = Trace {
             rows: vec![r],
@@ -2246,10 +2238,10 @@ mod tests {
         a.failures.iter().filter(|f| f.contains(words)).count()
     }
 
-    /// REQ-LAT-004 (#243): the forwarding cap defaults to 10 ms and the
+    /// #243: the forwarding cap defaults to 10 ms and the
     /// engine bound stays one tick + 2 ms (3 ms).
     #[test]
-    fn req_lat_004_forwarding_cap_default_and_engine_bound_unchanged() {
+    fn forwarding_cap_default_and_engine_bound_unchanged() {
         let p = Params::default();
         assert_eq!(p.forwarding_bound_ns, 10 * MS);
         assert_eq!(p.tolerance_ns, 2 * MS);
@@ -2257,12 +2249,12 @@ mod tests {
         assert_eq!(coil_bound_ns(&r, &p), 3 * MS);
     }
 
-    /// REQ-LAT-004 (#243): with an 8 ms forwarding delay (11 ms of total
+    /// #243: with an 8 ms forwarding delay (11 ms of total
     /// lateness, which the old rule failed), an engine part of exactly
     /// 3 ms passes and 3 ms + 1 ns fails, naming the press with `after
     /// receipt` and never `forwarding delay`; also on the CSV text.
     #[test]
-    fn req_lat_004_engine_part_boundary_with_large_forwarding_delay() {
+    fn engine_part_boundary_with_large_forwarding_delay() {
         let bound = TICK_NS + Params::default().tolerance_ns;
         let (fr, r) = split_press(8 * MS, bound);
         assert!(
@@ -2289,11 +2281,11 @@ mod tests {
         assert_eq!(v.summary.max_lateness_ns, 8 * MS + bound + 1);
     }
 
-    /// REQ-LAT-004 (#243): a forwarding delay of exactly the cap passes and
+    /// #243: a forwarding delay of exactly the cap passes and
     /// one nanosecond more fails check a with `forwarding delay` (and no
     /// `after receipt`: the engine was on time); a configured cap is used.
     #[test]
-    fn req_lat_004_forwarding_cap_boundary() {
+    fn forwarding_cap_boundary() {
         let cap = Params::default().forwarding_bound_ns;
         let (fr, r) = split_press(cap, MS / 2);
         assert!(check_a_both_ways(&fr, r).passed());
@@ -2332,13 +2324,13 @@ mod tests {
         assert_eq!(mentions(&a, "forwarding delay"), 1, "{a:?}");
     }
 
-    /// REQ-LAT-004 (#243): a row without a receipt stamp
+    /// #243: a row without a receipt stamp
     /// (`received_sdl_ns == sdl_ts_ns`) has no forwarding part and its
     /// engine part is the old total lateness: 3 ms passes, 3 ms + 1 ns
     /// fails, as before; a receipt stamped before the timestamp (never
     /// written by the app) is treated the same.
     #[test]
-    fn req_lat_004_unstamped_row_behaves_as_before() {
+    fn unstamped_row_behaves_as_before() {
         let bound = TICK_NS + Params::default().tolerance_ns;
         for (late, pass) in [(0, true), (bound, true), (bound + 1, false)] {
             let (fr, r) = split_press(0, late);
@@ -2362,13 +2354,13 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-004 (#243): a press stamped inside a 20 ms stall, received
+    /// #243: a press stamped inside a 20 ms stall, received
     /// 2 ms late (the main thread) and applied 13 ms after its receipt,
     /// keeps the stall allowance on the engine part and passes; past the
     /// stall-widened bound it fails `after receipt`; its forwarding part
     /// gets no stall allowance.
     #[test]
-    fn req_lat_004_stalled_press_engine_part_keeps_stall_allowance() {
+    fn stalled_press_engine_part_keeps_stall_allowance() {
         let fr = frames(&[100, 225, 260, 380]);
         let ts = 250 * MS - MS / 2;
         let mut r = press(ts, &fr[2], 2);
@@ -2399,11 +2391,11 @@ mod tests {
         assert_eq!(mentions(&a, "forwarding delay"), 1, "{a:?}");
     }
 
-    /// REQ-LAT-004 (#243): a sim-side overrun (the press was in the ring
+    /// #243: a sim-side overrun (the press was in the ring
     /// 0.1 ms after its timestamp, the applying tick ended more than 3 ms
     /// after that) still fails check a, on the engine part.
     #[test]
-    fn req_lat_004_sim_side_overrun_still_fails() {
+    fn sim_side_overrun_still_fails() {
         let bound = TICK_NS + Params::default().tolerance_ns;
         let (fr, r) = split_press(MS / 10, bound + MS / 5);
         let a = check_a_both_ways(&fr, r);
@@ -2412,12 +2404,12 @@ mod tests {
         assert_eq!(mentions(&a, "forwarding delay"), 0, "{a:?}");
     }
 
-    /// REQ-LAT-004 (#243): the failure #81 fixed (a press applied, and its
+    /// #243: the failure #81 fixed (a press applied, and its
     /// bat moved, hundreds of ms after its timestamp) still fails check a
     /// whichever side the delay is on: unstamped, received early (engine
     /// part), or received late (forwarding part).
     #[test]
-    fn req_lat_004_hundreds_of_ms_late_press_still_fails() {
+    fn hundreds_of_ms_late_press_still_fails() {
         for (fwd, eng, words) in [
             (0, 700 * MS, "after receipt"),
             (MS / 5, 700 * MS, "after receipt"),
@@ -2430,12 +2422,12 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-004, REQ-LAT-001 (#243): the summary and check a's third
+    /// #243: the summary and check a's third
     /// info line report the engine and forwarding parts' max, p99 and
     /// p99.9 over all presses (nearest rank); the old total lateness and
     /// the gates are unchanged.
     #[test]
-    fn req_lat_004_summary_reports_the_lateness_distribution() {
+    fn summary_reports_the_lateness_distribution() {
         let fr = frames(&[100, 225, 260, 380]);
         // 1,000 presses: engine part i us, forwarding part 2 i us.
         let rows: Vec<Row> = (1..=1000u64)
@@ -2528,7 +2520,7 @@ mod tests {
     /// `percentile_permille` is the nearest rank in thousandths and agrees
     /// with `percentile` at whole percents.
     #[test]
-    fn req_lat_004_percentile_permille_nearest_rank() {
+    fn percentile_permille_nearest_rank() {
         let v: Vec<u64> = (1..=1000).collect();
         assert_eq!(percentile_permille(&v, 999), 999);
         assert_eq!(percentile_permille(&v, 990), 990);
@@ -2546,13 +2538,13 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-LAT-004 (#243): with every other check-a sub-check neutral
+        /// #243: with every other check-a sub-check neutral
         /// (first eligible tick = applying tick, coil in it, bat raised 5
         /// ticks later, no stall), check a passes exactly when
         /// `apply_end >= sdl_ts && engine_late <= bound && fwd <= cap`,
         /// whatever the receipt's and the applying tick's offsets.
         #[test]
-        fn req_lat_004_check_a_lateness_is_engine_and_forwarding(
+        fn check_a_lateness_is_engine_and_forwarding(
             ts_us in 1_000u64..50_000_000,
             recv_off in -3_000_000i64..15_000_000,
             end_off in -3_000_000i64..25_000_000,
@@ -2598,11 +2590,11 @@ mod tests {
     }
 
     proptest! {
-        /// REQ-LAT-001: `raw_frames` is `frame + 1` minus the number of
+        /// `raw_frames` is `frame + 1` minus the number of
         /// frames presented at or before the press (so `frame - F0`, or
         /// `frame + 1` before the first frame).
         #[test]
-        fn req_lat_001_raw_frames_counts_from_the_last_frame_before_the_press(
+        fn raw_frames_counts_from_the_last_frame_before_the_press(
             gaps in proptest::collection::vec(1u64..200 * MS, 1..40),
             ts in 0u64..4_000 * MS,
             pick in 0usize..40,
@@ -2622,10 +2614,10 @@ mod tests {
             prop_assert_eq!(raw_frames(&fr, ts, frame), frame + 1 - before);
         }
 
-        /// R11, REQ-LAT-005: the 20-column parser never panics on random
+        /// R11: the 20-column parser never panics on random
         /// rows, random field replacements or truncations of a valid trace.
         #[test]
-        fn req_lat_005_parse_trace_survives_random_rows(
+        fn parse_trace_survives_random_rows(
             junk in "[0-9a-z,\\-]{0,200}",
             idx in 0usize..20,
             field in "[0-9a-z\\-]{0,24}",

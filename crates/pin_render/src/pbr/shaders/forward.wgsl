@@ -62,7 +62,7 @@ struct Draw {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<uniform> lights: Lights;
-// Shadows (#96 KP-016, REQ-VIS-004): the room key light (a directional
+// Shadows (#96 KP-016): the room key light (a directional
 // light through the same BRDF as the point lights), its orthographic
 // shadow map with box PCF, and the analytic ball contact shadows. Mirrors
 // pin_render::pbr::shadows (the CPU reference) term for term.

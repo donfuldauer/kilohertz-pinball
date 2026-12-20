@@ -1,5 +1,5 @@
-//! #177 KP-083 implementer tests: the native binaries (REQ-WEB-002,
-//! REQ-WEB-007): `pin_web_headless` prints `format_digests` and fails with
+//! #177 KP-083 implementer tests: the native binaries: `pin_web_headless` prints `format_digests`
+//! and fails with
 //! exit 1 and the error on stderr; `pin_web_probes` prints the same lines
 //! as the library; `pin_web_fixtures` writes the 20 Node cases.
 
@@ -14,9 +14,9 @@ fn headless_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_pin_web_headless"))
 }
 
-/// REQ-WEB-002: the CLI's stdout is the library's digest text.
+/// The CLI's stdout is the library's digest text.
 #[test]
-fn headless_cli_prints_format_digests_req_web_002() {
+fn headless_cli_prints_format_digests() {
     let dir = fixtures::scratch("cli").expect("scratch");
     let zip = dir.join("t.zip");
     std::fs::write(&zip, ci_zip()).unwrap();
@@ -57,7 +57,7 @@ fn headless_cli_prints_format_digests_req_web_002() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// REQ-WEB-005 / REQ-WEB-007: the probes CLI prints the library's lines.
+/// The probes CLI prints the library's lines.
 #[test]
 fn probes_cli_prints_library_lines() {
     let out = Command::new(env!("CARGO_BIN_EXE_pin_web_probes"))

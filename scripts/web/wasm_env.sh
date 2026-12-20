@@ -1,7 +1,7 @@
 #!/bin/sh
 # shellcheck shell=sh
-# The exact build environment of the browser engine module (#178 KP-084; D43, REQ-WEB-011,
-# REQ-WEB-026, design W20; build recipe step 3). Sourced by build_web.sh after lib.sh and
+# The exact build environment of the browser engine module (#178 KP-084; design W20; build recipe
+# step 3). Sourced by build_web.sh after lib.sh and
 # <tools>/tools.env; never executed. The flags live here, not in a .cargo/config.toml, so native
 # builds and the byte-compared tables/*/rules-wasm rebuilds are unaffected.
 #

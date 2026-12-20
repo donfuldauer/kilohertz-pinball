@@ -96,7 +96,7 @@ fn flight(normal: f32, tangent: f32, gap: f32, force: Option<f32>, pulse: u16) -
 
 #[test]
 fn observed_reversals_over_two_frame_intervals() {
-    // Measured entries and exit sensitivity intervals in DECISIONS #499.
+    // Measured entries and exit sensitivity intervals in #499.
     // Median over arrival phases. Flat table, standard steel, no side
     // spin. Compare flight over the frames following the reversal.
     for (speed, degrees, low, high) in [

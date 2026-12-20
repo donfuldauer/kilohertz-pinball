@@ -41,7 +41,7 @@ public sealed class DofMapException : Exception
 
 /// <summary>
 /// The resolved id → DOF element map the engine writes at table load
-/// (format "kilohertz-dof-map", version 1; see DECISIONS.md "3.5 — DOF bridge public API").
+/// (format "kilohertz-dof-map", version 1).
 /// </summary>
 public sealed class ResolvedDofMap
 {

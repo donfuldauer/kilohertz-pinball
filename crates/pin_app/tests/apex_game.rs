@@ -1,4 +1,4 @@
-//! 6.1 T2 (PLAN 6.1 verification): a headless scripted 3-ball game on the
+//! 6.1 T2 (verification): a headless scripted 3-ball game on the
 //! Apex Circuit with state injection (`spawn_ball`, `set_ball_state`,
 //! `set_switch`, `advance`), simulated time only.
 //!
@@ -518,7 +518,7 @@ fn scripted_game() -> (i64, u64) {
 fn scripted_three_ball_game() {
     let (score, hash) = on_big_stack(scripted_game);
     eprintln!("apex game score {score}, state hash {hash:016x}");
-    // Reproducible (D9): the same injected game gives the same result.
+    // Reproducible: the same injected game gives the same result.
     assert_eq!(on_big_stack(scripted_game), (score, hash));
 }
 
@@ -557,7 +557,7 @@ fn lower_score_shows_game_over_without_entry() {
     });
 }
 
-/// REQ-TBL-001, Appendix F.2. The attract chase is visible without a
+/// The attract chase is visible without a
 /// credit. Scoring sounds, return value, save and extra ball are all
 /// exercised through switch edges, including the one-per-game limits.
 #[test]

@@ -1,4 +1,4 @@
-//! KP-006 (SPEC §4 Subphases 3.4 and 3.5): the app's cabinet feedback.
+//! KP-006: the app's cabinet feedback.
 //!
 //! * UDP telemetry over loopback: [`open_telemetry`] + [`TelemetryFeed`]
 //!   send a full state, then deltas, and a listener mirroring the datagrams
@@ -204,7 +204,7 @@ fn mirrored(m: &Mirror) -> ([f32; 8], [f32; 2]) {
     (lamps, [m.gi[0], m.gi[3]])
 }
 
-/// SPEC §4 3.4 / KP-006 acceptance: a loopback listener receives a full
+/// KP-006 acceptance: a loopback listener receives a full
 /// state, then deltas, whose lamp and GI values match the snapshot over
 /// 1,000 ticks of simulated time (checked at every tick), and a periodic
 /// full state one second later.
@@ -260,7 +260,7 @@ fn spec_3_4_kp006_loopback_full_state_then_deltas_match_the_snapshot() {
     assert_eq!(mirrored(&mirror), expected(TICKS - 1));
 }
 
-/// SPEC §4 3.4 / KP-006 acceptance: a full ring (minimum capacity, no
+/// KP-006 acceptance: a full ring (minimum capacity, no
 /// sender running) forces a full state; once a sender drains the ring the
 /// next tick is a full state and the listener converges to the snapshot.
 #[test]
@@ -336,7 +336,7 @@ fn coil_fire(tick: u64) -> HapticEvent {
     HapticEvent::new(tick, HapticKind::CoilFire { coil: CoilId(1) }, 1.0)
 }
 
-/// SPEC §4 3.4 / KP-006 acceptance: with a mock output, a session started
+/// KP-006 acceptance: with a mock output, a session started
 /// within 1 s of the previous one (the tick restarts at 0 while the old
 /// envelope would still be active) produces no leftover envelope: after
 /// the "off" at the restart, no non-zero command of the old session.
@@ -379,7 +379,7 @@ fn spec_3_4_kp006_rumble_restart_within_one_second_has_no_leftover_envelope() {
     );
 }
 
-/// SPEC §4 3.4 / KP-006: `reset` (table load and swap) returns "off" only
+/// KP-006: `reset` (table load and swap) returns "off" only
 /// when the motors were on, and drops what was queued.
 #[test]
 fn spec_3_4_kp006_rumble_reset_returns_off_only_when_on() {
@@ -400,7 +400,7 @@ fn spec_3_4_kp006_rumble_reset_returns_off_only_when_on() {
     );
 }
 
-/// SPEC §4 3.5 / KP-006 acceptance: the DOF bridge (a stand-in script) is
+/// KP-006 acceptance: the DOF bridge (a stand-in script) is
 /// started on table load and stopped on exit; with the platform unsupported
 /// or a table without `[dof]` nothing is spawned.
 #[cfg(unix)]

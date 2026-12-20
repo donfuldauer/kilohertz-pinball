@@ -1,4 +1,4 @@
-// #178 KP-084 AC7 (REQ-WEB-010, D43): black-box tests of scripts/web/serve.cjs over real sockets
+// #178 KP-084 AC7: black-box tests of scripts/web/serve.cjs over real sockets
 // (port 0, 127.0.0.1): the exact CSP on 200/404/403/400/405/304 and HEAD responses, MIME types
 // (.wasm -> application/wasm), ETag and 304, no COOP/COEP by default (only with --coop), the
 // default bind address 127.0.0.1 (--host overrides), path traversal refused (encoded,
@@ -107,7 +107,7 @@ function assertNoIsolation(r, what) {
   assert.strictEqual(r.headers['cross-origin-embedder-policy'], undefined, `no COEP on ${what}`);
 }
 
-test('REQ-WEB-010: exact CSP and no COOP/COEP on 200, 404, 403, 400, 405, 304 and HEAD', async () => {
+test('serve.cjs: exact CSP and no COOP/COEP on 200, 404, 403, 400, 405, 304 and HEAD', async () => {
   const s = await startServer();
   try {
     const cases = [
@@ -143,7 +143,7 @@ test('REQ-WEB-010: exact CSP and no COOP/COEP on 200, 404, 403, 400, 405, 304 an
   }
 });
 
-test('REQ-WEB-010: MIME types (.wasm is application/wasm) and the ETag / If-None-Match 304', async () => {
+test('serve.cjs: MIME types (.wasm is application/wasm) and the ETag / If-None-Match 304', async () => {
   const s = await startServer();
   try {
     const want = {
@@ -177,7 +177,7 @@ test('REQ-WEB-010: MIME types (.wasm is application/wasm) and the ETag / If-None
   }
 });
 
-test('REQ-WEB-010: binds 127.0.0.1 by default; --host overrides; --coop adds COOP/COEP', async () => {
+test('serve.cjs: binds 127.0.0.1 by default; --host overrides; --coop adds COOP/COEP', async () => {
   const s = await startServer();
   try {
     assert.strictEqual(s.host, '127.0.0.1', s.line);
@@ -206,7 +206,7 @@ test('REQ-WEB-010: binds 127.0.0.1 by default; --host overrides; --coop adds COO
   }
 });
 
-test('REQ-WEB-010: path traversal is refused and nothing outside the root is served', async () => {
+test('serve.cjs: path traversal is refused and nothing outside the root is served', async () => {
   const s = await startServer();
   try {
     const abs = encodeURI(path.join(base, 'secret.txt').split(path.sep).join('/'));
@@ -239,7 +239,7 @@ test('REQ-WEB-010: path traversal is refused and nothing outside the root is ser
   }
 });
 
-test('REQ-WEB-010: bounded seeded random request paths never escape the root (R11)', async () => {
+test('serve.cjs: bounded seeded random request paths never escape the root (R11)', async () => {
   const s = await startServer();
   try {
     let x = 0x9e3779b9;
@@ -272,7 +272,7 @@ test('REQ-WEB-010: bounded seeded random request paths never escape the root (R1
   }
 });
 
-test('REQ-WEB-010: path.sep containment holds under Windows and POSIX path rules', () => {
+test('serve.cjs: path.sep containment holds under Windows and POSIX path rules', () => {
   const cases = [
     [path.win32, 'C:\\srv\\dist'],
     [path.posix, '/srv/dist'],
@@ -291,7 +291,7 @@ test('REQ-WEB-010: path.sep containment holds under Windows and POSIX path rules
   }
 });
 
-test('REQ-WEB-010: --results accepts a POST, writes it and bounds the body size', async () => {
+test('serve.cjs: --results accepts a POST, writes it and bounds the body size', async () => {
   const file = path.join(base, 'results.jsonl');
   const s = await startServer(['--results', file, '--max-body', '1024']);
   try {
@@ -314,7 +314,7 @@ test('REQ-WEB-010: --results accepts a POST, writes it and bounds the body size'
   }
 });
 
-test('REQ-WEB-010: --tls serves HTTPS with the same headers (self-signed certificate)', async (t) => {
+test('serve.cjs: --tls serves HTTPS with the same headers (self-signed certificate)', async (t) => {
   const have = spawnSync('openssl', ['version'], { encoding: 'utf8' });
   if (have.error || have.status !== 0) {
     if (process.env.KHZ_WEB_REQUIRE_NETWORK === '1') assert.fail('openssl not available (KHZ_WEB_REQUIRE_NETWORK=1)');

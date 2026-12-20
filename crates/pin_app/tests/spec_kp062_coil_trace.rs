@@ -1,4 +1,4 @@
-//! KP-062 (#148), REQ-LAT-003 and REQ-LAT-005 (SPEC §7.5): the latency trace
+//! KP-062 (#148): the latency trace
 //! records, for each flipper press, the first executed tick from the applying
 //! tick on whose published snapshot has one of the press's bound flippers
 //! `coil_energised` (`coil_tick`, the 20th and last CSV column), next to
@@ -212,10 +212,10 @@ fn left(t: u64, down: bool) -> (u64, CabinetInput, bool) {
     (t, CabinetInput::LeftFlipper, down)
 }
 
-/// REQ-LAT-003: `coil_tick` is the 20th and last column; the first 19 names
+/// `coil_tick` is the 20th and last column; the first 19 names
 /// are the previous header.
 #[test]
-fn req_lat_003_coil_tick_is_the_appended_last_column() {
+fn coil_tick_is_the_appended_last_column() {
     let (out, t) = table(&Scenario {
         events: vec![left(5, true)],
         coil: vec![(0, 5, 100)],
@@ -230,10 +230,10 @@ fn req_lat_003_coil_tick_is_the_appended_last_column() {
     assert!(header_line.starts_with(HEADER19), "{header_line}");
 }
 
-/// REQ-LAT-005: coil energised in the applying tick gives
+/// Coil energised in the applying tick gives
 /// `coil_tick == apply_tick`, and `move_tick` keeps its meaning.
 #[test]
-fn req_lat_005_coil_in_applying_tick() {
+fn coil_in_applying_tick() {
     let (_, t) = table(&Scenario {
         events: vec![left(10, true)],
         coil: vec![(0, 10, 200)],
@@ -248,10 +248,10 @@ fn req_lat_005_coil_in_applying_tick() {
     assert_eq!(t.moved(0), Some(12));
 }
 
-/// REQ-LAT-005: coil 3 ticks after the applying tick and the bat 4 ticks
+/// Coil 3 ticks after the applying tick and the bat 4 ticks
 /// after the coil give `apply + 3` and `apply + 7`.
 #[test]
-fn req_lat_005_late_coil_and_later_move_give_both_values() {
+fn late_coil_and_later_move_give_both_values() {
     let (_, t) = table(&Scenario {
         events: vec![left(10, true)],
         coil: vec![(0, 13, 200)],
@@ -263,10 +263,10 @@ fn req_lat_005_late_coil_and_later_move_give_both_values() {
     assert_eq!(t.moved(0), Some(17));
 }
 
-/// REQ-LAT-005: a coil with no bat move still records `coil_tick`; the
+/// A coil with no bat move still records `coil_tick`; the
 /// move is empty.
 #[test]
-fn req_lat_005_coil_without_move_is_recorded() {
+fn coil_without_move_is_recorded() {
     let (_, t) = table(&Scenario {
         events: vec![left(10, true)],
         coil: vec![(0, 11, 200)],
@@ -277,11 +277,11 @@ fn req_lat_005_coil_without_move_is_recorded() {
     assert_eq!(t.moved(0), None);
 }
 
-/// REQ-LAT-005: no coil within the watch gives an empty field even when the
+/// No coil within the watch gives an empty field even when the
 /// bat moves; a coil of an unbound flipper (2 is not bound to left_flipper)
 /// is not attributed.
 #[test]
-fn req_lat_005_no_coil_gives_empty_field() {
+fn no_coil_gives_empty_field() {
     let (_, t) = table(&Scenario {
         events: vec![left(10, true)],
         coil: vec![(1, 10, 200), (2, 10, 200)],
@@ -292,10 +292,10 @@ fn req_lat_005_no_coil_gives_empty_field() {
     assert_eq!(t.coil(0), None);
 }
 
-/// REQ-LAT-005: release rows and a press of an input not bound to a
+/// Release rows and a press of an input not bound to a
 /// flipper have an empty `coil_tick`, even while coils are on.
 #[test]
-fn req_lat_005_release_and_unbound_rows_are_empty() {
+fn release_and_unbound_rows_are_empty() {
     let (_, t) = table(&Scenario {
         events: vec![
             left(10, true),
@@ -315,11 +315,11 @@ fn req_lat_005_release_and_unbound_rows_are_empty() {
     assert!(t.down(1) && !t.down(2) && !t.down(3));
 }
 
-/// REQ-LAT-005: the watch ends at the release, the release tick included:
+/// The watch ends at the release, the release tick included:
 /// a flag first set in the release tick is attributed, one first set after
 /// it is not.
 #[test]
-fn req_lat_005_watch_ends_at_release_inclusive() {
+fn watch_ends_at_release_inclusive() {
     let in_release = table(&Scenario {
         events: vec![left(10, true), left(20, false)],
         coil: vec![(0, 20, 21)],
@@ -341,11 +341,11 @@ fn req_lat_005_watch_ends_at_release_inclusive() {
     assert_eq!(after.coil(1), None);
 }
 
-/// REQ-LAT-005: without a release the watch ends `MOVE_TIMEOUT_TICKS` after
+/// Without a release the watch ends `MOVE_TIMEOUT_TICKS` after
 /// the applying tick: a coil well inside is attributed, one well beyond is
 /// not.
 #[test]
-fn req_lat_005_watch_times_out() {
+fn watch_times_out() {
     let inside = MOVE_TIMEOUT_TICKS - 1000;
     let beyond = MOVE_TIMEOUT_TICKS + 1000;
     let (_, t) = table(&Scenario {
@@ -365,9 +365,9 @@ fn req_lat_005_watch_times_out() {
     assert_eq!(t.coil(right_row), None);
 }
 
-/// REQ-LAT-005: a second press gets its own `coil_tick`, not the first's.
+/// A second press gets its own `coil_tick`, not the first's.
 #[test]
-fn req_lat_005_second_press_has_its_own_coil_tick() {
+fn second_press_has_its_own_coil_tick() {
     let (_, t) = table(&Scenario {
         events: vec![
             left(10, true),
@@ -385,10 +385,10 @@ fn req_lat_005_second_press_has_its_own_coil_tick() {
     assert_eq!(t.coil(2), Some(33));
 }
 
-/// REQ-LAT-005: presses of different inputs bound to different flippers are
+/// Presses of different inputs bound to different flippers are
 /// independent.
 #[test]
-fn req_lat_005_presses_of_different_flippers_are_independent() {
+fn presses_of_different_flippers_are_independent() {
     let (_, t) = table(&Scenario {
         events: vec![left(10, true), (12, CabinetInput::RightFlipper, true)],
         coil: vec![(0, 11, 60), (1, 16, 60)],
@@ -405,10 +405,10 @@ fn req_lat_005_presses_of_different_flippers_are_independent() {
     assert_eq!((t.coil(r), t.moved(r)), (Some(16), Some(19)));
 }
 
-/// REQ-LAT-005: a bound flipper already energised before the press (by the
+/// A bound flipper already energised before the press (by the
 /// other press, still held) gives the applying tick.
 #[test]
-fn req_lat_005_already_energised_flipper_gives_applying_tick() {
+fn already_energised_flipper_gives_applying_tick() {
     let (_, t) = table(&Scenario {
         events: vec![left(10, true), (25, CabinetInput::LeftUpper, true)],
         coil: vec![(0, 10, 100)],
@@ -420,10 +420,10 @@ fn req_lat_005_already_energised_flipper_gives_applying_tick() {
     assert_eq!(t.coil(up), Some(25));
 }
 
-/// REQ-LAT-005: any of the press's bound flippers counts (left_upper is
+/// Any of the press's bound flippers counts (left_upper is
 /// bound to 0 and 2; only 2 is energised).
 #[test]
-fn req_lat_005_any_bound_flipper_counts() {
+fn any_bound_flipper_counts() {
     let (_, t) = table(&Scenario {
         events: vec![(10, CabinetInput::LeftUpper, true)],
         coil: vec![(2, 12, 30)],
@@ -450,10 +450,10 @@ fn mixed() -> Scenario {
     }
 }
 
-/// REQ-LAT-003: every event row has 20 fields; `parse(to_csv())` round
+/// Every event row has 20 fields; `parse(to_csv())` round
 /// trips; rows of 19 or 21 fields are rejected.
 #[test]
-fn req_lat_003_rows_have_20_fields_round_trip_and_width_is_strict() {
+fn rows_have_20_fields_round_trip_and_width_is_strict() {
     let out = run(&mixed());
     let lines: Vec<&str> = out
         .csv
@@ -482,9 +482,9 @@ fn req_lat_003_rows_have_20_fields_round_trip_and_width_is_strict() {
     );
 }
 
-/// REQ-LAT-003: the trailer keeps exactly the four counters.
+/// The trailer keeps exactly the four counters.
 #[test]
-fn req_lat_003_trailer_keeps_exactly_four_counters() {
+fn trailer_keeps_exactly_four_counters() {
     let out = run(&mixed());
     let trailer: Vec<&str> = out
         .csv
@@ -499,9 +499,9 @@ fn req_lat_003_trailer_keeps_exactly_four_counters() {
     assert_eq!(keys, ["input", "move", "frame", "pending"]);
 }
 
-/// REQ-LAT-005: a trace of 120 presses has a coil record for each.
+/// A trace of 120 presses has a coil record for each.
 #[test]
-fn req_lat_005_coil_recorded_for_every_press_of_a_long_trace() {
+fn coil_recorded_for_every_press_of_a_long_trace() {
     let mut s = Scenario {
         ticks: 120 * 20 + 20,
         ..Scenario::default()
@@ -539,7 +539,7 @@ proptest! {
     /// R11: `CollectedTrace::parse` never panics on arbitrary text, on a real
     /// 20-column trace with junk inserted, or on its truncations.
     #[test]
-    fn req_lat_003_parse_survives_random_bytes_and_truncation(
+    fn parse_survives_random_bytes_and_truncation(
         bytes in proptest::collection::vec(any::<u8>(), 0..300),
         cut in 0usize..2000,
         junk in ".{0,16}",

@@ -1,5 +1,5 @@
 //! Structure of the `web-dist` job of `.github/workflows/release.yml` and its wiring into
-//! `draft-release` (#186 KP-092; D43, SPEC §4 Phase 9 `WEB`, REQ-WEB-025: draft prereleases carry
+//! `draft-release` (#186 KP-092; `WEB`: draft prereleases carry
 //! `kilohertz-web-<version>.zip`, the static site plus `serve.cjs`).
 //!
 //! Each check is a function of the workflow text, so the mutation self-tests at the end can show
@@ -384,39 +384,39 @@ fn check_uses(text: &str) -> Check {
 // ---- tests on the real file ---------------------------------------------------------------------
 
 #[test]
-fn web_dist_job_shape_req_web_025() {
+fn web_dist_job_shape() {
     check_job_shape(&text()).unwrap();
     check_no_continue_on_error(&text()).unwrap();
     check_pr_exclusion(&text()).unwrap();
 }
 
 #[test]
-fn web_dist_step_order_req_web_025() {
+fn web_dist_step_order() {
     check_step_order(&text()).unwrap();
 }
 
 #[test]
-fn web_dist_pins_zip_and_version_via_env_req_web_025() {
+fn web_dist_pins_zip_and_version_via_env() {
     check_zip_and_pins(&text(), &workflow_text("web.yml")).unwrap();
 }
 
 #[test]
-fn web_dist_readme_says_coop_coep_are_absent_req_web_025() {
+fn web_dist_readme_says_coop_coep_are_absent() {
     check_readme(&text()).unwrap();
 }
 
 #[test]
-fn web_dist_uploads_kilohertz_web_outside_the_platform_pattern_req_web_025() {
+fn web_dist_uploads_kilohertz_web_outside_the_platform_pattern() {
     check_upload(&text()).unwrap();
 }
 
 #[test]
-fn draft_release_takes_the_web_zip_and_still_never_publishes_req_web_025() {
+fn draft_release_takes_the_web_zip_and_still_never_publishes() {
     check_draft_release(&text()).unwrap();
 }
 
 #[test]
-fn every_action_in_release_yml_is_an_allowed_one_req_web_025() {
+fn every_action_in_release_yml_is_an_allowed_one() {
     check_uses(&text()).unwrap();
 }
 

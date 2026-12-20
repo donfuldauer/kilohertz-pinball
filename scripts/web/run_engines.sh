@@ -1,12 +1,11 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# JavaScriptCore and SpiderMonkey parity of the browser engine module (#184 KP-090; D43 parity
-# promise, REQ-WEB-024 Gate A4, REQ-WEB-002, REQ-WEB-003): the web artifact's own pin_web.js and
+# JavaScriptCore and SpiderMonkey parity of the browser engine module (#184 KP-090; parity
+# promise, Gate A4): the web artifact's own pin_web.js and
 # pin_web_bg.wasm, run in the pinned native Linux engine shells, must give the committed goldens and the
 # native reference lines. Ported from spike S10's run_engines.sh (history only); #365 KP-157 added
 # the per-tick budget units (adv) and the JavaScriptCore interpreter tiers. What of the spike is
-# not here, and why: docs/DECISIONS.md "#184 KP-090 — web-engines subset" and the "#365 KP-157"
-# entries.
+# not here, and why: issues #184 (KP-090, the web-engines subset) and #365 (KP-157).
 #
 # usage: sh scripts/web/run_engines.sh fetch [--tools DIR] [--lock FILE]
 #        sh scripts/web/run_engines.sh run [--pkg DIR] [--out DIR] [--tools DIR] [--engines LIST]
@@ -31,7 +30,7 @@
 #                               corpus vs `pin_web_probes zip_check`
 #                     selftest  the startup self-test (fixture hash, glam op digests, Lua C stack)
 #                     micro     the 115-op float micro-test vs the native C reference
-#                     adv       the per-tick budget (D45) cases of scripts/web/engines/adv/: six Lua
+#                     adv       the per-tick budget cases of scripts/web/engines/adv/: six Lua
 #                               mixes and two Wasm mixes in the CI fixture's bundle, one input
 #                               recording; every tick vs the native pin_web_headless lines, and the
 #                               scripts must tilt at tick 601 (the allowance runs out there)
@@ -281,7 +280,7 @@ if want_kind micro; then
 fi
 
 if want_kind adv; then
-  # The per-tick budget cases (#365 KP-157; D45): the Wasm mixes are WAT, the bundles copies of
+  # The per-tick budget cases (#365 KP-157): the Wasm mixes are WAT, the bundles copies of
   # the CI fixture's bundle with the mix as rules; the native replay of each must tilt where the
   # case says (otherwise the case no longer exercises the tick's shared allowance).
   ad=$out/adv

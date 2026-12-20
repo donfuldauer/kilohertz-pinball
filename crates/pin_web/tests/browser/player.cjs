@@ -58,7 +58,7 @@ async function replay(page,mode) {
   }
 }
 
-// REQ-WEB-020: sample both keys and both touch pads against presented frames.
+// Sample both keys and both touch pads against presented frames.
 async function press(page,side,touch) {
   const index=side==='left'?0:1;
   const event=touch?'pointerdown':'keydown';
@@ -92,7 +92,7 @@ async function press(page,side,touch) {
   console.log(side,event,latency.frames,'frames');
 }
 
-// REQ-WEB-023. In Close Playfield the centre-bottom lane contains the
+// In Close Playfield the centre-bottom lane contains the
 // flippers. Keep the plunger clear of that lane and the 22% backglass.
 async function landscapeControls(page) {
   const {width,height}=page.viewportSize();
@@ -107,7 +107,7 @@ async function landscapeControls(page) {
     'Action stays outside the flipper lane');
 }
 
-// REQ-WEB-015/016. A successful submission can still display only the PiP.
+// A successful submission can still display only the PiP.
 // Sample the actual cabinet and playfield, clear of the HUD and pads.
 async function checkPresentedTable(page,mode,png,region) {
   const deviation=await page.evaluate(async ({encoded,region})=>{
@@ -200,7 +200,7 @@ async function desktop(page,mode) {
   await poll(page,s=>s.pip&&s.camera===2&&s.quality===0&&s.frame>0,'persisted settings');
 }
 
-// REQ-TBL-004, REQ-WEB-001..003. Open the release catalog, serve and
+// Open the release catalog, serve and
 // launch on the actual controls, replay through both rules VMs and check
 // every tick against the native build. Grey Box ships only Lua.
 async function catalog(page,mode) {
@@ -325,7 +325,7 @@ async function files(page) {
   }
   await picker.setInputFiles(path.join(root,'bundles/apex_circuit_lua.zip'));
   await poll(page,s=>s.playing&&s.tick>10,'load after tilt');
-  // REQ-WEB-004: a panic-abort terminates the instance with a Wasm trap.
+  // A panic-abort terminates the instance with a Wasm trap.
   // Use an unreachable instruction, then require a fresh glue generation
   // that can step and respond to input with the same bundle.
   const beforeTrap=await page.evaluate(()=>document.querySelector('#title').textContent);
@@ -337,7 +337,7 @@ async function files(page) {
   assert.equal(restored.title,beforeTrap);
 }
 
-// REQ-WEB-023: no scrolling or score/controls overlap in either orientation.
+// No scrolling or score/controls overlap in either orientation.
 async function mobile(browser,url,device,landscape) {
   const config=devices[device];
   const {width,height}=config.viewport;

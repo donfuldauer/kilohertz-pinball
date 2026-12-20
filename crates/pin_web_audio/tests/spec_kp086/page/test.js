@@ -1,4 +1,4 @@
-// Independent Tester, KP-086 (#180), REQ-WEB-022 / D43: browser-side driver.
+// Independent Tester, KP-086 (#180): browser-side driver.
 //
 // Loaded as an external ES module (the page CSP forbids inline script). It
 // drives the black-box `www/` files (audio.js, worklet.js,

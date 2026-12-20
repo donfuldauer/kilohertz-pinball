@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-072 (#166), REQ-WEB-005 / REQ-WEB-011 / D9: the build output must not
+# KP-072 (#166): the build output must not
 # depend on the file system's directory order. The repository (without
 # target/ and .git) is copied twice, once onto the scratch file system (ext4
 # here) and once onto tmpfs (/dev/shm); its third_party/lua-src tree is created

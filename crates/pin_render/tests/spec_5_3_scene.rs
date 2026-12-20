@@ -1,7 +1,7 @@
 //! Independent spec tests for Subphase 5.3 — the display scene format (GPU-free).
 //!
-//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract (DECISIONS
-//! "5.3 — Displays public API" and "5.3 — Display scene format") without reading the
+//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract (and "5.3 —
+//! Display scene format") without reading the
 //! implementation. The scene parser reads untrusted bundle content, so it gets a bounded
 //! random-bytes run (gate 5): random bytes, random strings, mutated placeholder scenes and
 //! random documents built from the format's own keys — and whatever parses must also compose

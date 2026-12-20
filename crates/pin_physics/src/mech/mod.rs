@@ -793,8 +793,7 @@ impl MechSet {
     /// `height` parameter), and in between while it rises. The extra hide
     /// depth below the playfield (2 mm) is clamped away:
     /// `max(z, −height)`. `None` for other kinds or a bad index. Read-only
-    /// and allocation-free (the frame snapshot's dynamic mesh slot, SPEC
-    /// Appendix A).
+    /// and allocation-free (the frame snapshot's dynamic mesh slot).
     #[must_use]
     pub fn drop_target_offset_m(&self, index: usize) -> Option<f32> {
         match self.mechs.get(index).map(|m| &m.part) {

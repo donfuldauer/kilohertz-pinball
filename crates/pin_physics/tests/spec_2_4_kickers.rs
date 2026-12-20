@@ -614,8 +614,8 @@ fn sling_phase_exit(speed: f32, gap: f32, late: u64) -> (f32, pin_physics::ball:
 /// Verification 6 over the contact phase: sling exit in the window wherever
 /// within the tick the ball reaches the band.
 ///
-/// Orchestrator ruling (D2): the window applies to a coil fired on the tick
-/// after the switch edge. That is the engine's latency (PLAN §2.2: edges
+/// Orchestrator ruling: the window applies to a coil fired on the tick
+/// after the switch edge. That is the engine's latency (edges
 /// collected in tick N are delivered to the script in tick N+1, whose coil
 /// commands are applied in that same tick). Later firing is outside the
 /// guarantee; see `late_sling_coil_never_traps_the_ball`.
@@ -642,7 +642,7 @@ fn sling_exit_window_holds_for_every_contact_phase() {
 }
 
 /// A coil fired one or two ticks later than the engine's latency is outside
-/// the exit-window guarantee (Orchestrator ruling on D2). It must still not
+/// the exit-window guarantee (Orchestrator ruling). It must still not
 /// trap or over-kick the ball: the ball leaves the band along the kick
 /// direction, finite and no faster than the window's upper bound.
 #[test]

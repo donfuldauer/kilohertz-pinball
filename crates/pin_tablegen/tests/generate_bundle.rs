@@ -1,4 +1,4 @@
-//! PLAN 4.3 verification on the Appendix A.3 layout and a fuller fixture:
+//! Verification on the layout and a fuller fixture:
 //! the bundle validates, extras and lamp bindings, visual/collision
 //! agreement, determinism, re-runs, invalid layouts, and the CLI.
 
@@ -13,7 +13,7 @@ use pin_physics::world::CubicSpline;
 use pin_tablegen::layout::{GENERATED_PREFIX, generate};
 use support::*;
 
-/// PLAN 4.3: visual mesh and collision geometry agree within 0.1 mm.
+/// Visual mesh and collision geometry agree within 0.1 mm.
 const AGREE_M: f32 = 1.0e-4;
 
 fn plan_dist_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {

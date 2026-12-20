@@ -161,7 +161,7 @@ fn sky_deck_mechs_switches_and_ids() {
     }
     // Every mech's coil and switch names resolve; driven mechs have a coil,
     // every mech but the diverter has a switch (a diverter has none: the
-    // mech set would hold a declared one open, DECISIONS 6.2-diverter).
+    // mech set would hold a declared one open, 6.2-diverter).
     for x in &m.mechs {
         if x.kind != MechKind::NewtonBall {
             let c = x.coil.as_deref().unwrap_or_else(|| panic!("{} coil", x.id));

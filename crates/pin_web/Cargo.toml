@@ -12,7 +12,7 @@ license.workspace = true
 # native headless runner, the tests and later web units link it as Rust.
 crate-type = ["cdylib", "rlib"]
 
-# #177 KP-083 (D43, REQ-WEB-001, DECISIONS "#177 KP-083 — feature layout"):
+# #177 KP-083:
 # one feature per rules backend, both on by default for host builds. With
 # neither, the crate still builds (wasm32 included) and a table's rules load
 # fails with an error naming the missing backend.
@@ -22,7 +22,7 @@ webgpu = ["lua", "wasmi", "dep:egui", "dep:epaint_default_fonts", "dep:pin_audio
 webgl = ["lua", "wasmi", "dep:egui", "dep:epaint_default_fonts", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgl", "dep:wasm-bindgen-futures"]
 # The vendored Lua 5.4 (KHZ 1-38). On wasm32 it needs KHZ_WASI_SYSROOT (wasi-sdk 32).
 lua = ["pin_engine/lua"]
-# The wasmi rules backend running the load-time instrumented module (D10),
+# The wasmi rules backend running the load-time instrumented module,
 # plus `wat` for `.wat` entries and the adversarial corpus.
 wasmi = ["pin_engine/wasmi", "dep:wat"]
 
@@ -34,11 +34,10 @@ pin_core.workspace = true
 pin_sim = { path = "../pin_sim", default-features = false }
 pin_script = { path = "../pin_script", default-features = false }
 pin_assets = { path = "../pin_assets" }
-# #179 KP-085: the self-test's glam operation digests (REQ-WEB-009) run the
+# #179 KP-085: the self-test's glam operation digests run the
 # simulation's own portable math (`pin_physics::quat_ops`,
 # `integrate_orientation`, glam `Vec3`, `libm`). All three are already in
-# pin_web's dependency graph through pin_sim (same pins, no new crate;
-# DECISIONS "#179 KP-085 — glam_ops dependencies").
+# pin_web's dependency graph through pin_sim (same pins, no new crate).
 pin_physics = { path = "../pin_physics" }
 glam.workspace = true
 libm.workspace = true

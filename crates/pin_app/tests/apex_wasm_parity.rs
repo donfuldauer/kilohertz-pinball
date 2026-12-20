@@ -1,6 +1,6 @@
-//! #118 KP-037, REQ-TBL-003 (SPEC §7: "The rule freeze of Gate A2 is lifted
+//! #118 KP-037, ("The rule freeze of Gate A2 is lifted
 //! for these tables until Gate A3 passes; then it applies again. Every rules
-//! change ships its Wasm port (Subphase 6.3) in the same PR."), SPEC §3.4
+//! change ships its Wasm port (Subphase 6.3) in the same PR.")
 //! parity rule: the Apex Circuit rules this PR changed (the autoplunger's
 //! single strike, the right-orbit gate, the Apex Magnet armed only with
 //! Overdrive Ready and disarmed with it) behave identically under the
@@ -26,7 +26,7 @@ use wasm_ports_support::{
 const TABLE: &str = "apex_circuit";
 
 /// What the scripted run saw in the Wasm simulation's commands
-/// (REQ-TBL-003: the changed paths were exercised, not skipped).
+/// (the changed paths were exercised, not skipped).
 #[derive(Debug, Default)]
 struct Seen {
     /// `plunger_coil` pulses, with their lengths in ms.
@@ -43,8 +43,7 @@ struct Seen {
 }
 
 /// The Lua and the Wasm simulation of Apex Circuit stepped in lockstep;
-/// every step compares the applied command queues byte for byte
-/// (REQ-TBL-003, SPEC §3.4).
+/// every step compares the applied command queues byte for byte.
 struct Pair {
     lua: Simulation,
     wasm: Simulation,
@@ -146,7 +145,7 @@ impl Pair {
     }
 }
 
-/// REQ-TBL-003 (SPEC §7), SPEC §3.4: a scripted game on Apex Circuit gives
+/// A scripted game on Apex Circuit gives
 /// byte-identical command queues under `rules.lua` and the committed
 /// `rules.wasm` after every tick, through the paths this PR changed:
 ///
@@ -164,7 +163,7 @@ impl Pair {
 /// committed file (byte for byte), whose `table.toml` names it, and which
 /// has no `rules.lua` at all, so it can only run the Wasm port.
 #[test]
-fn req_tbl_003_changed_apex_paths_match_under_lua_and_wasm() {
+fn changed_apex_paths_match_under_lua_and_wasm() {
     let lua = apex_bundle().to_path_buf();
     let wasm_dir = TempDir::new("apex_wasm_parity");
     wasm_bundle(&lua, TABLE, wasm_dir.path());

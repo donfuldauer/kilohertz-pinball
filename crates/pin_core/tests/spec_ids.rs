@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::ids` (PLAN.md §3.1).
+//! Black-box spec tests for `pin_core::ids`.
 
 use pin_core::ids::{
     CoilId, DispenserId, DiverterId, FlipperId, LampId, MagnetId, PersistKey, ProfileId, SceneId,
