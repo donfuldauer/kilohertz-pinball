@@ -1991,6 +1991,7 @@ dependencies = [
  "sdl3",
  "serde",
  "toml",
+ "wgpu",
  "windows-sys",
 ]
 

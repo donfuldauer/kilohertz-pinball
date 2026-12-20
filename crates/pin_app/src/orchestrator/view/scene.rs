@@ -1727,7 +1727,7 @@ impl TableRenderer {
         // (with their staging memory) until the next submit, so a renderer
         // dropped before its first frame would never release them (#438).
         ctx.queue().submit([]);
-        Ok(TableRenderer {
+        let mut renderer = TableRenderer {
             format,
             layer_format,
             size: (width, height),
@@ -1779,7 +1779,28 @@ impl TableRenderer {
             overlay,
             hud,
             display_commands: 0,
-        })
+        };
+        renderer.reserve_play_resources();
+        Ok(renderer)
+    }
+
+    /// Creates before play what the first frames of play would otherwise
+    /// create on the render path: per-draw uniform room for the largest
+    /// frame of this table (every part, every bat swept, every ball) and
+    /// the probes' cube-capture resources. The pipelines of the preset are
+    /// built by the PBR renderer's own setup.
+    fn reserve_play_resources(&mut self) {
+        let bats = self.parts.bat_details.len() + self.parts.bat_bodies.len();
+        let draws = self.table_draws.len()
+            + self.room_draws.len()
+            + self.cabinet_draws.len()
+            + self.parts.mechs.len()
+            + bats * super::mechs::BAT_SWEEP_COPIES
+            + pin_core::snapshot::MAX_BALLS;
+        self.pbr.reserve_draws(draws);
+        if let Some(probes) = &self.probes {
+            probes.prepare_cube_resources(&mut self.pbr);
+        }
     }
 
     /// Target format (post chain, debug overlay).

@@ -1767,11 +1767,17 @@ impl PbrRenderer {
         });
         let clusters = DEFAULT_CLUSTER_DIMS.iter().product::<u32>() as u64;
         // In the GL layout neither handle is bound or written. Reuse existing
-        // handles instead of creating unsupported storage buffers.
+        // handles instead of creating unsupported storage buffers. The index
+        // list has room for every light in every cluster, so no frame of
+        // play has to grow it (and rebuild the frame bind group).
         let (ranges_buffer, indices_buffer) = if clustered(device) {
             (
                 storage_buffer(device, "pbr cluster ranges", clusters * 8),
-                storage_buffer(device, "pbr cluster indices", clusters * 4 * 8),
+                storage_buffer(
+                    device,
+                    "pbr cluster indices",
+                    clusters * 4 * MAX_LIGHTS as u64,
+                ),
             )
         } else {
             (frame_buffer.clone(), light_buffer.clone())
@@ -1979,15 +1985,13 @@ impl PbrRenderer {
     /// sample 0 is drawn, as an ordinary draw. A copy with mask 0 covers
     /// every sample. Copies of one draw at the same pose resolve to exactly
     /// the image of a single draw.
-    /// The masked pipelines are built the first time masks are set with
-    /// 4× MSAA on.
+    /// The masked pipelines are built with the multisampled ones
+    /// ([`set_msaa_samples`](Self::set_msaa_samples), mesh and material
+    /// uploads), never here: setting masks during play compiles nothing.
     pub fn set_sample_masks(&mut self, masks: &[(usize, u32)]) {
         self.sample_masks.clear();
         self.sample_masks
             .extend(masks.iter().map(|&(i, m)| (i, m & ALL_SAMPLES)));
-        if !masks.is_empty() && self.sample_masks_supported() {
-            self.ensure_masked_pipelines();
-        }
     }
 
     /// Whether masked draws ([`set_sample_masks`](Self::set_sample_masks))
@@ -1996,13 +2000,40 @@ impl PbrRenderer {
     /// WebGL2 cannot). Otherwise swept draws fall back to the copy
     /// covering sample 0.
     pub fn sample_masks_supported(&self) -> bool {
-        self.samples == 4 && self.msaa_pipelines.is_some() && self.masks_capable
+        self.samples == 4
+            && self
+                .msaa_pipelines
+                .as_ref()
+                .is_some_and(|p| p.ccw.masked.is_some())
+    }
+
+    /// The number of render pipelines of the main and probe passes built so
+    /// far (every family and sample count, shadow passes excluded).
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(crate) fn pipeline_count(&self) -> usize {
+        fn set(s: &PipelineSet) -> usize {
+            let opaque = |o: &Option<Opaque>| 2 * usize::from(o.is_some());
+            2 + opaque(&s.ball) + opaque(&s.masked) + 4
+        }
+        [
+            Some(&self.pipelines),
+            self.msaa_pipelines.as_ref(),
+            self.uv_pipelines.as_ref(),
+            self.uv_msaa_pipelines.as_ref(),
+            self.tex_pipelines.as_ref(),
+            self.tex_msaa_pipelines.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|p| set(&p.ccw) + set(&p.cw))
+        .sum()
     }
 
     /// Builds the masked pipelines of every multisampled family present,
     /// when the device can write sample masks and the main pass is
-    /// multisampled. If the device rejects them, masked draws are disabled
-    /// for good.
+    /// multisampled. Called wherever a multisampled family is built, so
+    /// that every pipeline a preset can use exists before play. If the
+    /// device rejects them, masked draws are disabled for good.
     fn ensure_masked_pipelines(&mut self) {
         if !self.masks_capable || self.samples == 1 {
             return;
@@ -2170,6 +2201,19 @@ impl PbrRenderer {
         })
     }
 
+    /// Makes room in the per-draw uniform buffer for frames of up to
+    /// `draws` draws now, so that drawing them during play creates no
+    /// buffer or bind group. Larger frames still grow it when drawn.
+    pub fn reserve_draws(&mut self, draws: usize) {
+        let needed = draws as u64;
+        if needed > self.draw_capacity {
+            self.draw_capacity = needed.next_power_of_two();
+            self.draw_buffer = Self::draw_buffer(&self.device, self.draw_capacity);
+            self.draw_bind =
+                Self::draw_bind_group(&self.device, &self.draw_layout, &self.draw_buffer);
+        }
+    }
+
     /// Target size `(width, height)`.
     pub fn size(&self) -> (u32, u32) {
         (self.targets.width, self.targets.height)
@@ -2210,6 +2254,7 @@ impl PbrRenderer {
         self.samples = samples;
         self.ensure_uv_pipelines();
         self.ensure_tex_pipelines();
+        self.ensure_masked_pipelines();
         let (w, h) = self.size();
         self.targets = make_targets(&self.device, w, h, samples);
         Ok(())
@@ -2239,6 +2284,7 @@ impl PbrRenderer {
         if self.samples > 1 && self.uv_msaa_pipelines.is_none() {
             self.uv_msaa_pipelines = Some(make(self.samples));
         }
+        self.ensure_masked_pipelines();
     }
 
     /// Builds the textured pipelines the current sample count needs, once
@@ -2261,6 +2307,7 @@ impl PbrRenderer {
         if self.samples > 1 && self.tex_msaa_pipelines.is_none() {
             self.tex_msaa_pipelines = Some(make(self.samples));
         }
+        self.ensure_masked_pipelines();
     }
 
     /// Checks one [`TextureImage`]: [`generate_mips`]'s rules plus each
@@ -2960,13 +3007,7 @@ impl PbrRenderer {
                 }
             }
         }
-        let needed = self.draw_data.len() as u64;
-        if needed > self.draw_capacity {
-            self.draw_capacity = needed.next_power_of_two();
-            self.draw_buffer = Self::draw_buffer(&self.device, self.draw_capacity);
-            self.draw_bind =
-                Self::draw_bind_group(&self.device, &self.draw_layout, &self.draw_buffer);
-        }
+        self.reserve_draws(self.draw_data.len());
         if !self.draw_data.is_empty() {
             self.queue
                 .write_buffer(&self.draw_buffer, 0, bytemuck::cast_slice(&self.draw_data));

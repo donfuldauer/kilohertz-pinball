@@ -197,6 +197,49 @@ fn swept_copies_blur_the_edges_over_the_predicted_arc() {
     }
 }
 
+/// Every pipeline a 4× MSAA renderer can need exists once it is set up
+/// (sample count, meshes of both layouts, a material, a ball): drawing the
+/// first swept frame afterwards builds no pipeline, so a part that starts
+/// to move during play never stalls presentation on a shader compile.
+/// Before, the masked pipelines were compiled on the first swept frame.
+#[test]
+fn the_first_swept_frame_builds_no_pipeline() {
+    let Some(ctx) = shared_context_for_tests("swept_gpu_tests") else {
+        return;
+    };
+    let mut r = PbrRenderer::new(ctx, W, H).unwrap();
+    r.set_msaa_samples(4).unwrap();
+    let quad = r.upload_mesh(&MeshGeometry::quad(1.0)).unwrap();
+    let q = MeshGeometry::quad(1.0);
+    let uvs: Vec<[f32; 2]> = q.positions.iter().map(|p| [p[0], p[1]]).collect();
+    let uv = r
+        .upload_mesh_data_uv(&q.positions, &q.normals, &uvs, &q.indices)
+        .unwrap();
+    let white = [255u8; 16];
+    let tex = super::TextureImage {
+        rgba8: &white,
+        width: 2,
+        height: 2,
+        wrap: super::TextureWrap::Clamp,
+    };
+    r.create_material_textures(Some(tex), None, 0.0).unwrap();
+    r.upload_ball_sphere(&MeshGeometry::uv_sphere(0.01, 8, 4))
+        .unwrap();
+    assert!(r.sample_masks_supported());
+    let model = paddle(0.37, 0.3, 0.05);
+    let _ = render(&mut r, &[item(quad, model), item(uv, model)], &[]);
+    let built = r.pipeline_count();
+    let copies: Vec<DrawItem> = (0..4)
+        .flat_map(|k| {
+            let m = paddle(0.37 + 0.03 * k as f32, 0.3, 0.05);
+            [item(quad, m), item(uv, m)]
+        })
+        .collect();
+    let masks: Vec<(usize, u32)> = (0..8).map(|i| (i, 1u32 << (i / 2))).collect();
+    let _ = render(&mut r, &copies, &masks);
+    assert_eq!(r.pipeline_count(), built, "pipelines built during play");
+}
+
 /// A device that rejects the masked pipelines (here: a forward module
 /// without their entry points) degrades: no error escapes to wgpu's
 /// panicking handler, masked draws are reported unsupported, and a swept

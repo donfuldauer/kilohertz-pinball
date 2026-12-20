@@ -20,6 +20,9 @@ pub(crate) const REMAP_SOURCE: &str = concat!(
     include_str!("shaders/remap.wgsl")
 );
 
+/// A ball's radius (m) for sizing capture resources before any ball exists.
+const NOMINAL_BALL_RADIUS_M: f32 = 0.0135;
+
 /// Probe capture settings.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ProbeConfig {
@@ -453,6 +456,20 @@ impl OctahedralProbes {
             submit,
         );
         Ok(())
+    }
+
+    /// Creates now the per-face buffers and bind groups that the
+    /// single-submission capture of
+    /// [`prepare_cube_with_submit`](Self::prepare_cube_with_submit) uses
+    /// (supported Windows DX12/Vulkan devices; a no-op elsewhere), so the
+    /// first capture during play creates none. Call it once `pbr`'s shadow
+    /// settings are final: changing them releases these resources.
+    pub fn prepare_cube_resources(&self, pbr: &mut PbrRenderer) {
+        // The compact grid of a probe face has the same dimensions for
+        // every capture camera; any face camera sizes the buffers.
+        let near = (self.config.near_factor * NOMINAL_BALL_RADIUS_M).max(1e-4);
+        let far = self.config.far.max(near * 2.0);
+        let _ = pbr.prepare_cube_views(&face_camera([0.0; 3], 0, near, far));
     }
 
     fn prepare_scene(

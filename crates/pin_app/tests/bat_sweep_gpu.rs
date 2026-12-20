@@ -19,8 +19,9 @@ use pin_app::orchestrator::{
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_render::displays::RgbaImage;
 use pin_render::gpu::{GpuContext, context_for_tests, wgpu};
+use pin_render::pbr::ShadowSettings;
 use pin_render::pbr::math::{PbrCamera, transform_point};
-use pin_render::post::{AaMode, PostConfig};
+use pin_render::post::{AaMode, PostConfig, RenderQuality};
 use pin_sim::SimConfig;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -294,4 +295,98 @@ fn a_turning_bat_is_blurred_along_its_arc() {
     }
     save(&still, "still");
     save(&img, "swept");
+}
+
+/// The live GPU objects whose creation compiles or links GPU code, or
+/// allocates: render and compute pipelines, shader modules and layouts,
+/// bind groups, buffers, textures and views (wgpu's live counters, the
+/// dev-dependency `counters` feature).
+fn created_objects(ctx: &GpuContext) -> [(&'static str, isize); 9] {
+    let hal = ctx.device().get_internal_counters().hal;
+    [
+        ("render pipelines", hal.render_pipelines.read()),
+        ("compute pipelines", hal.compute_pipelines.read()),
+        ("shader modules", hal.shader_modules.read()),
+        ("pipeline layouts", hal.pipeline_layouts.read()),
+        ("bind group layouts", hal.bind_group_layouts.read()),
+        ("bind groups", hal.bind_groups.read()),
+        ("buffers", hal.buffers.read()),
+        ("textures", hal.textures.read()),
+        ("texture views", hal.texture_views.read()),
+    ]
+}
+
+/// Play creates nothing: at every preset, once the renderer is set up and
+/// has drawn a frame of the table at rest, frames with both flippers
+/// turning (swept, motion-blurred bats at High) and with a moving ball
+/// (reflection probes from Medium up) create no pipeline, shader module,
+/// layout, bind group, buffer or texture. Before, the masked pipelines of
+/// the swept bats were compiled on the first flipper press, which stalled
+/// presentation for about two seconds at High, and the probes' cube
+/// resources were created on the first frame with a ball.
+#[test]
+fn moving_flippers_and_balls_create_no_gpu_objects_at_any_preset() {
+    let t = greybox();
+    // A device of its own: the counters see only this test's objects.
+    let ctx = context_for_tests("bat_sweep_gpu (pipelines)")
+        .expect("bat_sweep_gpu needs a GPU adapter (PIN_REQUIRE_GPU=1); it never skips");
+    let n = usize::from(t.snap.flipper_count);
+    assert!(n >= 2, "greybox flippers");
+    let mut turning_all = t.snap;
+    for (k, f) in t.snap.flippers[..n].iter().enumerate() {
+        let omega = if k % 2 == 0 { 100.0 } else { -100.0 };
+        turning_all = turning(&turning_all, usize::from(f.id.0), 0.6, omega);
+    }
+    let mut ball = turning_all;
+    ball.ball_count = 1;
+    ball.balls[0].position_m = [0.25, 0.48, 0.0135];
+    ball.balls[0].velocity_m_s = [0.5, 3.0, 0.0];
+    for quality in [
+        RenderQuality::Low,
+        RenderQuality::Medium,
+        RenderQuality::High,
+    ] {
+        let o = TableRenderOptions {
+            quality: Some(quality),
+            shadows: ShadowSettings {
+                enabled: true,
+                ..ShadowSettings::OFF
+            },
+            ..TableRenderOptions::default()
+        };
+        let start = std::time::Instant::now();
+        let mut r = TableRenderer::new(&ctx, wgpu::TextureFormat::Rgba8Unorm, (W, H), &t.v, o)
+            .unwrap_or_else(|e| panic!("TableRenderer::new: {e:?}"));
+        eprintln!(
+            "{quality:?} setup: {:.1} ms",
+            start.elapsed().as_secs_f64() * 1e3
+        );
+        let _ = r.render_to_image(&ctx, &[], &t.snap).expect("render");
+        let before = created_objects(&ctx);
+        assert!(before[0].1 > 0, "wgpu counters are off: {before:?}");
+        let mut swept = false;
+        for (name, s) in [
+            ("flippers", &turning_all),
+            ("ball", &ball),
+            ("rest", &t.snap),
+        ] {
+            let start = std::time::Instant::now();
+            let _ = r.render_to_image(&ctx, &[], s).expect("render");
+            eprintln!(
+                "{quality:?} {name} frame: {:.1} ms",
+                start.elapsed().as_secs_f64() * 1e3
+            );
+            swept |= !r.frame_sample_masks().is_empty();
+        }
+        assert_eq!(
+            created_objects(&ctx),
+            before,
+            "{quality:?}: objects created during play"
+        );
+        // The swept bats are drawn at High (4x MSAA, motion blur on).
+        if quality == RenderQuality::High {
+            assert!(swept, "High draws swept bats");
+        }
+        drop(r);
+    }
 }

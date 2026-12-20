@@ -57,6 +57,10 @@ pin_script = { path = "../pin_script" }
 pin_assetgen = { path = "../pin_assetgen" }
 # Wave 8 additions (w8h-h): shared libtest args for the harness = false targets.
 pin_testmain.workspace = true
+# wgpu's live object counters (`Device::get_internal_counters`): the GPU tests
+# check that no pipeline or shader module is created during play. The same
+# pinned wgpu; the feature only adds counting.
+wgpu = { workspace = true, features = ["counters"] }
 
 # Linux tests only: xattr helpers (`removexattr`, `setxattr`, `fgetxattr`)
 # for the latency-trace POSIX ACL tests. The trace commit itself reads and
