@@ -1,14 +1,23 @@
 name: ci
 
-# Subphase 1.2: CI matrix skeleton for the root workspace (PLAN.md §4, 1.2).
+# Subphase 1.2: CI matrix skeleton for the root workspace (1.2).
 # Targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-apple-darwin.
 #
-# D40: pull requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the
-# lavapipe GPU tests, the DOF bridge and the qemu-user replay-hash-aarch64 only when their paths
-# change). Pushes to main and
-# workflow_dispatch run everything: the Windows/macOS legs live in the `*-cross` jobs below
-# (job-level `if: github.event_name != 'pull_request'`, so a skipped job reports success), and
-# coverage runs on push and workflow_dispatch, not on pull requests. Linux jobs keep their ids; every target stays covered across the file.
+# The split (amended by "CI — nextest and main-only slow-test tier (amends D40)", described in docs/DEVELOPMENT.md): pull
+# requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the lavapipe GPU
+# tests, the DOF bridge, the qemu-user replay-hash-aarch64 and the Chromium web-audio-browser only
+# when their paths change). The Linux core-tests and gpu-tests and the Windows/macOS gpu-tests-cross
+# run their tests with cargo-nextest (exact pin NEXTEST_VERSION; config in .config/nextest.toml),
+# one process per test, binaries in parallel, plus `cargo test --doc` for the doctests nextest
+# does not run (the GPU crates have none). On pull requests
+# core-tests uses the nextest `pr` profile, which leaves out the documented slow tier. Pushes to
+# main and workflow_dispatch run everything: the full nextest set (default profile, slow tier
+# included), the Windows/macOS legs in the `*-cross` jobs below (job-level
+# `if: github.event_name != 'pull_request'`, so a skipped job reports success; core-tests-cross
+# keeps `cargo test`, as do replay-hash, aarch64 and web-audio), and coverage (cargo llvm-cov on
+# cargo test). A red main stops merges until a fix
+# or revert lands (PROCESS.md P6), which matters more now that the slow tier is checked only after
+# merge. Linux jobs keep their ids; every target stays covered across the file.
 on:
   push:
     branches: [main]
@@ -17,7 +26,7 @@ on:
 
 # One run per workflow, ref and event (event_name keeps a workflow_dispatch run from being
 # cancelled by pushes). Only pull_request runs are cancelled when superseded. Push (main) and
-# workflow_dispatch runs queue and complete: under D40 they are the only place the Windows/macOS
+# workflow_dispatch runs queue and complete: under they are the only place the Windows/macOS
 # legs, GPU tests and coverage run. GitHub keeps at most one pending run per group, so in a burst
 # of merges the oldest in-progress run plus the newest queued one run; intermediate commits are
 # skipped, which is fine because the newest commit contains all earlier ones.
@@ -31,20 +40,22 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
-  # Headless SDL hints (DECISIONS.md 0.1). SDL_VIDEO_DRIVER=dummy is set per job:
+  # Headless SDL hints (dependency spike 0.1). SDL_VIDEO_DRIVER=dummy is set per job:
   # gpu-tests runs under a real (Xvfb) display on Linux instead.
   SDL_AUDIO_DRIVER: dummy
   SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS: "1"
   # Exact toolchain from versions.toml [toolchain]; bump it there and in the
-  # dtolnay/rust-toolchain@<version> lines together (DECISIONS.md "Orchestrator — 1.2 review B1").
+  # dtolnay/rust-toolchain@<version> lines together.
   RUST_VERSION: "1.97.0"
+  # Exact cargo-nextest for the Linux core-tests and gpu-tests and the gpu-tests-cross job ("CI — nextest and
+  # main-only slow-test tier (amends)"); .config/nextest.toml `nextest-version` names the same.
+  NEXTEST_VERSION: "0.9.152"
 
 jobs:
   # Docs-only PRs skip the heavy jobs below. Skipping is done with a job-level `if:` (a skipped
   # job reports success, so required checks stay satisfied), not `paths-ignore` on the triggers
-  # (which would leave required checks pending). Docs files are `**/*.md` and `.coderabbit.yaml`;
-  # docs/SPEC.md counts as code because crates/pin_core/tests/schema_fixtures.rs include_str!s it.
-  # Pushes and workflow_dispatch always run everything (gpu, dof and aarch64 default to true). The diff is from the merge base
+  # (which would leave required checks pending). Docs files are `**/*.md` and `.coderabbit.yaml`.
+  # Pushes and workflow_dispatch always run everything (gpu, dof, aarch64 and webaudio default to true). The diff is from the merge base
   # (three dots), so later changes on the base branch are not counted, and --no-renames lists
   # both the old and new path of a rename, so renaming a .rs file to .md still counts as code.
   changes:
@@ -56,6 +67,7 @@ jobs:
       gpu: ${{ steps.filter.outputs.gpu }}
       dof: ${{ steps.filter.outputs.dof }}
       aarch64: ${{ steps.filter.outputs.aarch64 }}
+      webaudio: ${{ steps.filter.outputs.webaudio }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -75,6 +87,7 @@ jobs:
           gpu=true
           dof=true
           aarch64=true
+          webaudio=true
           if [ "$EVENT_NAME" = "pull_request" ]; then
             # -z: NUL-separated, unquoted paths (git quotes non-ASCII and special characters
             # otherwise, which would miss the globs below). Written to a file, not a variable,
@@ -85,20 +98,25 @@ jobs:
               gpu=false
               dof=false
               aarch64=false
+              webaudio=false
               while IFS= read -r -d '' f; do
                 case "$f" in
-                  docs/SPEC.md) code=true ;;
                   *.md | .coderabbit.yaml) ;;
                   *) code=true ;;
                 esac
-                # GPU tests: render/app crates and shaders. DOF bridge: its own tree.
+                # GPU tests: render/app crates, shaders and the nextest config that schedules
+                # them (its `gpu-serial` group), plus what the pin_app GPU tests build their
+                # bundles from: pin_tablegen (the glb), pin_assetgen (the placeholder kit and
+                # playfield art the floor samples) and the table sources (#427 KP-181).
+                # DOF bridge: its own tree.
                 case "$f" in
-                  crates/pin_render/* | crates/pin_app/* | *.wgsl) gpu=true ;;
+                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
+                  crates/pin_engine/* | crates/pin_tablegen/* | crates/pin_assetgen/* | scripts/real_shots/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
                 esac
-                # replay-hash-aarch64 (D9): what pin_sim and the seam test build from, the
+                # replay-hash-aarch64: what pin_sim and the seam test build from, the
                 # fixture and its golden, the tables, the toolchain/lock files, this workflow
                 # and the assert script.
                 case "$f" in
@@ -106,6 +124,12 @@ jobs:
                   crates/pin_script/* | crates/pin_assets/* | third_party/lua-src/* | tables/* | \
                   Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml | \
                   scripts/ci/replay_hash_assert.sh) aarch64=true ;;
+                esac
+                # web-audio-browser: the crate, what it mixes with (pin_audio) and
+                # the contracts it builds from (pin_core), the lock/toolchain files and this workflow.
+                case "$f" in
+                  crates/pin_web_audio/* | crates/pin_audio/* | crates/pin_core/* | \
+                  Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml) webaudio=true ;;
                 esac
               done < "$list"
             else
@@ -117,10 +141,11 @@ jobs:
           echo "gpu=$gpu" >> "$GITHUB_OUTPUT"
           echo "dof=$dof" >> "$GITHUB_OUTPUT"
           echo "aarch64=$aarch64" >> "$GITHUB_OUTPUT"
-          echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64"
+          echo "webaudio=$webaudio" >> "$GITHUB_OUTPUT"
+          echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64 webaudio=$webaudio"
 
-  # GPU-free crates (PLAN.md §2.3 rule 3): pin_core, pin_physics, pin_input,
-  # pin_script, pin_assets, pin_tablegen, pin_sim (+ pin_assetgen, a GPU-free tool).
+  # GPU-free crates: pin_core, pin_physics, pin_input,
+  # pin_script, pin_assets, pin_tablegen, pin_sim, pin_engine (+ pin_assetgen, a GPU-free tool).
   core-tests:
     name: core-tests (${{ matrix.target }})
     needs: changes
@@ -135,19 +160,46 @@ jobs:
             target: x86_64-unknown-linux-gnu
     env:
       SDL_VIDEO_DRIVER: dummy
+      # Issue #347: line-table-only debug info cuts the test binaries (each pin_web
+      # integration test is about 500 MB) and the cached target dir; same as #205.
+      # Backtraces keep file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
+
+      # Issue #347 (main run 47526280652: "Free space left: 87 MB", then a doctest link
+      # died with `ld terminated with signal 7 [Bus error]`): remove preinstalled
+      # toolchains this job never uses, before the build and the rust-cache save.
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/boost "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}/CodeQL"
+          df -h /
 
       - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
-      # and test without display or GPU (PLAN.md §2.3 rule 3); only pin_app uses sdl3.
+      # and test without display or GPU. sdl3 is used by pin_app
+      # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
+      # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
+      # (only with its gpu-tests feature). None is enabled here.
 
-      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@${{ env.NEXTEST_VERSION }}
+
+      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }}, nextest ${{ env.NEXTEST_VERSION }})
         shell: bash
         run: |
           rustc -vV && cargo --version
@@ -159,9 +211,45 @@ jobs:
           if [ "$host" != "${{ matrix.target }}" ]; then
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
+          nextest=$(cargo nextest --version | head -n 1 | awk '{print $2}')
+          if [ "$nextest" != "$NEXTEST_VERSION" ]; then
+            echo "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"; exit 1
+          fi
 
-      - name: cargo test (GPU-free crates)
-        run: cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+      - name: Disk report before tests (#347)
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
+
+      # The same GPU-free crate set under cargo-nextest. Pull requests use the `pr` profile of
+      # .config/nextest.toml, which leaves out the documented slow tier; pushes to main and
+      # workflow_dispatch use the default profile, the full set. Exactly one of the two runs.
+      - name: cargo nextest (GPU-free crates, pr profile without the slow tier)
+        if: github.event_name == 'pull_request'
+        run: cargo nextest run --profile pr --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
+      - name: cargo nextest (GPU-free crates, full set)
+        if: github.event_name != 'pull_request'
+        run: cargo nextest run --profile default --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
+      # nextest does not run doctests: the same crate set's doctests, on every event.
+      - name: cargo test --doc (GPU-free crates)
+        run: cargo test --doc --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
+      - name: Translate browser shaders to GLSL ES 3.00
+        run: cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300
+
+      - name: Disk report after workspace tests (#347)
+        if: always()
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
+
+      - name: Check standalone game and CAD engine
+        if: runner.os == 'Linux'
+        run: bash scripts/check_engine.sh
 
       - name: cargo clippy -D warnings (tests/spec_ci)
         if: runner.os == 'Linux'
@@ -171,13 +259,31 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test --manifest-path tests/spec_ci/Cargo.toml
 
+      - name: cargo clippy (third_party/lua-src)
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path third_party/lua-src/Cargo.toml --all-targets -- -D warnings
+
+      - name: cargo test (third_party/lua-src unit tests)
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path third_party/lua-src/Cargo.toml
+
+      - name: Disk report after all steps (#347)
+        if: always()
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
+
 
   core-tests-cross:
     name: core-tests (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #565: 60 min (was 45). Main run 50542090833 and run 50483733172 cancelled the Windows
+    # leg at the 45-min cap (46.2 / 46.3 min, build 25-27 min, every test that ran passed);
+    # successes reached 44.8 min. 60 is 1.30x the worst observed; the 35-min build step stays.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -188,6 +294,10 @@ jobs:
             target: aarch64-apple-darwin
     env:
       SDL_VIDEO_DRIVER: dummy
+      # Issue #348: line-table-only debug info cuts the Windows build and link time and the
+      # cached target dir; same as #347 (Linux core-tests) and #205. Backtraces keep file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
 
@@ -196,9 +306,15 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
-      # and test without display or GPU (PLAN.md §2.3 rule 3); only pin_app uses sdl3.
+      # and test without display or GPU. sdl3 is used by pin_app
+      # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
+      # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
+      # (only with its gpu-tests feature). None is enabled here.
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -213,6 +329,12 @@ jobs:
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
 
+      # Issue #348: build in its own step with a timeout below the job's, so a slow cold build
+      # fails as a step and the cache is still saved (a job-level timeout skips the post-save).
+      - name: cargo test --no-run (GPU-free crates)
+        timeout-minutes: 35
+        run: cargo test --no-run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
       - name: cargo test (GPU-free crates)
         run: cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
 
@@ -220,19 +342,40 @@ jobs:
   # GPU/audio/app crates on each OS's software or OS adapter:
   # lavapipe (Vulkan) on Linux, WARP (DX12) on Windows, Metal on macOS.
   gpu-tests:
-    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }})
+    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }} ${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.gpu == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #565: 60 min (was 45). Run 49401556706 hit the 45-min cap on lavapipe 2/3 (a 16-min
+    # apt install); successes reached 42.4 min. 60 is 1.33x the worst observed.
+    timeout-minutes: 60
+    # Each Linux partition sets only its own output. The aggregate checks
+    # that exactly one partition ran the real_flipper::single_stroke exporter.
+    outputs:
+      trace1: ${{ steps.trace.outputs.trace1 }}
+      trace2: ${{ steps.trace.outputs.trace2 }}
+      trace3: ${{ steps.trace.outputs.trace3 }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          # Job 151170091769 reached only 1561/3610 tests in 45 min.
+          # Keep the full profile, with one isolated GPU group per runner.
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             adapter: lavapipe
             wgpu_backend: vulkan
+            shard: "1/3"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            adapter: lavapipe
+            wgpu_backend: vulkan
+            shard: "2/3"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            adapter: lavapipe
+            wgpu_backend: vulkan
+            shard: "3/3"
     env:
       # Not read by anything yet: from Subphase 1.4, pin_render's gpu-tests are expected to
       # build their wgpu Instance with InstanceDescriptor::with_env() (honouring WGPU_BACKEND)
@@ -240,6 +383,15 @@ jobs:
       # (the counterpart of SPIKE_REQUIRE_GPU in spikes.yml).
       WGPU_BACKEND: ${{ matrix.wgpu_backend }}
       PIN_REQUIRE_GPU: "1"
+      # Issue #319: lavapipe offers TIMESTAMP_QUERY; if this leg ever lost it, device_loss_window
+      # would silently run only its no-feature branch, so the feature missing here is a failure.
+      # Not set on the cross-OS GPU job (Metal paravirtual and WARP make no such guarantee).
+      PIN_EXPECT_TIMESTAMP_QUERY: "1"
+      # Issue #387 (after #347, #205): the Linux leg ran out of disk after its tests passed.
+      # Line-table-only debug info cuts the test binaries and target/ size; backtraces keep
+      # file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
 
@@ -257,10 +409,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-nextest
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@${{ env.NEXTEST_VERSION }}
 
       - name: Install Linux packages (lavapipe, Xvfb, SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -282,26 +443,74 @@ jobs:
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
 
+      - name: Disk report before tests (#387)
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
+
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
-      - name: cargo test (GPU crates, Linux under Xvfb)
+      # cargo-nextest, default profile (the full set, no slow tier here) on every event ("CI — nextest and main-only slow-test tier (amends)"). The tests that open a window or
+      # an adapter are in the `gpu-serial` test group of .config/nextest.toml (one at a time on
+      # lavapipe and Xvfb); the rest run in parallel. The GPU crates have no runnable doctests
+      # (only `toml`, `text` and `ignore` blocks), so there is no `cargo test --doc` step here.
+      - name: cargo nextest (GPU crates, Linux under Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
+        shell: bash
+        run: |
+          nextest=$(cargo nextest --version | head -n 1 | awk '{print $2}')
+          if [ "$nextest" != "$NEXTEST_VERSION" ]; then
+            echo "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"; exit 1
+          fi
+          export BAT_TRACE="$RUNNER_TEMP/single-stroke.tsv"
+          test ! -e "$BAT_TRACE"
+          xvfb-run -a cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}
 
-      - name: Disk usage after tests (Linux)
+      - name: Check the real-shot trace contract
+        id: trace
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PARTITION: ${{ matrix.shard }}
+        run: |
+          python3 -I - <<'PYTHON'
+          import os
+          import runpy
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "single-stroke.tsv"
+          status = "absent"
+          if path.exists():
+              reader = runpy.run_path("scripts/real_shots/compare.py")["read_sim"]
+              trace, heights = reader(path)
+              if list(trace) != list(range(161)) or abs(trace[0] - complex(195, 240)) > 0.01:
+                  raise SystemExit("unexpected single-stroke tick range or initial position in mm")
+              print("Read 161 production samples, height range in mm", heights)
+              status = "valid"
+          shard = os.environ["PARTITION"].split("/")[0]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"trace{shard}={status}", file=output)
+          PYTHON
+
+      - name: Disk report after tests (#387)
         if: runner.os == 'Linux' && always()
-        run: df -h /
-
-      - name: cargo test (GPU crates)
-        if: runner.os != 'Linux'
-        run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
 
 
   gpu-tests-cross:
-    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }})
+    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }} ${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #433 (KP-185): the cap is 60 min for this main-only job (as for core-tests-cross and
+    # the Linux gpu-tests since #565). Cache eviction under the 10 GB repository limit made run
+    # 48744893248 cold: 2 min set-up + 21 min build + ~20 min tests + 5 min save reserve is
+    # ~48 min, over 45. At 60 the cold test step gets ~31 min. The longer reference games now
+    # need three disjoint nextest partitions on Windows to fit that budget. Each runner
+    # keeps its own gpu-serial group, with the same cache and build limits.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -310,10 +519,22 @@ jobs:
             target: x86_64-pc-windows-msvc
             adapter: WARP
             wgpu_backend: dx12
+            shard: "1/3"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            adapter: WARP
+            wgpu_backend: dx12
+            shard: "2/3"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            adapter: WARP
+            wgpu_backend: dx12
+            shard: "3/3"
           - os: macos-latest
             target: aarch64-apple-darwin
             adapter: Metal
             wgpu_backend: metal
+            shard: "1/1"
     env:
       # Not read by anything yet: from Subphase 1.4, pin_render's gpu-tests are expected to
       # build their wgpu Instance with InstanceDescriptor::with_env() (honouring WGPU_BACKEND)
@@ -323,8 +544,11 @@ jobs:
       PIN_REQUIRE_GPU: "1"
       # Issue #205: line-table-only debug info cuts the cold build and the cached target dir
       # (full debug info made a cold Windows build take 28 min). opt-level stays as in Cargo.toml.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      # Issue #393 (KP-169): debug info is now 0 here. After run 48409083282 the build ran 12-24 min
+      # and left the tests 14 min against ~15 needed, so line-tables-only was not enough headroom.
+      # core-tests-cross and gpu-tests keep line-tables-only.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       # Issue #205: the job's start time, so the test step can leave time for the cache save.
       - name: Job start
@@ -340,16 +564,24 @@ jobs:
       # image that ships a newer stable changed the key and no cache was ever restored. The key
       # is the pinned compiler plus Cargo.lock instead. cache-on-failure saves the compiled build
       # even when a step fails or times out, so a cold run that runs out of time still leaves a
-      # warm cache for the next run.
+      # warm cache for the next run. Issue #220: every rust-cache step in every workflow saves
+      # only on main (save-if), so pull-request caches cannot evict main's under the 10 GB
+      # repository limit; pull-request and branch runs restore main's caches and never save.
       - name: Rust cache
         id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           add-rust-environment-hash-key: false
           key: rustc-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
           cache-on-failure: true
 
-      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@${{ env.NEXTEST_VERSION }}
+
+      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }}, nextest ${{ env.NEXTEST_VERSION }})
         shell: bash
         run: |
           rustc -vV && cargo --version
@@ -361,44 +593,58 @@ jobs:
           if [ "$host" != "${{ matrix.target }}" ]; then
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
+          nextest=$(cargo nextest --version | head -n 1 | awk '{print $2}')
+          if [ "$nextest" != "$NEXTEST_VERSION" ]; then
+            echo "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"; exit 1
+          fi
 
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
       # Issue #205: build first (bounded, so a cold build still leaves time to save the cache),
-      # then run the tests with whatever the 45-minute job cap leaves after the save reserve.
+      # then run the tests with whatever the job cap (JOB_TIMEOUT_MIN, equal to timeout-minutes)
+      # leaves after the save reserve.
       # Gate #163 round 13: the build's timeout is min(32, JOB_TIMEOUT_MIN - reserve - elapsed),
       # computed before the build with the same reserve and elapsed formula as the Test-step
       # budget below (keep the two in step), so a timed-out build (which skips the test budget
-      # step) still leaves the 8 min cache-save reserve inside the job cap whatever the set-up time.
+      # step) still leaves the cache-save reserve inside the job cap whatever the set-up time.
+      # Issue #220: the cache-miss reserve is 5 min (about 3x the measured 1.2-1.5 min save of
+      # a ~630 MB cache), down from 8. Issue #433: with the 60-min cap a cold run (~21 min build,
+      # test step at ~24 min elapsed) leaves ~31 min for the ~20 min cold test run.
       - name: Build-step budget
         id: build_budget
         if: runner.os != 'Linux'
         shell: bash
         env:
           JOB_START: ${{ steps.start.outputs.epoch }}
-          JOB_TIMEOUT_MIN: "45"
+          JOB_TIMEOUT_MIN: "60"
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           MAX_BUILD_MIN: "32"
         run: |
-          if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=8; fi
+          if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=5; fi
           # Rounded up, plus 1 min for the runner's job set-up before the first step.
           elapsed=$(( ($(date +%s) - JOB_START + 59) / 60 + 1 ))
           minutes=$(( JOB_TIMEOUT_MIN - reserve - elapsed ))
           if [ "$minutes" -gt "$MAX_BUILD_MIN" ]; then minutes=$MAX_BUILD_MIN; fi
-          if [ "$minutes" -lt 1 ]; then minutes=1; fi
+          if [ "$minutes" -lt 1 ]; then
+            echo "::error::build-step budget exhausted: ${minutes} min left after the ${reserve} min cache save reserve and ${elapsed} min elapsed; failing before the build"
+            exit 1
+          fi
           echo "elapsed ${elapsed} min, cache save reserve ${reserve} min: build step gets ${minutes} min"
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
 
-      - name: cargo test --no-run (build GPU crates)
+      # Build only (nextest run --no-run): the test binaries are compiled here, bounded, and the
+      # test step below reuses them.
+      - name: cargo nextest (build GPU crates)
         if: runner.os != 'Linux'
         timeout-minutes: ${{ fromJSON(steps.build_budget.outputs.minutes) }}
-        run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app --no-run
+        run: cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app
 
       # Issue #205: the test step's timeout is the job timeout minus the time used so far minus a
-      # reserve for the rust-cache post-step (8 min when it has to save, 1 min when the restored
-      # cache is an exact match and the save is skipped). A timed-out step fails the job but the
+      # reserve for the rust-cache post-step (5 min when it has to save, issue #220: the measured
+      # save takes 1.2-1.5 min; 1 min when the restored cache is an exact match and the save is
+      # skipped). Only main runs save (save-if). A timed-out step fails the job but the
       # cache is still saved (cache-on-failure), so the next run is warm. The reserve is never
       # reduced: when fewer than MIN_TEST_MIN minutes remain for the tests (the test run needs
-      # roughly 15 minutes, so below MIN_TEST_MIN it cannot finish), this step fails the job
+      # 15-20 minutes, issue #433, so below MIN_TEST_MIN it cannot finish), this step fails the job
       # before the test step, which then does not run, and the rust-cache post-step still saves.
       - name: Test-step budget
         id: budget
@@ -406,11 +652,11 @@ jobs:
         shell: bash
         env:
           JOB_START: ${{ steps.start.outputs.epoch }}
-          JOB_TIMEOUT_MIN: "45"
+          JOB_TIMEOUT_MIN: "60"
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           MIN_TEST_MIN: "10"
         run: |
-          if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=8; fi
+          if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=5; fi
           # Rounded up, plus 1 min for the runner's job set-up before the first step.
           elapsed=$(( ($(date +%s) - JOB_START + 59) / 60 + 1 ))
           minutes=$(( JOB_TIMEOUT_MIN - reserve - elapsed ))
@@ -421,10 +667,13 @@ jobs:
           echo "elapsed ${elapsed} min, cache save reserve ${reserve} min: test step gets ${minutes} min"
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
 
-      - name: cargo test (GPU crates)
+      # cargo-nextest, default profile (the full set), as in the Linux gpu-tests job. The GPU crates
+      # have no runnable doctests (only `toml`, `text` and `ignore` blocks), so there is no
+      # `cargo test --doc` step here.
+      - name: cargo nextest (GPU crates)
         if: runner.os != 'Linux'
         timeout-minutes: ${{ fromJSON(steps.budget.outputs.minutes) }}
-        run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
+        run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}
 
   clippy:
     name: clippy (${{ matrix.target }})
@@ -446,10 +695,13 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux packages (SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake \
@@ -474,6 +726,20 @@ jobs:
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # KP-059: rustdoc with warnings denied. Lives in the Linux clippy leg because a
+      # default-feature `--workspace` doc build compiles sdl3 (SDL build headers above).
+      - name: cargo doc -D warnings (workspace)
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+      - name: cargo doc -D warnings (pin_audio, no default features)
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc -p pin_audio --no-deps --no-default-features
+
 
   clippy-cross:
     name: clippy (${{ matrix.target }})
@@ -497,6 +763,8 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -533,7 +801,20 @@ jobs:
       - name: cargo fmt --check (tests/spec_ci)
         run: cargo fmt --manifest-path tests/spec_ci/Cargo.toml --all --check
 
-  # Subphase 2.5 / KP-069: replay-hash gate (D9, SPEC §2.4; PROCESS R3). On each leg: build
+      - name: Verify hosted Linux apt source selection
+        if: runner.os == 'Linux'
+        run: python3 -I -m unittest discover -s scripts/ci -p "prepare_apt_test.py"
+
+      # KP-059: shellcheck every tracked *.sh except vendored third_party/ (target/ is untracked).
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
+          shellcheck --version
+          git ls-files -z '*.sh' | grep -zv '^third_party/' | xargs -0 shellcheck
+
+  # Subphase 2.5 / KP-069: replay-hash gate (PROCESS R3). On each leg: build
   # pin_sim in release and run scripts/ci/replay_hash_assert.sh, which records the in-repo
   # fixture for 10 000 ticks, replays it 10 times, and fails on any in-machine mismatch AND
   # unless the recorded state_hash equals the committed x86_64-linux golden
@@ -565,6 +846,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -590,7 +873,7 @@ jobs:
           cargo test --release -p pin_physics --test ball_seam_bitident -- --nocapture 2>&1 | tee "$log"
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
-  # D9 reference set, aarch64 (KP-069): pin_sim and the seam test cross-built for
+  # Reference set, aarch64 (KP-069): pin_sim and the seam test cross-built for
   # aarch64-unknown-linux-gnu and run under qemu-user on the Linux runner, on every pull request
   # that touches the simulation (the `aarch64` output of `changes`) and every push to main. Gates:
   # the fixture's state_hash equals the committed x86_64-linux golden (and replays 10 times
@@ -623,6 +906,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: aarch64-unknown-linux-gnu-qemu
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, target aarch64-unknown-linux-gnu)
@@ -639,6 +923,7 @@ jobs:
 
       - name: Install qemu-user and the aarch64 cross toolchain
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-user gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
@@ -659,7 +944,80 @@ jobs:
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
 
-  # The Windows and macOS legs of the replay-hash gate (D9), on push to main and dispatch (D40):
+  # The real-Chromium AudioWorklet parity test of pin_web_audio (its output
+  # equals native Mixer::render bit for bit; the context starts on the first user gesture). Runs on
+  # pull requests that touch the `webaudio` paths of `changes` and on every push to main and
+  # dispatch; aggregated by pr-checks. PIN_REQUIRE_BROWSER=1 turns a missing node, Playwright,
+  # Chromium or wasm32 target into a failure instead of a skip, and the log is also checked for
+  # `SKIPPED wa_browser` (defence in depth). Playwright is installed outside the repository
+  # (RUNNER_TEMP) and found through NODE_PATH. The wasm is built with default flags (issue #180): no RUSTFLAGS, no +simd128.
+  web-audio-browser:
+    name: web-audio-browser (node 22, Chromium, wasm32)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.webaudio == 'true' || github.event_name != 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: wasm32-web-audio
+
+      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, target wasm32-unknown-unknown)
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "$RUST_VERSION" ]; then
+            echo "::error::rustc $version, expected exactly $RUST_VERSION"; exit 1
+          fi
+          if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+            echo "::error::target wasm32-unknown-unknown not installed"; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright 1.65.2 and Chromium (outside the repository, found via NODE_PATH)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
+        run: cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
+
+      - name: cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown
+        run: cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown -- -D warnings
+
+      - name: pin_web_audio tests with the Chromium AudioWorklet parity test (PIN_REQUIRE_BROWSER=1, no skip)
+        shell: bash
+        env:
+          PIN_REQUIRE_BROWSER: "1"
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          cargo test -p pin_web_audio -- --nocapture 2>&1 | tee "$log"
+          if grep -q 'SKIPPED wa_browser' "$log"; then
+            echo "::error::the browser test was skipped"; exit 1
+          fi
+          if ! grep -q 'PASS' "$log"; then
+            echo "::error::no PASS from the browser run"; exit 1
+          fi
+
+  # The Windows and macOS legs of the replay-hash gate, on push to main and dispatch:
   # the same assert script, so Windows x86_64 and macOS arm64 must reproduce the committed
   # x86_64-linux golden and the seam test's EXPECTED digests (macOS arm64: the test asserts them
   # itself; Windows: the CI-side check of the printed `[seam digest]` lines).
@@ -688,6 +1046,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -713,19 +1073,15 @@ jobs:
           cargo test --release -p pin_physics --test ball_seam_bitident -- --nocapture 2>&1 | tee "$log"
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
-  # Gate A1 runner (PLAN Gate A1): analytic and rig tests plus the 1,000-game soak at novice,
-  # standard and expert, judged by `pin_sim soak --gate a1`. Manual only: the soak plays about
-  # 4.4 games/s on one thread in release (measured: 50 games in 11.3 s), so 3 x 1,000 games take
-  # roughly 11-12 minutes of soak plus the release build (about 6 minutes cold), well beyond what
-  # every push should pay. The push-time `core-tests` job already runs the analytic and rig tests.
-  # Run it from the Actions tab (workflow_dispatch); a failing criterion fails the job.
-  # Timeout 45 min, the repository-wide job limit (tests/spec_ci): about 12 min of soak, 6 min of
-  # cold release build and the rig tests fit with room to spare.
+  # Manual Gate A1 runs the rigs and three serial 1,000-game soaks.
+  # Run 49142372692 reached Expert but exhausted 45 min. Reserve another
+  # 75 min for 200M Expert ticks at 22.5 us and 15 min for runner variance.
+  # Keep all scoring, timing, coverage and game-count criteria in gate_a1.sh.
   gate-a1:
     name: gate-a1 (manual)
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 135
     env:
       SDL_VIDEO_DRIVER: dummy
     steps:
@@ -734,6 +1090,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }})
         shell: bash
@@ -746,6 +1104,7 @@ jobs:
 
       - name: Install Linux packages (SDL3 build headers for pin_app)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -766,15 +1125,101 @@ jobs:
           path: target/gate_a1/soak_*/
           if-no-files-found: warn
 
-  # Line coverage for the GPU-free crates (gate step 4). Non-gating for now: prints the table.
+  # Line coverage for the GPU-free crates (gate step 4). Non-gating for now: prints one table per
+  # leg. A per-crate matrix: one instrumented run over all seven crates took 37-41 minutes
+  # against a 45-minute cap (issue #244), so each leg builds and tests a single crate. pin_sim
+  # alone ran 22-27 minutes (issue #379), so it is split in two legs with disjoint, explicit
+  # `--test` selections: `pin_sim-slow` (the two longest soak targets) and `pin_sim-rest` (the lib
+  # and bin unit tests plus every other target). cargo has no exclude-test flag, so every target is
+  # listed; spec_ci checks the legs together cover each `crates/pin_sim/tests/*.rs` exactly once.
   # Like core-tests, no SDL/X11 packages are installed.
   coverage:
-    name: coverage (core crates, non-gating)
+    name: coverage (${{ matrix.leg || matrix.crate }}, non-gating)
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [pin_core, pin_physics, pin_input, pin_script, pin_assets, pin_tablegen]
+        include:
+          - crate: pin_sim
+            leg: pin_sim-slow
+            select: >-
+              --test drop_reset_escape
+              --test autoplay_fixtures
+          - crate: pin_sim
+            leg: pin_sim-rest
+            select: >-
+              --lib
+              --bin pin_sim
+              --test a1_gate_verdict
+              --test accessors_tick_outputs
+              --test assembly_contacts
+              --test autoplay_alloc
+              --test autoplay_detectors
+              --test autoplay_determinism
+              --test autoplay_endless
+              --test autoplay_record_game
+              --test autoplay_report
+              --test autoplay_shot_progress
+              --test backbox_colliders
+              --test backbox_colliders_hostile
+              --test captive_ball_publish
+              --test coil_energised_snapshot
+              --test collider_material_extra
+              --test contact_surfaces
+              --test deep_current
+              --test feel_mechs
+              --test generations
+              --test glass_height
+              --test glass_lid
+              --test kp032_attitude_gravity
+              --test kp121_alloc_regression
+              --test kp125_launch_gate
+              --test mech_motion_impl
+              --test mech_motion_impl_alloc
+              --test motors
+              --test replay_cli
+              --test replay_determinism
+              --test replay_format
+              --test sim_alloc
+              --test sim_api
+              --test sim_mech_wiring
+              --test sim_tick_order
+              --test sky_deck_suspension
+              --test spec_2_5_alloc
+              --test spec_2_5_api
+              --test spec_2_5_cli
+              --test spec_2_5_edge
+              --test spec_2_5_props
+              --test spec_2_5_recorder
+              --test spec_2_5_recording_bytes
+              --test spec_2_5_replay
+              --test spec_2_5_script
+              --test spec_2_5_tick_order
+              --test spec_2_9_bot
+              --test spec_2_9_clean
+              --test spec_2_9_defects
+              --test spec_2_9_detectors
+              --test spec_2_9_determinism
+              --test spec_2_9_fixtures
+              --test spec_2_9_report
+              --test spec_2_9_robust
+              --test spec_fix_2_9_bot_timing
+              --test spec_kp007_loader
+              --test spec_kp023_mech_motion
+              --test spec_kp032_attitude_gravity
+              --test spec_kp062_coil_snapshot
+              --test spec_kp067_nan_hash
+              --test spec_kp101_captive_snapshot
+              --test spec_kp125_feature_lab_endless
+              --test spec_kp131_standup_sim
+              --test tilt_tuning
+              --test vuk_remove_ball
+              --test window_descent
     env:
       SDL_VIDEO_DRIVER: dummy
     steps:
@@ -785,14 +1230,14 @@ jobs:
           components: llvm-tools-preview
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage-${{ matrix.leg || matrix.crate }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: cargo llvm-cov (summary)
-        run: |
-          cargo llvm-cov --summary-only \
-            -p pin_core -p pin_physics -p pin_input -p pin_script \
-            -p pin_assets -p pin_tablegen -p pin_sim
+        run: cargo llvm-cov --summary-only -p ${{ matrix.crate }} ${{ matrix.select }}
 
   # Subphase 3.5: the DOF bridge (tools/dof_bridge, .NET 8), a Windows-only companion
   # process. Builds it and runs every test project under tools/dof_bridge/tests/ (Implementer
@@ -836,13 +1281,43 @@ jobs:
             echo "::notice title=dof-bridge coverage::$f line-rate $rate"
           done
 
-  # The single required status check for the `main` ruleset (PLAN §2.7 step 5, D40). A matrix job
+  # Process guard: the specification and record documents are gone from the repository (tracking
+  # issue #545). Fails if any of the five deleted files exists again or any tracked file cites
+  # one (scripts/citation_check.py). No `changes` dependency and no path filter: it runs on every
+  # pull request, documentation-only ones included, because documents are exactly what it checks.
+  citation-guard:
+    name: citation-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Deleted documents must stay deleted
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad=0
+          for f in docs/SPEC.md docs/HUMAN_QUEUE.md docs/HUMAN_ACCEPTANCE.md docs/DECISIONS.md docs/RUN_LOG.md; do
+            if [ -e "$f" ]; then
+              echo "::error file=$f::$f was removed from the repository and must not reappear"
+              bad=1
+            fi
+          done
+          exit "$bad"
+
+      - name: No citations of the deleted documents
+        run: python3 -I scripts/citation_check.py
+
+  # The single required status check for the `main` ruleset (step 5). A matrix job
   # skipped by its job-level `if` is reported under its unexpanded name
   # (`gpu-tests (${{ matrix.target }}, ...)`), so requiring the real names would stay pending on
   # PRs that skip them; and a skipped dependent of a failed `changes` reads as success. This job
   # always runs, requires `changes` to succeed, and fails on any needed job that failed or was
   # cancelled (success and skipped both pass). replay-hash-aarch64 is in the set (skipped on PRs
-  # that do not touch the simulation). The `*-cross` jobs, coverage and gate-a1 are not part of
+  # that do not touch the simulation) and so is web-audio-browser (skipped on PRs that do not
+  # touch the web audio path). The `*-cross` jobs, coverage and gate-a1 are not part of
   # the PR set and are not aggregated.
   pr-checks:
     needs:
@@ -854,6 +1329,8 @@ jobs:
       - replay-hash-aarch64
       - gpu-tests
       - dof-bridge
+      - web-audio-browser
+      - citation-guard
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -872,5 +1349,12 @@ jobs:
           bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
           if [ -n "$bad" ]; then
             echo "::error::failed or cancelled: $bad"
+            exit 1
+          fi
+          if ! jq -e '
+            .["gpu-tests"] | .result == "skipped" or
+            ([.outputs.trace1, .outputs.trace2, .outputs.trace3] | sort == ["absent", "absent", "valid"])
+          ' <<< "$NEEDS"; then
+            echo "::error::expected one validated single-stroke trace across the three Linux partitions"
             exit 1
           fi

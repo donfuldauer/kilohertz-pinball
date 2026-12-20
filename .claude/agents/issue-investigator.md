@@ -29,8 +29,10 @@ investigation reports and fix attempts for the same issue.
    iteration, wall-clock reads, thread scheduling, uninitialised state).
 2. **Locate.** Bisect with `git log` and `git bisect` against the last green commit, and narrow
    with targeted asserts or logging in scratch copies. Compare replay hashes per tick between a
-   good and a bad run. Read `docs/DECISIONS.md`, `docs/HUMAN_QUEUE.md`, `docs/RUN_LOG.md` and the
-   SPEC sections involved for known limits: many "bugs" are recorded choices.
+   good and a bad run. Read the issue's stated requirements, the decisions recorded on it and on
+   the PRs that touched the code (PR descriptions' Decisions sections and issue comments, via
+   `git log` and `gh`), and the earlier attempts in the issue's comments for known limits: many
+   "bugs" are recorded choices.
 3. **Explain.** State the root cause as a mechanism ("X happens because Y, shown by Z"), not
    as a guess. Separate what you showed from what you inferred.
 4. **Judge** (for CodeRabbit findings and reported issues):
@@ -38,11 +40,12 @@ investigation reports and fix attempts for the same issue.
    - `valid-but-deferred`: real but outside the PR's scope (for example it changes simulation
      output for every table and belongs in its own issue); give the new `work-unit` issue text
      (title `KP-NNN: …`, Depends on, Requirements, Deliverables, Acceptance criteria, Owned paths,
-     tracking issue) or the `docs/DECISIONS.md` entry that records why it is not done now, and the
-     reply text for the thread. Not a queue line.
-   - `not-a-defect`: wrong, or it conflicts with SPEC or a recorded decision; give the evidence
-     (test output, the DECISIONS.md section, the SPEC or PROCESS.md rule) and a short reply text
-     for the thread.
+     tracking issue) or the decision (Decision / Rationale / Alternatives, R8) that records why it
+     is not done now, for a comment on the review PR, and the reply text for the thread. Never a
+     `human` issue.
+   - `not-a-defect`: wrong, or it conflicts with the issue's stated requirements or a recorded
+     decision; give the evidence (test output, the linked decision, the issue's requirement or
+     the PROCESS.md rule) and a short reply text for the thread.
    - `pre-existing`: present on `main` before this work; say which commit introduced it.
    `not-a-defect` on "not reproducible" needs a reproduction attempt in the reported environment;
    otherwise report `root cause: not found` (needs the reported environment), not a
@@ -71,7 +74,7 @@ verdict: valid-defect | valid-but-deferred | not-a-defect | pre-existing
 fix plan: <files/functions, change, regression test>
 blast radius: local | module | very-high (<why>)
 suggested difficulty: mechanical | standard | complex | extreme (<evidence>)
-new issue or decision: <work-unit issue text or DECISIONS.md entry for valid-but-deferred, or none>
+new issue or decision: <work-unit issue text or decision (Decision / Rationale / Alternatives) for valid-but-deferred, or none>
 thread reply draft: <reason and evidence first, for CodeRabbit findings; + "recommend: Orchestrator resolves thread" if not-a-defect>
-human queue line: <- [P8 <kind>] [<id>] <text>, or none — judgement calls go in DECISIONS.md>
+suggested human issue: <p8 kind + an action only a person can carry out, or none — never a decision>
 ```
