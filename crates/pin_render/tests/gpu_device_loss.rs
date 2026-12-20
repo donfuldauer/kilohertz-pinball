@@ -469,7 +469,10 @@ mod gpu {
             let core = adapter & wgpu::Features::CORE_FEATURES_AND_LIMITS;
             assert_eq!(
                 headless,
-                device_features(adapter, wanted) | core,
+                device_features(
+                    adapter,
+                    wanted | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+                ) | core,
                 "headless context, wanted {wanted:?}"
             );
 
@@ -500,8 +503,10 @@ mod gpu {
         };
         assert_eq!(
             plain.0,
-            device_features(plain.1, wgpu::Features::empty())
-                | (plain.1 & wgpu::Features::CORE_FEATURES_AND_LIMITS),
+            device_features(
+                plain.1,
+                wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+            ) | (plain.1 & wgpu::Features::CORE_FEATURES_AND_LIMITS),
             "with_instance must equal with_instance_features(.., empty)"
         );
     }
