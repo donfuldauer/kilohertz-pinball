@@ -1,5 +1,5 @@
 //! #163 gate round 9: `Vfs::open_with_limits` refuses non-regular archive
-//! paths (SPEC §3.5, R11, REQ-VIEW-006).
+//! paths (R11).
 #![cfg(unix)]
 
 #[path = "fixtures/support.rs"]
@@ -8,7 +8,7 @@ mod support;
 use pin_assets::{AssetError, Vfs};
 use support::*;
 
-/// SPEC §3.5 / R11: a FIFO named `x.zip` is refused without being opened
+/// R11: a FIFO named `x.zip` is refused without being opened
 /// (opening a FIFO for read would block forever).
 #[test]
 fn fifo_named_zip_is_refused_without_blocking() {
@@ -41,7 +41,7 @@ fn socket_named_pinbundle_is_refused() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// REQ-VIEW-006: a symlink to a regular archive still opens.
+/// A symlink to a regular archive still opens.
 #[test]
 fn symlink_to_regular_archive_opens() {
     let dir = temp_dir("r9_link");

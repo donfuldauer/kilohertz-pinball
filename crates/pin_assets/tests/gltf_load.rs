@@ -47,6 +47,11 @@ fn generated_glb_with_two_nodes() {
             switch: Some("mesh_level".into()),
             lamp: Some("overdrive_ready".into()),
             collider: true,
+            material: None,
+            hit_switch: None,
+            restitution: None,
+            mount: None,
+            mount_owner: None,
         }
     );
     assert_eq!(
@@ -56,6 +61,11 @@ fn generated_glb_with_two_nodes() {
             switch: Some("right_orbit_opto".into()),
             lamp: None,
             collider: false,
+            material: None,
+            hit_switch: None,
+            restitution: None,
+            mount: None,
+            mount_owner: None,
         }
     );
     let mat = &scene.materials[0];
@@ -526,4 +536,150 @@ fn geometry_and_buffer_budgets() {
             max_json_bytes: 16 << 20,
         }
     );
+}
+
+#[test]
+fn material_double_sided_parsing_and_defaults() {
+    let bin = tri_bin();
+    let extra = json!({
+        "materials": [
+            {"name": "omitted"},
+            {"name": "explicit_false", "doubleSided": false},
+            {"name": "explicit_true", "doubleSided": true}
+        ]
+    });
+    let gltf = serde_json::to_vec(&tri_gltf("b.bin", extra)).unwrap();
+    let vfs = vfs_of(&[("t.gltf", &gltf), ("b.bin", &bin)]);
+    let scene = load_gltf(&vfs, "t.gltf").unwrap();
+    assert_eq!(scene.materials.len(), 3);
+    assert!(
+        !scene.materials[0].double_sided,
+        "omitted defaults to false"
+    );
+    assert!(
+        !scene.materials[1].double_sided,
+        "explicit doubleSided: false"
+    );
+    assert!(
+        scene.materials[2].double_sided,
+        "explicit doubleSided: true"
+    );
+
+    // Also verify GLB container round-trip with doubleSided: true and omitted.
+    let glb_bytes = glb(
+        &tri_gltf(
+            "data:application/octet-stream;base64,",
+            json!({
+                "buffers": [{"byteLength": bin.len()}],
+                "materials": [
+                    {"name": "glb_omitted"},
+                    {"name": "glb_double", "doubleSided": true}
+                ]
+            }),
+        ),
+        &bin,
+    );
+    let glb_vfs = vfs_of(&[("t.glb", &glb_bytes)]);
+    let glb_scene = load_gltf(&glb_vfs, "t.glb").unwrap();
+    assert!(!glb_scene.materials[0].double_sided);
+    assert!(glb_scene.materials[1].double_sided);
+}
+
+/// R11: a non-bool `doubleSided` is a malformed material
+/// field. It follows the loader's policy for malformed material fields (the
+/// whole document is rejected with `AssetError::Gltf`, as for an overflowing
+/// `roughnessFactor`) and never panics.
+#[test]
+fn non_bool_double_sided_is_a_gltf_error() {
+    let bin = tri_bin();
+    for value in [
+        json!(1),
+        json!(0),
+        json!("true"),
+        json!("false"),
+        json!(null),
+        json!([true]),
+        json!({"value": true}),
+        json!(1.5),
+    ] {
+        let extra = json!({"materials": [{"name": "m", "doubleSided": value}]});
+        let gltf = serde_json::to_vec(&tri_gltf("b.bin", extra)).unwrap();
+        let vfs = vfs_of(&[("t.gltf", &gltf), ("b.bin", &bin)]);
+        let r = load_gltf(&vfs, "t.gltf");
+        assert!(matches!(r, Err(AssetError::Gltf(_))), "{value} -> {r:?}");
+    }
+}
+
+mod double_sided_fuzz {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Arbitrary JSON scalars and small containers for `doubleSided`.
+    fn json_value() -> impl Strategy<Value = serde_json::Value> {
+        prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::from),
+            any::<i64>().prop_map(serde_json::Value::from),
+            any::<f64>()
+                .prop_filter("finite", |f| f.is_finite())
+                .prop_map(serde_json::Value::from),
+            "\\PC{0,12}".prop_map(serde_json::Value::from),
+            prop::collection::vec(any::<bool>(), 0..3).prop_map(serde_json::Value::from),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+        /// R11: any `doubleSided` value loads without panicking;
+        /// a bool is read as given and anything else is a `Gltf` error.
+        #[test]
+        fn double_sided_random_values_never_panic(value in json_value()) {
+            let bin = tri_bin();
+            let extra = json!({"materials": [{"name": "m", "doubleSided": value.clone()}]});
+            let gltf = serde_json::to_vec(&tri_gltf("b.bin", extra)).unwrap();
+            let vfs = vfs_of(&[("t.gltf", &gltf), ("b.bin", &bin)]);
+            let r = load_gltf(&vfs, "t.gltf");
+            match value.as_bool() {
+                Some(b) => prop_assert_eq!(r.unwrap().materials[0].double_sided, b),
+                None => prop_assert!(matches!(r, Err(AssetError::Gltf(_))), "{} -> {:?}", value, r),
+            }
+        }
+    }
+}
+
+#[test]
+fn spring_extras_require_complete_consistent_triangle_owners() {
+    let run = |document: &serde_json::Value| {
+        let bytes = serde_json::to_vec(document).unwrap();
+        let bin = tri_bin();
+        let vfs = vfs_of(&[("t.gltf", &bytes), ("b.bin", &bin)]);
+        load_gltf(&vfs, "t.gltf")
+    };
+    let mut doc = tri_gltf("b.bin", json!({}));
+    let node = json!({"name":"model:ship#0","mesh":0,"extras":{"collider":true,"mount_owner":"model:ship","mount":{"kind":"spring","axis":[1.0,0.0,0.0],"mass_kg":0.5,"stiffness_n_m":50.0,"damping_ns_m":5.0,"travel_mm":10.0}}});
+    doc["nodes"] = json!([node]);
+    assert_eq!(
+        pin_assets::validate::spring_mounts(&run(&doc).unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut bad = doc.clone();
+    bad["nodes"][0].as_object_mut().unwrap().remove("mesh");
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["meshes"][0]["primitives"][0]["mode"] = json!(1);
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["nodes"][0]["extras"]["mount"]["mass_kg"] = json!(-1);
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["nodes"][0]["name"] = json!("mech:plunger.tip");
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["meshes"][0]["extras"] = json!({"mount_owner":"model:ship","mount":{"kind":"surface"}});
+    assert!(run(&bad).is_err());
+    doc["nodes"] = json!([node,{"name":"model:ship#1","mesh":0}]);
+    assert!(run(&doc).is_err());
 }

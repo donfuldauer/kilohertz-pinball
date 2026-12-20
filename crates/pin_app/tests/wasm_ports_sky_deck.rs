@@ -39,7 +39,7 @@ fn a_recorded_game_matches_tick_for_tick_under_lua_and_wasm() {
             &lua,
             wasm,
             6000,
-            300_000,
+            500_000,
             &["mode:night_overdrive", "bridge_open"],
         );
         println!("{r:?}");

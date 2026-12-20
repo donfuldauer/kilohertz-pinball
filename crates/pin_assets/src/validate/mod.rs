@@ -11,6 +11,13 @@
 
 mod guide_lint;
 mod ids;
+mod motors;
+mod mounts;
+pub use motors::load_motors;
+pub use mounts::{
+    AngularAxis, Axes, LinearAxis, Mount, MountNode, SpringMount, driven_colliders, mount_owner,
+    spring_mounts, validate_mount_drives, validate_mount_nodes,
+};
 mod rules;
 
 pub use ids::{IdKind, TableIds};
@@ -27,6 +34,51 @@ use pin_core::{
 pub const TABLE_FILE: &str = "table.toml";
 /// File name of the backglass manifest at the bundle root.
 pub const BACKGLASS_FILE: &str = "backglass.toml";
+
+/// Height in mm of a guide spline for both collision and drawing.
+/// Pass the result of `table.all_parts(layout)`. A lane's two generated
+/// guides share its style. A direct spline binding precedes a ramp binding.
+/// The underside of a window still limits headroom, even with a taller style.
+pub fn guide_height_mm(
+    layout: &pin_core::schema::LayoutManifest,
+    parts: &[pin_core::schema::parts::ResolvedPart],
+    id: &str,
+    layer: u8,
+) -> f32 {
+    use pin_core::schema::parts::PartKind;
+    let lane = id
+        .strip_prefix("tablegen:")
+        .and_then(|s| s.rsplit_once('.'))
+        .filter(|(name, side)| name.starts_with("lanes[") && matches!(*side, "left" | "right"))
+        .map(|(name, _)| name);
+    let ramp = layout
+        .ramps
+        .iter()
+        .position(|r| r.spline == id)
+        .map(|i| format!("ramps[{i}]"));
+    let style = parts
+        .iter()
+        .filter(|p| p.kind == PartKind::LaneGuide)
+        .find(|p| {
+            Some(p.name.as_str()) == lane
+                || p.bind
+                    .as_deref()
+                    .is_some_and(|b| b == id || b.strip_prefix("splines:") == Some(id))
+        })
+        .or_else(|| {
+            parts
+                .iter()
+                .find(|p| p.kind == PartKind::LaneGuide && Some(p.name.as_str()) == ramp.as_deref())
+        });
+    let h = style
+        .and_then(|p| p.fields.height)
+        .unwrap_or(layout.playfield.wall_height);
+    layout
+        .decks
+        .iter()
+        .filter(|deck| deck.window && deck.layer == layer)
+        .fold(h, |h, deck| pin_core::fmath::min_f32(h, -deck.z - 2.0))
+}
 
 /// One validation problem: which file, which TOML path, and what is wrong
 /// (including the offending value).
@@ -68,8 +120,8 @@ impl fmt::Display for ValidationError {
 impl std::error::Error for ValidationError {}
 
 /// Which flipper button stage a flipper belongs to (Orchestrator Wave 2
-/// decision): `Upper` if staged from `left_upper` / `right_upper` or on a
-/// collision layer other than 0.
+/// decision): `Upper` for an upper input, an explicitly upper linked bat
+/// or a collision layer other than 0.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FlipperStageHint {
     /// Lower (main) flippers.
@@ -326,7 +378,15 @@ pub fn load_table(vfs: &Vfs) -> Result<LoadedTable, AssetError> {
     sort(&mut warnings);
     match (table, backglass, result) {
         (Some(manifest), Some(backglass), Some(parts)) if errors.is_empty() => {
-            Ok(parts.finish(manifest, backglass, warnings))
+            let loaded = parts.finish(manifest, backglass, warnings);
+            load_motors(vfs, &loaded).map_err(|e| {
+                AssetError::Invalid(vec![ValidationError::new(
+                    pin_core::schema::motors::MOTORS_FILE,
+                    "",
+                    e,
+                )])
+            })?;
+            Ok(loaded)
         }
         _ => Err(AssetError::Invalid(errors)),
     }

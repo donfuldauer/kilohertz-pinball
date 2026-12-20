@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 4.1.
 //!
-//! glTF files come from untrusted bundles (D25). The `gltf` crate is used
+//! glTF files come from untrusted bundles. The `gltf` crate is used
 //! only to deserialize and index-validate the JSON document (its `import`
 //! feature is off: it would read the real filesystem). The GLB container,
 //! buffers (GLB `BIN`, `data:` URIs, or bundle files resolved through the
@@ -146,16 +146,28 @@ pub struct MeshData {
 
 /// Blender custom properties from node (or mesh) `extras`. Node keys take
 /// precedence over mesh keys; unknown keys are ignored.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeExtras {
+    /// Explicit attachment shared by the owner's visible and contact meshes.
+    pub mount: Option<crate::validate::Mount>,
+    /// Canonical model or static part name shared by all pieces.
+    pub mount_owner: Option<String>,
     /// `collision_layer` (0..=7).
     pub collision_layer: Option<u8>,
     /// `switch`: switch name from `table.toml`.
     pub switch: Option<String>,
+    /// Dedicated target switch pulsed by a physical impact, without a sensor volume.
+    pub hit_switch: Option<String>,
+    /// Per-collider normal coefficient, before low-speed attenuation.
+    pub restitution: Option<f32>,
     /// `lamp`: lamp name from `table.toml` (lamp insert).
     pub lamp: Option<String>,
     /// `collider` (bool, or 0/1 as Blender exports booleans).
     pub collider: bool,
+    /// `material`: a snake_case [`pin_core::Material`] name (for example
+    /// `"rubber"`). Overrides the rule that derives a collider's physics
+    /// material from its glTF PBR material name. `None` when absent.
+    pub material: Option<pin_core::Material>,
 }
 
 /// Metallic-roughness PBR material.
@@ -179,6 +191,9 @@ pub struct PbrMaterial {
     pub normal_image: Option<usize>,
     /// Emissive texture image.
     pub emissive_image: Option<usize>,
+    /// Whether back-face culling is disabled (glTF `material.doubleSided`,
+    /// defaulting to `false` when omitted).
+    pub double_sided: bool,
 }
 
 /// A decoded image (0 x 0 and empty when no material uses it, or when it
@@ -314,6 +329,25 @@ fn apply_extras(
     let Some(map) = value.as_object() else {
         return Ok(()); // non-object extras carry no tags
     };
+    if map.contains_key("mount") || map.contains_key("mount_owner") {
+        let id = map
+            .get("mount_owner")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty() && s.len() <= 256)
+            .ok_or_else(|| gerr(format!("{owner}: expected mount_owner string")))?;
+        let value = map
+            .get("mount")
+            .ok_or_else(|| gerr(format!("{owner}: missing mount")))?;
+        let mount: crate::validate::Mount = serde::Deserialize::deserialize(value)
+            .map_err(|e| gerr(format!("{owner}: invalid mount: {e}")))?;
+        if out.mount.is_some()
+            && (out.mount != Some(mount) || out.mount_owner.as_deref() != Some(id))
+        {
+            return Err(gerr(format!("{owner}: conflicting mesh and node mounts")));
+        }
+        out.mount = Some(mount);
+        out.mount_owner = Some(id.to_owned());
+    }
     if let Some(v) = map.get("collision_layer") {
         let layer = v
             .as_u64()
@@ -330,7 +364,11 @@ fn apply_extras(
             })?;
         out.collision_layer = Some(layer as u8);
     }
-    for (key, slot) in [("switch", &mut out.switch), ("lamp", &mut out.lamp)] {
+    for (key, slot) in [
+        ("switch", &mut out.switch),
+        ("hit_switch", &mut out.hit_switch),
+        ("lamp", &mut out.lamp),
+    ] {
         if let Some(v) = map.get(key) {
             let s = v
                 .as_str()
@@ -349,6 +387,32 @@ fn apply_extras(
                 )));
             }
         };
+    }
+    if let Some(v) = map.get("restitution") {
+        out.restitution = Some(
+            v.as_f64()
+                .filter(|x| (0.0..=1.0).contains(x))
+                .ok_or_else(|| {
+                    gerr(format!(
+                        "{owner}: extras.restitution must be in 0..=1, got {v}"
+                    ))
+                })? as f32,
+        );
+    }
+    if let Some(v) = map.get("material") {
+        let material = v.as_str().and_then(pin_core::Material::from_name);
+        out.material = Some(material.ok_or_else(|| {
+            let mut expected = String::new();
+            for (i, m) in pin_core::Material::ALL.iter().enumerate() {
+                if i > 0 {
+                    expected.push_str(", ");
+                }
+                expected.push_str(m.name());
+            }
+            gerr(format!(
+                "{owner}: extras.material must be one of {expected}, got {v}"
+            ))
+        })?);
     }
     Ok(())
 }
@@ -567,7 +631,7 @@ fn read_image_file(
 ///
 /// Hostile input is rejected by explicit checks; as defence in depth, a panic
 /// inside the pinned `gltf` crate is also caught and reported as
-/// [`AssetError::Gltf`] (DECISIONS.md, 4.1).
+/// [`AssetError::Gltf`] (4.1).
 pub fn load_gltf(vfs: &Vfs, path: &str) -> Result<GltfScene, AssetError> {
     load_gltf_with_limits(vfs, path, &GltfLimits::default())
 }
@@ -686,6 +750,7 @@ fn load_bytes(
             metallic_roughness_image: mr_tex,
             normal_image: normal_tex,
             emissive_image: emissive_tex,
+            double_sided: m.double_sided(),
         };
         let factors = [
             material.base_color.as_slice(),
@@ -746,17 +811,32 @@ fn load_bytes(
             let mut extras = NodeExtras::default();
             apply_extras(mesh.extras(), &format!("mesh {name:?}"), &mut extras)?;
             apply_extras(node.extras(), &format!("node {name:?}"), &mut extras)?;
+            if !extras.collider && (extras.hit_switch.is_some() || extras.restitution.is_some()) {
+                return Err(gerr(format!(
+                    "node {name:?}: hit_switch and restitution require collider=true"
+                )));
+            }
             for prim in mesh.primitives() {
                 if prim.mode() != ::gltf::mesh::Mode::Triangles {
+                    if extras.mount.is_some() {
+                        return Err(gerr(format!(
+                            "node {name:?}: mounts require triangle primitives"
+                        )));
+                    }
                     continue;
                 }
                 // Name and extras are copied into every placed primitive:
                 // charge them before cloning, so one long string on a mesh
                 // that many nodes place cannot multiply past the JSON size.
-                let copied = [extras.switch.as_deref(), extras.lamp.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .fold(name.len(), |acc, s| acc.saturating_add(s.len()));
+                let copied = [
+                    extras.switch.as_deref(),
+                    extras.hit_switch.as_deref(),
+                    extras.mount_owner.as_deref(),
+                    extras.lamp.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .fold(name.len(), |acc, s| acc.saturating_add(s.len()));
                 meta_bytes = meta_bytes.saturating_add(copied as u64);
                 budget(
                     "mesh name and extras bytes",
@@ -823,16 +903,29 @@ fn load_bytes(
                     extras: extras.clone(),
                 });
             }
+        } else if let Some(raw) = node.extras() {
+            let v: serde_json::Value =
+                serde_json::from_str(raw.get()).map_err(|e| gerr(format!("node extras: {e}")))?;
+            if v.get("mount").is_some() || v.get("mount_owner").is_some() {
+                return Err(gerr(format!(
+                    "node {}: a mount requires a mesh",
+                    node.index()
+                )));
+            }
         }
         for child in node.children().collect::<Vec<_>>().into_iter().rev() {
             stack.push((child, world, depth + 1));
         }
     }
-    Ok(GltfScene {
+    let scene = GltfScene {
         meshes,
         materials,
         images,
-    })
+    };
+    if scene.meshes.iter().any(|m| m.extras.mount.is_some()) {
+        crate::validate::spring_mounts(&scene).map_err(gerr)?;
+    }
+    Ok(scene)
 }
 
 /// [`validate_gltf_bindings_in`] with the file reported as `"glTF"`.
@@ -852,6 +945,7 @@ pub fn validate_gltf_bindings_in(
     for (i, mesh) in scene.meshes.iter().enumerate() {
         for (key, kind, name) in [
             ("switch", IdKind::Switch, &mesh.extras.switch),
+            ("hit_switch", IdKind::Switch, &mesh.extras.hit_switch),
             ("lamp", IdKind::Lamp, &mesh.extras.lamp),
         ] {
             let Some(name) = name else { continue };
@@ -923,7 +1017,7 @@ mod tests {
         };
         let mut e = NodeExtras::default();
         apply_extras(
-            &raw(r#"{"collision_layer":2,"switch":"s","lamp":"l","collider":1,"x":5}"#),
+            &raw(r#"{"collision_layer":2,"switch":"s","lamp":"l","collider":1,"x":5,"hit_switch":"test","restitution":0.45}"#),
             "n",
             &mut e,
         )
@@ -933,8 +1027,13 @@ mod tests {
             NodeExtras {
                 collision_layer: Some(2),
                 switch: Some("s".into()),
+                hit_switch: Some("test".into()),
+                restitution: Some(0.45),
+                mount: None,
+                mount_owner: None,
                 lamp: Some("l".into()),
-                collider: true
+                collider: true,
+                material: None,
             }
         );
         apply_extras(
@@ -948,13 +1047,27 @@ mod tests {
         apply_extras(&raw("[1,2]"), "n", &mut e).unwrap();
         apply_extras(&None, "n", &mut e).unwrap();
         for bad in [
+            r#"{"mount":{"kind":"spring"}}"#,
+            r#"{"mount_owner":"walls[0]"}"#,
+            r#"{"mount_owner":"walls[0]","mount":{"kind":"other"}}"#,
+            r#"{"mount_owner":"walls[0]","mount":{"kind":"surface","mass_kg":3}}"#,
+            r#"{"mount_owner":"walls[0]","mount":{"kind":"spring","axis":[1,2]}}"#,
             r#"{"collision_layer":8}"#,
             r#"{"collision_layer":-1}"#,
             r#"{"collision_layer":"1"}"#,
             r#"{"switch":3}"#,
+            r#"{"hit_switch":3}"#,
+            r#"{"restitution":"0.3"}"#,
+            r#"{"restitution":-0.1}"#,
+            r#"{"restitution":1.000001}"#,
             r#"{"lamp":null}"#,
             r#"{"collider":"yes"}"#,
             r#"{"collider":2}"#,
+            r#"{"material":3}"#,
+            r#"{"material":null}"#,
+            r#"{"material":"granite"}"#,
+            r#"{"material":"Rubber"}"#,
+            r#"{"material":""}"#,
         ] {
             assert!(
                 matches!(
@@ -964,6 +1077,46 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn material_extra() {
+        use pin_core::Material;
+        let raw = |s: &str| -> json::Extras {
+            Some(serde_json::value::RawValue::from_string(s.to_owned()).unwrap())
+        };
+        for m in Material::ALL {
+            let mut e = NodeExtras::default();
+            assert_eq!(e.material, None);
+            let text = format!(r#"{{"material":"{}"}}"#, m.name());
+            apply_extras(&raw(&text), "n", &mut e).unwrap();
+            assert_eq!(e.material, Some(m));
+        }
+        // Node keys override mesh keys; absent key keeps the mesh value.
+        let mut e = NodeExtras::default();
+        apply_extras(&raw(r#"{"material":"steel"}"#), "mesh", &mut e).unwrap();
+        apply_extras(&raw(r#"{"collider":true}"#), "node", &mut e).unwrap();
+        assert_eq!(e.material, Some(Material::Steel));
+        apply_extras(&raw(r#"{"material":"rubber"}"#), "node", &mut e).unwrap();
+        assert_eq!(e.material, Some(Material::Rubber));
+        // The error names the owner, the key and the value, and lists names.
+        let err = apply_extras(
+            &raw(r#"{"material":"Rubber"}"#),
+            "node \"Rail\"",
+            &mut NodeExtras::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        for want in ["node \"Rail\"", "extras.material", "\"Rubber\"", "acrylic"] {
+            assert!(err.contains(want), "{err}");
+        }
+        let err = apply_extras(&raw(r#"{"material":7}"#), "n", &mut e)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("extras.material") && err.contains('7'),
+            "{err}"
+        );
     }
 
     #[test]

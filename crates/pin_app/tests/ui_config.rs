@@ -334,6 +334,25 @@ fn staging_mode_resolution() {
     };
     let lo = FlipperStage::Lower;
     let up = FlipperStage::Upper;
+    for (button, upper) in [
+        (CabinetInput::LeftFlipper, CabinetInput::LeftUpper),
+        (CabinetInput::RightFlipper, CabinetInput::RightUpper),
+    ] {
+        let linked = F::ParallelLinked(button);
+        assert_eq!(StagingMode::Table.resolve(linked, up, 0.1, 0.9), linked);
+        assert_eq!(
+            StagingMode::Dedicated.resolve(linked, up, 0.1, 0.9),
+            F::DedicatedButton(upper)
+        );
+        assert_eq!(
+            StagingMode::Dedicated.resolve(linked, lo, 0.1, 0.9),
+            F::DedicatedButton(button)
+        );
+        assert_eq!(
+            StagingMode::Dedicated.resolve(F::DedicatedButton(button), up, 0.1, 0.9),
+            F::DedicatedButton(button)
+        );
+    }
     assert_eq!(StagingMode::Table.resolve(par, up, 0.1, 0.9), par);
     assert_eq!(
         StagingMode::Dedicated.resolve(par, up, 0.1, 0.9),

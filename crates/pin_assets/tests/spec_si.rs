@@ -1,7 +1,7 @@
 //! Subphase 4.1 spec tests (Independent Tester): unit conversion to SI.
 //! Brief: GOAL "convert units to SI", `LoadedTable` "SI versions of every
 //! positional declaration: metres, kg, radians; field names *_m / *_rad / *_kg",
-//! D17 (TOML uses mm/g/deg, converted at load).
+//! (TOML uses mm/g/deg, converted at load).
 
 #[path = "spec_fixtures/mod.rs"]
 mod fx;

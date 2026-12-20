@@ -1,5 +1,5 @@
 //! Guide authoring lints: warnings only, never errors (human ruling, end of
-//! Wave 3, item 4; DECISIONS.md "4.1 — fix task H").
+//! Wave 3, item 4).
 //!
 //! * (b) a bend whose radius of curvature is not above the through-point
 //!   spacings next to it (the guide's closest-point sampling bounds rely on

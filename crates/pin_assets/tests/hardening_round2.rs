@@ -1,4 +1,4 @@
-//! Regressions for the 4.1 review round 2 hardening (fix task 4.1-H, D25):
+//! Regressions for the 4.1 review round 2 hardening (fix task 4.1-H):
 //! N-a Zip64 entry count and the in-memory archive cap, N-b the
 //! archive-level ratio rule, N-c the per-image decode budget, N-d glTF
 //! buffers charged and capped by the bytes actually read.
@@ -423,7 +423,7 @@ fn nc_icc_profile_bomb_is_bounded_in_the_header_phase() {
     // buffers now get IMAGE_HEADER_ALLOC (4 MiB) while the header is read, so
     // the profile stops inflating at 4 MiB and is dropped (the PNG decoder
     // treats an ancillary chunk over its limit as absent); the pixels load.
-    // (Peak memory is measured outside the test suite, see DECISIONS.md.)
+    // (Peak memory is measured outside the test suite.)
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut z, &vec![0u8; 8 << 20]).unwrap();
     let mut iccp = b"icc\0\0".to_vec();
@@ -702,7 +702,12 @@ mod props {
             let base = zip64(&three_files(), count16, count64, junk, stale.then_some(0));
             let r = open(base.clone());
             if count64 > 10_000 && !stale {
-                prop_assert_eq!(r.err(), Some(AssetError::TooManyEntries(count64 as usize)));
+                // The library reports the count saturated to `usize`
+                // (`usize::try_from(..).unwrap_or(usize::MAX)`): exact on
+                // 64-bit, `usize::MAX` above 2^32 - 1 on 32-bit targets
+                // (#177 KP-083, S4 §8; `count64 as usize` truncated there).
+                let reported = usize::try_from(count64).unwrap_or(usize::MAX);
+                prop_assert_eq!(r.err(), Some(AssetError::TooManyEntries(reported)));
             }
             let mut bytes = base;
             for (i, b) in edits {

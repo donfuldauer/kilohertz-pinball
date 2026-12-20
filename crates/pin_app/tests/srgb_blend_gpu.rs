@@ -13,8 +13,8 @@
 //!   unchanged (no second sRGB encode).
 //!
 //! The case is a half-transparent white backglass layer (alpha 128) over an
-//! opaque mid-grey (128) layer, filling the target. Analytic assertions only
-//! (D30): the display-encoded alpha-over is `128 + 128 · (1 − 128/255) =
+//! opaque mid-grey (128) layer, filling the target. Analytic assertions only: the display-encoded
+//! alpha-over is `128 + 128 · (1 − 128/255) =
 //! 191.75` per channel; a linear-space blend stores about 154.
 //!
 //! GPU-only: compiled with `--features gpu-tests` (the CI GPU job, lavapipe),
@@ -47,8 +47,7 @@ const PAIRS: [(F, F); 2] = [
     (F::Bgra8UnormSrgb, F::Bgra8Unorm),
 ];
 
-/// One context per test binary (lavapipe and many devices, DECISIONS
-/// "Wave 5 gate fix"). Panics without an adapter.
+/// One context per test binary (lavapipe and many devices). Panics without an adapter.
 fn gpu() -> &'static GpuContext {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| pin_render::gpu::context_for_tests("srgb_blend_gpu"))
@@ -71,6 +70,8 @@ fn visuals() -> TableVisuals {
         flippers: Vec::new(),
         bounds: ([0.0; 3], [0.52, 1.07, 0.0]),
         displays: Some(DisplayAssets {
+            fonts: Default::default(),
+            persist_names: Vec::new(),
             score: ScoreDisplayConfig::Dmd(DMD_128X32),
             scenes: SceneLibrary::new(),
             scene_images: Vec::new(),
@@ -89,6 +90,14 @@ fn visuals() -> TableVisuals {
         }),
         debug_lines: Vec::new(),
         warnings: Vec::new(),
+        pitch_deg: 6.5,
+        lamp_sources: Vec::new(),
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
@@ -256,6 +265,7 @@ fn presenter_frames_reach_an_srgb_image_without_a_second_encode() {
         assert_display_encoded(&format!("{twin:?} offscreen"), &src_px);
         for path in [CopyPath::CopyDst, CopyPath::Blit] {
             let dst = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("stand-in sRGB swap-chain image"),
                 size: src.size(),
                 mip_level_count: 1,

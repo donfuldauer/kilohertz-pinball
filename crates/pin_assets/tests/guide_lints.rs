@@ -22,7 +22,7 @@ fn load_text(table: &str) -> Result<LoadedTable, AssetError> {
     load_table(&vfs)
 }
 
-/// The Appendix A table with its wireform turned into a guide through
+/// The table with its wireform turned into a guide through
 /// `points` (mm), plus further `(from, to)` edits.
 fn guide_table(points: &[[f64; 3]], edits: &[(&str, &str)]) -> String {
     let list: Vec<String> = points
@@ -191,13 +191,13 @@ fn b_reports_collinear_reversals_as_cusps() {
     );
 }
 
-/// The Appendix A spline sits on layer 2; these move it to layer 0.
+/// The spline sits on layer 2; these move it to layer 0.
 const LAYER_0: (&str, &str) = ("layer = 2\n", "layer = 0\n");
 
 #[test]
 fn c_xl_ball_on_a_sloped_guide_tighter_than_its_radius() {
     // A rising quarter turn of radius 30 mm (spacing 7.8 mm), XL ball named
-    // in balls.restrict (Appendix A: layer 0 only) and then in balls.profiles.
+    // in balls.restrict (layer 0 only) and then in balls.profiles.
     let ramp = arc(
         300.0,
         300.0,

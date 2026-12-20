@@ -1,23 +1,44 @@
 //! Procedural placeholder art derived from table metadata (4.6 deliverable 4):
 //! the backglass translite (base, lit title layer and its lamp mask, matching
-//! the Appendix A.2 layer layout), playfield art, insert labels and the DMD
+//! the layer layout), playfield art, insert labels and the DMD
 //! font sheets. Everything is integer drawing in a fixed order from the kit's
 //! own PCG; images are written by the deterministic [`png`] encoder.
+//!
+//! [`layout`] draws the playfield art from a table's own `layout.toml`
+//! ([`playfield_from_layout`]); [`playfield`] is the generic art for a kit
+//! without a layout.
+//!
+//! [`cabinet`] draws the cabinet and backbox surfaces of other
+//! than the translite and playfield ([`cabinet_art`]): cabinet sides and
+//! front, backbox sides and speaker panel, coin door, inside art blades and
+//! the two apron cards, one stable id each ([`CABINET_ART`]), in the theme
+//! of the playfield (same palette, motif and title).
 
+pub mod cabinet;
+pub mod layout;
 pub mod png;
+pub(crate) mod poster;
 
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, GLYPH_SPACING, blit_text};
 use crate::rng::Pcg32;
+pub use cabinet::{
+    APRON_CARD_HEIGHT_MM, APRON_INSTRUCTION_LINES, APRON_SCORE_HEADING, BLADE_ART_HEIGHT_MM,
+    CABINET_ART, cabinet_art, cabinet_art_size_px,
+};
+pub use layout::{
+    PLAYFIELD_MAX_SIDE_PX, playfield_from_layout, playfield_from_layout_hd, playfield_px_per_mm,
+    playfield_size_px, title_band_mm,
+};
 pub use png::{ColorType, encode_png};
 
-/// Palette used when the table gives none (the Appendix A example colours).
+/// Palette used when the table gives none (the example colours).
 pub const DEFAULT_PALETTE: [[u8; 3]; 3] =
     [[0x0b, 0x1d, 0x3a], [0xf2, 0xa9, 0x00], [0xe6, 0x39, 0x46]];
 
 /// Translite (backglass) size in pixels.
 pub const TRANSLITE_SIZE: (u32, u32) = (512, 384);
-/// Playfield art size in pixels: 1 px per mm of the Appendix A.3 playfield.
+/// Playfield art size in pixels: 1 px per mm of the playfield.
 pub const PLAYFIELD_SIZE: (u32, u32) = (514, 1070);
 /// Insert label size in pixels.
 pub const INSERT_LABEL_SIZE: (u32, u32) = (96, 48);
@@ -276,7 +297,12 @@ fn fit_scale(font: &BitmapFont, text: &str, avail: u32, max: u32) -> u32 {
 /// characters kept (non-ASCII draws the font's fallback box), at most 48
 /// characters.
 fn display_title(meta: &TableMeta) -> String {
-    meta.title
+    display_text(&meta.title)
+}
+
+/// [`display_title`] of a title string.
+fn display_text(title: &str) -> String {
+    title
         .chars()
         .take(48)
         .map(|c| c.to_ascii_uppercase())

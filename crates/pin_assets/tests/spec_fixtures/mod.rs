@@ -1,7 +1,7 @@
 //! Shared helpers for the Subphase 4.1 Independent Tester spec tests.
 //!
 //! Everything here is built from the brief alone: a complete, valid mock bundle
-//! (Appendix A manifests with the undeclared names of the example filled in),
+//! (manifests with the undeclared names of the example filled in),
 //! a byte-exact raw zip writer (so hostile central directories can be forged),
 //! a `.glb` builder, a 1x1 PNG encoder and a temp-dir guard.
 #![allow(dead_code)]
@@ -444,7 +444,7 @@ pub fn glb_with_extras(deck_extras: &str, insert_extras: &str) -> Vec<u8> {
 // The mock bundle.
 // ---------------------------------------------------------------------------
 
-/// PLAN.md Appendix A.1 with every name the example references declared
+/// With every name the example references declared
 /// (`lower_left_eos`, `bumper_1_coil`, `bumper_1_ring`, the two ramp optos,
 /// `backglass_logo`) plus a diverter mech, so that it validates cleanly.
 pub const TABLE_TOML: &str = r##"schema_version = 1
@@ -612,7 +612,7 @@ rom_name = "apexcircuit"
 map = [ { coil = "left_flipper_coil", type = "S", number = 1 } ]
 "##;
 
-/// PLAN.md Appendix A.2 verbatim (comments removed).
+/// Verbatim (comments removed).
 pub const BACKGLASS_TOML: &str = r##"schema_version = 1
 
 [translite]
