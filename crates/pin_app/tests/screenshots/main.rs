@@ -16,6 +16,7 @@ use pin_render::displays::{
     DisplayContent, RgbaImage, ScoreDisplayConfig, render_dmd_to_image, render_lcd_to_image,
 };
 use pin_render::gpu::{self, GpuContext, GpuOptions, wgpu};
+use pin_render::pbr::ShadowSettings;
 use pin_render::post::RenderQuality;
 use pin_sim::SimConfig;
 use std::path::Path;
@@ -111,13 +112,16 @@ fn replay(path: &Path, renderer: &mut TableRenderer) -> (FrameStateSnapshot, usi
         (1650, None)
     } else {
         // Sky Deck has a V-shaped transfer, so approach beside the guide.
-        let lane = if path.ends_with("sky_deck") {
-            0.334
+        // Its start is also placed clear of the Falcon model (x 338..398 mm,
+        // y 660..724 mm, z up to 32 mm), so the Full Machine view sees open
+        // playfield in the 1.65R contact patch instead of the model (#574).
+        let [x, y] = if path.ends_with("sky_deck") {
+            [0.300, 0.735]
         } else {
-            0.257
+            [0.257, 0.715]
         };
         let ball = sim
-            .spawn_ball("standard_steel", [lane, 0.715, 0.0135], [0., 0.45, 0.])
+            .spawn_ball("standard_steel", [x, y, 0.0135], [0., 0.45, 0.])
             .unwrap();
         (16, Some(ball))
     };
@@ -235,6 +239,25 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         },
     )
     .unwrap();
+    // The negative check renders without contact shadows. `quality: None`
+    // keeps these explicit settings: with a preset, `TableRenderer::new`
+    // replaces `shadows` with the preset's (contact shadows on).
+    let mut no_contact = TableRenderer::new(
+        &ctx,
+        config.format,
+        size,
+        &visuals,
+        TableRenderOptions {
+            quality: None,
+            post: quality.post,
+            shadows: ShadowSettings {
+                contact_shadows: false,
+                ..quality.shadows
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let (snap, live) = replay(path, &mut renderer);
     let texture = score_texture(&ctx, &renderer, snap.tick);
     let mut empty = snap;
@@ -288,6 +311,20 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         );
         metrics::check(
             &image, &before, &texture, &frame, &cabinet, &cam, preset, &ball, clear,
+        );
+        // #574: the same frames without contact shadows must fail the bound,
+        // so the contrast check cannot pass on an occluded or missing shadow.
+        no_contact.set_camera(cam);
+        let off_before = no_contact.render_to_image(&ctx, &[], &empty).unwrap();
+        let off_image = no_contact.render_to_image(&ctx, &[], &snap).unwrap();
+        let (off_pixels, off_ratio) =
+            metrics::contact_ratio(&off_image, &off_before, &frame, &cam, &ball);
+        eprintln!(
+            "contact shadows off: {off_pixels} pixels in 1.65R patch, linear luma ratio {off_ratio:.3} (minimum >0.80)"
+        );
+        assert!(
+            off_ratio > 0.8,
+            "the contrast check must reject a frame without contact shadows"
         );
     }
 }

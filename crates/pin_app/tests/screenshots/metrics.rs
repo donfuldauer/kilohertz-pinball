@@ -198,6 +198,57 @@ pub(super) fn check(
     let sd = deviation(image, field.iter().copied());
     assert!(sd > 10., "flat playfield {sd}");
 
+    let (patch, ratio) = contact_ratio(image, before, frame, cam, ball);
+    let center = ball_center(image, frame, cam, ball);
+    eprintln!(
+        "field SD {sd:.2} (minimum >10), {patch} pixels in 1.65R patch near {center:?}, linear luma ratio {ratio:.3} (maximum 0.80)"
+    );
+    assert!(ratio <= 0.8, "contact shadow below 20% contrast");
+    displays(image, texture, cabinet, cam, preset, clear);
+}
+
+fn ball_center(
+    image: &RgbaImage,
+    frame: &MachineFrame,
+    cam: &PbrCamera,
+    ball: &BallState,
+) -> [f64; 2] {
+    let p = ball.position_m.map(f64::from);
+    regions::pixel(
+        cam,
+        regions::apply_point(&frame.room_from_table, p),
+        image.width,
+        image.height,
+    )
+    .expect("ball behind camera")
+}
+
+/// Measures the contact shadow of `ball`: the number of visible receiver
+/// pixels in the contact patch (within 1.65 ball radii of the contact point,
+/// excluding the ball's own silhouette expanded by one pixel) and the ratio
+/// of their summed linear luma in `image` (with the ball) to `before`
+/// (the same view without it). A ratio of 0.80 or less is at least 20%
+/// darkening. Panics when the ball projects outside the image or the patch
+/// has fewer than 6 pixels.
+pub(super) fn contact_ratio(
+    image: &RgbaImage,
+    before: &RgbaImage,
+    frame: &MachineFrame,
+    cam: &PbrCamera,
+    ball: &BallState,
+) -> (usize, f64) {
+    let project = |p| {
+        regions::pixel(
+            cam,
+            regions::apply_point(&frame.room_from_table, p),
+            image.width,
+            image.height,
+        )
+    };
+    let clip = |[x, y]: [f64; 2]| {
+        (x >= 0. && y >= 0. && x < f64::from(image.width) && y < f64::from(image.height))
+            .then_some((x as u32, y as u32))
+    };
     // The contact patch is the visible part of the receiver within
     // 1.65 radii of the contact point. Compare the same texels with and
     // without the live ball, excluding the ball's projected silhouette.
@@ -234,12 +285,7 @@ pub(super) fn check(
     assert!(ring.len() >= 6, "contact patch too small");
     let sum = |im| ring.iter().map(|&p| linear(im, p)).sum::<f64>();
     let ratio = sum(image) / sum(before);
-    eprintln!(
-        "field SD {sd:.2} (minimum >10), {} pixels in 1.65R patch near {center:?}, linear luma ratio {ratio:.3} (maximum 0.80)",
-        ring.len()
-    );
-    assert!(ratio <= 0.8, "contact shadow below 20% contrast");
-    displays(image, texture, cabinet, cam, preset, clear);
+    (ring.len(), ratio)
 }
 
 #[test]
