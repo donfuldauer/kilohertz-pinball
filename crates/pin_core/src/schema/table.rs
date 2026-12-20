@@ -1,4 +1,4 @@
-//! `table.toml` (PLAN.md Appendix A.1). Lengths mm, masses g, angles degrees;
+//! `table.toml`. Lengths mm, masses g, angles degrees;
 //! elements referenced by name.
 
 use super::parts::{MaterialDef, PartDef, PartStyleDef, ThemeDef};
@@ -9,7 +9,7 @@ use crate::ids::{CoilId, FlipperId, SwitchId};
 use crate::input::{CabinetAxis, CabinetInput};
 use serde::{Deserialize, Serialize};
 
-/// Default playfield pitch, degrees (§3.2).
+/// Default playfield pitch, degrees.
 pub const DEFAULT_PITCH_DEG: f32 = 6.5;
 
 fn default_pitch() -> f32 {
@@ -29,6 +29,9 @@ pub struct TableManifest {
     /// Optional `[physics]` overrides of `physics_defaults.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<PhysicsOverrides>,
+    /// Unordered ball/contact material overrides, independent of visual materials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub material_pairs: Vec<crate::MaterialPair>,
     /// `[cabinet_switches]`: switch numbers of the reserved cabinet inputs.
     pub cabinet_switches: CabinetSwitches,
     /// `[[switches]]`.
@@ -76,17 +79,17 @@ pub struct TableManifest {
     /// Optional `[dof]` (Subphase 3.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dof: Option<DofSection>,
-    /// Optional `[theme]`: what the art generators draw (SPEC A.5; see
+    /// Optional `[theme]`: what the art generators draw (see
     /// [`TableManifest::effective_theme`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeDef>,
-    /// `[[materials]]`: entries added to (or replacing) the built-in material library (SPEC A.5).
+    /// `[[materials]]`: entries added to (or replacing) the built-in material library.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<MaterialDef>,
-    /// `[[part_styles]]`: table part styles (SPEC A.5).
+    /// `[[part_styles]]`: table part styles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part_styles: Vec<PartStyleDef>,
-    /// `[[parts]]`: placed or bound styled parts (SPEC A.5).
+    /// `[[parts]]`: placed or bound styled parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartDef>,
 }
@@ -102,6 +105,7 @@ impl Manifest for TableManifest {
                 m.validate()?;
             }
         }
+        self.validate_contact_settings()?;
         self.validate_parts()
     }
 }
@@ -134,7 +138,7 @@ pub struct TableMeta {
     pub palette: Vec<String>,
 }
 
-/// Script backend chosen by the extension of `script_entry` (§3.4).
+/// Script backend chosen by the extension of `script_entry`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ScriptBackendKind {
     /// `.lua`
@@ -183,7 +187,7 @@ pub struct BallRestriction {
     pub area: Vec<[f32; 2]>,
 }
 
-/// `[cabinet_switches]`: switch numbers of the eight reserved inputs (§3.4).
+/// `[cabinet_switches]`: switch numbers of the eight reserved inputs.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CabinetSwitches {
@@ -234,7 +238,7 @@ pub enum SwitchKind {
     Opto,
     /// Rollover: closes for every ball.
     Rollover,
-    /// Eddy sensor: closes only for conductive balls (D12).
+    /// Eddy sensor: closes only for conductive balls.
     Eddy,
     /// Leaf switch.
     Leaf,
@@ -350,10 +354,10 @@ pub struct LampDef {
     pub response: LampResponse,
     /// Scene position, mm, playfield coordinates (the frame of `MagnetDef::position` and
     /// `MechDef::position`). Omit when the lamp is bound through glTF extras or has no scene
-    /// position. Lets GI bulbs, inserts and flashers light the 3D scene (REQ-VIS-004).
+    /// position. Lets GI bulbs, inserts and flashers light the 3D scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f32; 3]>,
-    /// Light and bloom reach, mm. Flashers only; ignored for other kinds (REQ-VIS-004).
+    /// Light and bloom reach, mm. Flashers only; ignored for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f32>,
 }
@@ -470,8 +474,12 @@ pub enum FlipperStagingDef {
     },
     /// Fires together with the others linked to the same button.
     ParallelLinked {
-        /// Cabinet input name.
+        /// Shared cabinet input.
         input: CabinetInput,
+        /// Mark this linked bat as upper even on the main collision layer.
+        /// Does not create a second binding or change the physical layer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        upper: bool,
     },
     /// Analog two-stage button.
     DualStageThreshold {
@@ -494,7 +502,7 @@ pub enum FlipperStagingDef {
 }
 
 /// `[[flippers]]`: the fields of [`FlipperConfig`] in on-disk units. Lengths are
-/// mm without a suffix (as in Appendix A); torque/inertia keep their SI suffixes.
+/// mm without a suffix; torque/inertia keep their SI suffixes.
 /// Omitted physical parameters default from `physics_defaults.toml`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -586,7 +594,7 @@ impl FlipperDef {
             FlipperStagingDef::DedicatedButton { input } => {
                 FlipperStagingMode::DedicatedButton(*input)
             }
-            FlipperStagingDef::ParallelLinked { input } => {
+            FlipperStagingDef::ParallelLinked { input, .. } => {
                 FlipperStagingMode::ParallelLinked(*input)
             }
             FlipperStagingDef::DualStageThreshold {
@@ -643,13 +651,13 @@ impl FlipperDef {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplineKind {
-    /// Wire ramp, modelled as two rails (D13).
+    /// Wire ramp, modelled as two rails.
     Wireform,
     /// Guide rail.
     Guide,
 }
 
-/// `[[splines]]`: C² interpolating spline through `points` (D13).
+/// `[[splines]]`: C² interpolating spline through `points`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplineDef {
@@ -735,6 +743,12 @@ pub enum MechKind {
     NewtonBall,
     /// One-way gate.
     Gate,
+    /// Stand-up target (CR-017): a static plastic face the ball bounces
+    /// off, whose `switch` closes while a ball touches it. Its size
+    /// (`length`, `height`, `thickness`) defaults from
+    /// `[mechs.drop_target]`. A `[[switches]]` of kind `target` with no
+    /// mech is a sensor without a collider and is not this kind.
+    StandupTarget,
 }
 
 /// `[[mechs]]`. Kind-specific parameters default from `physics_defaults.toml`.
@@ -802,6 +816,12 @@ pub struct MechDef {
     /// 1/s. Spinner spin-down rate `d` (`dω/dt = −d·ω`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damping_per_s: Option<f32>,
+    /// rad/s². Spinner bearing deceleration, independent of viscous damping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction_rad_s2: Option<f32>,
+    /// VUK scatter multiplier, 0 (fixed) through 1 (full, the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scatter_scale: Option<f32>,
     /// m/s. VUK vertical eject speed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eject_speed_m_s: Option<f32>,
@@ -836,6 +856,8 @@ impl MechDef {
             threshold_speed_m_s: self.threshold_speed_m_s,
             inertia_kg_m2: self.inertia_kg_m2,
             damping_per_s: self.damping_per_s,
+            friction_rad_s2: self.friction_rad_s2,
+            scatter_scale: self.scatter_scale,
             eject_speed_m_s: self.eject_speed_m_s,
             exit_layer: self.exit_layer,
             exit_offset: self.exit_offset,
@@ -879,6 +901,10 @@ pub struct MechParams {
     pub inertia_kg_m2: Option<f32>,
     /// See [`MechDef::damping_per_s`].
     pub damping_per_s: Option<f32>,
+    /// See [`MechDef::friction_rad_s2`].
+    pub friction_rad_s2: Option<f32>,
+    /// See [`MechDef::scatter_scale`].
+    pub scatter_scale: Option<f32>,
     /// See [`MechDef::eject_speed_m_s`].
     pub eject_speed_m_s: Option<f32>,
     /// See [`MechDef::exit_layer`].

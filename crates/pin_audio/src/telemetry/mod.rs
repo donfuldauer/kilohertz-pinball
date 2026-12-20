@@ -1,4 +1,4 @@
-//! UDP telemetry (PLAN.md Appendix B; normative spec: `docs/TELEMETRY_PROTOCOL.md`).
+//! UDP telemetry (normative spec: `docs/TELEMETRY_PROTOCOL.md`).
 //!
 //! * [`TelemetryEncoder`] is the pure, allocation-free per-tick differ and
 //!   encoder that runs on the sim thread: fed each tick's [`TelemetryState`]
@@ -43,8 +43,9 @@ pub use sender::{
 
 pub use pin_core::input::HapticsTelemetryEvent;
 pub use pin_core::telemetry::{
-    DEFAULT_DESTINATION, FLAG_FULL_STATE, MAX_DATAGRAM_LEN, MAX_ENTRIES_PER_DATAGRAM,
-    TelemetryEntry, TelemetryError, TelemetryHeader, TelemetryKind,
+    DEFAULT_DESTINATION, FLAG_FULL_STATE, MAX_DATAGRAM_LEN, MAX_DATAGRAM_LEN_V2,
+    MAX_ENTRIES_PER_DATAGRAM, SessionHeader, TelemetryEntry, TelemetryError, TelemetryHeader,
+    TelemetryKind, decode_datagram_v2,
 };
 
 use arrayvec::ArrayVec;
@@ -111,13 +112,13 @@ impl TelemetryState {
 #[derive(Copy, Clone)]
 pub struct Datagram {
     len: u16,
-    bytes: [u8; MAX_DATAGRAM_LEN],
+    bytes: [u8; MAX_DATAGRAM_LEN_V2],
 }
 
 impl Datagram {
     const EMPTY: Datagram = Datagram {
         len: 0,
-        bytes: [0; MAX_DATAGRAM_LEN],
+        bytes: [0; MAX_DATAGRAM_LEN_V2],
     };
 
     /// The encoded bytes.
@@ -133,7 +134,7 @@ impl core::fmt::Debug for Datagram {
 }
 
 /// The datagrams of one tick: a fixed-capacity list
-/// ([`MAX_DATAGRAMS_PER_TICK`]), each at most [`MAX_DATAGRAM_LEN`] bytes.
+/// ([`MAX_DATAGRAMS_PER_TICK`]), each at most [`MAX_DATAGRAM_LEN_V2`] bytes.
 #[derive(Clone)]
 pub struct DatagramBatch {
     len: usize,
@@ -196,14 +197,26 @@ impl DatagramBatch {
         self.datagrams().iter().map(Datagram::as_bytes)
     }
 
-    fn push_encoded(&mut self, tick: u64, flags: u8, entries: &[TelemetryEntry]) {
+    fn push_encoded(
+        &mut self,
+        session: Option<u64>,
+        tick: u64,
+        flags: u8,
+        entries: &[TelemetryEntry],
+    ) {
         if self.len == MAX_DATAGRAMS_PER_TICK {
             return;
         }
         let d = &mut self.items[self.len];
-        // Cannot fail: ≤ 180 entries into a MAX_DATAGRAM_LEN buffer.
-        if let Ok(n) = encode_datagram(tick, flags, entries, &mut d.bytes) {
-            // n ≤ 1456.
+        let result = match session {
+            Some(id) => {
+                pin_core::telemetry::encode_datagram_v2(id, tick, flags, entries, &mut d.bytes)
+            }
+            None => encode_datagram(tick, flags, entries, &mut d.bytes),
+        };
+        // At most 180 entries into a buffer sized for either header.
+        if let Ok(n) = result {
+            // n ≤ 1464.
             d.len = n as u16;
             self.len += 1;
         }
@@ -232,6 +245,7 @@ fn flag(b: bool) -> f32 {
 /// The per-tick telemetry differ/encoder (module docs for the rules). Pure
 /// and allocation-free after construction.
 pub struct TelemetryEncoder {
+    session: Option<u64>,
     prev: TelemetryState,
     entries: ArrayVec<TelemetryEntry, MAX_ENTRIES_PER_TICK>,
     full_pending: bool,
@@ -251,12 +265,23 @@ impl TelemetryEncoder {
     /// A new encoder; its first tick sends the full state.
     pub fn new() -> Self {
         Self {
+            session: None,
             prev: TelemetryState::default(),
             entries: ArrayVec::new(),
             full_pending: true,
             last_full: 0,
             last_tick: None,
             dropped_impulses: 0,
+        }
+    }
+
+    /// Opt into v2. Supply a later generation on table load or restart.
+    /// A backwards tick advances this generation automatically. Resends
+    /// and periodic full states retain the same id.
+    pub fn with_session_id(session_id: u64) -> Self {
+        Self {
+            session: Some(session_id),
+            ..Self::new()
         }
     }
 
@@ -291,6 +316,11 @@ impl TelemetryEncoder {
         out.clear();
         self.entries.clear();
         let full = self.full_due(tick);
+        if let Some(id) = &mut self.session
+            && self.last_tick.is_some_and(|t| tick < t)
+        {
+            *id = id.wrapping_add(1);
+        }
         self.last_tick = Some(tick);
         let entries = &mut self.entries;
         let prev = &mut self.prev;
@@ -342,7 +372,7 @@ impl TelemetryEncoder {
             return;
         }
         for chunk in self.entries.chunks(MAX_ENTRIES_PER_DATAGRAM) {
-            out.push_encoded(tick, flags, chunk);
+            out.push_encoded(self.session, tick, flags, chunk);
         }
     }
 }

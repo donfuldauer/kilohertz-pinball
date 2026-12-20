@@ -1,15 +1,18 @@
 //! `pin_audio`: Audio mixer, SSF channel mixer and UDP telemetry output.
 //!
-//! Module directories are pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); each
+//! Module directories are pre-stubbed by Subphase 1.1; each
 //! module names the subphase that owns it.
 //!
 //! * [`mixer`] (Subphase 3.3): three-bus real-time mixer with voice limiting,
 //!   callout ducking, WAV/Vorbis decoding and an SDL3 output stream (the
 //!   output stream only with the default cargo feature `sdl`).
 
+pub mod mechanics;
 pub mod mixer;
+pub mod scene;
 pub mod ssf;
 pub mod telemetry;
+pub mod web_track;
 
 #[cfg(feature = "sdl")]
 pub use mixer::SdlOutput;

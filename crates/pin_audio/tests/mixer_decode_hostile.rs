@@ -1,5 +1,5 @@
 //! Implementer regression tests for hostile Ogg Vorbis / WAV input (3.3 fix
-//! round 1; tables are untrusted downloads, D25). Each case used to abort the
+//! round 1; tables are untrusted downloads). Each case used to abort the
 //! process (allocation failure) or amplify a few KB into hundreds of MB.
 //! Files are derived from the committed fixture with CRC-correct page edits,
 //! or assembled from packets with a minimal Ogg page writer.

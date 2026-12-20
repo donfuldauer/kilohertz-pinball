@@ -1,4 +1,4 @@
-//! Data-driven ball profiles (PLAN.md §3.2, D14, D15). All fields are SI.
+//! Data-driven ball profiles. All fields are SI.
 
 use crate::materials::Material;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub struct BallProfile {
     pub magnetic_coupling: f32,
     /// Remanence `ρ ∈ [0, 1]` (Subphase 2.7).
     pub remanence: f32,
-    /// Whether eddy sensors detect this ball (D12).
+    /// Whether eddy sensors detect this ball.
     pub conductive: bool,
     /// Magnus coefficient `S_m`, kg (Subphase 2.7).
     pub magnus_coeff: f32,
@@ -44,7 +44,7 @@ impl BallProfile {
     }
 }
 
-/// Default Magnus coefficient of the UV Glo-Ball (Appendix C), kg.
+/// Default Magnus coefficient of the UV Glo-Ball, kg.
 pub const UV_GLOBALL_MAGNUS_COEFF: f32 = 1.0e-5;
 
 /// Names of the seven built-in profiles, in the §3.2 table order.
@@ -85,7 +85,7 @@ fn profile(
     }
 }
 
-/// Returns the built-in profile called `name` (§3.2), or `None`.
+/// Returns the built-in profile called `name`, or `None`.
 pub fn builtin_profile(name: &str) -> Option<BallProfile> {
     use Material::*;
     let p = match name {

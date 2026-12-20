@@ -6,7 +6,7 @@
 //! [`decode_with_budget`](super::decode_with_budget), so a streamed track
 //! produces bit-identical frames. The audio thread uses only atomics and the
 //! lock-free [`pin_core::spsc`] ring: it never allocates, locks, blocks,
-//! signals the loader or reads files (D5). The loader polls
+//! signals the loader or reads files. The loader polls
 //! (`park_timeout`) for free space, a rewind or a stop request.
 //!
 //! # Passes and rewinds
@@ -430,10 +430,13 @@ impl Drop for StreamedTrack {
 }
 
 impl StreamHandle {
-    /// Blocks the calling (load or test) thread until the ring is full for
-    /// the current pass, the current pass has ended or failed, or the track
-    /// was dropped. Wakes the loader to speed it up. Never call it on the
-    /// audio thread.
+    /// Blocks the calling (load or test) thread until no frame fits in the
+    /// ring, the current pass has ended or failed, or the track was dropped.
+    /// Wakes the loader to speed it up. Never call it on the audio thread.
+    ///
+    /// After a rewind and before the next render, up to one frame of the old
+    /// pass can still occupy the ring, so the ring can be full while
+    /// [`buffered_frames`](Self::buffered_frames) is `ring_frames() - 1`.
     pub fn wait_filled(&self) {
         let sh = &*self.shared;
         loop {
@@ -456,6 +459,10 @@ impl StreamHandle {
     }
 
     /// Frames of the current pass waiting in the ring.
+    ///
+    /// After a rewind and before the next render, up to one frame of the old
+    /// pass (the loader's held-back frame) can still occupy the ring, so this
+    /// can be `ring_frames() - 1` even when the ring is full.
     pub fn buffered_frames(&self) -> usize {
         let sh = &*self.shared;
         if sh.loader_epoch.load(Ordering::Acquire) != sh.epoch.load(Ordering::Acquire) {
@@ -504,7 +511,7 @@ mod tests {
     use std::cell::Cell;
     use std::io::Cursor;
 
-    // Allocation guard (D5): a counting global allocator, per thread, as
+    // Allocation guard: a counting global allocator, per thread, as
     // in `tests/mixer_alloc.rs`. Only the thread calling `render` is
     // counted; the loader thread allocates freely.
     struct Counting;
@@ -600,7 +607,7 @@ mod tests {
         out.iter().step_by(2).copied().collect()
     }
 
-    /// SPEC §4 3.3 (#130): frames leave the ring in source order, the ring
+    /// #130: frames leave the ring in source order, the ring
     /// is sized as requested, and its bytes follow `Sample::bytes`' rule.
     #[test]
     fn ring_fill_and_drain_in_order() {
@@ -711,7 +718,7 @@ mod tests {
         (run(false), run(true))
     }
 
-    /// SPEC §4 3.3 (#130): a streamed mono WAV that needs resampling mixes
+    /// #130: a streamed mono WAV that needs resampling mixes
     /// bit-identically to the resident decode (ring smaller than the
     /// track, so it wraps; ducking, master gain, clipping, a rewind).
     #[test]
@@ -725,7 +732,7 @@ mod tests {
         );
     }
 
-    /// SPEC §4 3.3 (#130): a streamed stereo WAV (44.1 kHz) mixes
+    /// #130: a streamed stereo WAV (44.1 kHz) mixes
     /// bit-identically to the resident decode.
     #[test]
     fn streamed_stereo_wav_matches_resident() {
@@ -734,7 +741,7 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// SPEC §4 3.3 (#130): the Ogg Vorbis fixture streams bit-identically
+    /// #130: the Ogg Vorbis fixture streams bit-identically
     /// to its resident decode.
     #[test]
     fn streamed_ogg_matches_resident() {
@@ -743,7 +750,7 @@ mod tests {
         assert!(a.iter().any(|&v| v != 0));
     }
 
-    /// SPEC §4 3.3 (#130 a): an underrun renders silence, counts one per
+    /// #130 a: an underrun renders silence, counts one per
     /// missing frame, and does not skip: the next real frame follows.
     #[test]
     fn underrun_is_silence_without_skipping() {
@@ -773,7 +780,7 @@ mod tests {
         assert_eq!(m.stream_underruns(), 246);
     }
 
-    /// SPEC §4 3.3 (#130 c, ring sizing): the ring is clamped to the known
+    /// #130 c, ring sizing: the ring is clamped to the known
     /// length; after the voice ends the track rewinds (`is_finished` false
     /// at once) and the next trigger plays from frame 0 again.
     #[test]
@@ -804,7 +811,7 @@ mod tests {
         assert_eq!(h.underrun_frames(), 0);
     }
 
-    /// SPEC §4 3.3 (#130 c): a stolen streamed voice rewinds its track;
+    /// #130 c: a stolen streamed voice rewinds its track;
     /// stale frames never play.
     #[test]
     fn rewind_after_steal() {
@@ -834,7 +841,26 @@ mod tests {
         assert_eq!(m.stolen_voices(), 1);
         assert!(!h.is_finished());
         h.wait_filled();
-        assert_eq!(h.buffered_frames(), 500);
+        // The ring is full, but one frame of the old pass (the loader's
+        // held-back frame) may remain until the audio thread's next read
+        // discards it.
+        let sh = &*h.shared;
+        let popped = sh.popped.load(Ordering::Acquire);
+        let stale_values = sh.pass_start.load(Ordering::Acquire).saturating_sub(popped);
+        let stale = usize::try_from(stale_values / sh.channels as u64).unwrap();
+        assert_eq!(
+            sh.loader_epoch.load(Ordering::Acquire),
+            sh.epoch.load(Ordering::Acquire)
+        );
+        assert!(
+            stale <= 1,
+            "at most the loader's held-back frame of the old pass"
+        );
+        assert_eq!(
+            h.buffered_frames() + stale,
+            500,
+            "ring full: new pass plus held-back frame"
+        );
         trig(&mut tx, 0, 1.0); // steals the resident voice back
         m.render(&mut out);
         assert_eq!(left(&out), first);
@@ -842,7 +868,7 @@ mod tests {
         assert_eq!(m.stream_underruns(), 0);
     }
 
-    /// SPEC §4 3.3 (#130 b): one voice per streamed track; a trigger while
+    /// #130 b: one voice per streamed track; a trigger while
     /// it plays is ignored (no voice, no steal). A zero-length track starts
     /// nothing.
     #[test]
@@ -882,7 +908,7 @@ mod tests {
         assert_eq!(m.stream_underruns(), 0);
     }
 
-    /// SPEC §4 3.3 (#130): only the music bus takes a streamed track; any
+    /// #130: only the music bus takes a streamed track; any
     /// other bus hands it back unchanged.
     #[test]
     fn non_music_bus_is_rejected() {
@@ -899,7 +925,7 @@ mod tests {
         }
     }
 
-    /// D25, #129 (#130 budget): the ring is charged at open, all or
+    /// #129 (#130 budget): the ring is charged at open, all or
     /// nothing; dropping, replacing or dropping the mixer returns it.
     #[test]
     fn budget_charge_and_release() {
@@ -957,7 +983,7 @@ mod tests {
         bytes[at + 4..at + 8].copy_from_slice(&len.to_le_bytes());
     }
 
-    /// D25 (#130 header): `open_stream` validates the header synchronously
+    /// #130 header: `open_stream` validates the header synchronously
     /// with `decode_with_budget`'s errors and charges nothing on error;
     /// exactly 600 s is accepted, one frame more is `TooLong`.
     #[test]
@@ -1034,7 +1060,7 @@ mod tests {
         wav(1, 8_000, &[0; 4])
     }
 
-    /// D25 (#130 d): corrupt data after a valid header: the buffered frames
+    /// #130 d: corrupt data after a valid header: the buffered frames
     /// play, `failed()` is set, then the voice ends (not an underrun).
     #[test]
     fn loader_failure_mid_stream_ends_the_voice() {
@@ -1072,7 +1098,7 @@ mod tests {
         assert_eq!(m.stream_underruns(), 0);
     }
 
-    /// D5 (#130): `render` with a streamed voice never allocates: playing,
+    /// #130: `render` with a streamed voice never allocates: playing,
     /// underrunning, ending, rewinding, being stolen and retriggering.
     #[test]
     fn render_with_streams_does_not_allocate() {
@@ -1183,7 +1209,7 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig { cases: 64, ..Default::default() })]
 
-        /// R11, D25 (#130): bounded random bytes (raw, or behind a WAV or
+        /// R11, (#130): bounded random bytes (raw, or behind a WAV or
         /// Ogg magic) never panic `open_stream`; an error leaves nothing
         /// charged and a dropped track returns its ring.
         #[test]
@@ -1210,7 +1236,7 @@ mod tests {
             }
         }
 
-        /// R11, D25 (#130 d): a valid WAV or Ogg whose tail is truncated or
+        /// R11, (#130 d): a valid WAV or Ogg whose tail is truncated or
         /// corrupted never hangs the mixer: the voice ends within a bounded
         /// number of renders and nothing panics.
         #[test]

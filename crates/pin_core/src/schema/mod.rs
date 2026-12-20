@@ -1,4 +1,4 @@
-//! On-disk TOML schemas (PLAN.md Appendix A, normative; Appendix C).
+//! On-disk TOML schemas (normative).
 //!
 //! These types mirror the files exactly: lengths in mm, masses in g, angles in
 //! degrees, and elements referenced by string name. Runtime SI / interned-ID
@@ -14,6 +14,7 @@ pub mod backglass;
 pub mod cabinet;
 pub mod glass;
 pub mod layout;
+pub mod motors;
 pub mod parts;
 pub mod physics;
 pub mod table;

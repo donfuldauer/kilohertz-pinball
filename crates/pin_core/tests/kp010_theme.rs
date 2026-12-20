@@ -1,4 +1,4 @@
-//! KP-010 (#90) acceptance G: `[theme]` (REQ-BUILD-003, REQ-BUILD-005).
+//! KP-010 (#90) acceptance G: `[theme]`.
 
 mod kp010_common;
 
@@ -6,10 +6,10 @@ use kp010_common::{PARTS_TABLE, invalid_table, ok_table, table};
 use pin_core::schema::SchemaError;
 use pin_core::schema::parts::{DEFAULT_MOTIF, ThemeDef};
 
-/// REQ-BUILD-005: without `[theme]` the effective theme is `meta.name`, the valid
+/// Without `[theme]` the effective theme is `meta.name`, the valid
 /// `meta.palette` entries (unvalidated as before), the default motif and no fonts.
 #[test]
-fn req_build_005_theme_falls_back_to_meta() {
+fn theme_falls_back_to_meta() {
     let t = ok_table("");
     assert!(t.theme.is_none());
     let th = t.effective_theme();
@@ -28,9 +28,9 @@ fn req_build_005_theme_falls_back_to_meta() {
     assert_eq!(table(&e.to_toml_string().unwrap()).unwrap(), e);
 }
 
-/// REQ-BUILD-003: `theme.palette` replaces `meta.palette`; the other fields are taken as given.
+/// `theme.palette` replaces `meta.palette`; the other fields are taken as given.
 #[test]
-fn req_build_003_theme_fields_win() {
+fn theme_fields_win() {
     let t = table(PARTS_TABLE).unwrap();
     let th = t.effective_theme();
     assert_eq!(th.title, "Parts Demo");
@@ -53,9 +53,9 @@ fn req_build_003_theme_fields_win() {
     assert_eq!(t.effective_theme().palette, vec![[1, 2, 3]]);
 }
 
-/// REQ-BUILD-003: bounds and errors naming the key.
+/// Bounds and errors naming the key.
 #[test]
-fn req_build_003_theme_validation_names_the_key() {
+fn theme_validation_names_the_key() {
     let sixteen: Vec<String> = (0..16).map(|i| format!("\"#0000{i:02x}\"")).collect();
     ok_table(&format!("[theme]\npalette = [{}]\n", sixteen.join(", ")));
     for (src, want) in [
@@ -110,9 +110,9 @@ fn req_build_003_theme_validation_names_the_key() {
     ok_table("[theme]\nmotif = \"art-deco_2\"\ntitle = \"Space & Time!\"\n");
 }
 
-/// REQ-BUILD-005: unknown theme keys are parse errors.
+/// Unknown theme keys are parse errors.
 #[test]
-fn req_build_005_theme_unknown_key() {
+fn theme_unknown_key() {
     assert!(matches!(
         table(&kp010_common::minimal_table(
             "[theme]\ncolour = \"#000000\"\n"

@@ -1,7 +1,7 @@
-//! Unit conversions between on-disk units (mm, g, degrees) and SI (D17).
+//! Unit conversions between on-disk units (mm, g, degrees) and SI.
 //!
 //! All helpers are plain `f32` arithmetic with no transcendental functions, so
-//! they are bit-identical on every platform (§2.4).
+//! they are bit-identical on every platform.
 
 /// Millimetres per metre.
 pub const MM_PER_M: f32 = 1000.0;
