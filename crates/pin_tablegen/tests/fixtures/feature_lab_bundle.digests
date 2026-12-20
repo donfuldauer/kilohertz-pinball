@@ -48,7 +48,7 @@ backglass/base.png 73641 91a8c6acf24330fd
 backglass/logo.png 3498 0e0943354de605e1
 backglass/logo_mask.png 1990 4882c863061141c8
 backglass.toml 940 60ec687dff1412c2
-cabinet.toml 116 449dff488ad206d0
+cabinet.toml 107 156f258abeb6c584
 display/scene_attract.toml 5218 5485290216241afb
 display/scene_backbox_play.toml 5015 4eeaf38e24b561be
 display/scene_banana_shots.toml 5013 ff6ea30d3e2e759b
