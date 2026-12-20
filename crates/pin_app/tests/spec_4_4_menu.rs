@@ -244,8 +244,13 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
     assert_eq!(m.panel(), Panel::Display);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Input);
+    // KP-223: the Game tab follows Input.
+    m.route_cabinet(CabinetInput::RightUpper, true);
+    assert_eq!(m.panel(), Panel::Game);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Tables);
+    m.route_cabinet(CabinetInput::LeftUpper, true);
+    assert_eq!(m.panel(), Panel::Game);
     m.route_cabinet(CabinetInput::LeftUpper, true);
     assert_eq!(m.panel(), Panel::Input);
     // Rows.
@@ -275,13 +280,18 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
 
 #[test]
 fn panels_cycle_and_show_panel_jumps() {
-    assert_eq!(Panel::ALL, [Panel::Tables, Panel::Display, Panel::Input]);
+    // KP-223: the Game tab follows Input.
+    assert_eq!(
+        Panel::ALL,
+        [Panel::Tables, Panel::Display, Panel::Input, Panel::Game]
+    );
     for p in Panel::ALL {
         assert_eq!(p.next().prev(), p);
         assert!(!p.label().is_empty());
     }
     assert_eq!(Panel::Tables.next(), Panel::Display);
-    assert_eq!(Panel::Input.next(), Panel::Tables);
+    assert_eq!(Panel::Input.next(), Panel::Game);
+    assert_eq!(Panel::Game.next(), Panel::Tables);
     let mut m = opened();
     for p in [Panel::Input, Panel::Display, Panel::Tables, Panel::Display] {
         m.apply(MenuInput::ShowPanel(p));
@@ -583,7 +593,7 @@ fn any_input() -> impl Strategy<Value = MenuInput> {
         1 => Just(MenuInput::Select),
         1 => Just(MenuInput::Back),
         1 => Just(MenuInput::Rescan),
-        1 => (0usize..3).prop_map(|i| MenuInput::ShowPanel(Panel::ALL[i])),
+        1 => (0usize..Panel::ALL.len()).prop_map(|i| MenuInput::ShowPanel(Panel::ALL[i])),
         1 => (0usize..6).prop_map(MenuInput::FocusTable),
         1 => (0usize..6).prop_map(MenuInput::LoadTable),
         1 => "[a-z]{0,3}".prop_map(MenuInput::SetFilter),

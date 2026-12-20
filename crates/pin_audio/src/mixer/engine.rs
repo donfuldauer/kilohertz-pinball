@@ -159,6 +159,8 @@ pub struct Mixer {
     next_seq: u64,
     stolen: u64,
     unknown: u64,
+    /// Paused (KP-223): `render` writes exact silence and advances nothing.
+    paused: bool,
 }
 
 fn ramp_step(span: f64, ms: f32, rate: u32) -> f64 {
@@ -198,6 +200,7 @@ impl Mixer {
             next_seq: 0,
             stolen: 0,
             unknown: 0,
+            paused: false,
             cfg,
         }
     }
@@ -278,10 +281,32 @@ impl Mixer {
         matches!(self.sounds.get(usize::from(id.0)), Some(Some(_)))
     }
 
+    /// Pauses (`true`) or resumes (`false`) the whole mix (KP-223): music,
+    /// effects, mechanical sounds and scene tracks. While paused,
+    /// [`render`](Self::render) fills its output with exact 0.0 and
+    /// advances nothing: no voice or stream position, no duck envelope, no
+    /// scene track, no trigger is drained (they wait in their ring) and
+    /// [`frames_rendered`](Self::frames_rendered) does not move. Resuming
+    /// continues every voice from the sample it had reached. Takes effect
+    /// from the next `render` call (within one audio buffer).
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// Whether the mix is paused ([`set_paused`](Self::set_paused)).
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Mixes into `out` (interleaved stereo; an odd trailing value is set to
     /// 0). Drains every pending trigger first, so a trigger's first frame is
-    /// frame 0 of this call. Never allocates, locks or blocks.
+    /// frame 0 of this call. Never allocates, locks or blocks. While paused
+    /// ([`set_paused`](Self::set_paused)) it only writes 0.0 to all of `out`.
     pub fn render(&mut self, out: &mut [f32]) {
+        if self.paused {
+            out.fill(0.0);
+            return;
+        }
         self.drain();
         let frames = out.len() / 2;
         if out.len() % 2 == 1 {
@@ -633,6 +658,84 @@ mod tests {
             all.extend(out.iter().map(|v| v.to_bits()));
         }
         all
+    }
+
+    /// KP-223 requirement 7: while paused `render` writes exact zeros over
+    /// the whole buffer (also an odd tail), advances no voice and no frame
+    /// count, drains no trigger, and leaves the duck level; resuming
+    /// continues every voice from the sample it had reached, so the paused
+    /// render equals the unpaused one with the paused blocks cut out.
+    #[test]
+    fn paused_render_is_silent_and_resume_continues_at_the_same_sample() {
+        let cfg = MixerConfig {
+            duck_gain: 0.4,
+            duck_attack_ms: 5.0,
+            duck_release_ms: 5.0,
+            ..MixerConfig::default()
+        };
+        let music = signal(4_000, 7);
+        let callout = signal(600, 8);
+        let build = || {
+            let (mut tx, rx) = trigger_ring(16);
+            let mut m = Mixer::new(cfg, rx);
+            m.register(SoundId(0), Arc::new(Sample::from_mono(&music)), Bus::Music);
+            m.register(
+                SoundId(1),
+                Arc::new(Sample::from_mono(&callout)),
+                Bus::Callout,
+            );
+            for id in [0u16, 1] {
+                assert!(tx.send(SoundTrigger {
+                    sound: SoundId(id),
+                    gain: 0.5,
+                }));
+            }
+            (tx, m)
+        };
+        let (_tx_a, mut plain) = build();
+        let (mut tx_b, mut paused) = build();
+        let mut a = vec![0.0f32; 2 * 256];
+        let mut b = vec![0.0f32; 2 * 256];
+        plain.render(&mut a);
+        paused.render(&mut b);
+        assert_eq!(a, b);
+        assert!(!paused.is_paused());
+        paused.set_paused(true);
+        assert!(paused.is_paused());
+        let (frames, duck, voices) = (
+            paused.frames_rendered(),
+            paused.duck_level(),
+            paused.active_voices(Bus::Music) + paused.active_voices(Bus::Callout),
+        );
+        assert!(voices == 2 && duck < 1.0, "{voices} {duck}");
+        // A trigger sent while paused waits in the ring (an unregistered id
+        // is counted only when drained).
+        assert!(tx_b.send(SoundTrigger {
+            sound: SoundId(9),
+            gain: 1.0,
+        }));
+        let mut odd = vec![0.5f32; 2 * 300 + 1];
+        for _ in 0..5 {
+            paused.render(&mut odd);
+            assert!(odd.iter().all(|v| v.to_bits() == 0), "exact +0.0");
+            assert_eq!(paused.frames_rendered(), frames);
+            assert_eq!(paused.duck_level(), duck);
+            assert_eq!(
+                paused.active_voices(Bus::Music) + paused.active_voices(Bus::Callout),
+                voices
+            );
+            assert_eq!(paused.unknown_sounds(), 0);
+        }
+        paused.set_paused(false);
+        let mut a2 = vec![0.0f32; 2 * 256];
+        let mut b2 = vec![0.0f32; 2 * 256];
+        plain.render(&mut a2);
+        paused.render(&mut b2);
+        // The same samples as if the pause never happened; the trigger
+        // that waited is drained now.
+        assert_eq!(a2, b2);
+        assert_eq!(paused.unknown_sounds(), 1);
+        assert_eq!(paused.frames_rendered(), plain.frames_rendered());
     }
 
     /// #227: mono voices on every bus, with gains,

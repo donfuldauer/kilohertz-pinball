@@ -15,6 +15,7 @@
 use super::config::{AUTO_PROFILE, AppConfig, ConfigLoad, ConfigWarning};
 use super::menu::{InputRoute, MenuInput, MenuState, SettingChange, UiCommand};
 use super::scan::{TableEntry, scan_tables};
+use crate::orchestrator::pause::{PauseReason, PauseState};
 use crate::platform::InputRouter;
 use pin_core::input::{InputEvent, InputEventKind};
 use std::path::{Path, PathBuf};
@@ -47,9 +48,14 @@ const MAX_DRAIN_ROUNDS: usize = 8;
 /// [`take`](Self::take)s it when it is newer than what it shows. The mutex
 /// is held only to swap an `Option`; it is used by the main and render
 /// threads only, never by the sim thread (R4).
+///
+/// It also carries the app's pause state (KP-223,
+/// [`with_pause`](Self::with_pause)) to the render thread, whose menu
+/// overlay draws the PAUSED banner and the resume countdown from it.
 #[derive(Clone, Debug, Default)]
 pub struct MenuShare {
     slot: Arc<Mutex<Option<MenuState>>>,
+    pause: Option<Arc<PauseState>>,
 }
 
 impl MenuShare {
@@ -57,6 +63,19 @@ impl MenuShare {
     #[must_use]
     pub fn new() -> MenuShare {
         MenuShare::default()
+    }
+
+    /// The same slot, also carrying `pause` to the render thread (KP-223).
+    #[must_use]
+    pub fn with_pause(mut self, pause: Arc<PauseState>) -> MenuShare {
+        self.pause = Some(pause);
+        self
+    }
+
+    /// The pause state carried with the menu ([`with_pause`](Self::with_pause)).
+    #[must_use]
+    pub fn pause(&self) -> Option<&Arc<PauseState>> {
+        self.pause.as_ref()
     }
 
     /// Replaces the slot's content with a clone of `state` (an untaken older
@@ -108,6 +127,10 @@ pub enum AppSetting {
     /// The playfield camera (`camera_preset`, `camera_overrides`): the render thread switches
     /// presets live.
     CameraPreset,
+    /// The pause settings (`[game] pause_on_menu`, `pause_on_focus_loss`,
+    /// `resume_countdown_s`; KP-223): the main thread's pause state follows
+    /// them at once.
+    Pause,
 }
 
 /// When a changed [`AppSetting`] takes effect in the app.
@@ -139,7 +162,7 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 9] = [
+    pub const ALL: [AppSetting; 10] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ShowPip,
@@ -149,6 +172,7 @@ impl AppSetting {
         AppSetting::Wireframe,
         AppSetting::CameraPreset,
         AppSetting::RenderQuality,
+        AppSetting::Pause,
     ];
 
     /// Name used on stderr.
@@ -164,6 +188,7 @@ impl AppSetting {
             AppSetting::StagingMode => "staging mode",
             AppSetting::Wireframe => "debug wireframe",
             AppSetting::CameraPreset => "camera preset",
+            AppSetting::Pause => "pause settings",
         }
     }
 
@@ -175,7 +200,8 @@ impl AppSetting {
             AppSetting::InputProfile
             | AppSetting::CameraPreset
             | AppSetting::ShowPip
-            | AppSetting::RenderQuality => ApplyTiming::Live,
+            | AppSetting::RenderQuality
+            | AppSetting::Pause => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -204,6 +230,11 @@ impl AppSetting {
                 old.camera_preset != new.camera_preset
                     || old.camera_overrides != new.camera_overrides
                     || old.custom_camera() != new.custom_camera()
+            }
+            AppSetting::Pause => {
+                old.game.pause_on_menu != new.game.pause_on_menu
+                    || old.game.pause_on_focus_loss != new.game.pause_on_focus_loss
+                    || old.game.resume_countdown_s != new.game.resume_countdown_s
             }
         }
     }
@@ -308,8 +339,14 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 ///   ([`AppConfig::save`]) on the calling (main) thread unless the settings
 ///   equal the saved ones, and always keeps the change for
 ///   [`take_config_change`](Self::take_config_change);
-/// * [`UiCommand::MenuOpened`] / [`UiCommand::MenuClosed`] pause nothing:
-///   the game keeps running under the overlay;
+/// * [`UiCommand::MenuOpened`] / [`UiCommand::MenuClosed`] set and clear
+///   the menu's pause reason ([`PauseReason::Menu`]) of the app's pause
+///   state ([`set_pause`](Self::set_pause), KP-223) when `[game]
+///   pause_on_menu` is on (the default): the simulation, audio and scene
+///   playback stop under the overlay. With the setting off the game keeps
+///   running under the menu. A settings change re-applies the setting at
+///   once (turning it off while the menu is open resumes), and the resume
+///   countdown setting is handed to the pause state;
 /// * [`UiCommand::LoadTable`]: with the table browser enabled
 ///   ([`set_browser_enabled`](Self::set_browser_enabled), a run without
 ///   `--table`) the request is kept for the app
@@ -334,6 +371,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
 /// | debug wireframe | next table load | it is a table-renderer option ORed into `TableRenderOptions::debug_overlay` when the renderer is built for a table (at start-up, and when the table browser swaps in a table) |
 /// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it |
+/// | pause settings (`[game]`: pause on menu, pause on focus loss, resume countdown) | live | the main thread owns the pause state ([`PauseState`]): the menu reason follows `pause_on_menu` at once, the event forwarder re-evaluates the focus reason every pump, and the countdown applies from the next resume |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
 #[derive(Debug)]
@@ -354,6 +392,8 @@ pub struct MenuController {
     load_request: Option<(u64, PathBuf)>,
     /// A rescan the app has not taken yet (browser enabled).
     rescan_request: bool,
+    /// The app's pause state (KP-223; `None`: the menu pauses nothing).
+    pause: Option<Arc<PauseState>>,
 }
 
 impl MenuController {
@@ -381,6 +421,7 @@ impl MenuController {
                 browser: false,
                 load_request: None,
                 rescan_request: false,
+                pause: None,
             },
             warnings,
         )
@@ -524,6 +565,34 @@ impl MenuController {
     pub fn set_share(&mut self, share: MenuShare) {
         share.publish(&self.menu);
         self.share = Some(share);
+    }
+
+    /// Connects the app's pause state (KP-223): from now on the menu sets
+    /// and clears [`PauseReason::Menu`] as it opens and closes while
+    /// `[game] pause_on_menu` is on, and hands `resume_countdown_s` to the
+    /// state. Applies the current settings at once (an open menu pauses
+    /// now).
+    pub fn set_pause(&mut self, pause: Arc<PauseState>) {
+        self.pause = Some(pause);
+        self.apply_pause_settings();
+    }
+
+    /// The connected pause state ([`set_pause`](Self::set_pause)).
+    #[must_use]
+    pub fn pause(&self) -> Option<&Arc<PauseState>> {
+        self.pause.as_ref()
+    }
+
+    /// Makes the pause state follow the menu and its settings: the menu
+    /// reason is set exactly while the menu is open and `pause_on_menu` is
+    /// on, and the countdown setting is copied (a countdown started by the
+    /// menu closing runs from the event forwarder's next look).
+    fn apply_pause_settings(&self) {
+        if let Some(p) = &self.pause {
+            let game = &self.menu.config().game;
+            p.set_resume_countdown_s(game.resume_countdown_s);
+            p.set_reason(PauseReason::Menu, self.menu.is_open() && game.pause_on_menu);
+        }
     }
 
     /// Counts the visible menu changes (opening, closing, navigation, edits).
@@ -699,9 +768,16 @@ impl MenuController {
                             out(InputEvent::axis(ts_ns, axis, 0.0));
                         }
                     }
-                    UiCommand::ConfigChanged(cfg) => self.persist(*cfg),
-                    // The game keeps running under the menu (issue #84).
-                    UiCommand::MenuOpened | UiCommand::MenuClosed => {}
+                    UiCommand::ConfigChanged(cfg) => {
+                        self.persist(*cfg);
+                        // A pause setting applies live (KP-223).
+                        self.apply_pause_settings();
+                    }
+                    // KP-223: the menu pauses the game while `pause_on_menu`
+                    // is on (it no longer keeps running under the overlay).
+                    UiCommand::MenuOpened | UiCommand::MenuClosed => {
+                        self.apply_pause_settings();
+                    }
                     UiCommand::LoadTable(path) => {
                         if let Some(id) = self.menu.pending_load_id() {
                             if self.browser {
@@ -809,6 +885,8 @@ mod tests {
                 NoConsumer,
                 NextTableLoad,
                 Live,
+                Live,
+                // KP-223: the pause settings.
                 Live
             ]
         );
@@ -832,6 +910,8 @@ mod tests {
         b.staging_mode = crate::ui::StagingMode::Dedicated;
         b.wireframe = true;
         b.camera_preset = crate::ui::CameraPreset::FullMachine;
+        // KP-223: the pause settings.
+        b.game.resume_countdown_s = 2;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());
         let mut c = a.clone();
         c.backglass_display = Some(1);

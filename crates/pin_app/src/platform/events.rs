@@ -65,12 +65,32 @@
 //! retain / drop rules apply). Without stamping nothing changes: no side
 //! ring, no clock read.
 //!
+//! Pause (KP-223): with a pause state ([`EventForwarder::set_pause`]) the
+//! Pause host action (keyboard `P` / `Pause`, gamepad Back;
+//! [`keymap::key_host_action`], [`keymap::button_host_action`]) toggles the
+//! manual pause reason before the input router sees it (never a cabinet
+//! input, never forwarded; without a pause state it is still consumed).
+//! The gamepad tilt moved from Back to D-pad down: with the menu closed a
+//! D-pad down event reaches the device profiles as their tilt button
+//! ([`keymap::TILT_PROFILE_BUTTON`]). The playfield window's focus and
+//! minimise events drive the focus reason at every [`EventForwarder::poll`]
+//! (after the whole event batch, so focus moving between the app's own
+//! windows never pauses): it is set while `[game] pause_on_focus_loss` is on
+//! and the playfield window is minimised, or no window of the app has focus
+//! after one had it. While the game is held the forwarder sends no cabinet
+//! event to the input ring (the bounded ring cannot overflow however long
+//! the pause; the router's held state still tracks every button), and when
+//! the hold ends it sends, stamped at that moment, only the differences
+//! between what the simulation was last given and the current input state
+//! ([`reconcile`]).
+//!
 //! [`SimTraceWriter::set_publish_stamps`]: crate::orchestrator::trace::SimTraceWriter::set_publish_stamps
 
 use super::INPUT_RING_CAPACITY;
 use super::input_router::{InputRouter, gamepad_button};
 use super::keymap;
 use super::keymap::CameraAction;
+use crate::orchestrator::pause::{PauseReason, PauseState, SimInputs, reconcile};
 use crate::ui::menu::{is_menu_rescan_button, is_menu_rescan_key};
 use crate::ui::{
     CameraPreset, MenuController, MenuInput, SettingChange, is_menu_toggle_button,
@@ -82,6 +102,7 @@ use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_render::topology::{WindowEvent, WindowEventKind};
 use sdl3::event::{Event, WindowEvent as SdlWindowEvent};
 use sdl3::joystick::JoystickId;
+use std::sync::Arc;
 
 /// The meaning of one SDL event for the engine.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -259,6 +280,16 @@ struct InputPath {
     // Exactly one marker per accepted event. Never guess digital origin
     // from an axis value (an analog device can report the same number).
     presses: Option<SpscProducer<Option<pin_input::NudgeDirection>>>,
+    /// What the simulation was given: every event enqueued or retained for
+    /// a retry (KP-223).
+    given: SimInputs,
+    /// The input state as the events say: `given` plus what arrived while
+    /// gated.
+    current: SimInputs,
+    /// The game is held: nothing is pushed, events only update `current`.
+    gated: bool,
+    /// Events held back while gated.
+    suppressed: u64,
 }
 
 impl InputPath {
@@ -268,6 +299,10 @@ impl InputPath {
             retained: ArrayVec::new(),
             stamper: None,
             presses: None,
+            given: SimInputs::NEUTRAL,
+            current: SimInputs::NEUTRAL,
+            gated: false,
+            suppressed: 0,
         }
     }
 
@@ -335,19 +370,33 @@ impl InputPath {
     /// cannot go yet is retained, anything else that cannot go is dropped.
     /// `true` when this call enqueued `ev` into the ring (`false`: retained
     /// or dropped).
+    ///
+    /// While gated (the game is held, KP-223) nothing is pushed: `ev` only
+    /// updates the current input state, and `false` is returned.
     fn push(
         &mut self,
         stats: &mut ForwardStats,
         ev: InputEvent,
         press: Option<pin_input::NudgeDirection>,
     ) -> bool {
+        if self.gated {
+            self.current.apply(&ev);
+            self.suppressed += 1;
+            return false;
+        }
         let clear = self.retry(stats);
         if clear && self.send(ev, press) {
             stats.input_forwarded += 1;
+            self.given.apply(&ev);
+            self.current.apply(&ev);
             return true;
         }
         match release_key(&ev) {
-            Some(key) => self.retain(key, ev),
+            Some(key) => {
+                self.retain(key, ev);
+                self.given.apply(&ev);
+                self.current.apply(&ev);
+            }
             None => stats.input_dropped += 1,
         }
         false
@@ -373,6 +422,43 @@ pub struct EventForwarder {
     stamp_rx: Option<SpscConsumer<u64>>,
     /// The consumer end of the current publish-stamp ring, until taken.
     publish_rx: Option<SpscConsumer<u64>>,
+    /// The app's pause state (KP-223; `None`: never paused).
+    pause: Option<Arc<PauseState>>,
+    /// Focus and minimise state of the registered windows (KP-223).
+    focus: FocusTracker,
+}
+
+/// Focus of the app's windows, from their window events (KP-223).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct FocusTracker {
+    /// Registered windows (plan index bits) that have keyboard focus.
+    focused: u8,
+    /// A window of the app had focus at least once.
+    seen: bool,
+    /// The playfield window (plan index 0) is minimised.
+    minimized: bool,
+}
+
+impl FocusTracker {
+    fn on_event(&mut self, window: usize, kind: WindowEventKind) {
+        let bit = 1u8 << window.min(7);
+        match kind {
+            WindowEventKind::FocusGained => {
+                self.focused |= bit;
+                self.seen = true;
+            }
+            WindowEventKind::FocusLost => self.focused &= !bit,
+            WindowEventKind::Minimized if window == 0 => self.minimized = true,
+            WindowEventKind::Restored if window == 0 => self.minimized = false,
+            _ => {}
+        }
+    }
+
+    /// The app lost focus: the playfield window is minimised, or no window
+    /// of the app has focus after one had it.
+    fn lost(&self) -> bool {
+        self.minimized || (self.seen && self.focused == 0)
+    }
 }
 
 impl EventForwarder {
@@ -388,6 +474,148 @@ impl EventForwarder {
             stamp_clock: None,
             stamp_rx: None,
             publish_rx: None,
+            pause: None,
+            focus: FocusTracker::default(),
+        }
+    }
+
+    /// Connects the app's pause state (KP-223, module docs): the Pause host
+    /// action toggles its manual reason, [`poll`](Self::poll) drives its
+    /// focus reason and resume countdown, and while it holds the game no
+    /// cabinet event reaches the input ring; at resume the input
+    /// differences are sent ([`reconcile`]).
+    pub fn set_pause(&mut self, pause: Arc<PauseState>) {
+        self.pause = Some(pause);
+    }
+
+    /// The connected pause state ([`set_pause`](Self::set_pause)).
+    pub fn pause(&self) -> Option<&Arc<PauseState>> {
+        self.pause.as_ref()
+    }
+
+    /// Cabinet events held back while the game was held (KP-223).
+    pub fn paused_suppressed(&self) -> u64 {
+        self.input.suppressed
+    }
+
+    /// What the simulation was last given (every event enqueued, or
+    /// retained for a retry, since the last channel change).
+    pub fn sim_given(&self) -> SimInputs {
+        self.input.given
+    }
+
+    /// Whether cabinet events are currently held back (the game is held).
+    pub fn input_gated(&self) -> bool {
+        self.input.gated
+    }
+
+    /// Follows the pause state at `now_ns` (KP-223): closes the input gate
+    /// when the game became held; when the hold has ended, opens it and
+    /// sends the differences between what the simulation was last given
+    /// and the current input state, stamped `now_ns`: with the menu
+    /// closed the target buttons are the router's held buttons (the
+    /// current state without a router) and every event goes through the
+    /// menu (which remembers what the sim holds); with it open nothing is
+    /// held for the sim. Axes resume at their latest value.
+    fn sync_pause(&mut self, now_ns: u64) {
+        let Some(pause) = self.pause.as_ref() else {
+            return;
+        };
+        let held = pause.is_held();
+        if held == self.input.gated {
+            return;
+        }
+        if held {
+            self.input.gated = true;
+            return;
+        }
+        self.input.gated = false;
+        let menu_open = self.menu.as_ref().is_some_and(MenuController::is_open);
+        let mut target = self.input.current;
+        target.buttons = if menu_open {
+            0
+        } else {
+            self.router
+                .as_ref()
+                .map_or(target.buttons, |r| r.held().pressed_mask())
+        };
+        let given = self.input.given;
+        let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
+        reconcile(&given, &target, now_ns, &mut |ev| match menu.as_mut() {
+            Some(m) if !m.is_open() => m.route(ev, &mut |e| {
+                Self::push_input(input, stats, e);
+            }),
+            _ => {
+                Self::push_input(input, stats, ev);
+            }
+        });
+    }
+
+    /// With a pause state: the Pause host action (module docs). A
+    /// non-repeat press toggles the manual reason; releases and repeats
+    /// are swallowed. `true` when `event` was a pause key or button.
+    fn pause_action(&mut self, event: &Event) -> bool {
+        let press = match *event {
+            Event::KeyDown {
+                scancode: Some(sc),
+                repeat,
+                ..
+            } if keymap::key_host_action(sc as u32).is_some() => !repeat,
+            Event::KeyUp {
+                scancode: Some(sc), ..
+            } if keymap::key_host_action(sc as u32).is_some() => false,
+            Event::GamepadButtonDown { button, .. }
+                if gamepad_button(button)
+                    .and_then(keymap::button_host_action)
+                    .is_some() =>
+            {
+                true
+            }
+            Event::GamepadButtonUp { button, .. }
+                if gamepad_button(button)
+                    .and_then(keymap::button_host_action)
+                    .is_some() =>
+            {
+                false
+            }
+            _ => return false,
+        };
+        if press && let Some(p) = &self.pause {
+            p.toggle(PauseReason::Manual);
+            self.sync_pause(event.get_timestamp());
+        }
+        true
+    }
+
+    /// The physical tilt button ([`keymap::TILT_BUTTON`]) as the device
+    /// profiles' tilt button ([`keymap::TILT_PROFILE_BUTTON`]); every other
+    /// event unchanged.
+    fn profile_event(event: &Event) -> std::borrow::Cow<'_, Event> {
+        use sdl3::gamepad::Button;
+        match *event {
+            Event::GamepadButtonDown {
+                timestamp,
+                which,
+                button,
+            } if gamepad_button(button) == Some(keymap::TILT_BUTTON) => {
+                std::borrow::Cow::Owned(Event::GamepadButtonDown {
+                    timestamp,
+                    which,
+                    button: Button::Back,
+                })
+            }
+            Event::GamepadButtonUp {
+                timestamp,
+                which,
+                button,
+            } if gamepad_button(button) == Some(keymap::TILT_BUTTON) => {
+                std::borrow::Cow::Owned(Event::GamepadButtonUp {
+                    timestamp,
+                    which,
+                    button: Button::Back,
+                })
+            }
+            _ => std::borrow::Cow::Borrowed(event),
         }
     }
 
@@ -460,6 +688,9 @@ impl EventForwarder {
         window: SpscProducer<WindowEvent>,
     ) {
         self.input = InputPath::new(input);
+        // The new simulation was given nothing; a hold still in force keeps
+        // the gate closed until the resume reconciles against that.
+        self.input.gated = self.pause.as_ref().is_some_and(|p| p.is_held());
         self.window = window;
         if let Some(clock) = self.stamp_clock {
             self.install_stamp_ring(clock);
@@ -688,6 +919,16 @@ impl EventForwarder {
                 });
             }
         }
+        if let Some(p) = self.pause.as_ref() {
+            let on = self
+                .menu
+                .as_ref()
+                .is_none_or(|m| m.config().game.pause_on_focus_loss)
+                && self.focus.lost();
+            p.set_reason(PauseReason::Focus, on);
+            p.advance_countdown(now_ns);
+        }
+        self.sync_pause(now_ns);
     }
 
     /// Sets the SDL window ids of the plan's windows, in plan order; window
@@ -719,11 +960,20 @@ impl EventForwarder {
     /// ring ([`Translated::Ignored`] when the menu consumed them all, or the
     /// ring rejected them: dropped, or a release retained for a retry).
     pub fn forward(&mut self, event: &Event) -> Translated {
+        let t = self.forward_inner(event);
+        // A menu toggle may have set or cleared the menu's pause reason.
+        self.sync_pause(event.get_timestamp());
+        t
+    }
+
+    fn forward_inner(&mut self, event: &Event) -> Translated {
         self.input.retry(&mut self.stats);
-        if self.menu_toggle(event) || self.menu_shortcut(event) {
+        if self.menu_toggle(event) || self.menu_shortcut(event) || self.pause_action(event) {
             return Translated::Ignored;
         }
         let t = translate(event);
+        let routed = Self::profile_event(event);
+        let event: &Event = &routed;
         if let Some(router) = self.router.as_mut() {
             let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
             let mut last = None;
@@ -797,6 +1047,7 @@ impl EventForwarder {
                 kind,
             } => match self.window_ids.iter().position(|id| *id == window_id) {
                 Some(window) => {
+                    self.focus.on_event(window, kind);
                     let ev = WindowEvent {
                         timestamp_ns,
                         window,
@@ -2046,9 +2297,10 @@ mod tests {
     }
 
     /// #246: with the menu closed the rescan key and button are
-    /// not consumed: they go to the router as before (no shipped profile
-    /// binds them, so nothing reaches the sim) and ask for no scan (every
-    /// menu input except the toggle is ignored while closed).
+    /// not consumed: they go to the router as before and ask for no scan
+    /// (every menu input except the toggle is ignored while closed). No
+    /// shipped profile binds the key, so it reaches nothing; the button
+    /// (D-pad down) is the gamepad tilt since KP-223.
     #[test]
     fn spec_4_4_rescan_key_and_button_pass_through_while_closed() {
         let dir = scratch("rescan_closed");
@@ -2065,6 +2317,14 @@ mod tests {
         f.forward(&pad(true, Button::DPadDown, 3));
         f.forward(&pad(false, Button::DPadDown, 4));
         assert!(!f.menu_mut().unwrap().take_rescan_request());
+        assert_eq!(
+            irx.pop(),
+            Some(InputEvent::button(3, CabinetInput::Tilt, true))
+        );
+        assert_eq!(
+            irx.pop(),
+            Some(InputEvent::button(4, CabinetInput::Tilt, false))
+        );
         assert_eq!(irx.pop(), None);
         // Without a menu the key is just an unmapped key.
         let (itx, mut irx) = channel(4);

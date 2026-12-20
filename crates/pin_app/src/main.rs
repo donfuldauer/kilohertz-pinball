@@ -108,6 +108,7 @@
 //! and if one never does, exit without destroying it.
 
 use pin_app::dof::{BRIDGE_EXE_NAME, DofBridge, DofLaunchConfig, platform_supported};
+use pin_app::orchestrator::pause::{PauseLog, PauseObservation, PauseState};
 use pin_app::orchestrator::trace::{
     CollectedTrace, FlipperBindings, TraceCollector, latency_trace, summary_line,
 };
@@ -1472,6 +1473,7 @@ struct SwapContext<'a> {
     guards: &'a [WindowGuard],
     menu_share: &'a MenuShare,
     camera_share: &'a CameraShare,
+    pause: &'a Arc<PauseState>,
     headless: bool,
     options: &'a EngineOptions,
 }
@@ -1572,6 +1574,7 @@ fn swap_table(
         cx.options,
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
+    cfg.pause = Some(Arc::clone(cx.pause));
     attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
 }
@@ -1780,7 +1783,14 @@ fn run_app(args: &[String]) -> Result<(), String> {
         eprintln!("pin_app: config: {e}");
         InputRouter::new()
     }));
-    let menu_share = MenuShare::new();
+    // The pause state (KP-223): written on this thread (the menu, the Pause
+    // input, focus and the countdown), read by the sim, audio and render
+    // threads.
+    let pause = Arc::new(PauseState::new());
+    menu.set_pause(Arc::clone(&pause));
+    forwarder.set_pause(Arc::clone(&pause));
+    let mut pause_log = PauseLog::new();
+    let menu_share = MenuShare::new().with_pause(Arc::clone(&pause));
     // The table being played picks its camera override (#101); the render
     // thread takes the preset in effect before its first frame.
     menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
@@ -1832,6 +1842,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         &options,
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
+    cfg.pause = Some(Arc::clone(&pause));
     attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
@@ -1857,6 +1868,12 @@ fn run_app(args: &[String]) -> Result<(), String> {
             apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
         }
         camera_share.publish_buttons(forwarder.router().map(|r| r.held()));
+        // The pause lines the windowed pause harness reads (KP-223).
+        for line in pause_log.observe(PauseObservation::of(&pause, sdl_now_ns()), || {
+            pause.take_audio_peak()
+        }) {
+            eprintln!("{line}");
+        }
         if let Some(n) = input_drops.check(forwarder.stats().input_dropped) {
             eprintln!(
                 "pin_app: input ring full, dropped {n} event(s) ({} total)",
@@ -1914,6 +1931,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             guards: &guards,
                             menu_share: &menu_share,
                             camera_share: &camera_share,
+                            pause: &pause,
                             headless,
                             options: &options,
                         };
@@ -1929,6 +1947,8 @@ fn run_app(args: &[String]) -> Result<(), String> {
                         ) {
                             Ok(Swap::Started(t, e)) => {
                                 threads = Some(t);
+                                // The new engine counts ticks from 0.
+                                pause_log.reset_ticks();
                                 // The bundle rechecked at shutdown.
                                 if let Some(sink) = trace_file.as_mut() {
                                     sink.set_loaded(path.clone());

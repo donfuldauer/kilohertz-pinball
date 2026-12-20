@@ -505,6 +505,7 @@ fn spec_4_4_rescan_button_starts_one_scan_while_a_table_runs() {
 /// KP-116 (c). With the menu
 /// closed (the game has the controls) the rescan key and button go to the
 /// input router unchanged: no scan is asked for and the menu stays closed.
+/// KP-223: the button (D-pad down) is the gamepad tilt while closed.
 #[test]
 fn spec_4_4_rescan_inputs_are_game_inputs_while_the_menu_is_closed() {
     let mut app = App::running_table("kp116_rescan_closed");
@@ -519,6 +520,10 @@ fn spec_4_4_rescan_inputs_are_game_inputs_while_the_menu_is_closed() {
     let _ = app.send(&key(true, Scancode::RShift, 400, false));
     assert_eq!(
         app.drain(),
-        vec![InputEvent::button(400, CabinetInput::RightFlipper, true)]
+        vec![
+            InputEvent::button(320, CabinetInput::Tilt, true),
+            InputEvent::button(330, CabinetInput::Tilt, false),
+            InputEvent::button(400, CabinetInput::RightFlipper, true),
+        ]
     );
 }
