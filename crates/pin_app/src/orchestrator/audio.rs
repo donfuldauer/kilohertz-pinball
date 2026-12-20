@@ -216,6 +216,7 @@ pub struct AudioEngine {
     stereo: Vec<f32>,
     block: Vec<f32>,
     peak_voices: usize,
+    paused: bool,
 }
 
 impl AudioEngine {
@@ -238,6 +239,7 @@ impl AudioEngine {
             stereo: vec![0.0; AUDIO_BLOCK_FRAMES * 2],
             block: vec![0.0; AUDIO_BLOCK_FRAMES * CHANNELS],
             peak_voices: 0,
+            paused: false,
         }
     }
 
@@ -271,10 +273,32 @@ impl AudioEngine {
         self.ssf.feed(e);
     }
 
+    /// Pauses (`true`) or resumes (`false`) the engine (KP-223): the mixer
+    /// ([`Mixer::set_paused`]: music, effects and scene tracks) and the SSF
+    /// exciter channels. While paused [`render_block`](Self::render_block)
+    /// returns an all-zero block and advances no voice, stream, scene
+    /// track or exciter; resuming continues from the same positions. The
+    /// audio thread drives it from the shared pause state every block.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        self.mixer.set_paused(paused);
+    }
+
+    /// Whether the engine is paused ([`set_paused`](Self::set_paused)).
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Renders the next block: the mixer (draining every pending sound
     /// trigger first) into stereo, then the SSF channels with the stereo on
     /// FL/FR. Returns the interleaved 7.1 block ([`CHANNELS`] per frame).
+    /// While paused ([`set_paused`](Self::set_paused)) the block is exact
+    /// silence and nothing advances.
     pub fn render_block(&mut self) -> &[f32] {
+        if self.paused {
+            self.block.fill(0.0);
+            return &self.block;
+        }
         self.mixer.render(&mut self.stereo);
         self.peak_voices = self.peak_voices.max(self.active_voices());
         self.ssf.render_with_stereo(&self.stereo, &mut self.block);

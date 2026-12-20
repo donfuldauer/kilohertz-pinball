@@ -13,8 +13,22 @@
 //! | T | tilt |
 //!
 //! Gamepad: shoulders = flippers, stick clicks = upper flippers, South =
-//! launch, East = action, Start = start, Back = tilt. Triggers drive the analog
-//! flipper axes, left stick down drives the plunger, the right stick nudges.
+//! launch, East = action, Start = start, D-pad down = tilt. Triggers drive
+//! the analog flipper axes, left stick down drives the plunger, the right
+//! stick nudges.
+//!
+//! Pause (KP-223): a host action, never a cabinet input and never forwarded
+//! to the simulation. Keyboard `P` and `Pause` ([`is_pause_key`]) and the
+//! gamepad View / Back button ([`is_pause_button`]) toggle the pause; the
+//! [`EventForwarder`](super::EventForwarder) consumes them before the input
+//! router. Back was the gamepad tilt before; tilt moved to D-pad down (the
+//! forwarder hands a closed-menu D-pad down to the device profiles as the
+//! profiles' tilt button, [`TILT_PROFILE_BUTTON`]).
+//!
+//! | Key / button | Host action |
+//! |---|---|
+//! | P (scancode 19), Pause (scancode 72) | pause / resume |
+//! | gamepad Back (View) | pause / resume |
 //!
 //! Camera keys and buttons (issue #101): never a
 //! cabinet input ([`key_input`] returns `None` for each, and no shipped input
@@ -42,6 +56,57 @@ pub const CAMERA_NEXT_SCANCODE: u32 = 25;
 
 /// SDL scancode of `B` (`SDL_SCANCODE_B`): previous camera preset.
 pub const CAMERA_PREVIOUS_SCANCODE: u32 = 5;
+
+/// SDL scancode of `P` (`SDL_SCANCODE_P`): pause / resume (KP-223).
+pub const PAUSE_SCANCODE: u32 = 19;
+
+/// SDL scancode of `Pause` (`SDL_SCANCODE_PAUSE`): pause / resume (KP-223).
+pub const PAUSE_KEY_SCANCODE: u32 = 72;
+
+/// Gamepad button that toggles the pause: View / Back (KP-223).
+pub const PAUSE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Back;
+
+/// Gamepad button that is the cabinet tilt (KP-223: moved from Back, which
+/// became [`PAUSE_BUTTON`]). D-pad down is also the menu's rescan button
+/// while the menu is open; while it is closed it tilts.
+pub const TILT_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::DpadDown;
+
+/// The button the shipped gamepad profiles bind to tilt (`button:back`):
+/// the forwarder routes a [`TILT_BUTTON`] event to the profiles as this
+/// button, so every profile's tilt follows the move without editing it.
+pub const TILT_PROFILE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Back;
+
+/// A host action of a key or button (never a cabinet input, never sent to
+/// the simulation).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum HostAction {
+    /// Toggle the pause (KP-223).
+    Pause,
+}
+
+/// Whether a key with this SDL scancode toggles the pause (`P`, `Pause`).
+pub const fn is_pause_key(scancode: u32) -> bool {
+    scancode == PAUSE_SCANCODE || scancode == PAUSE_KEY_SCANCODE
+}
+
+/// Whether this gamepad button toggles the pause (Back / View).
+pub fn is_pause_button(button: pin_input::GamepadButton) -> bool {
+    button == PAUSE_BUTTON
+}
+
+/// The host action of a key (`None`: not a host key).
+pub const fn key_host_action(scancode: u32) -> Option<HostAction> {
+    if is_pause_key(scancode) {
+        Some(HostAction::Pause)
+    } else {
+        None
+    }
+}
+
+/// The host action of a gamepad button (`None`: not a host button).
+pub fn button_host_action(button: pin_input::GamepadButton) -> Option<HostAction> {
+    is_pause_button(button).then_some(HostAction::Pause)
+}
 
 /// Number of directly selectable desktop camera presets (`F1`..`F12`).
 pub const CAMERA_SELECT_KEYS: usize = 12;
@@ -112,7 +177,7 @@ pub const fn gamepad_button_input(button: Button) -> Option<CabinetInput> {
         Button::South => CabinetInput::Launch,
         Button::East => CabinetInput::Action,
         Button::Start => CabinetInput::Start,
-        Button::Back => CabinetInput::Tilt,
+        Button::DPadDown => CabinetInput::Tilt,
         _ => return None,
     })
 }
@@ -175,13 +240,43 @@ mod tests {
                 Button::South,
                 Button::East,
                 Button::Start,
-                Button::Back,
+                Button::DPadDown,
             ]
             .into_iter()
             .any(|b| gamepad_button_input(b) == Some(input));
             assert!(reachable, "{input:?}");
         }
         assert_eq!(gamepad_button_input(Button::North), None);
+    }
+
+    /// KP-223 requirement 4 (a): P, Pause and gamepad Back are the pause
+    /// host action, never a cabinet input; Back is no longer tilt and
+    /// D-pad down is.
+    #[test]
+    fn pause_keys_and_button() {
+        assert_eq!(Scancode::P as u32, PAUSE_SCANCODE);
+        assert_eq!(Scancode::Pause as u32, PAUSE_KEY_SCANCODE);
+        for sc in [Scancode::P, Scancode::Pause] {
+            assert!(is_pause_key(sc as u32));
+            assert_eq!(key_host_action(sc as u32), Some(HostAction::Pause));
+            assert_eq!(key_input(sc), None, "{sc:?}");
+            assert_eq!(camera_key_action(sc as u32), None);
+        }
+        assert_eq!(key_host_action(Scancode::T as u32), None);
+        assert!(!is_pause_key(Scancode::Escape as u32));
+        assert_eq!(gamepad_button_input(Button::Back), None);
+        assert_eq!(
+            gamepad_button_input(Button::DPadDown),
+            Some(CabinetInput::Tilt)
+        );
+        for b in pin_input::GamepadButton::ALL {
+            let want = (b == pin_input::GamepadButton::Back).then_some(HostAction::Pause);
+            assert_eq!(button_host_action(b), want, "{b:?}");
+            assert_eq!(is_pause_button(b), want.is_some());
+        }
+        assert_eq!(TILT_BUTTON, pin_input::GamepadButton::DpadDown);
+        assert_eq!(camera_button_action(TILT_BUTTON), None);
+        assert_eq!(camera_button_action(PAUSE_BUTTON), None);
     }
 
     /// Every camera key maps to its action, every

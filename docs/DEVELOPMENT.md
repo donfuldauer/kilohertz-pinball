@@ -956,6 +956,28 @@ current run: older ones are removed when a run starts (a failed removal leaves a
 `windowed setup: cleanup` summary), and a failed run still writes `pin_app_stderr.log` and a
 failure `summary.txt`.
 
+**Pause run** (KP-223, #520): `scripts/windowed/kp223_pause.sh <out_dir>`, the `windowed` job's
+step after the latency run (`PIN_FORCE_FALLBACK_ADAPTER=1`, out dir `target/windowed`). It starts
+its own Xvfb (1280x720x24) and runs the release app on the grey-box table twice. Run 1 (default
+settings): `Esc` opens the menu, which pauses (`[game] pause_on_menu`); the app's `pin_app: pause:
+paused tick=N reasons=menu` and `pin_app: pause: resumed tick=M paused_ms=T ticks_during_pause=K
+audio_peak_during_pause=P` lines must show `K = 0`, `M = N`, `P = 0.0` and `T >= 1500`; the first
+left-flipper press after the resume must meet check a's CI bound on the run's latency trace
+(engine part at most one tick + 2 ms plus an observed stall, forwarding part at most 10 ms). With a
+ball in play, `p` pauses: the centred PAUSED banner region (480x110 at 400,305) of the paused capture
+must differ from the running capture by a mean luma above 0.03 and hold at least 200 bright text
+pixels, and a second capture 1 s later must equal the first outside the banner (at most 0.1 % of
+pixels differ by more than 2 %: the displays and table hold their last frame); after `p` resumes,
+the tick count must advance by at least 1000 in 2 s. Run 2 (`resume_countdown_s = 2`) checks that
+the countdown is drawn and the ticks stay frozen until it ends. The captures are
+`<out_dir>/frame_pause_*.png` (uploaded with the `windowed-latency` artifact), the measured values
+and result `<out_dir>/pause_summary.txt` (also in the job summary), the app logs, configs and
+traces `<out_dir>/kp223/`. The real-time ratio check excludes paused intervals: the sim
+thread rebases its clock on resume, so a pause adds no dropped ticks, `sim_ticks_due` stays equal
+to the executed ticks plus the drops, and the shutdown line `pin_app: N sim ticks (D dropped)`
+counts no tick for the paused time. Pause never triggers in the 60 s latency run (no menu, no
+Pause key, the window keeps its focus).
+
 ### Presentation coverage (P5)
 
 Manually dispatch `windowed.yml` with the boolean input

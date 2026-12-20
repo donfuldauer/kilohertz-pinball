@@ -41,6 +41,7 @@ mod handoff;
 mod hud;
 mod nudges;
 pub use nudges::TimedNudges;
+pub mod pause;
 mod present;
 mod presenter;
 mod table;
@@ -115,6 +116,9 @@ pub const INPUT_BUFFER_CAPACITY: usize = 256;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct SimClock {
     start_ns: u64,
+    /// `due_total + dropped` at the last [`rebase`](SimClock::rebase) (0
+    /// before any): the tick count `start_ns` is the end of.
+    base_ticks: u64,
     last_ns: u64,
     /// Sub-tick remainder, always `< TICK_NS`.
     remainder_ns: u64,
@@ -127,6 +131,7 @@ impl SimClock {
     pub fn new(start_ns: u64) -> Self {
         Self {
             start_ns,
+            base_ticks: 0,
             last_ns: start_ns,
             remainder_ns: 0,
             due_total: 0,
@@ -165,14 +170,35 @@ impl SimClock {
         self.due_total
     }
 
-    /// The `start_ns` given to [`new`](Self::new).
+    /// The clock time the tick schedule is anchored at: the `start_ns`
+    /// given to [`new`](Self::new), or the (clamped) `now_ns` of the latest
+    /// [`rebase`](Self::rebase), which moves it forward.
     pub fn start_ns(&self) -> u64 {
         self.start_ns
     }
 
     /// Clock time at which the next tick becomes due (saturating).
     pub fn next_due_ns(&self) -> u64 {
-        tick_end_ns(self.start_ns, self.due_total + self.dropped + 1)
+        tick_end_ns(
+            self.start_ns,
+            (self.due_total + self.dropped - self.base_ticks) + 1,
+        )
+    }
+
+    /// Restarts the tick schedule at `now_ns` after a pause (KP-223): the
+    /// time since the last [`advance`](Self::advance) is neither due nor
+    /// dropped. Afterwards `advance(now_ns)` returns 0,
+    /// [`dropped_ticks`](Self::dropped_ticks) and
+    /// [`ticks_due_total`](Self::ticks_due_total) are unchanged, the
+    /// sub-tick remainder is zero and the next tick becomes due at
+    /// `now_ns + TICK_NS`. A `now_ns` earlier than the last advance time is
+    /// clamped to it (time never moves backwards).
+    pub fn rebase(&mut self, now_ns: u64) {
+        let now = now_ns.max(self.last_ns);
+        self.last_ns = now;
+        self.start_ns = now;
+        self.remainder_ns = 0;
+        self.base_ticks = self.due_total + self.dropped;
     }
 }
 
@@ -301,6 +327,23 @@ impl<S: SimStep> SimLoop<S> {
     /// The simulated-time epoch.
     pub fn epoch_ns(&self) -> u64 {
         self.epoch_ns
+    }
+
+    /// Re-anchors simulated time at `now_ns` after a pause (KP-223): the
+    /// next tick, [`tick`](Self::tick)` + 1`, ends at `now_ns + TICK_NS`,
+    /// i.e. the epoch becomes `now_ns − tick · TICK_NS` (saturating). The
+    /// tick numbers and the step's tick clock are unchanged (the paused
+    /// interval is a pure time shift, so the tick record has no gap), and
+    /// nothing is counted as dropped. An event stamped inside the paused
+    /// interval is applied by the first tick after it (its raw stamp is
+    /// not after that tick's end). An installed latency trace restarts its
+    /// previous-tick marks at `now_ns`, so the first tick after the pause
+    /// is not recorded as a stall.
+    pub fn rebase_epoch_to(&mut self, now_ns: u64) {
+        self.epoch_ns = now_ns.saturating_sub(self.tick.saturating_mul(TICK_NS));
+        if let Some(t) = self.trace.as_mut() {
+            t.start(now_ns);
+        }
     }
 
     /// Shifts simulated time forward by `ticks` dropped ticks (the catch-up

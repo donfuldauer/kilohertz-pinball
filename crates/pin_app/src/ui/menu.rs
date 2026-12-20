@@ -47,7 +47,8 @@ use std::path::{Path, PathBuf};
 pub const MENU_TOGGLE_SCANCODE: u32 = 41;
 
 /// Gamepad button that toggles the menu: the controller's Guide / home
-/// button (`Start` and `Back` are cabinet inputs in the built-in profiles).
+/// button (`Start` is a cabinet input in the built-in profiles and `Back`
+/// is the Pause host action, KP-223).
 pub const MENU_TOGGLE_BUTTON: GamepadButton = GamepadButton::Guide;
 
 /// Whether a key press with this SDL scancode toggles the menu.
@@ -66,9 +67,9 @@ pub fn is_menu_toggle_button(button: GamepadButton) -> bool {
 pub const MENU_RESCAN_SCANCODE: u32 = 21;
 
 /// Gamepad button that asks for a table rescan ([`MenuInput::Rescan`])
-/// while the menu is open: D-pad down, which no shipped gamepad profile
-/// binds and which is not a camera button (uses D-pad
-/// left/right).
+/// while the menu is open: D-pad down, which is not a camera button (uses
+/// D-pad left/right). While the menu is closed it is the gamepad tilt
+/// (KP-223, `platform::keymap::TILT_BUTTON`).
 pub const MENU_RESCAN_BUTTON: GamepadButton = GamepadButton::DpadDown;
 
 /// Whether a key press with this SDL scancode asks for a rescan while the
@@ -82,7 +83,7 @@ pub fn is_menu_rescan_button(button: GamepadButton) -> bool {
     button == MENU_RESCAN_BUTTON
 }
 
-/// The three menu panels.
+/// The shown menu panels.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Panel {
     /// Table browser.
@@ -92,11 +93,13 @@ pub enum Panel {
     Display,
     /// Input setup.
     Input,
+    /// Game modes and player options (KP-223: the pause settings).
+    Game,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 3] = [Panel::Tables, Panel::Display, Panel::Input];
+    pub const ALL: [Panel; 4] = [Panel::Tables, Panel::Display, Panel::Input, Panel::Game];
 
     /// Tab label.
     pub const fn label(self) -> &'static str {
@@ -104,6 +107,7 @@ impl Panel {
             Panel::Tables => "Tables",
             Panel::Display => "Display",
             Panel::Input => "Input",
+            Panel::Game => "Game",
         }
     }
 
@@ -112,17 +116,18 @@ impl Panel {
             Panel::Tables => 0,
             Panel::Display => 1,
             Panel::Input => 2,
+            Panel::Game => 3,
         }
     }
 
     /// The next panel (wraps).
     pub const fn next(self) -> Panel {
-        Panel::ALL[(self.index() + 1) % 3]
+        Panel::ALL[(self.index() + 1) % Panel::ALL.len()]
     }
 
     /// The previous panel (wraps).
     pub const fn prev(self) -> Panel {
-        Panel::ALL[(self.index() + 2) % 3]
+        Panel::ALL[(self.index() + Panel::ALL.len() - 1) % Panel::ALL.len()]
     }
 }
 
@@ -203,6 +208,15 @@ pub enum SettingRow {
     CameraFov,
     /// Custom camera lateral offset (m).
     CameraLateral,
+    /// [`GameConfig::pause_on_menu`](super::config::GameConfig): opening the
+    /// menu pauses the game (KP-223; applied live).
+    PauseOnMenu,
+    /// [`GameConfig::pause_on_focus_loss`](super::config::GameConfig):
+    /// losing focus or minimising pauses (KP-223; applied live).
+    PauseOnFocusLoss,
+    /// [`GameConfig::resume_countdown_s`](super::config::GameConfig): the
+    /// resume countdown, 0..=3 s in whole seconds (KP-223; next resume).
+    ResumeCountdown,
 }
 
 /// Numeric range and step of a slider row.
@@ -254,6 +268,13 @@ impl SettingRow {
         SettingRow::Wireframe,
     ];
 
+    /// Rows of the game panel, in order (menu rows `1..`; KP-223).
+    pub const GAME: [SettingRow; 3] = [
+        SettingRow::PauseOnMenu,
+        SettingRow::PauseOnFocusLoss,
+        SettingRow::ResumeCountdown,
+    ];
+
     /// Row label.
     pub const fn label(self) -> &'static str {
         match self {
@@ -291,6 +312,9 @@ impl SettingRow {
             SettingRow::Wireframe => "Debug wireframe",
             SettingRow::DecodedAudioBudget => "Audio decode budget",
             SettingRow::TableCameraPreset => "Camera (this table)",
+            SettingRow::PauseOnMenu => "Pause when the menu opens",
+            SettingRow::PauseOnFocusLoss => "Pause on focus loss",
+            SettingRow::ResumeCountdown => "Resume countdown (s)",
         }
     }
 
@@ -342,6 +366,11 @@ impl SettingRow {
                 f64::from(MAX_DECODED_BUDGET_MIB),
                 64.0,
             ),
+            SettingRow::ResumeCountdown => r(
+                0.0,
+                f64::from(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S),
+                1.0,
+            ),
             _ => None,
         }
     }
@@ -370,6 +399,7 @@ impl SettingRow {
             SettingRow::NudgeMax => cal.nudge.max.into(),
             SettingRow::UiScale => c.ui_scale.into(),
             SettingRow::DecodedAudioBudget => c.audio.decoded_budget_mib.into(),
+            SettingRow::ResumeCountdown => c.game.resume_countdown_s.into(),
             _ => return None,
         })
     }
@@ -418,6 +448,17 @@ impl SettingRow {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
             SettingRow::DecodedAudioBudget => format!("{} MiB", c.audio.decoded_budget_mib),
+            SettingRow::PauseOnMenu => if c.game.pause_on_menu { "On" } else { "Off" }.to_owned(),
+            SettingRow::PauseOnFocusLoss => if c.game.pause_on_focus_loss {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            SettingRow::ResumeCountdown => match c.game.resume_countdown_s {
+                0 => "Off".to_owned(),
+                s => format!("{s} s"),
+            },
             SettingRow::UiScale => format!("{:.2}x", c.ui_scale),
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 format!("{:.0} %", self.number(c).unwrap_or(0.0) * 100.0)
@@ -506,6 +547,12 @@ pub enum SettingChange {
     DecodedAudioBudget(u32),
     /// Menu scale factor (clamped to 0.5..=4; non-finite → the default).
     UiScale(f32),
+    /// Pause when the menu opens on/off (KP-223).
+    PauseOnMenu(bool),
+    /// Pause on focus loss or minimise on/off (KP-223).
+    PauseOnFocusLoss(bool),
+    /// Resume countdown, whole seconds (clamped to 0..=3; KP-223).
+    ResumeCountdown(u8),
 }
 
 impl SettingChange {
@@ -539,6 +586,10 @@ impl SettingChange {
             SettingRow::DecodedAudioBudget => {
                 // Saturating cast; NaN → 0 (clamped to the minimum on apply).
                 SettingChange::DecodedAudioBudget(value.round() as u32)
+            }
+            SettingRow::ResumeCountdown => {
+                // Saturating cast; NaN → 0 (clamped to 0..=3 on apply).
+                SettingChange::ResumeCountdown(value.round() as u8)
             }
             _ => return None,
         })
@@ -588,9 +639,12 @@ pub enum MenuInput {
 /// [`MenuState::drain_commands`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
-    /// The menu opened (pause the game; cabinet inputs now drive the menu).
+    /// The menu opened: cabinet inputs now drive the menu, and the game
+    /// pauses when `[game] pause_on_menu` is on (KP-223,
+    /// [`MenuController`](super::MenuController)).
     MenuOpened,
-    /// The menu closed (resume).
+    /// The menu closed: the menu's pause reason clears (the game resumes
+    /// unless another reason holds it).
     MenuClosed,
     /// Load this table bundle; report back with
     /// [`MenuState::report_load_result`].
@@ -716,7 +770,7 @@ pub struct MenuState {
     pub(crate) reading_apron: bool,
     panel: Panel,
     /// Focused row per panel (0 = tab bar).
-    focus: [usize; 3],
+    focus: [usize; Panel::ALL.len()],
     tables: Vec<TableEntry>,
     filter: String,
     /// Indices into `tables` passing the filter.
@@ -770,7 +824,7 @@ impl MenuState {
             open: false,
             reading_apron: false,
             panel: Panel::Tables,
-            focus: [0; 3],
+            focus: [0; Panel::ALL.len()],
             tables: Vec::new(),
             filter: String::new(),
             visible: Vec::new(),
@@ -1278,7 +1332,7 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input => {
+            Panel::Display | Panel::Input | Panel::Game => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1398,6 +1452,12 @@ impl MenuState {
                         )))
                     }
                     SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
+                    SettingRow::PauseOnMenu => {
+                        Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu))
+                    }
+                    SettingRow::PauseOnFocusLoss => {
+                        Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
+                    }
                     _ => None,
                 }
             };
@@ -1522,6 +1582,12 @@ impl MenuState {
                     mib.clamp(MIN_DECODED_BUDGET_MIB, MAX_DECODED_BUDGET_MIB);
             }
             SettingChange::UiScale(v) => c.ui_scale = clamp(v, SettingRow::UiScale),
+            SettingChange::PauseOnMenu(on) => c.game.pause_on_menu = on,
+            SettingChange::PauseOnFocusLoss(on) => c.game.pause_on_focus_loss = on,
+            SettingChange::ResumeCountdown(s) => {
+                c.game.resume_countdown_s =
+                    s.min(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S);
+            }
         }
         let extra = std::mem::take(&mut self.config.extra);
         let changed = self.config != before;
