@@ -1,5 +1,5 @@
 //! #535 KP-238: helpers of the frame-pacing windowed spec tests
-//! (`spec_pacing_windowed.rs`, `spec_pacing_surfaces.rs`): an own Xvfb per
+//! (`spec_pacing_windowed.rs`, `spec_pacing_surfaces_gpu.rs`): an own Xvfb per
 //! run, a bounded `pin_app` run with a scratch `config.toml`, XTest key
 //! injection with xdotool, root-window captures (xwd | convert), and parsers
 //! of the shutdown line, the pacing line and the latency trace. The

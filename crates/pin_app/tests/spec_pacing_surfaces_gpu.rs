@@ -102,7 +102,7 @@ fn playfield_and_backglass_slots() {
     )
     .expect("AppSurfaces");
     let slots: Vec<_> = surfaces.slots().collect();
-    println!("spec_pacing_surfaces: slots {slots:?}");
+    println!("spec_pacing_surfaces_gpu: slots {slots:?}");
     let pf = slots
         .iter()
         .find(|s| s.role == SurfaceRole::Playfield)
@@ -148,7 +148,7 @@ fn app_reports_one_frame_latency() {
                     spec_pacing_support::tail(&out.stderr, 30)
                 )
             });
-            println!("spec_pacing_surfaces: {name}: {p:?}");
+            println!("spec_pacing_surfaces_gpu: {name}: {p:?}");
             assert_eq!(p.frame_latency, 1, "{name}: {p:?}");
             assert_eq!(p.limit_hz, (limit != 0).then_some(limit), "{name}");
         }
