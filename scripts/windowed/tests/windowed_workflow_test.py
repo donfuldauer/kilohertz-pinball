@@ -127,6 +127,21 @@ class WindowedWorkflowTest(unittest.TestCase):
         self.assertIn('PIN_FORCE_FALLBACK_ADAPTER: "1"', "\n".join(runs[0]))
         self.assertIn("export PIN_FORCE_FALLBACK_ADAPTER=1", RUN_SH.read_text(encoding="utf-8"))
 
+    def test_kp237_trails_step_between_bundle_and_verdict_tests(self):
+        names = [l.strip() for st in steps(self.text) for l in st[:1]]
+        trail = [i for i, st in enumerate(steps(self.text))
+                 if any("scripts/windowed/kp237_trails.sh target/kp237_windowed" in l for l in st)]
+        self.assertEqual(len(trail), 1, "one step runs scripts/windowed/kp237_trails.sh")
+        bundle = [i for i, n in enumerate(names) if n == "- name: Build the grey-box bundle"]
+        verdict = [i for i, n in enumerate(names) if n == "- name: Windowed verdict unit tests"]
+        self.assertEqual(len(bundle), 1)
+        self.assertEqual(len(verdict), 1)
+        self.assertEqual(trail[0], bundle[0] + 1, "right after the bundle build")
+        self.assertEqual(trail[0] + 1, verdict[0], "right before the verdict unit tests")
+        step = "\n".join(steps(self.text)[trail[0]])
+        self.assertIn('PIN_FORCE_FALLBACK_ADAPTER: "1"', step)
+        self.assertTrue((ROOT / "scripts" / "windowed" / "kp237_trails.sh").is_file())
+
     def test_upload_artifact_always(self):
         uploads = [s for s in steps(self.text) if any("actions/upload-artifact@v4" in l for l in s)]
         self.assertEqual(len(uploads), 1)
@@ -135,6 +150,22 @@ class WindowedWorkflowTest(unittest.TestCase):
         self.assertIn("name: windowed-latency", up)
         for f in ["latency_trace.csv", "summary.txt", "pin_app_stderr.log", "frame_*.png"]:
             self.assertIn(f, up)
+
+    def test_score_devices_step(self):
+        """#564 KP-259 (R12): one step runs the score-device evidence script on
+        lavapipe after the latency run; its captures ride in the one upload."""
+        all_steps = steps(self.text)
+        names = ["\n".join(s) for s in all_steps]
+        runs = [i for i, s in enumerate(names) if "scripts/windowed/kp259_score_devices.sh" in s]
+        self.assertEqual(len(runs), 1)
+        latency = [i for i, s in enumerate(names) if "scripts/windowed/run.sh" in s]
+        self.assertLess(latency[0], runs[0], "after the latency run")
+        self.assertIn('PIN_FORCE_FALLBACK_ADAPTER: "1"', names[runs[0]])
+        self.assertIn("kp259_score_devices.sh target/windowed_kp259", names[runs[0]])
+        up = [s for s in names if "actions/upload-artifact@v4" in s][0]
+        for f in ["target/windowed_kp259/*.png", "target/windowed_kp259/summary.txt"]:
+            self.assertIn(f, up)
+        self.assertTrue(os.access(ROOT / "scripts" / "windowed" / "kp259_score_devices.sh", os.X_OK))
 
     def test_not_in_pr_checks(self):
         ci = CI.read_text(encoding="utf-8")
