@@ -28,8 +28,13 @@
 # trail pixels;
 # the config.toml written by the app holds `[graphics.trails]` with
 # `enabled = true`; the app is still running at the end.
-# Keys go through xdotool when it is installed, else through XTest from a
-# python3 ctypes helper (libXtst); captures through xwd + convert, else
+# Keys always go through XTest from a python3 ctypes helper (libX11/libXtst)
+# that fakes exactly one keycode (XKeysymToKeycode), never through xdotool:
+# xdotool cannot send a bare right-hand modifier (`xdotool key Control_R`
+# presses Control_L then Control_R, `Shift_R` presses Shift_L then Shift_R),
+# so the menu's Left/Right/Up/Down (LCtrl/RCtrl/LShift/RShift) would cancel
+# and the menu would never reach the Graphics trail rows. xdotool is used only
+# to find and activate the app window; captures through xwd + convert, else
 # ImageMagick import (helpers copied from kp115_backbox.sh).
 # Environment: CARGO_TARGET_DIR (default <repo>/target), KP_GREYBOX_BUNDLE
 # (default <target>/greybox), LP_NUM_THREADS (default 2), KP237_SETTLE_S
@@ -71,12 +76,10 @@ have_xdotool=0
 command -v xdotool >/dev/null 2>&1 && have_xdotool=1
 have_xwd=0
 command -v xwd >/dev/null 2>&1 && have_xwd=1
-if [ "$have_xdotool" = 0 ]; then
-  command -v python3 >/dev/null 2>&1 || {
-    echo "kp237_trails.sh: neither xdotool nor python3 found" >&2
-    exit 2
-  }
-fi
+command -v python3 >/dev/null 2>&1 || {
+  echo "kp237_trails.sh: python3 not found (the XTest key helper)" >&2
+  exit 2
+}
 if [ "$have_xwd" = 0 ]; then
   command -v import >/dev/null 2>&1 || {
     echo "kp237_trails.sh: neither xwd nor ImageMagick import found" >&2
@@ -115,7 +118,7 @@ DISPLAY=:$(tr -d '\n' <"$dispfile")
 export DISPLAY
 rm -f "$dispfile"
 
-# The XTest helper used without xdotool: `xtest.py <down|up|tap> <key>`, key
+# The XTest helper used for every key (never xdotool, see the header): `xtest.py <down|up|tap> <key>`, key
 # an X keysym name (F1, space) or `code:<n>` for a raw keycode.
 xtest_py=$(mktemp)
 cat >"$xtest_py" <<'PY'
@@ -150,17 +153,9 @@ if action in ("up", "tap"):
 x11.XFlush(d)
 x11.XCloseDisplay(d)
 PY
-# key <down|up|tap> <key>: one synthetic key event (xdotool or XTest).
+# key <down|up|tap> <key>: one synthetic key event, exactly one keycode (XTest).
 key() {
-  if [ "$have_xdotool" = 1 ]; then
-    case $1 in
-      down) xdotool keydown "${2#code:}" ;;
-      up) xdotool keyup "${2#code:}" ;;
-      tap) xdotool key "${2#code:}" ;;
-    esac
-  else
-    python3 -I "$xtest_py" "$1" "$2"
-  fi
+  python3 -I "$xtest_py" "$1" "$2"
 }
 
 # capture <file>: the X root as PNG; fails on a blank (single-colour) image.
@@ -311,5 +306,10 @@ case $bbox in
     case $n in ''|0) echo "kp237_trails.sh: B equals A along the path" >&2; fail=1 ;; esac
     ;;
 esac
-[ "$fail" = 0 ] || exit 1
+if [ "$fail" != 0 ]; then
+  if ! awk '/^\[/{s=$0} s=="[graphics.trails]" && /^enabled = true/{f=1} END{exit !f}' "$cfg" 2>/dev/null; then
+    echo "kp237_trails.sh: hint: the menu key sequence did not reach the Graphics trail rows (see $out/m_menu.png); check that each key sends exactly one keycode" >&2
+  fi
+  exit 1
+fi
 echo "kp237_trails.sh: all checks passed; captures in $out"
