@@ -168,13 +168,24 @@ proptest! {
 fn game_tab_rows_in_gamepad_order_and_each_changes_the_config() {
     assert_eq!(
         Panel::ALL,
-        [Panel::Tables, Panel::Display, Panel::Input, Panel::Game]
+        [
+            Panel::Tables,
+            Panel::Display,
+            Panel::Input,
+            Panel::Game,
+            Panel::Pacing
+        ]
     );
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Game);
+    // KP-238: the Frame pacing tab follows Game.
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Pacing);
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Game"]);
+    assert_eq!(
+        shown,
+        ["Tables", "Display", "Input", "Game", "Frame pacing"]
+    );
     assert!(GamePanel.visible());
     assert_eq!(panel_for(Panel::Game).title(), "Game");
     let mut m = MenuState::new(AppConfig::default());

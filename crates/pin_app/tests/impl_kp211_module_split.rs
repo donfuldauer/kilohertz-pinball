@@ -238,18 +238,29 @@ fn acc1_audio_budget_range_check_unchanged() {
 fn acc2_shown_panels_are_tables_display_input() {
     assert_eq!(
         Panel::ALL,
-        [Panel::Tables, Panel::Display, Panel::Input, Panel::Game]
+        [
+            Panel::Tables,
+            Panel::Display,
+            Panel::Input,
+            Panel::Game,
+            Panel::Pacing
+        ]
     );
     let labels: Vec<_> = Panel::ALL.iter().map(|p| p.label()).collect();
-    assert_eq!(labels, ["Tables", "Display", "Input", "Game"]);
+    assert_eq!(
+        labels,
+        ["Tables", "Display", "Input", "Game", "Frame pacing"]
+    );
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
     for p in Panel::ALL {
         assert_eq!(panel_for(p).title(), p.label());
         assert!(panel_for(p).visible());
     }
-    assert_eq!(Panel::Game.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Game);
+    // KP-238: the Frame pacing tab follows Game.
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Pacing);
 }
 
 /// Deliverable 3: the Physics, Graphics, Audio, Controls and Cabinet
@@ -257,7 +268,8 @@ fn acc2_shown_panels_are_tables_display_input() {
 /// Game panel is shown since KP-223).
 #[test]
 fn acc2_m3_panels_are_registered_but_hidden_and_empty() {
-    assert_eq!(ALL_PANELS.len(), 9);
+    // KP-238 added the shown Frame pacing panel.
+    assert_eq!(ALL_PANELS.len(), 10);
     let hidden: Vec<&dyn PanelTrait> = ALL_PANELS
         .iter()
         .copied()
@@ -737,11 +749,18 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
         last.drop_without_applying_deltas();
         let tabs: Vec<_> = texts
             .iter()
-            .filter(|t| ["Tables", "Display", "Input", "Game"].contains(&t.as_str()))
+            .filter(|t| {
+                ["Tables", "Display", "Input", "Game", "Frame pacing"].contains(&t.as_str())
+            })
             .map(String::as_str)
             .collect();
-        // KP-223: the Game tab is shown after Input.
-        assert_eq!(tabs, ["Tables", "Display", "Input", "Game"], "{panel:?}");
+        // KP-223: the Game tab is shown after Input; KP-238: Frame pacing
+        // after Game.
+        assert_eq!(
+            tabs,
+            ["Tables", "Display", "Input", "Game", "Frame pacing"],
+            "{panel:?}"
+        );
         for hidden in ["Physics", "Graphics", "Audio", "Controls", "Cabinet"] {
             assert!(!texts.iter().any(|t| t == hidden), "{panel:?}: {hidden}");
         }
@@ -750,6 +769,7 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
             Panel::Display => "Monitors",
             Panel::Input => "Input profile",
             Panel::Game => "Pause when the menu opens",
+            Panel::Pacing => "VSync",
         };
         assert!(
             texts.iter().any(|t| t == body),

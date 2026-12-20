@@ -175,8 +175,13 @@ fn tab_bar_navigation_wraps_and_back_closes() {
     // KP-223: the Game tab follows Input.
     m.apply(MenuInput::Right);
     assert_eq!(m.panel(), Panel::Game);
+    // KP-238: the Frame pacing tab follows Game.
+    m.apply(MenuInput::Right);
+    assert_eq!(m.panel(), Panel::Pacing);
     m.apply(MenuInput::Right);
     assert_eq!(m.panel(), Panel::Tables);
+    m.apply(MenuInput::Left);
+    assert_eq!(m.panel(), Panel::Pacing);
     m.apply(MenuInput::Left);
     assert_eq!(m.panel(), Panel::Game);
     m.apply(MenuInput::Left);

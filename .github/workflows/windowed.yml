@@ -117,6 +117,15 @@ jobs:
           PIN_FORCE_FALLBACK_ADAPTER: "1"
         run: scripts/windowed/kp223_pause.sh target/windowed
 
+      # #535 KP-238 (R12): the FPS counter (captures, key toggle), the
+      # frame-rate limit (30 / 60 / 120 within 2 %), the sim's real-time
+      # ratio under each limit and the flipper-latency harness with VSync
+      # On, in the real windowed app (docs/DEVELOPMENT.md "Pacing run").
+      - name: Windowed pacing run (KP-238, Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: scripts/windowed/kp238_pacing.sh target/windowed
+
       - name: Summary
         if: always()
         shell: bash

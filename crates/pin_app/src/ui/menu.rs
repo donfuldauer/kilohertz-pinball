@@ -35,6 +35,7 @@ use super::config::{
     MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
     MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
 };
+use super::config::{FRAME_LIMIT_PRESETS_HZ, MAX_FRAME_LIMIT_HZ, MIN_FRAME_LIMIT_HZ, VsyncMode};
 use super::live::InputMonitor;
 use super::panels;
 use super::scan::TableEntry;
@@ -95,11 +96,20 @@ pub enum Panel {
     Input,
     /// Game modes and player options (KP-223: the pause settings).
     Game,
+    /// Frame pacing of the playfield (KP-238): VSync, variable refresh
+    /// rate, frame-rate limit and the FPS counter.
+    Pacing,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 4] = [Panel::Tables, Panel::Display, Panel::Input, Panel::Game];
+    pub const ALL: [Panel; 5] = [
+        Panel::Tables,
+        Panel::Display,
+        Panel::Input,
+        Panel::Game,
+        Panel::Pacing,
+    ];
 
     /// Tab label.
     pub const fn label(self) -> &'static str {
@@ -108,6 +118,7 @@ impl Panel {
             Panel::Display => "Display",
             Panel::Input => "Input",
             Panel::Game => "Game",
+            Panel::Pacing => "Frame pacing",
         }
     }
 
@@ -117,6 +128,7 @@ impl Panel {
             Panel::Display => 1,
             Panel::Input => 2,
             Panel::Game => 3,
+            Panel::Pacing => 4,
         }
     }
 
@@ -217,6 +229,20 @@ pub enum SettingRow {
     /// [`GameConfig::resume_countdown_s`](super::config::GameConfig): the
     /// resume countdown, 0..=3 s in whole seconds (KP-223; next resume).
     ResumeCountdown,
+    /// [`DisplayPacingConfig::vsync`](super::config::DisplayPacingConfig):
+    /// On / Off / Adaptive (KP-238; applied live).
+    Vsync,
+    /// [`DisplayPacingConfig::vrr`](super::config::DisplayPacingConfig):
+    /// variable refresh rate on/off (KP-238; applied live).
+    Vrr,
+    /// [`DisplayPacingConfig::frame_limit_hz`](super::config::DisplayPacingConfig):
+    /// Off, the presets ([`FRAME_LIMIT_PRESETS_HZ`]), then Custom
+    /// (`245..=500` in steps of 5; any `30..=500` value that is not a
+    /// preset shows as Custom and steps by 5). KP-238; applied live.
+    FrameLimit,
+    /// [`DisplayPacingConfig::show_fps`](super::config::DisplayPacingConfig):
+    /// the FPS and frame-time counter on/off (KP-238; applied live).
+    ShowFps,
 }
 
 /// Numeric range and step of a slider row.
@@ -275,6 +301,14 @@ impl SettingRow {
         SettingRow::ResumeCountdown,
     ];
 
+    /// Rows of the frame pacing panel, in order (menu rows `1..`; KP-238).
+    pub const PACING: [SettingRow; 4] = [
+        SettingRow::Vsync,
+        SettingRow::Vrr,
+        SettingRow::FrameLimit,
+        SettingRow::ShowFps,
+    ];
+
     /// Row label.
     pub const fn label(self) -> &'static str {
         match self {
@@ -315,6 +349,10 @@ impl SettingRow {
             SettingRow::PauseOnMenu => "Pause when the menu opens",
             SettingRow::PauseOnFocusLoss => "Pause on focus loss",
             SettingRow::ResumeCountdown => "Resume countdown (s)",
+            SettingRow::Vsync => "VSync",
+            SettingRow::Vrr => "Variable refresh rate",
+            SettingRow::FrameLimit => "Frame limit",
+            SettingRow::ShowFps => "FPS counter",
         }
     }
 
@@ -459,6 +497,15 @@ impl SettingRow {
                 0 => "Off".to_owned(),
                 s => format!("{s} s"),
             },
+            SettingRow::Vsync => c.display_pacing.vsync.label().to_owned(),
+            SettingRow::Vrr => if c.display_pacing.vrr { "On" } else { "Off" }.to_owned(),
+            SettingRow::FrameLimit => frame_limit_text(c.display_pacing.frame_limit_hz),
+            SettingRow::ShowFps => if c.display_pacing.show_fps {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
             SettingRow::UiScale => format!("{:.2}x", c.ui_scale),
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 format!("{:.0} %", self.number(c).unwrap_or(0.0) * 100.0)
@@ -470,6 +517,70 @@ impl SettingRow {
 
 /// The value text of [`SettingRow::TableCameraPreset`] without an override.
 pub const GLOBAL_CAMERA_LABEL: &str = "Global";
+
+/// The text of a frame-rate limit (KP-238): "Off" for `0`, `"<n> Hz"` for a
+/// preset ([`FRAME_LIMIT_PRESETS_HZ`]), `"Custom (<n> Hz)"` otherwise.
+pub fn frame_limit_text(hz: u32) -> String {
+    if hz == 0 {
+        "Off".to_owned()
+    } else if FRAME_LIMIT_PRESETS_HZ.contains(&hz) {
+        format!("{hz} Hz")
+    } else {
+        format!("Custom ({hz} Hz)")
+    }
+}
+
+/// Step of a custom frame-rate limit, Hz (KP-238).
+pub const FRAME_LIMIT_CUSTOM_STEP_HZ: u32 = 5;
+
+/// One `Left` (`dir < 0`) or `Right` / `Select` (`dir > 0`) step of the
+/// frame-rate limit `hz` (KP-238, pure). The scale is Off (`0`), the
+/// presets ([`FRAME_LIMIT_PRESETS_HZ`]), then Custom: from the last preset
+/// a step right gives the next multiple of 5 above it. A value that is not
+/// a preset (Custom, `30..=500`) steps by 5 on the grid of multiples of 5
+/// and is clamped to `30..=500`, becoming a preset again when it lands on
+/// one. The ends clamp (Off stays Off, 500 stays 500); an invalid `hz` is
+/// treated as its clamped value.
+pub fn step_frame_limit(hz: u32, dir: i32) -> u32 {
+    let step = FRAME_LIMIT_CUSTOM_STEP_HZ;
+    let hz = clamp_frame_limit(hz);
+    if dir == 0 {
+        return hz;
+    }
+    let up = dir > 0;
+    if hz == 0 {
+        return if up { FRAME_LIMIT_PRESETS_HZ[0] } else { 0 };
+    }
+    if let Some(i) = FRAME_LIMIT_PRESETS_HZ.iter().position(|p| *p == hz) {
+        return match (up, i) {
+            (false, 0) => 0,
+            (false, i) => FRAME_LIMIT_PRESETS_HZ[i - 1],
+            (true, i) if i + 1 < FRAME_LIMIT_PRESETS_HZ.len() => FRAME_LIMIT_PRESETS_HZ[i + 1],
+            (true, _) => (hz / step + 1) * step,
+        };
+    }
+    // Custom: the next multiple of 5 in the direction of the step.
+    let next = if up {
+        (hz / step + 1) * step
+    } else {
+        (hz - 1) / step * step
+    };
+    next.clamp(MIN_FRAME_LIMIT_HZ, MAX_FRAME_LIMIT_HZ)
+}
+
+/// A frame-rate limit as the menu stores it (KP-238): `0` stays off,
+/// `1..=29` becomes 30 and anything above 500 becomes 500.
+pub const fn clamp_frame_limit(hz: u32) -> u32 {
+    if hz == 0 {
+        0
+    } else if hz < MIN_FRAME_LIMIT_HZ {
+        MIN_FRAME_LIMIT_HZ
+    } else if hz > MAX_FRAME_LIMIT_HZ {
+        MAX_FRAME_LIMIT_HZ
+    } else {
+        hz
+    }
+}
 
 /// A direct edit of one setting (from a slider, combo box or checkbox).
 /// Values are clamped to the row's range when applied.
@@ -553,6 +664,15 @@ pub enum SettingChange {
     PauseOnFocusLoss(bool),
     /// Resume countdown, whole seconds (clamped to 0..=3; KP-223).
     ResumeCountdown(u8),
+    /// VSync of the playfield (KP-238).
+    Vsync(VsyncMode),
+    /// Variable refresh rate on/off (KP-238).
+    Vrr(bool),
+    /// Frame-rate limit, Hz; `0` = off (clamped with
+    /// [`clamp_frame_limit`]; KP-238).
+    FrameLimit(u32),
+    /// FPS counter on/off (KP-238).
+    ShowFps(bool),
 }
 
 impl SettingChange {
@@ -791,6 +911,9 @@ pub struct MenuState {
     load_id: u64,
     /// `meta.id` of the table being played (the per-table camera row).
     current_table: Option<String>,
+    /// Why the playfield's present mode differs from the VSync setting
+    /// (KP-238), shown beside the VSync row; set by the render thread.
+    pacing_note: Option<String>,
 }
 
 impl Default for MenuState {
@@ -839,6 +962,7 @@ impl MenuState {
             sim_axes: 0,
             load_id: 0,
             current_table: None,
+            pacing_note: None,
         }
     }
 
@@ -946,7 +1070,24 @@ impl MenuState {
     /// The value text of `row` as the menu shows it
     /// ([`SettingRow::value_text_for`] with the current table).
     pub fn setting_text(&self, row: SettingRow) -> String {
-        row.value_text_for(&self.config, self.current_table.as_deref())
+        let text = row.value_text_for(&self.config, self.current_table.as_deref());
+        match (row, self.pacing_note.as_deref()) {
+            (SettingRow::Vsync, Some(note)) => format!("{text} ({note})"),
+            _ => text,
+        }
+    }
+
+    /// Sets the reason the playfield's present mode differs from the VSync
+    /// setting (KP-238; `None`: it does not), shown beside the VSync row
+    /// ([`setting_text`](Self::setting_text)). The render thread sets it on
+    /// the state it paints. Emits nothing.
+    pub fn set_pacing_note(&mut self, note: Option<String>) {
+        self.pacing_note = note;
+    }
+
+    /// The note of [`set_pacing_note`](Self::set_pacing_note).
+    pub fn pacing_note(&self) -> Option<&str> {
+        self.pacing_note.as_deref()
     }
 
     /// Applies a camera change ([`SettingChange::CameraPreset`] or
@@ -1332,7 +1473,7 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input | Panel::Game => {
+            Panel::Display | Panel::Input | Panel::Game | Panel::Pacing => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1458,6 +1599,17 @@ impl MenuState {
                     SettingRow::PauseOnFocusLoss => {
                         Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
                     }
+                    SettingRow::Vsync => Some(SettingChange::Vsync(cycle(
+                        &VsyncMode::ALL,
+                        c.display_pacing.vsync,
+                        dir,
+                    ))),
+                    SettingRow::Vrr => Some(SettingChange::Vrr(!c.display_pacing.vrr)),
+                    SettingRow::FrameLimit => Some(SettingChange::FrameLimit(step_frame_limit(
+                        c.display_pacing.frame_limit_hz,
+                        dir,
+                    ))),
+                    SettingRow::ShowFps => Some(SettingChange::ShowFps(!c.display_pacing.show_fps)),
                     _ => None,
                 }
             };
@@ -1588,6 +1740,12 @@ impl MenuState {
                 c.game.resume_countdown_s =
                     s.min(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S);
             }
+            SettingChange::Vsync(m) => c.display_pacing.vsync = m,
+            SettingChange::Vrr(on) => c.display_pacing.vrr = on,
+            SettingChange::FrameLimit(hz) => {
+                c.display_pacing.frame_limit_hz = clamp_frame_limit(hz)
+            }
+            SettingChange::ShowFps(on) => c.display_pacing.show_fps = on,
         }
         let extra = std::mem::take(&mut self.config.extra);
         let changed = self.config != before;

@@ -234,6 +234,17 @@ fn layout_inside(size: [u32; 2], ppp: f32) {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
+            // KP-238: the Frame pacing tab shows its four rows.
+            Panel::Pacing => {
+                for t in [
+                    "VSync",
+                    "Variable refresh rate",
+                    "Frame limit",
+                    "FPS counter",
+                ] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
         }
         // Every text fits inside the panel's inner margin (nothing relies on
         // clipping, e.g. a badge row that failed to wrap).
