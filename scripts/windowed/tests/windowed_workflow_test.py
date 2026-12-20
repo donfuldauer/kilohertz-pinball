@@ -136,6 +136,22 @@ class WindowedWorkflowTest(unittest.TestCase):
         for f in ["latency_trace.csv", "summary.txt", "pin_app_stderr.log", "frame_*.png"]:
             self.assertIn(f, up)
 
+    def test_score_devices_step(self):
+        """#564 KP-259 (R12): one step runs the score-device evidence script on
+        lavapipe after the latency run; its captures ride in the one upload."""
+        all_steps = steps(self.text)
+        names = ["\n".join(s) for s in all_steps]
+        runs = [i for i, s in enumerate(names) if "scripts/windowed/kp259_score_devices.sh" in s]
+        self.assertEqual(len(runs), 1)
+        latency = [i for i, s in enumerate(names) if "scripts/windowed/run.sh" in s]
+        self.assertLess(latency[0], runs[0], "after the latency run")
+        self.assertIn('PIN_FORCE_FALLBACK_ADAPTER: "1"', names[runs[0]])
+        self.assertIn("kp259_score_devices.sh target/windowed_kp259", names[runs[0]])
+        up = [s for s in names if "actions/upload-artifact@v4" in s][0]
+        for f in ["target/windowed_kp259/*.png", "target/windowed_kp259/summary.txt"]:
+            self.assertIn(f, up)
+        self.assertTrue(os.access(ROOT / "scripts" / "windowed" / "kp259_score_devices.sh", os.X_OK))
+
     def test_not_in_pr_checks(self):
         ci = CI.read_text(encoding="utf-8")
         needs = "\n".join(block("\n".join(block(ci, "pr-checks", 2)), "needs", 4))
