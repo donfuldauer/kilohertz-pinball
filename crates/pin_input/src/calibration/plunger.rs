@@ -111,8 +111,8 @@ pub const ACQUIRE_WINDOW_MS: u64 = 3000;
 /// difference within the window — unless the sensor noise would then be a
 /// visible part of the result: it grows, up to a quarter of the return
 /// stroke and this many updates, until the noise of one difference is at
-/// most [`NOISE_SHARE`] of the peak (random noise, measured at rest) and
-/// [`QUANTUM_SHARE`] of it (quantisation step, detected in the stroke). When
+/// most `NOISE_SHARE` of the peak (random noise, measured at rest) and
+/// `QUANTUM_SHARE` of it (quantisation step, detected in the stroke). When
 /// the return stroke (the last 90 % of travel from the furthest position in
 /// the window) is straight within that noise, its least-squares slope is
 /// reported instead: the same speed with far less noise. Measured bias of a

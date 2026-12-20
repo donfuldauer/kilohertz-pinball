@@ -529,6 +529,37 @@ impl StaticWorld {
         d.dot(d1) <= 0.0 && d.dot(d2) <= 0.0
     }
 
+    /// Nearest enabled surface to a point in a translating mesh's rest
+    /// frame. Search a ball-sized neighbourhood first, then widen it until
+    /// the best distance excludes every omitted BVH leaf. Ties use leaf
+    /// order, as in cast_sphere. No heap-backed nearest-neighbour queue.
+    pub(crate) fn nearest_surface(&self, p: Vec3) -> Option<(Vec3, Vec3, f32)> {
+        if !p.is_finite() || self.prims.is_empty() {
+            return None;
+        }
+        let mut radius = 0.025;
+        loop {
+            let pad = Vec3::splat(radius);
+            let mut best = None;
+            let mut key = (radius, u32::MAX);
+            for leaf in self.bvh.intersect_aabb(&Aabb::new(p - pad, p + pad)) {
+                let (prim, collider) = &self.prims[leaf as usize];
+                if !self.active(*collider, u8::MAX) {
+                    continue;
+                }
+                let cl = prim.closest(p);
+                if cl.valid && (cl.distance, leaf) < key && self.fan_allows(leaf, p, cl.point) {
+                    key = (cl.distance, leaf);
+                    best = Some((cl.point, cl.normal, cl.distance));
+                }
+            }
+            if best.is_some() || radius == f32::MAX {
+                return best;
+            }
+            radius = if radius < 0.4 { radius * 2.0 } else { f32::MAX };
+        }
+    }
+
     /// Continuous collision detection for a ball: the first time in
     /// `[0, max_time]` at which a sphere of `radius` starting at `center` and
     /// moving with constant `velocity` touches an enabled collider that shares

@@ -1,7 +1,7 @@
 # X-Arcade (Tankstick / Dual Joystick) in keyboard-encoder mode ("Mode 1",
 # the MAME layout). A PC sees a plain keyboard, so this preset is never
 # auto-detected; users pick it. Scancodes follow the published X-Arcade
-# defaults, UNVERIFIED ON HARDWARE (docs/DECISIONS.md "3.2 — X-Arcade presets").
+# defaults, UNVERIFIED ON HARDWARE (Subphase 3.2, X-Arcade presets).
 #
 # Player 1: stick = arrows / keypad 8 4 6 2, buttons LCtrl LAlt Space LShift Z X,
 #           start 1, coin 3.  Player 2: buttons A S Q W, start 2, coin 4.

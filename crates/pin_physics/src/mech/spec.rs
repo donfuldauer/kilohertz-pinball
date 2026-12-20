@@ -182,6 +182,15 @@ pub(crate) struct DropP {
     pub rise_speed: f32,
 }
 
+/// Resolved stand-up target parameters (SI): the face box's size (the
+/// `[mechs.drop_target]` defaults, CR-017).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct StandupP {
+    pub length: f32,
+    pub height: f32,
+    pub thickness: f32,
+}
+
 /// Resolved spinner parameters (SI).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct SpinnerP {
@@ -197,6 +206,7 @@ pub(crate) struct SpinnerP {
 /// Resolved VUK parameters (SI).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct VukP {
+    pub scatter_scale: f32,
     pub radius: f32,
     pub eject_speed: f32,
     pub kick_speed: f32,
@@ -212,6 +222,7 @@ pub(crate) enum KindP {
     Kickback(SliderP),
     Plunger(SliderP),
     Drop(DropP),
+    Standup(StandupP),
     Spinner(SpinnerP),
     Vuk(VukP),
     /// Diverters, gates and Newton balls: not simulated by 2.4.
@@ -222,7 +233,7 @@ pub(crate) enum KindP {
 pub(crate) fn material(kind: MechKind) -> Material {
     match kind {
         MechKind::Bumper | MechKind::Spinner => Material::Steel,
-        MechKind::DropTarget => Material::Plastic,
+        MechKind::DropTarget | MechKind::StandupTarget => Material::Plastic,
         _ => Material::Rubber,
     }
 }
@@ -364,7 +375,8 @@ pub(crate) fn resolve(
                 thickness: c.positive("thickness", or(o.thickness, MM, s.thickness))?,
                 inertia: c.positive("inertia_kg_m2", or(o.inertia_kg_m2, 1.0, s.inertia))?,
                 damping: c.non_negative("damping_per_s", or(o.damping_per_s, 1.0, s.damping))?,
-                friction: c.non_negative("friction", s.friction)?,
+                friction: c
+                    .non_negative("friction_rad_s2", o.friction_rad_s2.unwrap_or(s.friction))?,
             };
             KindP::Spinner(p)
         }
@@ -379,7 +391,15 @@ pub(crate) fn resolve(
                     name: "exit_offset",
                 });
             }
+            let scatter_scale = o.scatter_scale.unwrap_or(1.0);
+            if !(0.0..=1.0).contains(&scatter_scale) {
+                return Err(MechError::BadParameter {
+                    mech,
+                    name: "scatter_scale",
+                });
+            }
             KindP::Vuk(VukP {
+                scatter_scale,
                 radius: c.positive("radius", or(o.radius, MM, v.radius))?,
                 eject_speed: c
                     .non_negative("eject_speed_m_s", or(o.eject_speed_m_s, 1.0, v.eject_speed))?,
@@ -387,6 +407,16 @@ pub(crate) fn resolve(
                     .non_negative("kick_speed_m_s", or(o.kick_speed_m_s, 1.0, v.kick_speed))?,
                 exit_layer: c.layer("exit_layer", o.exit_layer.unwrap_or(v.exit_layer))?,
                 exit_offset: off,
+            })
+        }
+        MechKind::StandupTarget => {
+            // Same size defaults as a drop target (CR-017); the speeds and
+            // the coil of a `[[mechs]]` entry are ignored.
+            let t = &m.drop_target;
+            KindP::Standup(StandupP {
+                length: c.positive("length", or(o.length, MM, t.length))?,
+                height: c.positive("height", or(o.height, MM, t.height))?,
+                thickness: c.positive("thickness", or(o.thickness, MM, t.thickness))?,
             })
         }
         MechKind::Diverter | MechKind::NewtonBall | MechKind::Gate => KindP::Inert,
@@ -430,6 +460,11 @@ fn plausible(mech: usize, kind: &KindP) -> Result<(), MechError> {
             size("thickness", d.thickness)?;
             speed("threshold_speed_m_s", d.threshold)?;
             speed("kick_speed_m_s", d.rise_speed)
+        }
+        KindP::Standup(t) => {
+            size("length", t.length)?;
+            size("height", t.height)?;
+            size("thickness", t.thickness)
         }
         KindP::Spinner(p) => {
             size("length", p.width)?;
