@@ -12,7 +12,7 @@
 //! the playfield, never leave the bounds, and never be in the closed
 //! pocket between the cabinet wall and the orbit's outer rail.
 //!
-//! PR #142 (Gate A2, SPEC §4 Phase 6: no stuck and no escaped balls): no
+//! PR #142 (Gate A2: no stuck and no escaped balls): no
 //! 4 -> 0 zone's footprint contains a point of that pocket (`bb_catch`
 //! used to, x 52..64.75 at y 955.75..990), and the two verified
 //! reproductions come back to the playfield outside the pocket without
@@ -76,7 +76,7 @@ fn drop_layer_4(dir: &Path, p: [f32; 3], v: [f32; 3]) -> Drop {
         }
     }
     d.alive_on_0 = s.ball(h).is_some_and(|b| b.layer == 0);
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     d.drained = troughs >= 1 && s.ball(h).is_none();
     d.escaped = s.counters().balls_escaped;
     d
@@ -174,7 +174,7 @@ fn half_mm_grid(min: f32, max: f32) -> impl Iterator<Item = f32> {
     (0..=steps).map(move |i| (min + 0.5 * i as f32).min(max))
 }
 
-/// Gate A2 (SPEC §4 Phase 6, zero stuck balls): a 4 -> 0 transition puts
+/// Gate A2 (zero stuck balls): a 4 -> 0 transition puts
 /// the ball on layer 0 where its centre entered the zone, so no point of a
 /// 4 -> 0 zone's x/y footprint may be in the closed pocket between the
 /// cabinet wall and the orbit's outer rail (a ball returned there stays
@@ -279,7 +279,7 @@ fn run_layer_4(
         }
     }
     r.alive_on_0 = s.ball(h).is_some_and(|b| b.layer == 0);
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     r.drained = troughs >= 1 && s.ball(h).is_none();
     r.escaped = s.counters().balls_escaped;
     r
@@ -310,7 +310,7 @@ fn layer_4_ball_nudged_toward_the_back_is_not_returned_into_the_pocket() {
 /// bounce off backbox walls[1], position (128, 927, 165) mm, velocity
 /// (-0.324, -0.217, -1.90) m/s, and one keyboard forward nudge 20 ms
 /// later, through the app's input router (the X-Arcade keyboard profile's
-/// Up arrow, scancode 82: NudgeY 0.6 for 60 ms). No zone used to fire and
+/// Up arrow, scancode 82). No zone used to fire and
 /// the ball left the table at (16.2, 832.9, -49.3) mm.
 #[test]
 fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
@@ -344,5 +344,124 @@ fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
         );
         assert!(nudged, "the router sent the forward nudge");
         assert!(r.ok(), "{r:?}");
+    });
+}
+
+/// Preserve the exact old keyboard impulse from PR #142 even after the
+/// standard button became gentler. A replay supplies axis samples directly.
+#[test]
+fn layer_4_ball_with_historical_nudge_does_not_escape() {
+    on_big_stack(|| {
+        let r = run_layer_4(
+            bundle(),
+            [128.0, 927.0, 165.0],
+            [-0.324, -0.217, -1.90],
+            |k, ns, out| {
+                let value = match k {
+                    21 => 0.6,
+                    81 => 0.0,
+                    _ => return,
+                };
+                out.push(InputEvent::axis(ns, CabinetAxis::NudgeY, value));
+            },
+        );
+        assert!(r.ok(), "{r:?}");
+    });
+}
+
+/// KP-041, Gate A2. The autoplay bot only nudges sideways. Sweep a full
+/// front/back pulse across the falling ball's flight as well, both at the
+/// edges of the entry and below the sloped return to the drain.
+#[test]
+fn layer_4_drop_sweep_with_front_and_back_nudges() {
+    on_big_stack(|| {
+        for x in [70.0, 87.0, 102.0, 128.0, 137.0, 387.0] {
+            for speed in [-0.3, 0.0, 0.3] {
+                for start in [1, 20, 41] {
+                    for axis in [-0.75, 0.6] {
+                        let r = run_layer_4(
+                            bundle(),
+                            [x, 917.5, 150.0],
+                            [speed, 0.0, -1.9],
+                            |k, ns, inputs| {
+                                if k == start || k == start + 60 {
+                                    inputs.push(InputEvent::axis(
+                                        ns,
+                                        CabinetAxis::NudgeY,
+                                        if k == start { axis } else { 0.0 },
+                                    ));
+                                }
+                            },
+                        );
+                        assert!(r.ok(), "x={x} vx={speed} start={start} axis={axis}: {r:?}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Novice game 2, tick 38600. This ball crossed the shelf but missed
+/// the generated drain by two mm as it fell through its transfer plane.
+/// A fast return must still bounce off the main playfield.
+#[test]
+fn fast_backbox_exit_stays_above_the_floor() {
+    on_big_stack(|| {
+        for vx in [1.029231, 0.92, 1.15] {
+            for vy in [-0.0635732, -0.15, 0.08] {
+                let mut sim = Simulation::load(bundle(), SimConfig::default()).unwrap();
+                let h = sim
+                    .spawn_ball_on_layer(
+                        "standard_steel",
+                        4,
+                        [0.38146546, 0.91697013, 0.119536154],
+                        [vx, vy, -0.53626686],
+                    )
+                    .unwrap();
+                let mut b = sim.ball(h).unwrap();
+                b.angular_velocity_rad_s = [0.06132205, 55.596546, -6.404857];
+                assert!(sim.set_ball_state(h, &b));
+                let mut bounced = false;
+                for _ in 0..140 {
+                    sim.advance(1);
+                    let next = sim.ball(h).expect("the ball must stay in play");
+                    let z = next.position_m[2];
+                    assert!(z > 0.012, "below the playfield at {vx},{vy}");
+                    if b.layer == 4 && next.layer == 0 {
+                        assert!((0.077..0.081).contains(&z), "late return at {z}");
+                        assert!((next.velocity_m_s[0] - b.velocity_m_s[0]).abs() < 0.001);
+                    }
+                    if next.layer == 0 && next.velocity_m_s[2] > 0. && z < 0.017 {
+                        bounced = true;
+                        break;
+                    }
+                    b = next;
+                }
+                assert!(bounced, "missed the playfield at {vx},{vy}");
+                healthy(&sim);
+            }
+        }
+    });
+}
+
+/// The catch only applies below the shelf, on the way back from layer 4.
+/// Do not transfer a ball beside the cabinet or pull a main-field ball up.
+#[test]
+fn drain_extension_is_local_and_one_way() {
+    on_big_stack(|| {
+        for (layer, x, z, expected) in [
+            (4, 0.44, 0.084, 0),
+            (4, 0.44, 0.09, 4),
+            (4, 0.36, 0.084, 4),
+            (4, 0.49, 0.084, 4),
+            (0, 0.44, 0.084, 0),
+        ] {
+            let mut sim = Simulation::load(bundle(), SimConfig::default()).unwrap();
+            let h = sim
+                .spawn_ball_on_layer("standard_steel", layer, [x, 0.91, z], [0., 0., -0.5])
+                .unwrap();
+            sim.advance(12);
+            assert_eq!(sim.ball(h).unwrap().layer, expected, "at {x},{z}");
+        }
     });
 }

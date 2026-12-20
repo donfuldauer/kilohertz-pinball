@@ -33,6 +33,7 @@ fn sources_hold_no_build_output() {
         "rules.lua",
         "backglass.toml",
         "glass.toml",
+        "cabinet.toml",
         "README.md",
         "build.sh",
     ] {
@@ -47,7 +48,7 @@ fn sources_hold_no_build_output() {
         assert!(!src.join(f).exists(), "{f} is build output");
     }
     let scenes = std::fs::read_dir(src.join("display")).unwrap().count();
-    assert_eq!(scenes, 8, "attract, score, game over and five mode scenes");
+    assert_eq!(scenes, 13, "base, mode and end-of-ball scenes");
 }
 
 #[test]
@@ -61,6 +62,7 @@ fn bundle_has_every_generated_file() {
         "backglass.toml",
         "layout.toml",
         "glass.toml",
+        "cabinet.toml",
         "assets.toml",
         "display/scene_glo_ball.toml",
     ] {
@@ -461,4 +463,81 @@ fn vuk_eject_bits_are_platform_independent() {
     let (_, angle, kick) = vuk_eject(&frame);
     assert_eq!(angle.to_bits(), 0x4208BD8C, "angle {angle}");
     assert_eq!(kick.to_bits(), 0x3ED8A09F, "kick {kick}");
+}
+
+/// Read the built
+/// bundle since omitting the preset from the copy silently selects another
+/// cabinet. The generated table also has to carry both slings and the theme.
+#[test]
+fn widebody_with_both_returns_and_backbox() {
+    let read = |name: &str| -> toml::Table {
+        std::fs::read_to_string(bundle().join(name))
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let cabinet = read("cabinet.toml");
+    assert_eq!(cabinet["preset"].as_str(), Some("classic_widebody"));
+    let layout = read("layout.toml");
+    let field = &layout["playfield"];
+    assert_eq!(field["width"].as_float(), Some(584.0));
+    assert_eq!(field["length"].as_float(), Some(1070.0));
+    assert_eq!(field["wall_height"].as_float(), Some(29.0));
+    let table = read("table.toml");
+    assert_eq!(table["theme"]["title"].as_str(), Some("Feature Lab"));
+    let posts = layout["posts"].as_array().unwrap();
+    // Two posts guard the drains. A separate third post deflects the
+    // fast left return without narrowing the multiball inlane below it.
+    let expected = [[38., 304.], [500., 308.], [38., 415.]];
+    assert_eq!(posts.len(), expected.len());
+    for (post, [x, y]) in posts.iter().zip(expected) {
+        let p = &post["position"];
+        assert_eq!([p[0].as_float().unwrap(), p[1].as_float().unwrap()], [x, y]);
+        assert_eq!(post["radius"].as_float(), Some(5.));
+        assert_eq!(post["rubber"].as_bool(), Some(true));
+    }
+    for side in ["left", "right"] {
+        assert!(
+            manifest()
+                .mechs
+                .iter()
+                .any(|m| m.id == format!("sling_{side}") && m.kind == MechKind::Sling)
+        );
+        assert!(
+            manifest()
+                .switches
+                .iter()
+                .any(|s| s.id == format!("outlane_{side}"))
+        );
+    }
+    let bg = read("backglass.toml");
+    assert_eq!(bg["backbox"]["scene"].as_str(), Some("backbox.glb"));
+    assert_eq!(bg["backbox"]["collision_layer"].as_integer(), Some(4));
+    assert!(bundle().join("backbox.glb").is_file());
+}
+
+/// The open and closed slots supplied to the renderer use
+/// the same hinge as the collider tested by feature_lab_a2_gate.
+#[test]
+fn shooter_gate_is_drawn_open_only_during_the_pulse() {
+    on_big_stack(|| {
+        let idx = manifest()
+            .mechs
+            .iter()
+            .position(|m| m.id == "walls[16]")
+            .unwrap();
+        let mut sim = load();
+        sim.advance(10);
+        start_game(&mut sim);
+        let closed = sim.snapshot().dynamic_meshes[idx];
+        assert!((closed.position_m[0] - 0.54).abs() < 1e-6);
+        assert!((closed.position_m[1] - 0.965).abs() < 1e-6);
+        assert_eq!(closed.orientation, [0.0, 0.0, 0.0, 1.0]);
+        press(&mut sim, "launch", 30);
+        let open = sim.snapshot().dynamic_meshes[idx];
+        assert_eq!(open.position_m, closed.position_m);
+        assert!((open.orientation[3] - 30.0_f32.to_radians().cos()).abs() < 1e-6);
+        sim.advance(1500);
+        assert_eq!(sim.snapshot().dynamic_meshes[idx], closed);
+    });
 }

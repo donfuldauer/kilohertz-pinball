@@ -1,8 +1,8 @@
 //! #163 gate round 11 (R12 analytic, GPU-free): every captive Newton ball of
 //! the in-repo tables is published as an ordinary `FrameStateSnapshot::balls`
-//! entry (SPEC Appendix A "Dynamic mesh slot convention": "Captive balls are
-//! published as ordinary `balls` entries and take no extra slots";
-//! REQ-VIS-002), after the free balls, so every consumer sees it once: the
+//! entry ("Dynamic mesh slot convention": "Captive balls are
+//! published as ordinary `balls` entries and take no extra slots"), after the free balls, so every
+//! consumer sees it once: the
 //! playfield view pushes one ball `DrawItem` and one `MotionBall` per
 //! `snap.balls()` entry, and the debug overlay ([`snapshot_lines`]) draws one
 //! circle per entry.

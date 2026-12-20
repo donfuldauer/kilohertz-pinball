@@ -1,6 +1,6 @@
 //! 6.1 T1: the Apex Circuit table builds from `tables/apex_circuit`, passes
 //! `pin_app::orchestrator::load_validated` (manifests, 2.8 clearance for
-//! every declared ball profile) with no warnings, and declares what PLAN 6.1
+//! every declared ball profile) with no warnings, and declares what
 //! and Gate A2 ask for (G1..G7, C1..C3).
 
 mod apex_support;
@@ -141,9 +141,21 @@ fn mechanisms_switches_and_coils() {
         sw(spinner.switch.as_deref().unwrap()).kind,
         SwitchKind::Spinner
     );
+    // #118 fix round 2: the right orbit's one-way gate, bound to the layout
+    // wall across the corridor's top and driven by its own coil.
+    assert_eq!(kinds(MechKind::Gate), 1);
+    let gate = m.mechs.iter().find(|x| x.kind == MechKind::Gate).unwrap();
+    assert_eq!(gate.id, "walls[24]");
+    assert_eq!(gate.coil.as_deref(), Some("orbit_gate_coil"));
+    assert!(gate.switch.is_none(), "the gate adds no switch");
     // Every mech has its switch and its coil (the spinner and the Newton
-    // ball are passive).
+    // ball are passive; the gate has a coil and no switch).
     for mech in &m.mechs {
+        if mech.kind == MechKind::Gate {
+            let c = mech.coil.as_deref().unwrap();
+            assert!(m.coils.iter().any(|k| k.id == c), "{}: {c}", mech.id);
+            continue;
+        }
         let s = mech
             .switch
             .as_deref()
@@ -157,7 +169,9 @@ fn mechanisms_switches_and_coils() {
             assert!(m.coils.iter().any(|k| k.id == c), "{}: {c}", mech.id);
         }
     }
-    // Magnet with an eddy and an opto switch on the same spot.
+    // The magnet, and the Powerball detector: an eddy and an opto switch on
+    // the same spot. #118: the magnet is off the plunge path,
+    // so the detector (on it) is out of the magnet's range.
     assert_eq!(m.magnets.len(), 1);
     let mag = &m.magnets[0];
     assert_eq!(mag.id, "apex_magnet");
@@ -168,7 +182,7 @@ fn mechanisms_switches_and_coils() {
     assert_eq!(eddy.position, opto.position);
     let p = eddy.position.unwrap();
     let d = ((p[0] - mag.position[0]).powi(2) + (p[1] - mag.position[1]).powi(2)).sqrt();
-    assert!(d < mag.range, "detector within the magnet's range");
+    assert!(d > mag.range + 13.5, "detector out of the magnet's range");
     // Wireform ramp with a made switch on its layer.
     assert!(m.splines.iter().any(|s| s.kind == SplineKind::Wireform));
     assert_eq!(sw("ramp_made").layer, 2);
@@ -200,7 +214,9 @@ fn mechanisms_switches_and_coils() {
     assert_eq!(coil_numbers.len(), m.coils.len(), "duplicate coil numbers");
 }
 
-/// G6, G7: glass sealing the walls, backglass and the display scenes.
+/// G6, G7: the glass, backglass and the display scenes. #118: walls are 35 mm, not a seal under
+/// the glass (the old 90
+/// mm walls under a 112 mm glass were); the glass is lower than before.
 #[test]
 fn glass_backglass_and_scenes() {
     let dir = apex_bundle();
@@ -210,8 +226,9 @@ fn glass_backglass_and_scenes() {
     let layout = std::fs::read_to_string(dir.join("layout.toml")).unwrap();
     let layout = pin_core::schema::LayoutManifest::from_toml_str(&layout).unwrap();
     let wall = f64::from(layout.playfield.wall_height);
-    assert!(height - wall < 27.0, "walls seal: {height} - {wall}");
+    assert_eq!(wall, 35.0, "real wall height");
     assert!(height >= wall);
+    assert!(height < 112.0, "glass lowered: {height}");
     assert!(dir.join("backglass.toml").is_file());
     let m = manifest();
     for s in SCENES {

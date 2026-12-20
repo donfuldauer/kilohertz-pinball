@@ -1,5 +1,5 @@
-//! The Subphase 4.4 menu and `config.toml` live in the app (REQ-VIEW-006,
-//! issue #84 / KP-004): implementer integration tests.
+//! The Subphase 4.4 menu and `config.toml` live in the app (issue #84 / KP-004): implementer
+//! integration tests.
 //!
 //! GPU-free (except the `gpu-tests` paint check at the end), no SDL init, no
 //! sleeping and no wall-clock assertions (R6): SDL events are built as plain
@@ -137,12 +137,12 @@ fn is_open(f: &EventForwarder) -> bool {
     f.menu().unwrap().is_open()
 }
 
-/// REQ-VIEW-006 "Esc toggles the menu state": a non-repeat `Esc` press
+/// "Esc toggles the menu state": a non-repeat `Esc` press
 /// opens and closes the menu; repeats and releases do nothing; the
 /// controller menu (Guide) button toggles too; other keys do not; the
 /// toggle key never reaches the input ring.
 #[test]
-fn req_view_006_esc_toggles_the_menu_state() {
+fn esc_toggles_the_menu_state() {
     let d = fresh_dir("toggle");
     let (mut f, mut rx) = forwarder(&d, true);
     assert!(!is_open(&f));
@@ -184,7 +184,7 @@ fn req_view_006_esc_toggles_the_menu_state() {
     assert!(drain(&mut rx).is_empty());
 }
 
-/// REQ-VIEW-006 "opening releases a held flipper in the same tick, through
+/// "opening releases a held flipper in the same tick, through
 /// HeldInputs": LShift held (ts A) then Esc (ts B) puts
 /// `button(B, LeftFlipper, false)` in the ring, stamped with the Esc
 /// event's own timestamp (so the sim applies it in the tick of the Esc
@@ -192,7 +192,7 @@ fn req_view_006_esc_toggles_the_menu_state() {
 /// the sim; after it the router's `HeldInputs` and the menu's tracking
 /// agree nothing is held; after closing, a new press forwards again.
 #[test]
-fn req_view_006_opening_releases_a_held_flipper_through_held_inputs() {
+fn opening_releases_a_held_flipper_through_held_inputs() {
     let d = fresh_dir("release");
     let (mut f, mut rx) = forwarder(&d, true);
     let (a, b) = (1_000_000u64, 1_250_000u64);
@@ -242,11 +242,11 @@ fn req_view_006_opening_releases_a_held_flipper_through_held_inputs() {
     );
 }
 
-/// REQ-VIEW-006: the same for a non-neutral axis (the unrouted keymap path:
+/// The same for a non-neutral axis (the unrouted keymap path:
 /// the left trigger drives the left flipper axis): opening sends
 /// `axis(B, LeftFlipper, 0.0)`; axis motion while open is consumed.
 #[test]
-fn req_view_006_opening_neutralises_a_held_axis() {
+fn opening_neutralises_a_held_axis() {
     let d = fresh_dir("axis");
     let (mut f, mut rx) = forwarder(&d, false);
     let which = JoystickId::new(3);
@@ -280,14 +280,14 @@ fn req_view_006_opening_neutralises_a_held_axis() {
     );
 }
 
-/// REQ-VIEW-006 "settings round-trip through config.toml": a change writes
+/// "settings round-trip through config.toml": a change writes
 /// the file (atomically, through `AppConfig::save`), `AppConfig::load`
 /// reads it back, and a second controller on the same path starts with it;
 /// unknown keys survive; a no-op change writes nothing; a missing file stays
 /// missing until a change; `take_config_change` returns the latest change
 /// once.
 #[test]
-fn req_view_006_settings_round_trip_through_config_toml() {
+fn settings_round_trip_through_config_toml() {
     let d = fresh_dir("roundtrip");
     let path = d.join("config.toml");
     let (mut c, w) = MenuController::load(&path);
@@ -341,10 +341,10 @@ fn req_view_006_settings_round_trip_through_config_toml() {
     assert!(AppConfig::load(&path3).config.wireframe);
 }
 
-/// REQ-VIEW-006: a save into a read-only directory sets `last_save_error`
+/// A save into a read-only directory sets `last_save_error`
 /// and never panics; the change still applies to the running app.
 #[test]
-fn req_view_006_save_error_is_reported_not_fatal() {
+fn save_error_is_reported_not_fatal() {
     let d = fresh_dir("readonly");
     let ro = d.join("ro");
     std::fs::create_dir_all(&ro).unwrap();
@@ -374,11 +374,11 @@ fn req_view_006_save_error_is_reported_not_fatal() {
     std::fs::set_permissions(&ro, perms).unwrap();
 }
 
-/// REQ-VIEW-006 (4.4 routing ruling): while the menu is open, cabinet
+/// 4.4 routing ruling: while the menu is open, cabinet
 /// presses navigate it as `cabinet_menu_input` says and none reaches the
 /// input ring.
 #[test]
-fn req_view_006_open_menu_consumes_cabinet_events() {
+fn open_menu_consumes_cabinet_events() {
     let d = fresh_dir("consume");
     let (mut f, mut rx) = forwarder(&d, true);
     f.forward(&key(true, Scancode::Escape, 1, false));
@@ -435,7 +435,7 @@ fn op() -> impl Strategy<Value = Op> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// REQ-VIEW-006 property: for random sequences of presses, releases,
+    /// Property: for random sequences of presses, releases,
     /// axis moves and toggles (edges as the router produces them), the
     /// forwarded stream has non-decreasing timestamps, nothing is
     /// forwarded while the menu is open, no input is pressed twice without
@@ -443,7 +443,7 @@ proptest! {
     /// the forwarded events leaves every button released and every axis
     /// at 0.0.
     #[test]
-    fn req_view_006_menu_routing_invariants(ops in proptest::collection::vec(op(), 0..64)) {
+    fn menu_routing_invariants(ops in proptest::collection::vec(op(), 0..64)) {
         let d = fresh_dir("prop");
         let (mut c, _) = MenuController::load(d.join("config.toml"));
         let mut physical = [false; CabinetInput::COUNT];
@@ -495,10 +495,10 @@ proptest! {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// REQ-VIEW-006 / R11: `MenuController::load` on random bytes (up to
+    /// R11: `MenuController::load` on random bytes (up to
     /// 64 KiB) never panics and always gives a usable, closed controller.
     #[test]
-    fn req_view_006_load_survives_random_bytes(
+    fn load_survives_random_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..65_536)
     ) {
         let d = fresh_dir("fuzz");
@@ -516,13 +516,13 @@ proptest! {
     }
 }
 
-/// REQ-VIEW-006 / Subphase 4.4 deliverable 1 (D30 (a), analytic pixel
+/// Subphase 4.4 deliverable 1 (analytic pixel
 /// facts, no snapshot): the open menu painted over a flat colour darkens
 /// the panel rectangle by the backdrop's alpha and leaves every pixel
 /// outside it untouched; a closed menu paints nothing.
 #[cfg(feature = "gpu-tests")]
 #[test]
-fn req_view_006_menu_overlay_paints_only_the_panel() {
+fn menu_overlay_paints_only_the_panel() {
     use pin_app::ui::{MENU_PIXELS_PER_POINT, MenuFrames, MenuState};
     use pin_render::ui::{BACKDROP, OverlayPainter, menu_panel_rect_px, paint_offscreen_with};
     static GPU: std::sync::OnceLock<Option<pin_render::gpu::GpuContext>> =
@@ -615,13 +615,13 @@ fn req_view_006_menu_overlay_paints_only_the_panel() {
     assert!(frames.frame([w, h]).is_none());
 }
 
-/// REQ-VIEW-006 / Subphase 4.4 deliverable 1: the render-thread overlay
+/// Subphase 4.4 deliverable 1: the render-thread overlay
 /// (`MenuOverlay`, `menu_overlay_for`, `MenuDebugHooks`) records nothing
 /// while the menu is closed and paints the panel over the frame (loading,
 /// not clearing it) while it is open.
 #[cfg(feature = "gpu-tests")]
 #[test]
-fn req_view_006_render_thread_overlay_paints_only_while_open() {
+fn render_thread_overlay_paints_only_while_open() {
     use pin_app::ui::{MenuDebugHooks, MenuOverlay, MenuState, menu_overlay_for};
     use pin_render::gpu::{SurfaceFrameHooks, wgpu};
     use pin_render::topology::SurfaceRole;
@@ -642,6 +642,7 @@ fn req_view_006_render_thread_overlay_paints_only_while_open() {
     assert!(format!("{overlay:?}").contains("MenuOverlay"));
     let (w, h) = (320u32, 240u32);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("menu overlay test"),
         size: wgpu::Extent3d {
             width: w,

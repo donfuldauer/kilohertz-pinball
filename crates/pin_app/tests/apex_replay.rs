@@ -1,7 +1,7 @@
 //! 6.1 T4: a recorded input replay of a played Apex Circuit game (start,
 //! launches, all three flipper buttons and the action button in a fixed
 //! rhythm) reaches the same `state_hash` 10 out of 10 times, also through
-//! the recording's byte format (D9).
+//! the recording's byte format.
 
 mod apex_support;
 

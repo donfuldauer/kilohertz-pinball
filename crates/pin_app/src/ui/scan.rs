@@ -2,10 +2,10 @@
 //!
 //! [`scan_tables`] is a plain function over a root folder. In the app it runs
 //! on the I/O worker (the only thread that touches the file system at
-//! runtime, PLAN §2.2); the result is handed to
+//! runtime); the result is handed to
 //! [`MenuState::set_tables`](super::MenuState::set_tables).
 //!
-//! Rules (DECISIONS.md "4.4 — Menu UI decisions"):
+//! Rules:
 //! * Only the direct children of the root are candidates (no recursion): every
 //!   folder and every `.zip` / `.pinbundle` file. Names starting with `.` and
 //!   other files are skipped.
@@ -19,7 +19,7 @@
 //!   bundle root, decoded to RGBA8 and box-downscaled to at most
 //!   [`PREVIEW_MAX_SIDE`] pixels per side. A broken or oversized preview is
 //!   dropped (the table still loads) and noted in [`TableInfo::preview_error`].
-//! * Preview byte budget (D25: scanned folders and images are untrusted): the
+//! * Preview byte budget (scanned folders and images are untrusted): the
 //!   decoded thumbnails of one scan hold at most [`PREVIEW_BUDGET_BYTES`] of
 //!   RGBA (256 thumbnails of 256²; without it, 4,096 candidates could pin
 //!   about 1 GiB). Previews are decoded in list order while the running total
@@ -58,7 +58,7 @@ pub enum TableFeature {
     LuaRules,
     /// Rules in WebAssembly.
     WasmRules,
-    /// Upper flippers (a flipper staged from an upper button or above layer 0).
+    /// Upper flippers (upper input, linked upper bat, or raised layer).
     UpperFlippers,
     /// Curved "banana" flippers.
     BananaFlippers,
@@ -273,19 +273,38 @@ fn is_candidate(path: &Path, is_dir: bool) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("pinbundle"))
 }
 
-/// Name of the tables folder next to the executable (the packaged layout:
-/// `<exe dir>/tables`, DECISIONS "7.2 — The app does not scan `<exe
-/// dir>/tables` yet (A12)").
+/// Name of the tables folder in the packaged layout:
+/// `<exe dir>/tables` on Windows and Linux, and `<Contents>/Resources/tables`
+/// inside a macOS `.app` (the executable sits in `Contents/MacOS`).
 pub const TABLES_DIR_NAME: &str = "tables";
 
-/// The folder the table browser scans (REQ-VIEW-006, Subphase 4.4):
-/// `configured` (`config.toml`'s `tables_dir`) when set, else
+/// Folder name of a macOS bundle's executable directory.
+const MACOS_DIR_NAME: &str = "MacOS";
+/// Folder name of a macOS bundle's `Contents` directory.
+const CONTENTS_DIR_NAME: &str = "Contents";
+/// Folder name of a macOS bundle's resources directory.
+const RESOURCES_DIR_NAME: &str = "Resources";
+
+/// The folder the table browser scans (Subphase 4.4): `configured` (`config.toml`'s `tables_dir`)
+/// when set, else
 /// [`TABLES_DIR_NAME`] next to the executable `exe` (its parent folder); an
-/// `exe` without a parent folder (a bare file name) gives `./tables`.
+/// `exe` without a parent folder (a bare file name) gives `./tables`. Inside
+/// a macOS `.app` (the executable's folder is named `MacOS` and its parent
+/// `Contents`, case-sensitive) the folder is `<Contents>/Resources/tables`.
+/// Pure path logic: the filesystem is never consulted.
 #[must_use]
 pub fn resolve_tables_dir(configured: Option<&Path>, exe: &Path) -> PathBuf {
     if let Some(dir) = configured {
         return dir.to_path_buf();
+    }
+    let macos = exe.parent();
+    let contents = macos.and_then(Path::parent);
+    if let (Some(macos), Some(contents)) = (macos, contents) {
+        let is_bundle = macos.file_name().is_some_and(|n| n == MACOS_DIR_NAME)
+            && contents.file_name().is_some_and(|n| n == CONTENTS_DIR_NAME);
+        if is_bundle {
+            return contents.join(RESOURCES_DIR_NAME).join(TABLES_DIR_NAME);
+        }
     }
     match exe.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(TABLES_DIR_NAME),
@@ -568,10 +587,10 @@ mod tests {
         assert_eq!(box_downscale(&[1; 8], 2, 1, 8), (vec![1; 8], 2, 1));
     }
 
-    /// REQ-VIEW-006: the tables folder is the configured one, else
+    /// The tables folder is the configured one, else
     /// `tables` next to the executable, else `./tables`.
     #[test]
-    fn req_view_006_resolve_tables_dir() {
+    fn tables_dir_is_configured_else_next_to_the_exe() {
         let exe = Path::new("/opt/kp/pin_app");
         assert_eq!(
             resolve_tables_dir(None, exe),
@@ -591,10 +610,10 @@ mod tests {
         );
     }
 
-    /// REQ-VIEW-006: `--table` (also `--table=x` and a malformed bare
+    /// `--table` (also `--table=x` and a malformed bare
     /// `--table`) disables the browser.
     #[test]
-    fn req_view_006_browser_dir_respects_the_table_flag() {
+    fn browser_dir_respects_the_table_flag() {
         let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let exe = Path::new("/opt/kp/pin_app");
         for args in [
@@ -608,6 +627,74 @@ mod tests {
             browser_dir(&a(&["--config", "c.toml", "--tables"]), None, exe),
             Some(PathBuf::from("/opt/kp/tables"))
         );
+        assert_eq!(
+            browser_dir(&[], Some(Path::new("mine")), exe),
+            Some(PathBuf::from("mine"))
+        );
+    }
+
+    /// Inside a macOS `.app` the tables
+    /// folder is `Contents/Resources/tables`.
+    #[test]
+    fn resolve_tables_dir_macos_bundle() {
+        assert_eq!(
+            resolve_tables_dir(None, Path::new("/x/K.app/Contents/MacOS/kilohertz-pinball")),
+            PathBuf::from("/x/K.app/Contents/Resources/tables")
+        );
+    }
+
+    /// `MacOS` / `Contents` names alone
+    /// (wrong nesting, wrong case) do not trigger the bundle rule.
+    #[test]
+    fn resolve_tables_dir_non_bundle_macos_names() {
+        for (exe, want) in [
+            ("/x/MacOS/kilohertz-pinball", "/x/MacOS/tables"),
+            ("/x/Other/MacOS/kilohertz-pinball", "/x/Other/MacOS/tables"),
+            ("/x/Contents/kilohertz-pinball", "/x/Contents/tables"),
+            (
+                "/x/contents/macos/kilohertz-pinball",
+                "/x/contents/macos/tables",
+            ),
+            (
+                "/x/Contents/Other/kilohertz-pinball",
+                "/x/Contents/Other/tables",
+            ),
+        ] {
+            assert_eq!(
+                resolve_tables_dir(None, Path::new(exe)),
+                PathBuf::from(want)
+            );
+        }
+    }
+
+    /// Windows and Linux layouts keep
+    /// `<exe dir>/tables`.
+    #[test]
+    fn resolve_tables_dir_windows_and_linux_unchanged() {
+        assert_eq!(
+            resolve_tables_dir(None, Path::new("C:/Games/K/kilohertz-pinball.exe")),
+            PathBuf::from("C:/Games/K/tables")
+        );
+        assert_eq!(
+            resolve_tables_dir(None, Path::new("/opt/k/kilohertz-pinball")),
+            PathBuf::from("/opt/k/tables")
+        );
+    }
+
+    /// A configured folder wins, also
+    /// for a bundle executable path; `browser_dir` follows the same rules.
+    #[test]
+    fn configured_and_browser_dir_with_macos_bundle() {
+        let exe = Path::new("/x/K.app/Contents/MacOS/kilohertz-pinball");
+        assert_eq!(
+            resolve_tables_dir(Some(Path::new("/data/t")), exe),
+            PathBuf::from("/data/t")
+        );
+        assert_eq!(
+            browser_dir(&[], None, exe),
+            Some(PathBuf::from("/x/K.app/Contents/Resources/tables"))
+        );
+        assert_eq!(browser_dir(&["--table".to_owned()], None, exe), None);
         assert_eq!(
             browser_dir(&[], Some(Path::new("mine")), exe),
             Some(PathBuf::from("mine"))
@@ -639,7 +726,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): 4,096 entries with 256² previews
+    /// #131: 4,096 entries with 256² previews
     /// (1 GiB of RGBA) end within `PREVIEW_BUDGET_BYTES`; the first 256 keep
     /// their previews, later ones lose only the preview; idempotent.
     #[test]
@@ -712,7 +799,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): a scan of 4,096 candidates whose
+    /// #131: a scan of 4,096 candidates whose
     /// previews are 256² decodes only until the budget is reached (never
     /// holding more than the budget plus one thumbnail) and ends within it.
     #[test]
@@ -808,7 +895,7 @@ mod tests {
         out.into_inner()
     }
 
-    /// SPEC §4 Subphase 4.4 / D25 (#131): a real scan with a tiny budget
+    /// #131: a real scan with a tiny budget
     /// keeps the first preview, drops the one that does not fit and does not
     /// even decode later ones (a broken later preview reports no error);
     /// every table stays ready.
