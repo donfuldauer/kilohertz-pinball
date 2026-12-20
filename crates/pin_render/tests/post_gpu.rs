@@ -361,8 +361,7 @@ fn bloom_is_energy_conserving_at_every_position_and_odd_size() {
                 halos.push(halo);
             } else {
                 // Borders: mirrored levels; exact at edges that stay even
-                // through the levels, else within 30 % of the scattered part
-                // (DECISIONS "5.2 — fix round 1").
+                // through the levels, else within 30 % of the scattered part.
                 let tol = if w % 2 == 0 && h % 2 == 0 { 0.01 } else { 0.3 };
                 assert!(
                     err.abs() < tol,
@@ -377,6 +376,91 @@ fn bloom_is_energy_conserving_at_every_position_and_odd_size() {
             hi - lo < 0.03,
             "{w}x{h}: halo depends on the position: {halos:?}"
         );
+    }
+}
+
+/// Check individual halo pixels against the
+/// separable binomial impulse response (5.2 B1/N1). A constant
+/// field or a total-energy test cannot detect a misplaced tap.
+#[test]
+fn bloom_impulses_match_two_level_kernel_near_high_edges() {
+    // Build a one-dimensional analysis filter and its doubled transpose
+    // on a mirrored lattice. Fold indices after selecting the six taps.
+    fn axis(n: usize, source: usize) -> [Vec<f64>; 2] {
+        fn filter(input: &[f64], size: usize, twice_edge: usize, up: bool) -> Vec<f64> {
+            let sample = |i: isize| {
+                let j = if i < 0 { -1 - i } else { i } as usize;
+                input[j.min(twice_edge - 1 - j)]
+            };
+            (0..size)
+                .map(|i| {
+                    let mut sum = 0.0;
+                    for (k, weight) in [1., 5., 10., 10., 5., 1.].into_iter().enumerate() {
+                        let offset = k as isize - 2;
+                        let p = i as isize;
+                        if !up {
+                            sum += weight * sample(2 * p + offset) / 32.0;
+                        } else if (p - offset) % 2 == 0 {
+                            sum += weight * sample((p - offset) / 2) / 16.0;
+                        }
+                    }
+                    sum
+                })
+                .collect()
+        }
+        let mut impulse = vec![0.; n];
+        impulse[source] = 1.;
+        let half = filter(&impulse, n.div_ceil(2), 2 * n, false);
+        let quarter = filter(&half, n.div_ceil(4), n, false);
+        // n = 4m or 4m−1. The quarter-level high edge rounds to
+        // the boundary m in both cases (nearest even half-texel).
+        let wide = filter(&quarter, half.len(), 2 * quarter.len(), true);
+        [filter(&half, n, n, true), filter(&wide, n, n, true)]
+    }
+
+    let Some(ctx) = ctx() else { return };
+    let cam = camera();
+    let frame = PostFrame {
+        camera: &cam,
+        balls: &[],
+    };
+    let mut cfg = PostConfig::neutral();
+    cfg.bloom = BloomConfig {
+        threshold: 0.0,
+        knee: 0.0,
+        firefly_clamp: 0.0,
+        intensity: 0.5,
+        radius: 0.5,
+        max_levels: 2,
+        ..BloomConfig::default()
+    };
+    for (w, h) in [(96, 64), (95, 63)] {
+        let mut c = chain(ctx, w, h, cfg);
+        for (x, y) in [(w - 9, h - 8), (w - 4, h - 3), (w - 1, h - 2)] {
+            let img = flat(
+                w,
+                h,
+                |i, j| if (i, j) == (x, y) { [16.; 3] } else { [0.; 3] },
+            );
+            let input = HdrInput::from_image(ctx, &img).unwrap();
+            let out = c.render_to_hdr(ctx, &input.view, &frame).unwrap();
+            assert_eq!(c.stats().bloom_levels, 2);
+            let [ax, bx] = axis(w as usize, x as usize);
+            let [ay, by] = axis(h as usize, y as usize);
+            for j in h - 14..h {
+                for i in w - 14..w {
+                    let direct = if (i, j) == (x, y) { 8.0 } else { 0.0 };
+                    let want = direct
+                        + 4.0 * (ax[i as usize] * ay[j as usize] + bx[i as usize] * by[j as usize]);
+                    let got = f64::from(out.at(i, j)[0]);
+                    // Half-float intermediates and subnormal flush.
+                    assert!(
+                        (got - want).abs() <= 0.005 * want + 0.0001,
+                        "{w}×{h} source ({x},{y}) at ({i},{j}) got {got}, expected {want}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -854,6 +938,7 @@ fn msaa_reduces_edge_aliasing() {
             material: white,
             transparent: false,
             emission: 0.0,
+            double_sided: false,
         }]
     };
     // Reference: 4x resolution, box-filtered.
@@ -957,5 +1042,105 @@ fn tone_mapping_leaves_no_clipped_regions_on_the_51_scenes() {
         );
         assert!(clipped * 200 <= px, "{name}: {clipped} saturated px");
         save_ldr(&format!("post_tonemapped_{name}"), &out.ldr);
+    }
+}
+
+/// #14: a high-contrast foreground panel crossing the moving sphere must
+/// stay sharp, both for a resolved pixel and after multisample resolve.
+#[test]
+fn motion_blur_uses_visible_ball_fragments() {
+    let Some(ctx) = ctx() else { return };
+    let cam = camera();
+    for aa in [AaMode::Off, AaMode::Msaa4] {
+        let mut cfg = PostConfig::neutral();
+        cfg.aa = aa;
+        cfg.motion_blur = MotionBlurConfig {
+            enabled: true,
+            shutter_s: 1.0 / 60.0,
+            samples: 24,
+            max_length_px: 64.0,
+        };
+        let mut fr = FrameRenderer::new(ctx, N, N, cfg).unwrap();
+        let sphere = fr
+            .pbr_mut()
+            .upload_mesh(&MeshGeometry::uv_sphere(0.12, 48, 24))
+            .unwrap();
+        let panel = fr.pbr_mut().upload_mesh(&MeshGeometry::quad(0.36)).unwrap();
+        let mut ball = DrawItem::new(sphere, IDENTITY, MaterialKind::Rubber);
+        ball.material.emissive = [0.9, 0.0, 0.0];
+        let still = SceneBall {
+            draw: 0,
+            position: [0.; 3],
+            velocity: [0.; 3],
+            radius: 0.12,
+        };
+        let moving = SceneBall {
+            velocity: [18., 0., 0.],
+            ..still
+        };
+        // 0 covers the whole ball. -0.18 puts the right edge on the
+        // screen centre. -1 leaves all the swept capsule uncovered.
+        for (name, x) in [("hidden", 0.), ("half", -0.18), ("visible", -1.)] {
+            let panel_model = [
+                [1., 0., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., -1., 0., 0.],
+                [x, -0.5, 0., 1.],
+            ];
+            let mut wall = DrawItem::new(panel, panel_model, MaterialKind::Rubber);
+            wall.material.emissive = [0.0, 0.6, 0.0];
+            let draws = [ball, wall];
+            let mut frame = FrameDesc::new(&cam, &[], &draws);
+            frame.environment = Environment::BLACK;
+            frame.clear = [0., 0., 0., 1.];
+            let sharp = fr.render(ctx, &frame, &[still]).unwrap();
+            fr.post_mut().reset_camera_history();
+            let blurred = fr.render(ctx, &frame, &[moving]).unwrap();
+            let changed = sharp
+                .ldr
+                .pixels
+                .iter()
+                .zip(&blurred.ldr.pixels)
+                .filter(|(a, b)| a != b)
+                .count();
+            let left = sharp.ldr.at(60, 64);
+            let right = sharp.ldr.at(68, 64);
+            assert_eq!(left[1] > 128, name != "visible");
+            assert_eq!(right[0] > 128, name != "hidden");
+            if name == "hidden" {
+                assert_eq!(changed, 0, "hidden sphere left a streak, {aa:?}");
+            } else {
+                assert!(
+                    changed > 70,
+                    "missing visible motion, {aa:?} {name}: {changed}"
+                );
+                assert!(
+                    blurred.ldr.at(78, 64)[0] > 20,
+                    "expected a streak into clear space"
+                );
+            }
+            if name == "half" {
+                assert_eq!(
+                    blurred.ldr.at(68, 64)[1],
+                    right[1],
+                    "panel leaked onto the ball"
+                );
+                for y in 48..80 {
+                    for x in 48..64 {
+                        assert_eq!(
+                            sharp.ldr.at(x, y),
+                            blurred.ldr.at(x, y),
+                            "occluder changed at ({x},{y}), {aa:?}"
+                        );
+                    }
+                }
+            }
+            let returned = fr.render(ctx, &frame, &[still]).unwrap();
+            assert_eq!(
+                sharp.ldr, returned.ldr,
+                "motion survived a stationary frame"
+            );
+            save_ldr(&format!("motion_{aa:?}_{name}"), &blurred.ldr);
+        }
     }
 }

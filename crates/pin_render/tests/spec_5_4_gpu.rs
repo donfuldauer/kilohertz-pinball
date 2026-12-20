@@ -1,13 +1,12 @@
 //! Independent GPU spec tests for Subphase 5.4 (hardware ray-query reflections), under the
-//! image test policy D30: analytic pixel assertions first; the regression snapshot is
+//! image test policy: analytic pixel assertions first; the regression snapshot is
 //! compared (and can only be stored) after the analytic assertions (1)–(5) pass in the
 //! same test.
 //!
 //! Written from the 5.4 brief alone, without reading the implementation
 //! (`src/raytrace/**`) or the Implementer's tests. The calls into the 5.4 API are
 //! gathered in the "API under test" section below; the brief fixes the names but not
-//! every parameter list (see DECISIONS "5.4-T — assumed ray-query API and featureless
-//! context").
+//! every parameter list.
 //!
 //! # Scene (world z up, SI)
 //!
@@ -24,7 +23,7 @@
 //! shows the other ball there, carrying the other ball's colour (blue for A, red for B).
 //! A probe captured at A's centre sees B shaded with the placeholder environment
 //! (black: probe captures do not recurse), so the probe-only render shows no colour
-//! there. That is the "each ball is reflected in the other" criterion (PLAN 5.4).
+//! there. That is the "each ball is reflected in the other" criterion.
 //!
 //! Snapshots: `tests/fixtures/spec_5_4/<name>_<w>x<h>.rgba8` (raw sRGB RGBA8 of the
 //! linear HDR image). Set `SPEC_5_4_BLESS=1` to (re)write them; they are written only
@@ -32,7 +31,7 @@
 //!
 //! Skips: ray-mode tests skip with a printed note when the adapter lacks
 //! `EXPERIMENTAL_RAY_QUERY`; with `PIN_REQUIRE_GPU=1` they fail instead on an adapter
-//! known to report it (lavapipe, DECISIONS Q3) or when the adapter reports it but the
+//! known to report it (lavapipe, Q3) or when the adapter reports it but the
 //! device was created without it. `PIN_REQUIRE_RAY_QUERY=1` makes any skip a failure,
 //! including a failed context creation (as does `PIN_REQUIRE_GPU=1`).
 #![cfg(feature = "gpu-tests")]
@@ -132,7 +131,7 @@ fn new_context() -> Option<GpuContext> {
 }
 
 /// One context per test process, shared by every test (lavapipe crashes when many
-/// tests each create their own device; DECISIONS "Wave 5 gate fix").
+/// tests each create their own device).
 fn gpu() -> Option<&'static GpuContext> {
     static CTX: std::sync::OnceLock<Option<GpuContext>> = std::sync::OnceLock::new();
     CTX.get_or_init(new_context).as_ref()
@@ -169,7 +168,7 @@ fn ray_ctx(test: &str) -> Option<&'static GpuContext> {
 
 /// A context whose device lacks `EXPERIMENTAL_RAY_QUERY`: the shared one when it lacks
 /// the feature, else a GL context (wgpu's GL backend never reports the feature,
-/// DECISIONS Q3). `None` (with a note) when neither exists.
+/// Q3). `None` (with a note) when neither exists.
 fn featureless_ctx(test: &str) -> Option<&'static GpuContext> {
     let ctx = gpu()?;
     if !ctx.device().features().contains(RQ) {
@@ -1348,7 +1347,7 @@ fn selector_picks_ray_query_when_the_feature_is_present() {
         )
         .name(),
         probes.name(),
-        "the default setting (D33) selects the probe path"
+        "the default setting selects the probe path"
     );
 }
 
@@ -1357,7 +1356,7 @@ fn selector_picks_ray_query_when_the_feature_is_present() {
 // ---------------------------------------------------------------------------------------
 
 /// Compares (or with `SPEC_5_4_BLESS=1` stores) a raw sRGB RGBA8 snapshot of `img`.
-/// Secondary evidence only (D30). Per-backend tolerance: stored on lavapipe (llvmpipe);
+/// Secondary evidence only. Per-backend tolerance: stored on lavapipe (llvmpipe);
 /// other rasterisers / ray-query implementations differ at silhouettes and in the last
 /// bits of the shading.
 fn snapshot(ctx: &GpuContext, name: &str, img: &HdrImage) {

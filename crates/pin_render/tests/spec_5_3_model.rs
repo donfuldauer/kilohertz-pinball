@@ -2,8 +2,8 @@
 //! shading reference, display specs, backglass description from the manifest, routing,
 //! scene library / player timing, the score display model and change detection.
 //!
-//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract (DECISIONS
-//! "5.3 — Displays public API") without reading the implementation.
+//! Written from the brief (`docs/briefs/wave5/5.3.md`) and the published contract without reading
+//! the implementation.
 #![allow(clippy::needless_range_loop)]
 
 use pin_core::schema::backglass::{
@@ -871,7 +871,7 @@ fn scene_library_load_reads_files_and_falls_back_to_placeholders() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Scene player timing (simulated ms, D8)
+// Scene player timing (simulated ms)
 // ---------------------------------------------------------------------------------------
 
 fn timed_library() -> SceneLibrary {
@@ -1128,7 +1128,10 @@ fn model_lcd_score_view_shows_formatted_scores_and_status() {
                     "{text:?} at {origin:?} cell {cell} leaves the canvas"
                 );
             }
-            LcdItem::Rect { rect, .. } | LcdItem::Image { rect, .. } => {
+            LcdItem::Rect { rect, .. }
+            | LcdItem::Image { rect, .. }
+            | LcdItem::Video { rect, .. }
+            | LcdItem::Instrument { rect, .. } => {
                 assert!(rect.iter().all(|v| v.is_finite()));
                 assert!(rect[0] <= rect[2] && rect[1] <= rect[3]);
             }
@@ -1265,7 +1268,7 @@ fn every_placeholder_scene_composes_on_every_display_at_any_time() {
 
 #[test]
 fn powerball_mania_scene_announces_itself() {
-    // D32 hand-off: `display_scenes` commands for the Powerball mode have content.
+    // Hand-off: `display_scenes` commands for the Powerball mode have content.
     let lib = SceneLibrary::placeholders();
     let sid = lib.id_of("scene_powerball_mania").unwrap();
     let mut m = lcd_model();
@@ -1380,8 +1383,7 @@ proptest! {
         if delta >= LAMP_REDRAW_EPSILON * 1.01 {
             prop_assert!(d.backglass, "moved by {}", delta);
         } else if delta <= LAMP_REDRAW_EPSILON * 0.99 && b > 0.0 && b < 1.0 {
-            // (Reaching exactly 0 or 1 redraws whatever the step: DECISIONS "5.3 — Backglass
-            // and score display", change detection.)
+            // (Reaching exactly 0 or 1 redraws whatever the step: change detection.)
             prop_assert!(!d.backglass, "moved by only {}", delta);
         }
     }

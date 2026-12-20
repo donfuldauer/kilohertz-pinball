@@ -27,6 +27,28 @@ fn every_module_is_listed_once_and_non_empty() {
     }
 }
 
+/// Validate both forward modules, but expose just the selected
+/// variant under the common pipeline name on each browser backend.
+#[test]
+fn inventory_covers_each_browser_forward_shader_once() {
+    for (webgl, variant) in [(false, "pbr_forward"), (true, "pbr_forward_gl")] {
+        let sources = pin_render::gpu::app_shaders(webgl);
+        let mut forward = sources
+            .iter()
+            .filter(|(name, _)| name.starts_with("pbr_forward"));
+        let (name, source) = forward.next().expect("missing browser forward shader");
+        assert_eq!(*name, "pbr_forward");
+        assert!(forward.next().is_none(), "duplicate forward shader");
+
+        let listed: Vec<_> = shader_sources()
+            .iter()
+            .filter(|(_, src)| *src == source.as_ref())
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(listed, [variant]);
+    }
+}
+
 #[test]
 fn every_module_validates() {
     for (name, src) in shader_sources() {
