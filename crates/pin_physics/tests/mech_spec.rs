@@ -198,3 +198,157 @@ fn coils_and_accessors() {
     set.pre_step(&mut sol, 0.0);
     set.post_step(&mut sol, &[], f32::NAN);
 }
+
+#[test]
+fn author_can_tune_neighboring_pops_and_slings_independently() {
+    let text = fixture().replace(
+        "# kind-specific parameters default from physics_defaults.toml",
+        r#"kick_speed_m_s = 0.85
+kick_reach = 8.0
+
+[[mechs]]
+id = "pop_fast"
+kind = "bumper"
+kick_speed_m_s = 1.4
+
+[[mechs]]
+id = "sling_soft"
+kind = "sling"
+mass_g = 60.0
+force_n = 16.0
+stroke = 12.0
+spring_k_n_m = 200.0
+
+[[mechs]]
+id = "sling_firm"
+kind = "sling"
+mass_g = 60.0
+force_n = 40.0
+stroke = 12.0
+spring_k_n_m = 200.0"#,
+    );
+    let manifest = TableManifest::from_toml_str(&text).unwrap();
+    // Isolate each authored part on the same flat rig. Strike the middle
+    // of the face at the same speed and let the actual switch fire the coil.
+    let exit = |index: usize| {
+        let mut spec =
+            MechSpec::from_def(&manifest.mechs[index], Some(CoilId(0)), Some(SwitchId(0)));
+        spec.position = Vec3::ZERO;
+        let mut t = Table::new(&[spec], world(&[]), 0.0);
+        let h = t.ball(0.0, 0.060, v(0.0, -0.7, 0.0));
+        for _ in 0..100 {
+            t.tick();
+            if t.closed(0) {
+                t.mechs.fire_coil(CoilId(0), 25);
+                for _ in 0..30 {
+                    t.tick();
+                }
+                return t.get(h).velocity.y;
+            }
+        }
+        panic!("mechanism {index} never closed");
+    };
+    for (soft, firm) in [(0, 1), (2, 3)] {
+        let a = exit(soft);
+        let b = exit(firm);
+        assert!(a > 0.0 && b > a + 0.3, "part {soft}: {a} vs {b} m/s");
+    }
+}
+
+#[test]
+fn spinner_bearing_and_vuk_scatter_are_independent_table_overrides() {
+    let original = TableManifest::from_toml_str(&fixture())
+        .unwrap()
+        .to_toml_string()
+        .unwrap();
+    assert!(!original.contains("friction_rad_s2") && !original.contains("scatter_scale"));
+    let text = format!(
+        "{original}\n[[mechs]]\nid = \"wheel\"\nkind = \"spinner\"\ndamping_per_s = 0.0\nfriction_rad_s2 = 25.0\n\n[[mechs]]\nid = \"cup\"\nkind = \"vuk\"\nscatter_scale = 0.5\n"
+    );
+    let parsed = TableManifest::from_toml_str(&text).unwrap();
+    let t = TableManifest::from_toml_str(&parsed.to_toml_string().unwrap()).unwrap();
+    let mut spinner = MechSpec::from_def(&t.mechs[1], None, None);
+    let cup = MechSpec::from_def(&t.mechs[2], None, None);
+    assert_eq!(cup.params.scatter_scale, Some(0.5));
+    assert_eq!(cup.params.friction_rad_s2, None);
+    assert_eq!(spinner.params.friction_rad_s2, Some(25.));
+    assert_eq!(spinner.params.scatter_scale, None);
+    // At the hanging equilibrium gravity contributes zero on the first
+    // step. With no viscous term, only the bearing removes angular speed.
+    let d = PhysicsDefaults::builtin();
+    for (friction, loss) in [(Some(25.), 0.025), (Some(0.), 0.), (None, 0.06)] {
+        spinner.params.friction_rad_s2 = friction;
+        for sign in [-1., 1.] {
+            let mut set = MechSet::new(&[spinner], &d).unwrap();
+            set.set_spinner_speed(0, sign * 10.);
+            set.begin_tick(DT);
+            set.end_tick(DT);
+            let (_, omega) = set.spinner_state(0).unwrap();
+            assert!((omega - sign * (10. - loss)).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn reject_nonphysical_bearing_and_scatter_values_by_field() {
+    let d = PhysicsDefaults::builtin();
+    for value in [-0.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.01] {
+        for (kind, name) in [
+            (MechKind::Vuk, "scatter_scale"),
+            (MechKind::Spinner, "friction_rad_s2"),
+        ] {
+            let mut s = MechSpec::new(kind, Vec3::ZERO);
+            if kind == MechKind::Vuk {
+                s.params.scatter_scale = Some(value);
+            } else {
+                s.params.friction_rad_s2 = Some(value);
+                if value.is_finite() && value >= 0. {
+                    assert!(MechSet::new(&[s], &d).is_ok());
+                    continue;
+                }
+            }
+            assert_eq!(
+                MechSet::new(&[s], &d).err(),
+                Some(MechError::BadParameter { mech: 0, name })
+            );
+        }
+    }
+}
+
+#[test]
+fn table_contacts_change_bounce_sliding_and_nudge_sensitivity() {
+    use pin_physics::ball::{BallSolver, BallSolverConfig};
+    let trial = |gap: f32, restitution: f32, friction: f32| {
+        let table = TableManifest::from_toml_str(&format!(
+            "{}\n[physics]
+tilt_bob_gap_mm = {gap}
+[[material_pairs]]
+materials = ['wood', 'steel']
+restitution = {restitution}
+friction = {friction}",
+            fixture().replace("[physics]", "")
+        ))
+        .unwrap();
+        let d = table.contact_defaults();
+        let mut bob = TiltBob::new(TiltBobParams::from_defaults(&d));
+        for _ in 0..200 {
+            bob.step(DT);
+            assert!(!bob.closed());
+        }
+        bob.nudge(v(0.10, 0.0, 0.0));
+        let tilt = (0..500).any(|_| {
+            bob.step(DT);
+            bob.closed()
+        });
+        let mut rig = Table::new(&[], world(&[]), 0.0);
+        rig.solver = BallSolver::new(BallSolverConfig::from_defaults(&d), &profiles());
+        let h = rig.ball(0.0, 0.0, v(1.0, 0.0, -1.0));
+        rig.tick();
+        (rig.get(h).velocity, tilt)
+    };
+    let (smooth, sensitive) = trial(5.0, 0.7, 0.0);
+    let (rough, forgiving) = trial(20.0, 0.2, 0.5);
+    assert!(sensitive && !forgiving);
+    assert!(smooth.z > rough.z + 0.4, "{smooth:?} vs {rough:?}");
+    assert!(smooth.x > rough.x + 0.1, "{smooth:?} vs {rough:?}");
+}

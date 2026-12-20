@@ -24,7 +24,7 @@ pub fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-/// A left flipper with the Appendix C defaults: 76 mm bat, pivot at
+/// A left flipper with the defaults: 76 mm bat, pivot at
 /// `base_mm`, rest −30°, sweep +50°.
 pub fn left_config(id: u16, base_mm: [f32; 3]) -> FlipperConfig {
     let p = PhysicsDefaults::builtin().resolve(None);

@@ -2,7 +2,7 @@
 //! mini-playfield on collision layer 4 next to a main deck and decoys on
 //! layers 0–3. Included with `#[path]`; an empty test crate on its own.
 //!
-//! # Frames (DECISIONS.md "5.5 — Backbox vertical-plane convention")
+//! # Frames
 //! The tests work in a **world** frame: `z` up, gravity `(0, 0, −g)`. The
 //! horizontal reference table is the usual table frame rotated into it by
 //! the 6.5° pitch; the backbox mini-playfield is the same flipper rig
@@ -29,7 +29,7 @@ pub const DT: f32 = 1.0e-3;
 pub const STEEL: ProfileId = ProfileId(0);
 /// Standard ball radius, m.
 pub const BALL_R: f32 = 0.0135;
-/// Bat length of the Appendix C flipper, m.
+/// Bat length of the flipper, m.
 pub const BAT_LEN: f32 = 0.076;
 /// Bat base radius, m.
 pub const BASE_R: f32 = 0.011;
@@ -71,7 +71,7 @@ pub fn gravity_along(frame: Quat) -> f32 {
     gravity().dot(frame * v(0.0, -1.0, 0.0))
 }
 
-/// A left flipper (Appendix C defaults, 76 mm bat, rest −30°, sweep +50°)
+/// A left flipper (defaults, 76 mm bat, rest −30°, sweep +50°)
 /// with its pivot at `base` (table frame, m) carried into the world by
 /// `frame`, on layer `layer`.
 pub fn flipper_config(

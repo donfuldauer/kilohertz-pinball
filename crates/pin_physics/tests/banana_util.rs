@@ -23,7 +23,7 @@ pub const TUBE: f32 = 0.008;
 /// The reference bend: 100 mm arc radius (arc angle 44.7°).
 pub const RADIUS_MM: f32 = 100.0;
 
-/// The 2.3 left flipper (rest −30°, sweep +50°, Appendix C defaults) with a
+/// The 2.3 left flipper (rest −30°, sweep +50°, defaults) with a
 /// banana bat of `arc_radius_mm`, concave face leading.
 pub fn banana_config(id: u16, base_mm: [f32; 3], arc_radius_mm: f32) -> FlipperConfig {
     FlipperConfig {

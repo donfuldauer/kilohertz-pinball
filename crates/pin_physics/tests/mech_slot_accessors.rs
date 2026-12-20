@@ -1,5 +1,5 @@
 //! The two read-only accessors the frame snapshot's dynamic mesh slots read
-//! (#103, REQ-VIS-002, SPEC Appendix A "Dynamic mesh slot convention"):
+//! (#103, "Dynamic mesh slot convention"):
 //! [`MechSet::drop_target_offset_m`] and [`MechSet::spinner_pivot_axis`].
 
 #[path = "mech_util.rs"]
@@ -22,7 +22,7 @@ fn drop_spec(height_mm: Option<f32>) -> MechSpec {
     s
 }
 
-/// REQ-VIS-002: `None` for every other kind and for a bad index.
+/// `None` for every other kind and for a bad index.
 #[test]
 fn accessors_are_none_for_other_kinds_and_bad_indices() {
     let kinds = [
@@ -58,7 +58,7 @@ fn accessors_are_none_for_other_kinds_and_bad_indices() {
     }
 }
 
-/// REQ-VIS-002 (drop target slot): 0 when up, −height when down (not the
+/// Drop target slot: 0 when up, −height when down (not the
 /// hidden depth), monotone non-decreasing while the reset raises it, back
 /// to 0 when up; for the default height and an override.
 #[test]
@@ -102,7 +102,7 @@ fn drop_offset_is_zero_up_minus_height_down_and_monotone_rising() {
     }
 }
 
-/// REQ-VIS-002 (spinner slot): pivot = position + z·pivot_height (default
+/// Spinner slot: pivot = position + z·pivot_height (default
 /// 42 mm, or the `height` override), axis unit and equal to −(z × u).
 #[test]
 fn spinner_pivot_is_lifted_position_and_axis_is_minus_z_cross_u() {

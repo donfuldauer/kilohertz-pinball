@@ -26,7 +26,7 @@ pub const STEEL: ProfileId = ProfileId(0);
 /// standard_steel radius, m (27 mm ball).
 pub const R: f32 = 0.0135;
 pub const PITCH_DEG: f32 = 6.5;
-/// 76 mm StraightCapsule (Appendix C bat).
+/// 76 mm StraightCapsule (bat).
 pub const L_MM: f32 = 76.0;
 pub const BASE_R_MM: f32 = 11.0;
 pub const TIP_R_MM: f32 = 6.5;
@@ -43,7 +43,7 @@ pub fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-/// A flipper config with the Appendix C defaults and a 76 mm capsule
+/// A flipper config with the defaults and a 76 mm capsule
 /// (base radius 11 mm, tip 6.5 mm), EOS at 0.92 of the sweep.
 pub fn config(
     id: u16,
@@ -52,7 +52,7 @@ pub fn config(
     rest_deg: f32,
     sweep_deg: f32,
 ) -> FlipperConfig {
-    // Appendix C defaults resolved from `physics_defaults.toml`.
+    // Defaults resolved from `physics_defaults.toml`.
     let p = PhysicsDefaults::builtin().resolve(None);
     FlipperConfig {
         id: FlipperId(id),

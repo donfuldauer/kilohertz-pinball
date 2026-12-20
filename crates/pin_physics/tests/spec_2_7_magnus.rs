@@ -1,5 +1,5 @@
-//! Independent spec tests, Subphase 2.7, Magnus effect (PLAN.md §3.2:
-//! `F_magnus = S_m (ω × v)`, `S_m = magnus_coeff`; verification 2).
+//! Independent spec tests, Subphase 2.7, Magnus effect (`F_magnus = S_m (ω × v)`, `S_m =
+//! magnus_coeff`; verification 2).
 //!
 //! Black box: written from the brief, against `pin_physics::ball_ext` and the
 //! public `BallSolver` API. The reference is an `f64` integration of
@@ -280,8 +280,7 @@ fn v2_lateral_acceleration_scales_with_coefficient_and_mass() {
 /// work): a force with a fraction `α` of `S|ω × v|` along `v` changes `|v|²`
 /// by `2 α φ` per tick, so over 200 ticks it is caught when
 /// `α ⪆ N_sub ε / (400 φ)`: `α = 1e-3` fails 28 % of `prop_free_flight`'s
-/// inputs, `α = 1e-2` 91 % (GR-1 throwaway test, DECISIONS "2.7 — spec
-/// prop_free_flight bound counts sub-steps (GR-1)").
+/// inputs, `α = 1e-2` 91 % (GR-1 throwaway test).
 fn ke_bound(s_over_m: f64, w: f64, ticks: usize, n_sub: u64) -> f64 {
     let n = ticks as f64;
     let phi = s_over_m * w * f64::from(DT);
@@ -475,7 +474,7 @@ fn coefficient_acts_whatever_the_profile_name() {
 
 // ------------------------------------------------------- the hook, directly
 
-fn ctx(magnets: &[pin_physics::ball::MagnetState]) -> ForceContext<'_> {
+fn ctx(magnets: &[pin_physics::ball::MagnetState], gravity: Vec3) -> ForceContext<'_> {
     ForceContext {
         magnets,
         step_index: 0,
@@ -484,25 +483,29 @@ fn ctx(magnets: &[pin_physics::ball::MagnetState]) -> ForceContext<'_> {
         sim_time: 0.0,
         substep: 0,
         substeps: 1,
+        gravity,
     }
 }
 
 /// The force the hook returns for one sub-step of `DT`. `gravity`: `None`
-/// is the plain `Magnus` (which assumes the default gravity [`G`]),
-/// `Some(g)` is `Magnus::with_gravity(g)`.
+/// is the plain `Magnus`'s context-free `force` (which assumes the default
+/// gravity [`G`]), `Some(g)` is its `force_in` with `ForceContext::gravity`
+/// = `g`.
 fn direct_force(p: &BallProfile, v: Vec3, w: Vec3, gravity: Option<Vec3>) -> Vec3 {
-    let mut hook = magnus_hook(gravity);
+    let mut hook = magnus_hook();
     let mut b = Ball::new(ProfileId(0), Vec3::new(0.1, 0.2, 0.3));
     b.velocity = v;
     b.angular_velocity = w;
     hook.ball_added(BallHandle(0), &b);
-    hook.force_in(&ctx(&[]), BallHandle(0), &b, p, DT)
+    match gravity {
+        None => hook.force(BallHandle(0), &b, p, DT),
+        Some(g) => hook.force_in(&ctx(&[], g), BallHandle(0), &b, p, DT),
+    }
 }
 
 /// The velocity the hook's force acts on. The solver hands a hook the
 /// velocity after the sub-step's gravity kick, `v + g·h`; the hook takes the
-/// sub-step midpoint `v − g·h/2` of what it is given (Orchestrator ruling,
-/// DECISIONS "2.7 Magnus: which velocity the hook rotates"), `h` being the
+/// sub-step midpoint `v − g·h/2` of what it is given (Orchestrator ruling), `h` being the
 /// `dt` passed to the hook. With zero gravity that is `v` itself.
 fn midpoint(v: Vec3, gravity: Vec3) -> DVec3 {
     v.as_dvec3() - gravity.as_dvec3() * (0.5 * f64::from(DT))
@@ -528,7 +531,7 @@ fn hook_force_is_s_omega_cross_v() {
         (f.as_dvec3() - DVec3::new(0.0, 4.0e-3, 0.0)).length() < tol,
         "{f:?}"
     );
-    // The plain hook assumes the default gravity: S·(ω × (v − g·h/2)).
+    // The context-free force assumes the default gravity: S·(ω × (v − g·h/2)).
     let w = Vec3::new(0.0, 200.0, 0.0);
     let f = direct_force(&p, v, w, None);
     let expect = 1.0e-5 * w.as_dvec3().cross(midpoint(v, G));
@@ -537,7 +540,10 @@ fn hook_force_is_s_omega_cross_v() {
         "{f:?} vs {expect:?}"
     );
     let same = direct_force(&p, v, w, Some(G));
-    assert_eq!(f, same, "plain Magnus is with_gravity(default gravity)");
+    assert_eq!(
+        f, same,
+        "context-free force is force_in with ForceContext::gravity = default gravity"
+    );
     let mut zero = p.clone();
     zero.magnus_coeff = 0.0;
     for g in [None, Some(Vec3::ZERO), Some(G)] {

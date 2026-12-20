@@ -1,4 +1,4 @@
-//! Work item w7pre-vuk-scatter, D5: a tick in which a VUK ejects (and
+//! Work item w7pre-vuk-scatter: a tick in which a VUK ejects (and
 //! draws its scatter) never allocates (counting global allocator, per
 //! thread), over many ejects.
 

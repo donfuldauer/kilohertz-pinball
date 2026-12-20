@@ -8,9 +8,11 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# Enables the tests that need a GPU adapter (PLAN §2.3 rule 3, D20). Without an
+# Enables the tests that need a GPU adapter. Without an
 # adapter they skip with a printed note unless PIN_REQUIRE_GPU=1.
-gpu-tests = []
+gpu-tests = ["dep:sdl3"]
+webgpu = ["wgpu/webgpu"]
+webgl = ["wgpu/webgl"]
 
 [dependencies]
 pin_core.workspace = true
@@ -28,19 +30,28 @@ egui-wgpu.workspace = true
 pin_assetgen = { path = "../pin_assetgen" }
 serde.workspace = true
 toml.workspace = true
+# KPV1 display frames (PNG and JPEG only) and PBR regression snapshots.
+image.workspace = true
 # Wave 6 additions (5.5): the backbox scene is built from the runtime glTF
 # loader's output (`BackboxScene::from_gltf(&pin_assets::GltfScene)`).
 # Internal crate; no new external pin.
 pin_assets = { path = "../pin_assets" }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+# Only the real-window GPU harnesses need SDL. The GLSL ES check is headless.
+sdl3 = { workspace = true, optional = true }
+wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gles"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Window", "HtmlCanvasElement", "WebGl2RenderingContext"] }
+wasm-bindgen.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 # WGSL validation and SPIR-V / MSL / HLSL translation of the PBR shaders (5.1).
 naga.workspace = true
-# PNG regression snapshots of the PBR golden images (5.1).
-image.workspace = true
-# Real windows for the surface smoke test (tests/gpu_window.rs).
-sdl3.workspace = true
 # Wave 6 additions (5.5): the backbox GPU tests render the generated
 # mini-playfield (`pin_tablegen::backbox`). Internal crate.
 pin_tablegen = { path = "../pin_tablegen" }
@@ -61,5 +72,17 @@ harness = false
 required-features = ["gpu-tests"]
 
 [[test]]
+name = "spec_kp095_present_hook_gpu"
+harness = false
+required-features = ["gpu-tests"]
+
+[[test]]
 name = "gpu_context_concurrency"
+required-features = ["gpu-tests"]
+
+# #319 (KP-145): readbacks while another thread reconfigures a surface on the
+# same device never report a dropped map callback (SDL windows, main thread).
+[[test]]
+name = "gpu_readback_configure_stress"
+harness = false
 required-features = ["gpu-tests"]

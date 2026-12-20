@@ -61,6 +61,9 @@ fn spec(kind: MechKind, p: Vec3, angle: f32, n: u16) -> MechSpec {
     s
 }
 
+/// Index of the stand-up target in [`busy_table`].
+const STANDUP: usize = 11;
+
 /// Every kind on a walled, pitched playfield with six balls.
 fn busy_table() -> Table {
     let specs = [
@@ -75,6 +78,8 @@ fn busy_table() -> Table {
         spec(MechKind::Plunger, v(0.3, -0.4, 0.0), 90.0, 8),
         spec(MechKind::Kickback, v(-0.3, -0.4, 0.0), 90.0, 9),
         spec(MechKind::Gate, v(0.0, 0.0, 0.0), 0.0, 10),
+        // #282 (KP-131): the stand-up target is in the allocation guard too.
+        spec(MechKind::StandupTarget, v(0.17, -0.1, 0.0), 90.0, 11),
     ];
     let wall = |c: Vec3, h: Vec3| (c, h, layers::MAIN_DECK);
     let walls = [
@@ -174,6 +179,7 @@ fn counter_detects_allocation() {
 fn mech_tick_does_not_allocate() {
     let mut t = busy_table();
     let mut edges = 0usize;
+    let mut standup_closed = false;
     for i in 0..3000u32 {
         drive(&mut t, i);
         let before = allocs();
@@ -181,6 +187,7 @@ fn mech_tick_does_not_allocate() {
         let after = allocs();
         assert_eq!(after, before, "tick {i} allocated");
         edges += t.mechs.edges().len();
+        standup_closed |= t.mechs.mech_switch_closed(STANDUP);
     }
     // Also the split hooks with an explicit body slice.
     let mut flipper_stand_in =
@@ -201,6 +208,7 @@ fn mech_tick_does_not_allocate() {
         assert_eq!(allocs(), before, "split tick {i} allocated");
     }
     assert!(edges > 20, "the scenario exercises the switches: {edges}");
+    assert!(standup_closed, "a ball touches the stand-up target");
     let _ = Ball::new;
 }
 
