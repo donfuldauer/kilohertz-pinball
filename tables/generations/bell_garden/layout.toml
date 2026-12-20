@@ -1,0 +1,127 @@
+# Bell Garden. Millimetres from the front left edge.
+schema_version = 1
+
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 90.0
+
+# Arched head and 44 mm shooter lane. Keep at least a ball clear of the turn.
+
+[[walls]]
+points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+material = "wood"
+closed = true
+
+[[walls]]
+points = [[470.0, 0.0], [470.0, 883.0]]
+material = "wood"
+
+[[walls]]
+points = [[0.0, 906.0], [28.0, 970.0], [81.0, 1025.0], [155.0, 1055.0], [235.0, 1070.0], [339.0, 1055.0], [423.0, 1025.0], [480.0, 976.0], [514.0, 902.0]]
+material = "wood"
+
+# Return wing takes the plunge away from the left rail into the scoring field.
+
+[[walls]]
+points = [[0.0, 895.0], [72.0, 811.0]]
+material = "wood"
+
+# The lower guides stop at the pivot shoulders. The apron rails lead
+# the centre drain into the trough beneath the bats.
+
+[[walls]]
+points = [[0.0, 388.0], [155.0, 172.0]]
+material = "wood"
+
+[[walls]]
+points = [[470.0, 388.0], [315.0, 172.0]]
+material = "wood"
+
+[[walls]]
+points = [[160.0, 150.0], [175.0, 10.0]]
+material = "wood"
+
+[[walls]]
+points = [[310.0, 150.0], [295.0, 10.0]]
+material = "wood"
+
+# Rubber island pairs flank the three bells and guard the two return lanes.
+
+[[posts]]
+position = [390.0, 846.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [125.0, 923.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [235.0, 922.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [337.0, 923.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [67.0, 598.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [403.0, 598.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [116.0, 467.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [354.0, 467.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [82.0, 398.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [388.0, 398.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [118.0, 352.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [352.0, 352.0]
+radius = 8.0
+rubber = true
+
+[[inserts]]
+lamp = "lamp01"
+position = [135.0, 547.0]
+shape = "circle"
+size = 20.0
+
+[[inserts]]
+lamp = "lamp02"
+position = [235.0, 667.0]
+shape = "circle"
+size = 20.0
+
+[[inserts]]
+lamp = "lamp03"
+position = [335.0, 547.0]
+shape = "circle"
+size = 20.0

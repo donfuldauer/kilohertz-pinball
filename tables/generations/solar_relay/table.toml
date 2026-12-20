@@ -1,0 +1,64 @@
+schema_version = 1
+
+[meta]
+id = "solar_relay"
+name = "Solar Relay"
+author = "Kilohertz Pinball"
+version = "1.0.0"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+pitch_deg = 6.5
+players_max = 1
+palette = ["#301540", "#ffb418", "#fe3425"]
+
+[balls]
+profiles = ["standard_steel"]
+
+# Cabinet inputs: switch numbers 1..8.
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+
+[theme]
+title = "Solar Relay"
+palette = ["#301540", "#ffb418", "#fe3425"]
+motif = "solar_relay"
+
+[[lamps]]
+id = "backglass_logo"
+number = 45
+kind = "flasher"
+
+[[modes]]
+id = "bank"
+start_scene = "scene_award"
+
+[persist]
+keys = ["games_played", "high_score", "ball", "game_state", "award", "progress", "multiplier", "mode:bank"]
+
+[[scenes]]
+id = "scene_attract"
+file = "display/scene_attract.toml"
+
+[[scenes]]
+id = "scene_score"
+file = "display/scene_score.toml"
+
+[[scenes]]
+id = "scene_award"
+file = "display/scene_award.toml"
+
+[[scenes]]
+id = "scene_game_over"
+file = "display/scene_game_over.toml"
+
+[[sounds]]
+id = "sfx_beep"
+file = "media/solar_relay/sfx_beep.wav"
+bus = "sfx"
