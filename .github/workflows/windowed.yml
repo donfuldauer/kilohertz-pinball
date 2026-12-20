@@ -102,6 +102,11 @@ jobs:
           PIN_FORCE_FALLBACK_ADAPTER: "1"
         run: scripts/windowed/run.sh target/windowed
 
+      - name: Windowed pause run (KP-223, Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: scripts/windowed/kp223_pause.sh target/windowed
+
       - name: Summary
         if: always()
         shell: bash
