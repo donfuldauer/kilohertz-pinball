@@ -33,27 +33,36 @@ fn last_config(m: &mut MenuState) -> Option<AppConfig> {
 }
 
 /// Settings rule "every option is in the in-game menu": the Graphics tab is
-/// shown (fourth, after Input) and is the only newly shown panel; the other
-/// five M3 panels stay hidden.
+/// shown (fifth, after Game, which KP-223 #520 shows after Input; registry
+/// order) and is the only panel this unit newly shows; the other four M3
+/// panels stay hidden.
 #[test]
 fn kp237_graphics_tab_is_the_only_new_visible_panel() {
     assert_eq!(
         Panel::ALL,
-        [Panel::Tables, Panel::Display, Panel::Input, Panel::Graphics]
+        [
+            Panel::Tables,
+            Panel::Display,
+            Panel::Input,
+            Panel::Game,
+            Panel::Graphics
+        ]
     );
     assert_eq!(Panel::Graphics.label(), "Graphics");
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Graphics"]);
+    assert_eq!(shown, ["Tables", "Display", "Input", "Game", "Graphics"]);
     let hidden: Vec<_> = ALL_PANELS
         .iter()
         .filter(|p| !p.visible())
         .map(|p| p.title())
         .collect();
-    assert_eq!(hidden, ["Game", "Physics", "Audio", "Controls", "Cabinet"]);
-    assert_eq!(Panel::Input.next(), Panel::Graphics);
+    assert_eq!(hidden, ["Physics", "Audio", "Controls", "Cabinet"]);
+    assert_eq!(Panel::Input.next(), Panel::Game);
+    assert_eq!(Panel::Game.next(), Panel::Graphics);
     assert_eq!(Panel::Graphics.next(), Panel::Tables);
     assert_eq!(Panel::Tables.prev(), Panel::Graphics);
-    assert_eq!(Panel::COUNT, 4);
+    assert_eq!(Panel::Graphics.prev(), Panel::Game);
+    assert_eq!(Panel::COUNT, 5);
 }
 
 /// Gamepad: from the tab bar, Down walks the five rows in order and stops

@@ -6,11 +6,11 @@
 # captures the X root window (the app's presented frames, not a readback):
 #   scripts/windowed/kp237_trails.sh <out_dir>
 # Steps: start the grey box with a fresh (missing) config.toml; capture A
-# (trails off, the default); Esc opens the menu; Right Ctrl x3 moves the tab
-# bar to Graphics; Right Shift (down) to "Ball trails", Return turns it on;
-# down to "Trail length", Right Ctrl x15 (1000 ms); down to "Trail opacity",
-# Right Ctrl x8 (1.0); down to "Trail colour", Left Ctrl (the last palette
-# colour, magenta); capture M (the menu); Esc closes the menu; `1` starts a
+# (trails off, the default); Esc opens the menu; Right Ctrl x4 moves the tab
+# bar past Game to Graphics (the fifth tab); Right Shift (down) to "Ball
+# trails", Return turns it on; down to "Trail length", Right Ctrl x15
+# (1000 ms); down to "Trail opacity", Right Ctrl x8 (1.0); down to "Trail
+# colour", Left Ctrl (the last palette colour, magenta); capture M (the menu); Esc closes the menu; `1` starts a
 # game; Space launches the ball; captures B and C a few hundred ms apart.
 # Captures (PNG, never committed):
 #   <out_dir>/a_trails_off.png   default config, attract mode
@@ -242,7 +242,7 @@ capture "$out/a_trails_off.png"
 # The menu: Graphics tab, trails on, 1000 ms, opacity 1, magenta.
 press Escape
 sleep 1
-press Control_R 3
+press Control_R 4
 press Shift_R
 press Return
 press Shift_R

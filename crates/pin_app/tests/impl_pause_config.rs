@@ -162,19 +162,28 @@ proptest! {
     }
 }
 
-/// Requirement 9: the Game tab is shown after Input, its three rows are
+/// Requirement 9: the Game tab is shown after Input (then Graphics, which
+/// KP-237 #534 shows after Game in registry order), its three rows are
 /// reached by the gamepad in order, and each row changes the config.
 #[test]
 fn game_tab_rows_in_gamepad_order_and_each_changes_the_config() {
     assert_eq!(
         Panel::ALL,
-        [Panel::Tables, Panel::Display, Panel::Input, Panel::Game]
+        [
+            Panel::Tables,
+            Panel::Display,
+            Panel::Input,
+            Panel::Game,
+            Panel::Graphics
+        ]
     );
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Game);
+    assert_eq!(Panel::Game.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.prev(), Panel::Game);
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Game"]);
+    assert_eq!(shown, ["Tables", "Display", "Input", "Game", "Graphics"]);
     assert!(GamePanel.visible());
     assert_eq!(panel_for(Panel::Game).title(), "Game");
     let mut m = MenuState::new(AppConfig::default());
