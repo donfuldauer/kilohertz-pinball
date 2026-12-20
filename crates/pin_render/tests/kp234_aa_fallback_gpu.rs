@@ -1,7 +1,8 @@
 //! KP-234 implementer GPU tests: the anti-aliasing fallback on a default
-//! device (no adapter-specific format features, so wgpu allows only the
-//! WebGPU-guaranteed MSAA counts 1 and 4 unless the adapter is below WebGPU
-//! format support). gpu-tests; skips without an adapter unless
+//! device. The default device enables the adapter-specific format features
+//! when the adapter offers them (KP-263), so the supported MSAA counts are
+//! the adapter's real ones; otherwise only the WebGPU-guaranteed counts 1
+//! and 4 (unless the adapter is below WebGPU format support). gpu-tests; skips without an adapter unless
 //! `PIN_REQUIRE_GPU=1`.
 #![cfg(feature = "gpu-tests")]
 

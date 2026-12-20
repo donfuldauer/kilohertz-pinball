@@ -766,14 +766,24 @@ proptest! {
 
 // ---- Requirement 4: menu ---------------------------------------------------
 
-/// Req 4: the Frame pacing tab is shown after the existing tabs, with its
-/// four rows reached by the gamepad in order.
+/// Req 4: the Frame pacing tab is shown right after Game (then Graphics,
+/// #534 KP-237), with its four rows reached by the gamepad in order.
 #[test]
 fn req4_menu_tab_and_gamepad_order() {
     assert_eq!(Panel::ALL[4], Panel::Pacing);
     assert_eq!(Panel::Pacing.label(), "Frame pacing");
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown.last(), Some(&"Frame pacing"));
+    assert_eq!(
+        shown,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics"
+        ]
+    );
     assert_eq!(panel_for(Panel::Pacing).title(), "Frame pacing");
     let mut m = MenuState::new(AppConfig::default());
     assert_eq!(DisplayPacingPanel.nav_rows(&m), SettingRow::PACING);

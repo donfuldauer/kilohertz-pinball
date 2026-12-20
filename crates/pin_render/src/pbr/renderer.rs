@@ -1391,6 +1391,9 @@ pub struct PbrRenderer {
     /// made of.
     pub(crate) materials: Vec<(wgpu::BindGroup, KeptSource)>,
     samples: u32,
+    /// Store the multisampled colour after the main pass instead of
+    /// discarding it (a later pass draws into it; #534 KP-237 trails).
+    keep_msaa_color: bool,
     /// The device's anti-aliasing capabilities (KP-234).
     #[cfg(not(feature = "webgl"))]
     aa_caps: crate::post::AaCapabilities,
@@ -1614,6 +1617,7 @@ impl PbrRenderer {
             textures,
             materials: Vec::new(),
             samples: 1,
+            keep_msaa_color: false,
             #[cfg(not(feature = "webgl"))]
             aa_caps: crate::post::AaCapabilities::for_device(ctx.adapter(), device, &info.name),
             reflection_layout,
@@ -2175,6 +2179,32 @@ impl PbrRenderer {
     /// A view of [`hdr_texture`](Self::hdr_texture).
     pub fn hdr_view(&self) -> &wgpu::TextureView {
         &self.targets.hdr_view
+    }
+
+    /// The main pass's depth target ([`DEPTH_FORMAT`], compare `Less`,
+    /// [`msaa_samples`](Self::msaa_samples) samples), stored after the pass:
+    /// a later pass of the same frame can depth-test against it (#534
+    /// KP-237 ball trails). Read-only use.
+    pub fn depth_view(&self) -> &wgpu::TextureView {
+        &self.targets.depth_view
+    }
+
+    /// The multisampled colour target the main pass draws into and resolves
+    /// into [`hdr_view`](Self::hdr_view), `None` when the main pass is
+    /// single-sampled. Its content survives the pass only while
+    /// [`set_keep_msaa_color`](Self::set_keep_msaa_color) is on.
+    pub fn msaa_color_view(&self) -> Option<&wgpu::TextureView> {
+        match (&self.targets.msaa_view, self.msaa_current()) {
+            (Some(ms), Some(_)) if self.samples > 1 => Some(ms),
+            _ => None,
+        }
+    }
+
+    /// Whether the main pass stores its multisampled colour (instead of
+    /// discarding it after the resolve) so a later pass can draw into it
+    /// and resolve again (default off; the resolved image is the same).
+    pub fn set_keep_msaa_color(&mut self, keep: bool) {
+        self.keep_msaa_color = keep;
     }
 
     /// Counters.
@@ -2796,7 +2826,7 @@ impl PbrRenderer {
                 resolve_target: resolve,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
-                    store: if resolve.is_some() {
+                    store: if resolve.is_some() && !self.keep_msaa_color {
                         wgpu::StoreOp::Discard
                     } else {
                         wgpu::StoreOp::Store

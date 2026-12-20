@@ -91,6 +91,14 @@ jobs:
       - name: Build the grey-box bundle
         run: tables/greybox/build.sh target/greybox
 
+      # #534 KP-237: ball trails turned on through the in-game menu in the
+      # real windowed app (R12); the script checks its captures analytically
+      # and the config.toml the app wrote, and exits non-zero on a failure.
+      - name: Ball trails through the menu (KP-237, Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: scripts/windowed/kp237_trails.sh target/kp237_windowed
+
       # The verdict's pure tests (no display).
       - name: Windowed verdict unit tests
         run: cargo test --release -p pin_app --test windowed

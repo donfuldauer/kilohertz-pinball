@@ -169,50 +169,33 @@ fn wasm_target_installed() -> bool {
         })
 }
 
-/// Rebuilds the committed `rules.wasm` from its source exactly as
-/// `fixtures/wasm/rebuild.sh` does and compares the bytes. Skipped (with a
-/// note) where the wasm32 target is not installed, e.g. in CI.
+/// Runs `fixtures/wasm/rebuild.sh` into a scratch file, with its own target
+/// dir and a scrubbed environment, and compares the bytes with the committed
+/// `rules.wasm` (#578: the test runs the script itself, so the script's
+/// checkout-path-independent staged build is what is checked). Skipped
+/// (with a note) where the wasm32 target is not installed.
 #[test]
 fn committed_rules_wasm_matches_its_source() {
     if !wasm_target_installed() {
         println!("SKIP: wasm32-unknown-unknown is not installed; rules.wasm not rebuilt");
         return;
     }
-    let dir = fixture_dir();
-    let guest = dir.join("parity_guest");
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("guest-sdk");
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("parity_guest");
-    let canon = |p: &Path| p.canonicalize().unwrap().display().to_string();
-    // `CARGO_ENCODED_RUSTFLAGS` (flags separated by 0x1f) keeps a checkout
-    // path with spaces in one argument; `RUSTFLAGS` would split it.
-    let flags = format!(
-        "--remap-path-prefix={}=/pin_guest_sdk\x1f--remap-path-prefix={}=/parity_guest",
-        canon(&sdk),
-        canon(&guest)
-    );
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let status = Command::new(cargo)
-        .args([
-            "build",
-            "--release",
-            "--offline",
-            "--target",
-            "wasm32-unknown-unknown",
-        ])
-        .arg("--manifest-path")
-        .arg(guest.join("Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target)
-        .env("CARGO_ENCODED_RUSTFLAGS", flags)
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let target = tmp.join("parity_guest");
+    let out = tmp.join(format!("parity_rules_{}.wasm", std::process::id()));
+    let status = Command::new("sh")
+        .arg(fixture_dir().join("rebuild.sh"))
+        .arg(&out)
+        .env("CARGO_TARGET_DIR", &target)
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_TARGET")
-        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .status()
-        .expect("run cargo");
-    assert!(status.success(), "building the parity guest failed");
-    let built = std::fs::read(target.join("wasm32-unknown-unknown/release/parity_rules.wasm"))
-        .expect("read the rebuilt module");
+        .expect("run fixtures/wasm/rebuild.sh");
+    assert!(status.success(), "fixtures/wasm/rebuild.sh failed");
+    let built = std::fs::read(&out).expect("read the rebuilt module");
+    let _ = std::fs::remove_file(&out);
     assert!(
         built == RULES_WASM,
         "fixtures/wasm/rules.wasm is stale: run fixtures/wasm/rebuild.sh"

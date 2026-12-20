@@ -57,31 +57,43 @@ fn on_row(config: AppConfig, name: &str) -> MenuState {
     panic!("no row {name} on the {TAB} tab");
 }
 
-/// Requirement 4: the "Frame pacing" tab is shown after the existing tabs,
-/// it is `Panel::Pacing`, and the hidden panels stay hidden.
+/// Requirement 4: the "Frame pacing" tab is shown after the existing tabs
+/// (right after Game; the Graphics tab of #534 KP-237 follows it), it is
+/// `Panel::Pacing`, and the hidden panels stay hidden.
 #[test]
 fn pacing_tab_is_shown_after_the_existing_ones() {
     let labels: Vec<&str> = Panel::ALL.iter().map(|p| p.label()).collect();
-    assert_eq!(labels, ["Tables", "Display", "Input", "Game", TAB]);
+    assert_eq!(
+        labels,
+        ["Tables", "Display", "Input", "Game", TAB, "Graphics"]
+    );
     assert_eq!(Panel::Pacing.label(), TAB);
-    assert_eq!(*Panel::ALL.last().unwrap(), Panel::Pacing);
+    assert_eq!(Panel::ALL[4], Panel::Pacing);
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
     let shown: Vec<&str> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
-    for hidden in ["Physics", "Graphics", "Audio", "Controls", "Cabinet"] {
+    for hidden in ["Physics", "Audio", "Controls", "Cabinet"] {
         assert!(!shown.contains(&hidden), "{hidden} is shown: {shown:?}");
     }
     // Tab order by Right from Tables wraps through the new tab.
     let mut m = MenuState::new(AppConfig::default());
     m.apply(MenuInput::Toggle);
     let mut seen = vec![m.panel().label()];
-    for _ in 0..5 {
+    for _ in 0..6 {
         m.apply(MenuInput::Right);
         seen.push(m.panel().label());
     }
-    assert_eq!(seen, ["Tables", "Display", "Input", "Game", TAB, "Tables"]);
-    // And Left from Tables reaches it first.
+    assert_eq!(
+        seen,
+        [
+            "Tables", "Display", "Input", "Game", TAB, "Graphics", "Tables"
+        ]
+    );
+    // And Left from Tables reaches it second, after Graphics.
     let mut m = MenuState::new(AppConfig::default());
     m.apply(MenuInput::Toggle);
+    m.apply(MenuInput::Left);
+    assert_eq!(m.panel(), Panel::Graphics);
     m.apply(MenuInput::Left);
     assert_eq!(m.panel(), Panel::Pacing);
 }

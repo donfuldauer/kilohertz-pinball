@@ -244,14 +244,18 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
     assert_eq!(m.panel(), Panel::Display);
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Input);
-    // KP-223: the Game tab follows Input.
+    // KP-223 (#520): the Game tab follows Input; KP-238: the Frame pacing
+    // tab follows Game; KP-237 (#534): the Graphics tab follows it.
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Game);
-    // KP-238: the Frame pacing tab follows Game.
     m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Pacing);
     m.route_cabinet(CabinetInput::RightUpper, true);
+    assert_eq!(m.panel(), Panel::Graphics);
+    m.route_cabinet(CabinetInput::RightUpper, true);
     assert_eq!(m.panel(), Panel::Tables);
+    m.route_cabinet(CabinetInput::LeftUpper, true);
+    assert_eq!(m.panel(), Panel::Graphics);
     m.route_cabinet(CabinetInput::LeftUpper, true);
     assert_eq!(m.panel(), Panel::Pacing);
     m.route_cabinet(CabinetInput::LeftUpper, true);
@@ -285,7 +289,8 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
 
 #[test]
 fn panels_cycle_and_show_panel_jumps() {
-    // KP-223: the Game tab follows Input.
+    // KP-223 (#520): the Game tab follows Input; KP-238: the Frame pacing
+    // tab follows Game; KP-237 (#534): the Graphics tab follows it.
     assert_eq!(
         Panel::ALL,
         [
@@ -293,7 +298,8 @@ fn panels_cycle_and_show_panel_jumps() {
             Panel::Display,
             Panel::Input,
             Panel::Game,
-            Panel::Pacing
+            Panel::Pacing,
+            Panel::Graphics
         ]
     );
     for p in Panel::ALL {
@@ -303,7 +309,8 @@ fn panels_cycle_and_show_panel_jumps() {
     assert_eq!(Panel::Tables.next(), Panel::Display);
     assert_eq!(Panel::Input.next(), Panel::Game);
     assert_eq!(Panel::Game.next(), Panel::Pacing);
-    assert_eq!(Panel::Pacing.next(), Panel::Tables);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Tables);
     let mut m = opened();
     for p in [Panel::Input, Panel::Display, Panel::Tables, Panel::Display] {
         m.apply(MenuInput::ShowPanel(p));

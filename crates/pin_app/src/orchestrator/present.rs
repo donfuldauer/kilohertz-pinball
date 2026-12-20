@@ -1486,11 +1486,17 @@ impl AppSurfaces {
     }
 
     /// Shows `state` in the menu overlay (no effect on the overlay without
-    /// one) and applies its `show_pip` setting live
-    /// ([`set_show_pip`](Self::set_show_pip), #115 KP-034): the render
-    /// thread receives every menu change this way.
+    /// one) and applies its `show_pip` setting
+    /// ([`set_show_pip`](Self::set_show_pip), #115 KP-034) and its ball
+    /// trail settings (`[graphics.trails]`, #534 KP-237:
+    /// [`TableRenderer::set_trails`] on every slot) live: the render thread
+    /// receives every menu change this way.
     pub fn set_menu_state(&mut self, state: MenuState) {
         self.set_show_pip(state.config().show_pip);
+        let trails = state.config().graphics.trails.to_params();
+        for s in &mut self.slots {
+            s.renderer.set_trails(trails);
+        }
         if let Some(m) = &mut self.menu {
             m.set_state(state);
         }
