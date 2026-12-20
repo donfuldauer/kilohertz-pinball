@@ -63,7 +63,12 @@ mod backglass;
 mod dmd;
 mod fonts;
 mod instrument;
-pub use instrument::{Instrument, InstrumentCell};
+pub use instrument::{
+    CLASSIC_GHOSTING, CLASSIC_GLOW, COMMA_BIT, CellStyle, DECADE_STAGGER_MS, DEFAULT_ADVANCE_MS,
+    DEFAULT_LAMP_GLOW, DEFAULT_LAMP_LIT, DEFAULT_LAMP_PRINT, DEFAULT_LAMP_RADIUS,
+    DEFAULT_LAMP_UNLIT, Instrument, InstrumentCell, InstrumentStyle, LampLabel, MAX_LAMP_DECADE,
+    MAX_LAMP_LABEL_CHARS, MAX_SCORE_LAMPS, PERIOD_BIT, ReelFont, ScoreLamp, SegmentTechnology,
+};
 mod lcd;
 mod media;
 pub use media::{MediaHardware, SceneAudioAction, SceneAudioCue};
@@ -96,7 +101,7 @@ pub use fonts::{DisplayFonts, FONT_5X7_ASSET, FONT_8X16_ASSET, MAX_ASSETS_TOML_B
 pub use lcd::render_lcd_to_image;
 pub use lcd::{
     GLYPH_ADVANCE_UNITS, GLYPH_STROKE_HALF_WIDTH, LcdDrawList, LcdItem, LcdRenderer, LcdSpec,
-    TEXT_FIT, vector_text_width,
+    MAX_STYLE_TEXTURES, TEXT_FIT, vector_text_width,
 };
 pub use routing::{
     ChangeTracker, DisplayContent, DisplayDirty, DisplayRoute, DisplaySet, ScoreDisplayConfig,

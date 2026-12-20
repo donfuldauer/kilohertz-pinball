@@ -678,6 +678,262 @@ At elapsed layer time `t` in milliseconds, frame selection is the integer floor 
   web 64 MiB audio budget. The web archive limits in “Rules modules” still apply.
   A browser may wait for the first user gesture before starting sound.
 
+## Score devices
+
+A display scene (`display/*.toml`, listed under `[[scenes]]` in `table.toml`)
+is a list of layers drawn back to front. Positions and sizes are fractions of
+the score display, so one scene fits any display size. The score view of an
+LCD score display is the scene named `scene_score`. Its period score devices
+are the layer kinds `tally`, `reels`, `seven_segment`, `alphanumeric` and
+`score_lamps`. Every field in this section is optional unless marked
+*required*. An unknown field, a field on a kind it does not belong to
+(`<field> is not valid for kind <kind>`) and an out-of-range or malformed value
+all fail the table load with a message naming the layer. Without any of the
+customisation fields every device looks exactly as it did before they
+existed.
+
+Dot-matrix and LCD/video displays are not customised here: their look is the
+table's own design (images, video, text and colour layers) and display logic.
+
+### Scene fields
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `schema_version` | *required*, `1` | — |
+| `hardware` | `em`, `dmd`, `modern` (see “Hardware behavior”) | `modern` |
+| `duration_ms` | 0–3,600,000; 0 = until another scene replaces it | 0 |
+| `repeat` | `true` loops the timeline; needs `duration_ms > 0` | `false` |
+| `background` | `#rrggbb` | `#000000` |
+| `[[audio]]` | up to 16 cues (see “Sound and video scenes”) | none |
+| `[[layers]]` | up to 64 layers | none |
+
+The file is at most 64 KiB.
+
+### Fields of every layer
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `kind` | *required*: `text`, `rect`, `image`, `video`, `score`, `tally`, `reels`, `seven_segment`, `alphanumeric`, `score_lamps` | — |
+| `x`, `y` | anchor, finite, −4 to 4 (display fractions) | 0.5 for `text`, else 0 |
+| `w`, `h` | box size, 0 to 4 | 1 (`image`: `h = 0` keeps the image aspect) |
+| `align` | `left`, `center`, `right` | `center` for `text`, else `left` |
+| `valign` | `top`, `middle`, `bottom` | `middle` for `text`, else `top` |
+| `color` | `#rrggbb` | white; per device below |
+| `alpha` | 0 to 1 | 1 |
+| `start_ms`, `end_ms` | 0–3,600,000; `end_ms = 0` = end of the scene | 0 |
+| `blink_ms` | on/off half period, 0–3,600,000; 0 = steady | 0 |
+| `fade_in_ms`, `fade_out_ms` | 0–3,600,000 | 0 |
+| `from` | `[x, y]` start of a linear move, each −4 to 4 | none |
+| `move_ms` | duration of the move, 0–3,600,000 | 0 |
+
+### Layer kinds
+
+| Kind | Draws | Own fields |
+| --- | --- | --- |
+| `text` | one line of text | `text` (*required*, up to 256 characters; placeholders `{score}`, `{score1}`–`{score4}`, `{player}`, `{ball}`, `{credits}`, `{persist:<key>}`), `size` (glyph height, above 0 up to 4, default 0.5), `font` (dot-matrix only: `auto`, `5x7`, `8x16`, default `auto`) |
+| `rect` | a filled rectangle | none |
+| `image` | a bundle image | `file` (*required*, 1–256 bytes) |
+| `video` | a KPV1 clip (at most two per scene) | `file` (*required*, a safe relative bundle path) |
+| `score` | the built-in score view in the layer box | none |
+| `tally` | brass pointers over printed decade dials | see below |
+| `reels` | number wheels behind windows | see below |
+| `seven_segment` | a seven-segment numeric display | see below |
+| `alphanumeric` | a fourteen-segment display | see below |
+| `score_lamps` | lamps behind printed values on the backglass | see below |
+
+The four cell devices split the layer box into `digits` equal cells.
+`digits` is 1–24 (default 6). Their `text` is optional: absent or `"{score}"`
+shows the current player's score, `"{persist:<key>}"` a named persistent value.
+An `alphanumeric` layer also accepts any message text (up to 256 characters).
+`score_lamps` accepts only the two score forms and has no `digits`.
+
+### Pointer tally (`tally`)
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `color` | scale face colour | `#ffefc8` |
+| `face_color` | scale face colour; wins over `color` | `color` |
+| `print_color` | printed scale and numeral ink | the stock dark brown ink (about `#140e0b`) |
+| `pointer_color` | pointer colour | the stock red pointer (about `#d11308`) |
+| `values_per_division` | 1, 2 or 5: the dial has 10, 5 or 2 tick marks | 1 |
+
+The pointer position for each digit is unchanged by `values_per_division`.
+
+```toml kp259-example:tally
+schema_version = 1
+hardware = "em"
+background = "#2a1a0c"
+
+[[layers]]
+kind = "tally"
+x = 0.05
+y = 0.2
+w = 0.9
+h = 0.6
+digits = 4
+face_color = "#f4e6c4"
+print_color = "#1c140c"
+pointer_color = "#1a3fb0"
+values_per_division = 2
+```
+
+### Score reels (`reels`)
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `color` | reel face colour | `#ffefc8` |
+| `face_color` | reel face colour; wins over `color` | `color` |
+| `number_color` | numeral colour | the stock dark brown ink (about `#140e0b`) |
+| `bezel_color` | window bezel colour | the stock dark rim (about `#281b10`) |
+| `number_font` | `"5x7"` (vector numerals) or `"8x16"` (the bundle's `font_dmd_8x16` sheet, else the kit font) | `"5x7"` |
+| `advance_ms` | 40–1000: how long one decade takes to roll | 145 |
+
+On a carry the rightmost decade rolls first and each decade to its left
+starts 22 ms later.
+
+```toml kp259-example:reels
+schema_version = 1
+hardware = "em"
+background = "#0b3025"
+
+[[layers]]
+kind = "reels"
+x = 0.1
+y = 0.25
+w = 0.8
+h = 0.5
+digits = 5
+face_color = "#fdf3dc"
+number_color = "#8a1010"
+bezel_color = "#3a2a14"
+number_font = "8x16"
+advance_ms = 220
+```
+
+### Segment displays (`seven_segment`, `alphanumeric`)
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `technology` | `led_red`, `plasma_orange`, `vfd_blue_green`, `vfd_green` | `led_red` for `seven_segment`, `plasma_orange` for `alphanumeric` |
+| `color` | custom lit colour; replaces only the preset's lit colour | the preset's lit colour |
+| `ghosting` | 0 to 0.5: brightness of an unlit segment relative to a lit one | the preset's |
+| `glow` | 0 to 1: halo around lit segments | the preset's |
+| `comma_every` | 0 (off) or 2–6: a comma after every n digits | 0 |
+| `period_after` | 0 (off) to `digits − 1`: a period after the n-th digit from the right | 0 |
+
+| Preset | Lit colour | Ghosting | Glow |
+| --- | --- | --- | --- |
+| `led_red` (red LED) | `#ff270e` | 0.065 | 0.35 |
+| `plasma_orange` (orange gas plasma) | `#ff9a27` | 0.065 | 0.35 |
+| `vfd_blue_green` (blue-green vacuum fluorescent) | `#5fffd7` | 0.12 | 0.55 |
+| `vfd_green` (green vacuum fluorescent) | `#7dff5a` | 0.12 | 0.55 |
+
+Commas and periods sit at the bottom right of their digit and glow at the
+ghosting level when off. A comma is shown only beside a digit, never on a
+blank leading cell. With `period_after = n` the n digits to the right of the
+period, and the digit before it, are always shown (zero padded). Both apply to
+numeric readouts only; a free-text `alphanumeric` message ignores them.
+
+```toml kp259-example:seven_segment
+schema_version = 1
+hardware = "dmd"
+
+[[layers]]
+kind = "seven_segment"
+x = 0.05
+y = 0.3
+w = 0.9
+h = 0.4
+digits = 7
+technology = "vfd_green"
+comma_every = 3
+```
+
+```toml kp259-example:alphanumeric
+schema_version = 1
+hardware = "dmd"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.05
+y = 0.15
+w = 0.9
+h = 0.3
+digits = 12
+text = "{score}"
+technology = "vfd_blue_green"
+ghosting = 0.08
+glow = 0.45
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.05
+y = 0.55
+w = 0.9
+h = 0.3
+digits = 12
+text = "SHOOT AGAIN"
+```
+
+### Score lamps (`score_lamps`)
+
+Before score reels, a score was shown by lighting lamps behind printed values
+on the backglass: one row per decade (1–9 × 10, 1–9 × 100, …) and optional
+lamps such as “100,000”. Declare each lamp's position and value; the engine
+lights the lamp whose value matches each digit of the score.
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `color` | lit lamp colour | `#ffd678` |
+| `unlit_color` | unlit lamp colour | `#3a2c18` |
+| `print_color` | colour of the printed value on each lamp | `#101010` |
+| `glow` | 0 to 1: halo of lit lamps; 0 = no light outside the lamp | 0.5 |
+| `text` | `"{score}"` or `"{persist:<key>}"` | the current player's score |
+| `lamps` | *required*, 1–128 lamp tables | — |
+
+Each `[[layers.lamps]]` table (or inline table in `lamps = [...]`) has:
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `x`, `y` | *required*, 0 to 1: lamp centre as a fraction of the layer box | — |
+| `value` | *required*, m × 10^k with m 1–9 and k 0–12 (1–9, 10–90, … up to 9,000,000,000,000) | — |
+| `radius` | 0.005 to 0.25, a fraction of the layer box **height** | 0.04 |
+| `label` | 1–12 printable ASCII characters printed on the lamp | the value with comma grouping, such as `100,000` |
+
+A lamp is lit when the score's digit at its decade equals its multiplier: the
+score 4,050 lights the 4,000 and 50 lamps. Digits above the highest decade
+with a lamp are ignored, so the panel rolls over. Negative scores light
+nothing. Lamps switch instantly. Lamps at the same place draw in file order,
+and the same value may appear more than once. Like the other devices, the
+layer reads the current player's score, so a per-player bank of score lamps
+follows the player up.
+
+```toml kp259-example:score_lamps
+schema_version = 1
+hardware = "em"
+background = "#120c06"
+
+[[layers]]
+kind = "score_lamps"
+x = 0.05
+y = 0.1
+w = 0.9
+h = 0.8
+color = "#ffd678"
+unlit_color = "#3a2c18"
+print_color = "#101010"
+glow = 0.6
+lamps = [
+  { x = 0.1, y = 0.75, value = 1000 },
+  { x = 0.3, y = 0.75, value = 2000 },
+  { x = 0.5, y = 0.75, value = 3000 },
+  { x = 0.1, y = 0.25, value = 100 },
+  { x = 0.3, y = 0.25, value = 200 },
+  { x = 0.5, y = 0.25, value = 300 },
+  { x = 0.85, y = 0.5, value = 10000, radius = 0.12, label = "10,000" },
+]
+```
+
 ## Choosing a generation
 
 Start from the machine whose controls and score presentation fit your game. The
