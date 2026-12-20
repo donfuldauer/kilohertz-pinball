@@ -39,6 +39,7 @@
 use super::audio::{AUDIO_BLOCK_FRAMES, AudioEngine, AudioSink, NullSink, RegisteredSound};
 use super::gpu_timer::GpuFrameTimer;
 use super::hud::{DebugViewHooks, HudFeed, HudOverlay, hud_format_supported};
+use super::pause::{GateStep, PAUSE_POLL_NS, PauseGate, PauseState};
 use super::present::{
     AppSurfaces, CarriedState, SurfacePlan, SurfaceRecovery, UnrecoveredSurface,
     count_direct_presents, role_index, table_set_accepted,
@@ -506,6 +507,15 @@ pub struct ThreadsConfig {
     /// installed on the sim loop ([`SimLoop::set_latency_trace`]).
     /// `None` (default): nothing is recorded.
     pub latency_trace: Option<SimTraceWriter>,
+    /// The pause state shared with the main thread (KP-223): while
+    /// [`PauseState::is_held`] the sim thread runs no tick (waking at least
+    /// every [`PAUSE_POLL_NS`](super::pause::PAUSE_POLL_NS)) and on resume
+    /// rebases its clock and the loop's epoch to the present, and the
+    /// audio thread renders exact silence without advancing any voice.
+    /// The render thread's menu overlay reads it through
+    /// [`MenuShare::pause`](crate::ui::MenuShare::pause). `None` (default):
+    /// never paused.
+    pub pause: Option<Arc<PauseState>>,
 }
 
 impl ThreadsConfig {
@@ -528,6 +538,7 @@ impl ThreadsConfig {
             audio: AudioConfig::default(),
             loop_profiler: None,
             latency_trace: None,
+            pause: None,
         }
     }
 
@@ -899,6 +910,16 @@ impl RunLimits {
         self.frames.is_some() || self.ticks.is_some()
     }
 
+    /// `true` when the run ends by itself: `--run-frames`, `--run-ticks`
+    /// or `--run-ms` was given (a scripted or harness run). Such a run never
+    /// pauses on focus loss (KP-223: several app windows can share one
+    /// display server without a window manager, and a stalled sim would
+    /// never meet the run's conditions); the Pause input and the menu still
+    /// pause it.
+    pub fn is_bounded(&self) -> bool {
+        self.has_conditions() || self.cap.is_some()
+    }
+
     /// `true` when there is at least one condition and every given one
     /// holds in `stats`.
     pub fn conditions_met(&self, stats: &StatsSnapshot) -> bool {
@@ -979,6 +1000,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         loop_profiler,
         latency_trace,
         timed_nudges,
+        pause,
     } = cfg;
 
     let spawn = |threads: &mut Threads, name: &'static str, f: Box<dyn FnOnce() + Send>| {
@@ -1006,11 +1028,13 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         sim_loop.set_latency_trace(t);
     }
     let (sd, st) = (Arc::clone(&shutdown), Arc::clone(&stats));
+    let sim_pause = pause.clone();
     let r = spawn(
         &mut threads,
         "sim",
         Box::new(move || {
-            sim_thread(sim_loop, now_ns, timer, loop_profiler, &sd, &st);
+            let pause = sim_pause.as_deref();
+            sim_thread(sim_loop, now_ns, timer, loop_profiler, pause, &sd, &st);
         }),
     );
     let (sd, st) = (Arc::clone(&shutdown), Arc::clone(&stats));
@@ -1026,7 +1050,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         spawn(
             &mut threads,
             "audio",
-            Box::new(move || audio_thread(audio, &sd, &st)),
+            Box::new(move || audio_thread(audio, pause.as_deref(), &sd, &st)),
         )
     });
     let sd = Arc::clone(&shutdown);
@@ -1134,7 +1158,18 @@ impl Drop for Threads {
 /// each block (the mixer's stereo on FL/FR plus the SSF channels) goes to
 /// the sink. Unpaced sinks get one block per `period`; a device sink is
 /// kept a few blocks ahead. Allocates its buffers once, before the loop.
-fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorStats) {
+/// With a `pause` state (KP-223) each block follows
+/// [`PauseState::is_held`]: held, the engine renders exact silence and
+/// advances no voice, stream or scene track ([`AudioEngine::set_paused`]);
+/// the sink keeps receiving (silent) blocks, so the device stream runs on
+/// and resumes without a gap; every block written while held records its
+/// peak ([`PauseState::record_audio_peak`]).
+fn audio_thread(
+    cfg: AudioConfig,
+    pause: Option<&PauseState>,
+    shutdown: &AtomicBool,
+    stats: &OrchestratorStats,
+) {
     let AudioConfig {
         mut haptics,
         ssf,
@@ -1172,7 +1207,12 @@ fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorSta
             if sink.paced() && !sink.wants_block() {
                 break;
             }
+            let held = pause.is_some_and(PauseState::is_held);
+            engine.set_paused(held);
             let block = engine.render_block();
+            if held && let Some(p) = pause {
+                p.record_audio_peak(super::pause::block_peak(block));
+            }
             sink.write(block, CHANNELS);
             stats
                 .audio_frames
@@ -1218,11 +1258,20 @@ pub(super) fn publish_input_overflow<S: SimStep>(
 /// wake runs its due ticks in one `run_ticks` call: that call is the
 /// scheduler batch the latency trace's stall window is bounded by
 /// ([`SimTraceWriter::begin_tick`]).
+///
+/// Pause (KP-223): each wake first reads `pause` ([`PauseGate`]). While held
+/// no tick runs, the clock is not advanced and the thread waits at most
+/// [`PAUSE_POLL_NS`] before looking again (it acknowledges the hold with
+/// [`PauseState::set_sim_held`]). On resume it rebases the clock
+/// ([`SimClock::rebase`]) and the loop's epoch ([`SimLoop::rebase_epoch_to`])
+/// to the present: no catch-up burst, no dropped ticks, the tick numbers
+/// continue, and the stats count no tick for the paused interval.
 fn sim_thread<S: SimStep>(
     mut sim_loop: SimLoop<S>,
     now_ns: fn() -> u64,
     timer: HybridTimer,
     mut loop_profiler: Option<LoopProfiler>,
+    pause: Option<&PauseState>,
     shutdown: &AtomicBool,
     stats: &OrchestratorStats,
 ) {
@@ -1230,7 +1279,31 @@ fn sim_thread<S: SimStep>(
     let mut clock = SimClock::new(start);
     sim_loop.set_epoch_ns(start);
     let stop = || shutdown.load(Ordering::Acquire);
+    let mut gate = PauseGate::new();
+    if let Some(p) = pause {
+        // A new engine (a table swap) has not acknowledged anything yet.
+        p.set_sim_held(false, sim_loop.tick());
+    }
     while !stop() {
+        if let Some(p) = pause {
+            match gate.observe(p.is_held()) {
+                GateStep::Hold => {
+                    if !p.sim_held() {
+                        p.set_sim_held(true, sim_loop.tick());
+                    }
+                    p.count_hold_wake();
+                    std::thread::park_timeout(Duration::from_nanos(PAUSE_POLL_NS));
+                    continue;
+                }
+                GateStep::Resume => {
+                    let now = now_ns();
+                    clock.rebase(now);
+                    sim_loop.rebase_epoch_to(now);
+                    p.set_sim_held(false, sim_loop.tick());
+                }
+                GateStep::Run => {}
+            }
+        }
         let dropped_before = clock.dropped_ticks();
         let due = clock.advance(now_ns());
         let newly_dropped = clock.dropped_ticks() - dropped_before;
@@ -1251,8 +1324,24 @@ fn sim_thread<S: SimStep>(
                 .sim_ticks_due
                 .store(clock.ticks_due_total(), Ordering::Relaxed);
         }
-        timer.wait_until(clock.next_due_ns(), now_ns, stop);
+        // A pause ends the wait at once (the hold is seen without waiting
+        // for the next tick to become due).
+        timer.wait_until(clock.next_due_ns(), now_ns, || {
+            stop() || pause.is_some_and(PauseState::is_held)
+        });
     }
+}
+
+/// `overlay` with the pause state the menu share carries attached (KP-223:
+/// the PAUSED banner and the resume countdown).
+fn with_pause(
+    overlay: Option<crate::ui::MenuOverlay>,
+    menu: Option<&crate::ui::MenuShare>,
+) -> Option<crate::ui::MenuOverlay> {
+    overlay.map(|mut o| {
+        o.set_pause(menu.and_then(|m| m.pause().cloned()));
+        o
+    })
 }
 
 /// What the render thread presents with.
@@ -2263,13 +2352,19 @@ fn render_thread(
     if menu.is_some() {
         match presenter.as_mut() {
             Some(Presenter::Table(ctx, s)) => {
-                if let Some(mut o) = crate::ui::menu_overlay_for(ctx, s.playfield_format()) {
+                if let Some(mut o) = with_pause(
+                    crate::ui::menu_overlay_for(ctx, s.playfield_format()),
+                    menu.as_ref(),
+                ) {
                     o.attach_table(table.clone());
                     s.set_menu_overlay(o);
                 }
             }
             Some(Presenter::Debug(ctx, set)) => {
-                debug_menu = crate::ui::menu_overlay_for(ctx, debug_playfield_format(set));
+                debug_menu = with_pause(
+                    crate::ui::menu_overlay_for(ctx, debug_playfield_format(set)),
+                    menu.as_ref(),
+                );
             }
             None => {}
         }
@@ -2370,8 +2465,10 @@ fn render_thread(
                     match &mut np {
                         Presenter::Table(ctx, s) => {
                             if menu.is_some()
-                                && let Some(mut o) =
-                                    crate::ui::menu_overlay_for(ctx, s.playfield_format())
+                                && let Some(mut o) = with_pause(
+                                    crate::ui::menu_overlay_for(ctx, s.playfield_format()),
+                                    menu.as_ref(),
+                                )
                             {
                                 o.attach_table(table.clone());
                                 s.set_menu_overlay(o);
@@ -2393,8 +2490,10 @@ fn render_thread(
                             debug_hooks =
                                 render_debug_hooks(ctx, set, &mut present_profiler, hud.is_some());
                             if menu.is_some() {
-                                debug_menu =
-                                    crate::ui::menu_overlay_for(ctx, debug_playfield_format(set));
+                                debug_menu = with_pause(
+                                    crate::ui::menu_overlay_for(ctx, debug_playfield_format(set)),
+                                    menu.as_ref(),
+                                );
                                 if let (Some(m), Some(state)) =
                                     (debug_menu.as_mut(), last_menu.clone())
                                 {
@@ -2787,6 +2886,24 @@ mod tests {
         ] {
             let e = RunLimits::from_args(&args(bad)).unwrap_err();
             assert!(e.starts_with(bad[0]), "{bad:?}: {e}");
+        }
+    }
+
+    /// KP-223 fix: every run with `--run-frames`, `--run-ticks` or
+    /// `--run-ms` is bounded (focus loss never pauses it); a plain run is
+    /// not.
+    #[test]
+    fn bounded_runs_are_the_scripted_ones() {
+        assert!(!RunLimits::default().is_bounded());
+        for flags in [
+            &["--run-frames", "3"][..],
+            &["--run-ticks", "200"],
+            &["--run-ms", "600000"],
+        ] {
+            assert!(
+                RunLimits::from_args(&args(flags)).unwrap().is_bounded(),
+                "{flags:?}"
+            );
         }
     }
 

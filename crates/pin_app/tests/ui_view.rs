@@ -224,6 +224,16 @@ fn layout_inside(size: [u32; 2], ppp: f32) {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
+            // KP-223: the Game tab shows the pause settings.
+            Panel::Game => {
+                for t in [
+                    "Pause when the menu opens",
+                    "Pause on focus loss",
+                    "Resume countdown (s)",
+                ] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
             // KP-237 (#534) enables the Graphics panel: the trail rows.
             Panel::Graphics => {
                 for t in ["Ball trails", "Trail length (ms)", "Trail colour"] {

@@ -120,6 +120,11 @@ jobs:
           KP_GREYBOX_BUNDLE: target/greybox
         run: scripts/windowed/kp259_score_devices.sh target/windowed_kp259
 
+      - name: Windowed pause run (KP-223, Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: scripts/windowed/kp223_pause.sh target/windowed
+
       - name: Summary
         if: always()
         shell: bash

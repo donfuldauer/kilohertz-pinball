@@ -20,18 +20,149 @@
 //! Pointer input is not forwarded to egui: the menu is driven by the
 //! keyboard and controller through [`MenuInput`](super::MenuInput) on the
 //! main thread, and the render thread only shows the state it receives.
+//!
+//! Pause (KP-223): with the app's pause state attached
+//! ([`MenuFrames::set_pause`], [`MenuOverlay::set_pause`]) a paused game
+//! gets a PAUSED banner centred over the playfield
+//! ([`pause_banner_rect_px`]), and a running resume countdown its seconds
+//! below the word ([`PauseBanner`]); an open menu is drawn on top of it.
+//! The table and displays below hold their last frame because the paused
+//! simulation publishes no new snapshot; the cameras and the menu stay
+//! live.
 
 use super::menu::MenuState;
 use super::view::MenuView;
+use crate::orchestrator::pause::PauseState;
 use pin_render::gpu::{SurfaceFrameHooks, wgpu};
 use pin_render::topology::SurfaceRole;
 use pin_render::ui::{
     OverlayFrame, OverlayPainter, effective_pixels_per_point, egui, overlay_style, raw_input,
 };
+use std::sync::Arc;
 
 /// Pixels per point the overlay is laid out at (the render thread does not
 /// know the display's content scale; 1 matches the HUD).
 pub const MENU_PIXELS_PER_POINT: f32 = 1.0;
+
+/// The pause banner's text.
+pub const PAUSED_TEXT: &str = "PAUSED";
+/// Widest pause banner, points.
+pub const PAUSE_BANNER_MAX_WIDTH: f32 = 480.0;
+/// Pause banner width as a fraction of the target width (capped at
+/// [`PAUSE_BANNER_MAX_WIDTH`]).
+pub const PAUSE_BANNER_WIDTH_FRACTION: f32 = 0.6;
+/// Pause banner height without a countdown, points.
+pub const PAUSE_BANNER_HEIGHT: f32 = 110.0;
+/// Pause banner height with a countdown line, points.
+pub const PAUSE_BANNER_COUNTDOWN_HEIGHT: f32 = 190.0;
+/// Pause banner fill (dark, mostly opaque).
+pub const PAUSE_BANNER_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(6, 8, 12, 220);
+/// Colour of the word PAUSED.
+pub const PAUSE_TEXT_COLOR: egui::Color32 = egui::Color32::WHITE;
+/// Colour of the countdown line.
+pub const PAUSE_COUNTDOWN_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 196, 64);
+
+/// What the pause banner shows.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PauseBanner {
+    /// The game is paused.
+    Paused,
+    /// The game resumes after this many whole seconds.
+    Countdown(u8),
+}
+
+impl PauseBanner {
+    /// The banner of `pause` now (`None`: running, nothing to show).
+    #[must_use]
+    pub fn of(pause: &PauseState) -> Option<PauseBanner> {
+        match pause.countdown_remaining_s() {
+            Some(s) => Some(PauseBanner::Countdown(s)),
+            None => pause.is_paused().then_some(PauseBanner::Paused),
+        }
+    }
+
+    /// The countdown line ("Resuming in 2"), `None` for a plain pause.
+    #[must_use]
+    pub fn countdown_text(self) -> Option<String> {
+        match self {
+            PauseBanner::Paused => None,
+            PauseBanner::Countdown(s) => Some(format!("Resuming in {s}")),
+        }
+    }
+}
+
+/// The pause banner in points on a `screen` of points: centred,
+/// [`PAUSE_BANNER_WIDTH_FRACTION`] of its width (at most
+/// [`PAUSE_BANNER_MAX_WIDTH`]), [`PAUSE_BANNER_HEIGHT`] high
+/// ([`PAUSE_BANNER_COUNTDOWN_HEIGHT`] with a countdown), never taller than
+/// the screen.
+#[must_use]
+pub fn pause_banner_rect(screen: egui::Rect, countdown: bool) -> egui::Rect {
+    let w = (screen.width() * PAUSE_BANNER_WIDTH_FRACTION).min(PAUSE_BANNER_MAX_WIDTH);
+    let h = if countdown {
+        PAUSE_BANNER_COUNTDOWN_HEIGHT
+    } else {
+        PAUSE_BANNER_HEIGHT
+    }
+    .min(screen.height());
+    egui::Rect::from_center_size(screen.center(), egui::vec2(w.max(0.0), h.max(0.0)))
+}
+
+/// [`pause_banner_rect`] in pixels `[x0, y0, x1, y1]` for a target of
+/// `size_px` laid out at `pixels_per_point` (outward-rounded, clamped to
+/// the target).
+#[must_use]
+pub fn pause_banner_rect_px(size_px: [u32; 2], pixels_per_point: f32, countdown: bool) -> [u32; 4] {
+    let ppp = if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+        pixels_per_point
+    } else {
+        1.0
+    };
+    let screen = egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(size_px[0] as f32 / ppp, size_px[1] as f32 / ppp),
+    );
+    let r = pause_banner_rect(screen, countdown);
+    let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+    [
+        clamp((r.min.x * ppp).floor(), size_px[0]),
+        clamp((r.min.y * ppp).floor(), size_px[1]),
+        clamp((r.max.x * ppp).ceil(), size_px[0]),
+        clamp((r.max.y * ppp).ceil(), size_px[1]),
+    ]
+}
+
+/// Paints `banner` into the root `ui` of a pass (below anything drawn
+/// later, such as the menu).
+fn paint_pause_banner(ui: &egui::Ui, banner: PauseBanner) {
+    let countdown = banner.countdown_text();
+    let rect = pause_banner_rect(ui.ctx().content_rect(), countdown.is_some());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::CornerRadius::same(8), PAUSE_BANNER_FILL);
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(8),
+        egui::Stroke::new(2.0, PAUSE_TEXT_COLOR),
+        egui::StrokeKind::Inside,
+    );
+    let word_y = rect.min.y + PAUSE_BANNER_HEIGHT * 0.5;
+    painter.text(
+        egui::pos2(rect.center().x, word_y),
+        egui::Align2::CENTER_CENTER,
+        PAUSED_TEXT,
+        egui::FontId::proportional(64.0),
+        PAUSE_TEXT_COLOR,
+    );
+    if let Some(text) = countdown {
+        painter.text(
+            egui::pos2(rect.center().x, rect.min.y + PAUSE_BANNER_HEIGHT + 30.0),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(40.0),
+            PAUSE_COUNTDOWN_COLOR,
+        );
+    }
+}
 
 /// The GPU-free half of the overlay: the shown state and the egui context.
 pub struct MenuFrames {
@@ -39,6 +170,7 @@ pub struct MenuFrames {
     view: MenuView,
     state: Option<MenuState>,
     frames: u64,
+    pause: Option<Arc<PauseState>>,
 }
 
 impl std::fmt::Debug for MenuFrames {
@@ -67,7 +199,28 @@ impl MenuFrames {
             view: MenuView::new(),
             state: None,
             frames: 0,
+            pause: None,
         }
+    }
+
+    /// Attaches the app's pause state (KP-223): from the next frame on a
+    /// paused game shows the PAUSED banner ([`PauseBanner`]). `None`
+    /// detaches it.
+    pub fn set_pause(&mut self, pause: Option<Arc<PauseState>>) {
+        self.pause = pause;
+    }
+
+    /// The pause banner shown now (`None`: no pause state, or running).
+    #[must_use]
+    pub fn pause_banner(&self) -> Option<PauseBanner> {
+        self.pause.as_deref().and_then(PauseBanner::of)
+    }
+
+    /// Whether a frame has anything to draw: an open menu or a pause
+    /// banner.
+    #[must_use]
+    pub fn shows_anything(&self) -> bool {
+        self.is_open() || self.pause_banner().is_some()
     }
 
     /// Shows `state` from the next frame on.
@@ -93,21 +246,33 @@ impl MenuFrames {
         self.frames
     }
 
-    /// One tessellated menu frame for a target of `size_px`, or `None` when
-    /// the menu is closed (or the target is empty). The frame is laid out at
+    /// One tessellated overlay frame for a target of `size_px`, or `None`
+    /// when there is nothing to show (menu closed and no pause banner) or
+    /// the target is empty. The frame is laid out at
     /// [`effective_pixels_per_point`]`(`[`MENU_PIXELS_PER_POINT`]`, ui_scale)`
     /// with the shown state's `ui_scale` (applied live), so its panel is
-    /// `menu_panel_rect_px(size_px, that ppp)`. The inputs the widgets
-    /// produce are dropped: the main thread owns the menu (no pointer input
-    /// reaches this context).
+    /// `menu_panel_rect_px(size_px, that ppp)` and the pause banner
+    /// [`pause_banner_rect_px`]`(size_px, that ppp, countdown)`. The
+    /// banner is painted first, the open menu over it. The inputs the
+    /// widgets produce are dropped: the main thread owns the menu (no
+    /// pointer input reaches this context).
     pub fn frame(&mut self, size_px: [u32; 2]) -> Option<OverlayFrame> {
-        if !self.is_open() || size_px[0] == 0 || size_px[1] == 0 {
+        let banner = self.pause_banner();
+        if (!self.is_open() && banner.is_none()) || size_px[0] == 0 || size_px[1] == 0 {
             return None;
         }
-        let state = self.state.as_mut()?;
-        let ppp = effective_pixels_per_point(MENU_PIXELS_PER_POINT, state.config().ui_scale);
+        let scale = self.state.as_ref().map_or(1.0, |s| s.config().ui_scale);
+        let ppp = effective_pixels_per_point(MENU_PIXELS_PER_POINT, scale);
         let raw = raw_input(size_px, ppp, Vec::new(), None);
-        let (out, _inputs) = self.view.run_frame(&self.ctx, raw, state);
+        let (view, state) = (&mut self.view, &mut self.state);
+        let out = self.ctx.run_ui(raw, |ui| {
+            if let Some(b) = banner {
+                paint_pause_banner(ui, b);
+            }
+            if let Some(state) = state.as_mut() {
+                let _inputs = view.show(ui, state);
+            }
+        });
         self.frames += 1;
         Some(OverlayFrame::new(&self.ctx, out))
     }
@@ -156,6 +321,11 @@ impl MenuOverlay {
         self.frames.set_state(state);
     }
 
+    /// Attaches the app's pause state ([`MenuFrames::set_pause`], KP-223).
+    pub fn set_pause(&mut self, pause: Option<Arc<PauseState>>) {
+        self.frames.set_pause(pause);
+    }
+
     pub(crate) fn attach_table(
         &mut self,
         table: Option<std::sync::Arc<crate::orchestrator::TableVisuals>>,
@@ -163,10 +333,13 @@ impl MenuOverlay {
         self.frames.view.table = table;
     }
 
-    /// Whether the shown state is an open menu.
+    /// Whether the overlay has something to paint: the shown state is an
+    /// open menu, or the game is paused (the PAUSED banner, KP-223). The
+    /// presenters paint the overlay only then, so frames of a running game
+    /// with a closed menu are unchanged.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.frames.is_open()
+        self.frames.shows_anything()
     }
 
     /// Frames painted so far.
@@ -175,10 +348,11 @@ impl MenuOverlay {
         self.paints
     }
 
-    /// Records the menu over `target` (`size` pixels, this overlay's
-    /// format) into `encoder` when the menu is open; returns whether it
-    /// painted. A closed menu records nothing. Submit `encoder` before the
-    /// next paint.
+    /// Records the menu (and the pause banner) over `target` (`size`
+    /// pixels, this overlay's format) into `encoder` when there is
+    /// something to show ([`is_open`](Self::is_open)); returns whether it
+    /// painted. A closed menu of a running game records nothing. Submit
+    /// `encoder` before the next paint.
     pub fn paint(
         &mut self,
         queue: &wgpu::Queue,

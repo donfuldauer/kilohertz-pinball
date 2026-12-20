@@ -48,7 +48,8 @@ use std::path::{Path, PathBuf};
 pub const MENU_TOGGLE_SCANCODE: u32 = 41;
 
 /// Gamepad button that toggles the menu: the controller's Guide / home
-/// button (`Start` and `Back` are cabinet inputs in the built-in profiles).
+/// button (`Start` is a cabinet input in the built-in profiles and `Back`
+/// is the Pause host action, KP-223).
 pub const MENU_TOGGLE_BUTTON: GamepadButton = GamepadButton::Guide;
 
 /// Whether a key press with this SDL scancode toggles the menu.
@@ -67,9 +68,9 @@ pub fn is_menu_toggle_button(button: GamepadButton) -> bool {
 pub const MENU_RESCAN_SCANCODE: u32 = 21;
 
 /// Gamepad button that asks for a table rescan ([`MenuInput::Rescan`])
-/// while the menu is open: D-pad down, which no shipped gamepad profile
-/// binds and which is not a camera button (uses D-pad
-/// left/right).
+/// while the menu is open: D-pad down, which is not a camera button (uses
+/// D-pad left/right). While the menu is closed it is the gamepad tilt
+/// (KP-223, `platform::keymap::TILT_BUTTON`).
 pub const MENU_RESCAN_BUTTON: GamepadButton = GamepadButton::DpadDown;
 
 /// Whether a key press with this SDL scancode asks for a rescan while the
@@ -93,13 +94,21 @@ pub enum Panel {
     Display,
     /// Input setup.
     Input,
+    /// Game modes and player options (KP-223: the pause settings).
+    Game,
     /// Graphics options (#534 KP-237: the ball trails).
     Graphics,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 4] = [Panel::Tables, Panel::Display, Panel::Input, Panel::Graphics];
+    pub const ALL: [Panel; 5] = [
+        Panel::Tables,
+        Panel::Display,
+        Panel::Input,
+        Panel::Game,
+        Panel::Graphics,
+    ];
 
     /// Number of panels.
     pub const COUNT: usize = Panel::ALL.len();
@@ -110,6 +119,7 @@ impl Panel {
             Panel::Tables => "Tables",
             Panel::Display => "Display",
             Panel::Input => "Input",
+            Panel::Game => "Game",
             Panel::Graphics => "Graphics",
         }
     }
@@ -119,7 +129,8 @@ impl Panel {
             Panel::Tables => 0,
             Panel::Display => 1,
             Panel::Input => 2,
-            Panel::Graphics => 3,
+            Panel::Game => 3,
+            Panel::Graphics => 4,
         }
     }
 
@@ -221,6 +232,15 @@ pub enum SettingRow {
     TrailsColor,
     /// Ball trail fade towards the oldest point.
     TrailsFade,
+    /// [`GameConfig::pause_on_menu`](super::config::GameConfig): opening the
+    /// menu pauses the game (KP-223; applied live).
+    PauseOnMenu,
+    /// [`GameConfig::pause_on_focus_loss`](super::config::GameConfig):
+    /// losing focus or minimising pauses (KP-223; applied live).
+    PauseOnFocusLoss,
+    /// [`GameConfig::resume_countdown_s`](super::config::GameConfig): the
+    /// resume countdown, 0..=3 s in whole seconds (KP-223; next resume).
+    ResumeCountdown,
 }
 
 /// Numeric range and step of a slider row.
@@ -272,6 +292,13 @@ impl SettingRow {
         SettingRow::Wireframe,
     ];
 
+    /// Rows of the game panel, in order (menu rows `1..`; KP-223).
+    pub const GAME: [SettingRow; 3] = [
+        SettingRow::PauseOnMenu,
+        SettingRow::PauseOnFocusLoss,
+        SettingRow::ResumeCountdown,
+    ];
+
     /// Row label.
     pub const fn label(self) -> &'static str {
         match self {
@@ -314,6 +341,9 @@ impl SettingRow {
             SettingRow::TrailsOpacity => "Trail opacity",
             SettingRow::TrailsColor => "Trail colour",
             SettingRow::TrailsFade => "Trail fade",
+            SettingRow::PauseOnMenu => "Pause when the menu opens",
+            SettingRow::PauseOnFocusLoss => "Pause on focus loss",
+            SettingRow::ResumeCountdown => "Resume countdown (s)",
         }
     }
 
@@ -371,6 +401,11 @@ impl SettingRow {
                 50.0,
             ),
             SettingRow::TrailsOpacity | SettingRow::TrailsFade => r(0.0, 1.0, 0.05),
+            SettingRow::ResumeCountdown => r(
+                0.0,
+                f64::from(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S),
+                1.0,
+            ),
             _ => None,
         }
     }
@@ -402,6 +437,7 @@ impl SettingRow {
             SettingRow::TrailsLength => c.graphics.trails.length_ms.into(),
             SettingRow::TrailsOpacity => c.graphics.trails.opacity.into(),
             SettingRow::TrailsFade => c.graphics.trails.fade.into(),
+            SettingRow::ResumeCountdown => c.game.resume_countdown_s.into(),
             _ => return None,
         })
     }
@@ -458,6 +494,17 @@ impl SettingRow {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
             SettingRow::DecodedAudioBudget => format!("{} MiB", c.audio.decoded_budget_mib),
+            SettingRow::PauseOnMenu => if c.game.pause_on_menu { "On" } else { "Off" }.to_owned(),
+            SettingRow::PauseOnFocusLoss => if c.game.pause_on_focus_loss {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            SettingRow::ResumeCountdown => match c.game.resume_countdown_s {
+                0 => "Off".to_owned(),
+                s => format!("{s} s"),
+            },
             SettingRow::UiScale => format!("{:.2}x", c.ui_scale),
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 format!("{:.0} %", self.number(c).unwrap_or(0.0) * 100.0)
@@ -556,6 +603,12 @@ pub enum SettingChange {
     TrailsColor(TrailsColor),
     /// Ball trail fade (clamped to 0..=1; non-finite → the default).
     TrailsFade(f32),
+    /// Pause when the menu opens on/off (KP-223).
+    PauseOnMenu(bool),
+    /// Pause on focus loss or minimise on/off (KP-223).
+    PauseOnFocusLoss(bool),
+    /// Resume countdown, whole seconds (clamped to 0..=3; KP-223).
+    ResumeCountdown(u8),
 }
 
 /// The colours the Trail colour row cycles through after the ball's own
@@ -627,6 +680,10 @@ impl SettingChange {
             SettingRow::TrailsLength => SettingChange::TrailsLength(value.round() as u32),
             SettingRow::TrailsOpacity => SettingChange::TrailsOpacity(v),
             SettingRow::TrailsFade => SettingChange::TrailsFade(v),
+            SettingRow::ResumeCountdown => {
+                // Saturating cast; NaN → 0 (clamped to 0..=3 on apply).
+                SettingChange::ResumeCountdown(value.round() as u8)
+            }
             _ => return None,
         })
     }
@@ -675,9 +732,12 @@ pub enum MenuInput {
 /// [`MenuState::drain_commands`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
-    /// The menu opened (pause the game; cabinet inputs now drive the menu).
+    /// The menu opened: cabinet inputs now drive the menu, and the game
+    /// pauses when `[game] pause_on_menu` is on (KP-223,
+    /// [`MenuController`](super::MenuController)).
     MenuOpened,
-    /// The menu closed (resume).
+    /// The menu closed: the menu's pause reason clears (the game resumes
+    /// unless another reason holds it).
     MenuClosed,
     /// Load this table bundle; report back with
     /// [`MenuState::report_load_result`].
@@ -1365,7 +1425,7 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input | Panel::Graphics => {
+            Panel::Display | Panel::Input | Panel::Game | Panel::Graphics => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1493,6 +1553,12 @@ impl MenuState {
                         c.graphics.trails.color,
                         dir,
                     ))),
+                    SettingRow::PauseOnMenu => {
+                        Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu))
+                    }
+                    SettingRow::PauseOnFocusLoss => {
+                        Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
+                    }
                     _ => None,
                 }
             };
@@ -1627,6 +1693,12 @@ impl MenuState {
             SettingChange::TrailsColor(k) => c.graphics.trails.color = k,
             SettingChange::TrailsFade(v) => {
                 c.graphics.trails.fade = clamp(v, SettingRow::TrailsFade);
+            }
+            SettingChange::PauseOnMenu(on) => c.game.pause_on_menu = on,
+            SettingChange::PauseOnFocusLoss(on) => c.game.pause_on_focus_loss = on,
+            SettingChange::ResumeCountdown(s) => {
+                c.game.resume_countdown_s =
+                    s.min(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S);
             }
         }
         let extra = std::mem::take(&mut self.config.extra);
