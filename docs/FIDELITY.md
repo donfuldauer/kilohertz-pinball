@@ -1157,6 +1157,18 @@ idle machine it dropped none. The limit is unchanged.
 The workspace format check cannot run natively: the command line
 exceeds the Windows length limit. It ran in WSL.
 
+> **Correction, 2026-12-20.** The line above that
+> says the GPU tests ran on the RTX 4070 is wrong for the test suite.
+> With `PIN_REQUIRE_GPU=1` the test harness forces the fallback adapter,
+> so every native GPU test pass in this document before commit
+> `920a0de9` ran on Windows' software renderer ("Microsoft Basic Render
+> Driver"), not on the card. The frame-time measurements
+> (`scripts/windows_gpu/run.py`), the windowed runs
+> (`scripts/windowed/run.ps1`) and the before and after captures did use
+> the RTX 4070: those scripts clear the setting or check the adapter. A
+> test pass on the card needs `PIN_FORCE_FALLBACK_ADAPTER=0`. The first
+> such pass is in [the third batch](#the-third-batch).
+
 ### Seen on hardware
 
 At `7022f7aa`. DX12 on the RTX 4070, presenting to a 1280 by 720
@@ -1203,3 +1215,507 @@ lamps.
 
 Still open: an independent verification, and a native Windows driver
 for the windowed latency test, which depends on Xvfb and X tools.
+
+## The third batch
+
+The third batch closed the items the hardware inspection left open
+(Windows input and sound timing, a native Windows driver for the
+windowed test), tested the physics candidates that were still on paper,
+made the one-way gates real, added the render work the second batch
+had not reached, made every table look like its own, and then ran the
+whole suite on the RTX 4070 for the first time. Evidence is in
+`target/fidelity-batch3/`, one folder per track (`phys`, `win`,
+`winports`, `r1`, `r2`, `deep_current`, `linux`, `look`, `look_after`,
+`glfix`, `final`). The base is `7022f7aa`; the merge of main's
+`9dd1bf5d` is the last step.
+
+### Physics, part 3: gates, spinner, air drag
+
+Three candidates were checked against mechanics worked out on paper
+(`phys/report.md`).
+
+| Candidate | Paper prediction | Measured | Decision |
+| --- | --- | --- | --- |
+| Passive one-way gate | Ball keeps 0.9670 of its speed at the first impact; flap 69.65·v rad/s; blocked side rebounds 0.60 with the flap still | 0.9670 at 0.5, 1 and 2 m/s; 70.0·v (0.5%); blocked rebound 0.5991 to 0.6000 with the flap angle exactly 0 | Implemented. |
+| Spinner | Ball keeps 0.9798; flap 56.42·v rad/s; closed-form spin-down | 0.9799; 55.9·v; angular speed within c·dt (0.013 to 0.043 rad/s); rotation to stop within 0.02 to 0.28% | Not changed. |
+| Air drag, plastic ball | k = 6.73e-3 /m; ½·k·v²·t² over a flight | 2,981 table flights, 459 of them plastic: drag below integration error in 456; three short fast flights exceed it by at most 0.16 mm | Not implemented. |
+
+**The passive gate** is a steel wire flap (sides 30 mm, bottom 40 mm,
+wire 1.6 mm, inertia 8.52e-7 kg·m², hinge friction 6 rad/s², stops at 0
+and 100°). Angular momentum about the hinge in zero gravity balances to
+7.8e-7 to 8.5e-7 relative error. A free swing against an f64 RK4
+reference has error 3.040e-3, 1.523e-3 and 7.620e-4 rad at 1, 0.5 and
+0.25 ms steps, so it is first order. Allocation per tick is zero over
+3,000 ticks with four balls and two gates, and ten runs are
+bit-identical.
+
+**The spinner** already matched its own torque model. Time to fall below
+c·dt from 20, 60, 120 and 250 rad/s is 0.295, 0.734, 1.194 and 1.833 s,
+against 0.295, 0.735, 1.194 and 1.833 s in closed form. It is left
+alone because the inertia (8e-7 kg·m², lighter than the 2.5e-6 of a
+1.5 mm steel plate of the visual style) and the bearing torque have not
+been measured, and a change would move every Apex Circuit left-orbit
+shot without a measurement to check against.
+
+**Air drag** on the plastic ball is an extra rolling resistance of
+6.9e-4·v² and moves a flight less than the solver's own integration
+error in 99.3% of the 459 plastic flights. The longest flight had 0.71
+mm of drag against 1.81 mm of integration error. Drag grows as t² and
+the error as t, so a flight longer than about 0.4 s would tip it; the
+shipped tables have none. Implementing it would move every plastic-ball
+reference with nothing to check it against.
+
+### The one-way gates in play
+
+Before this batch every `gate` on every shipped table (Apex Circuit,
+Feature Lab and Deep Current have one each) was a wall that the coil
+switched off. Unpowered it was solid both ways: no ball passed in either
+direction at 0.5, 1 or 2 m/s. Now each is the simulated flap of the
+passive gate, and the coil lifts it. The coil drives it to the open stop
+in 20 ms and holds it there; on release it falls back and the switch
+opens 92 ms later. The table rules are unchanged. Deep Current's
+`angle_deg` was flipped from 90 to 270 so the unpowered flap blocks
+shots from the flippers and the coil is still what lets them in.
+
+Ratios are against the contact speed:
+
+| Table, side | Before | After |
+| --- | --- | --- |
+| Apex Circuit, up the orbit (free) | blocked, rebound 0.21 / 0.24 / 0.25 | passes at 0.57 / 0.84 / 0.93; flap maximum 54° / 100° / 100°; switch closed 597 / 167 / 92 ms |
+| Apex Circuit, from the top (blocked) | blocked, 0.10 / 0.22 / 0.24 | blocked, rebound 0.58 / 0.60 / 0.60; flap stays at 0° |
+| Feature Lab, out of the lane (free) | blocked, 0.17 / 0.23 / 0.25 | passes at 0.70 / 0.88 / 0.93; flap 63° / 100° / 100° |
+| Feature Lab, into the lane (blocked) | blocked, 0.17 / 0.23 / 0.25 | blocked, 0.57 / 0.59 / 0.60 |
+| Deep Current, from the mouth (free) | blocked, 0.55 / 0.59 / 0.60 | passes at 0.88 / 0.92 / 0.94; flap 67° / 100° / 100° |
+| Deep Current, from the flippers (blocked) | blocked, 0.61 / 0.59 / 0.60 | blocked, 0.60 / 0.60 / 0.60 |
+
+A flap within 0.02 rad of shut, opening slower than 2 rad/s, with the
+coil off, is pinned by a ball pushing it shut. Before that a ball at
+2 m/s from the blocked side stopped dead against a flap hanging 9° open
+on the slope.
+
+The renderer first still drew the gate from the coil flag, which ignores
+a ball swinging the flap and the 20 ms pull-in. It now poses the gate
+from the simulated flap angle about its own pin (`c3e298f2`), and the
+hem stays on the flap plane across 0 to 100°. The sim state, the replay
+hash and the recordings did not change from that.
+
+What moved: the pinned table manifests (each gate's `table.toml` grew by
+27 bytes; the glb and every collider node are unchanged, with a switch
+proof against the parent), the Feature Lab launch-gate probe (it started
+16 mm from the gate and was struck by the lifting flap; it now starts
+40 ms after the press, threshold unchanged), the recordings of Apex
+Circuit and Feature Lab (16 bytes each, the table hash, except the
+Feature Lab bot recording, whose inputs changed from 1,468 to 1,300
+bytes) and 13 pin_web golden files, in which only the extension hash and
+`fnv` changed and the state hash did not. A lone steel ball's 4 s path
+keeps its digest, `0x03a908c0eaab085b`, with and without an untouched
+gate on the table.
+
+### Deep Current
+
+The table was already failing the soak before the gates changed. The
+failures, reproduced exactly at the soak tick, were all table geometry
+and none was physics (`deep_current/report.md`):
+
+- **Stuck on the bell roof.** The back of the diving bell was a 66 mm
+  flat face square to the slope, facing up-table. A ball dropping on it
+  sat in exact static balance (157 of 220 stuck findings). A real steel
+  ball would also stay.
+- **Stuck on the sonar tower.** A ball resting on the tower's up-table
+  face closes no switch, because only the front face scores, and the
+  rules had no ball search (63 of 220). The finding named `posts[5]`
+  because the monitor listed only layout features; it now names the
+  tower and the disc.
+- **Endless balls at expert.** The only drain was the 31.3 mm gap
+  between the flippers, shielded by the bell, with no outlanes. Median
+  ball time at expert was 168.5 s against 18.5 s on Apex Circuit and
+  18.7 s on Feature Lab, and 136 of 200 games had an endless ball.
+
+Changes, in order:
+
+1. The bell roof is one 18.4° slope. A symmetric peak balanced a ball
+   on its ridge, so a single slope was used. Rules gained a ball search:
+   with no playfield switch closing, the rules wait 6,000 ms, then
+   pulse the tower's advance coil for 20 ms every 2,000 ms. Cabinet
+   switches do not reset the timer, so a bot pressing Launch cannot
+   hold it off. Novice soak: 11 stuck to 0.
+2. Outlanes, with dividers, caps and wall bumps. About 29 variants were
+   tried. One with the right divider beside a post trapped 72 balls and
+   was dropped.
+3. The bell is open for 10 s at ball start from ball two until the first
+   dive, and each dive turns the tower one face. With outlanes alone,
+   64% to 84% of balls had no scoring switch.
+4. The chamber bats go from 73 to 65 mm, because the lower deck can
+   drain only through the far cup and more dives lengthened the expert
+   tail.
+
+| 200 games, seed 1 | Novice | Standard | Expert |
+| --- | --- | --- | --- |
+| Before: stuck / endless / long | 11 / 0 / 0 | 23 / 1 / 1 | 78 / 136 / 13 |
+| Before: median ball time | 18.6 s | 32.6 s | 168.5 s |
+| After: stuck / endless / long | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| After: median ball time | 16.3 s | 21.2 s | 34.0 s |
+| After: median score | 80,500 | 147,500 | 270,000 |
+
+Coverage is complete at every skill, and the median game at standard
+skill is 87.1 s. Expert balls over 200 s: 2 of 600 (9 with outlanes
+only, 12 with 73 mm bats and the dive rule). Deep Current is now part of
+the gate soak matrix, which had only built and photographed it. The
+replay route was re-derived after the outlanes and again after the bat
+change (the lower shot moved from 3,940 to 3,949 ticks, because at 3,940
+the ball reached the lip with 42,500 points instead of 45,000); route
+pins only, thresholds unchanged.
+
+### Windows: timing, scheduling, sound
+
+The hardware inspection of the second batch left Windows key stamps and
+sound timing open. Evidence is in `win/report.md` and the commit bodies.
+
+**Key timestamps.** The windowing library now reads Windows keys through
+Raw Input (`aff5e2ff`). Before and after on the same binary, 60 s per
+run on the grey box (the "before" runs set `SDL_WINDOWS_RAW_KEYBOARD=0`,
+which gives the old message-time stamp):
+
+| Run | Presses | Forwarding p50 | p99 | Max | Presses over 10 ms | Three-frame presses | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Before, Low | 152 | 2.488 ms | 15.598 ms | 16.436 ms | 47 | 13 | fail |
+| Before, Medium | 156 | 3.022 ms | 14.877 ms | 15.218 ms | 53 | 21 | fail |
+| Before, High | 147 | 2.749 ms | 15.243 ms | 15.533 ms | 59 | 17 | fail |
+| After, Low | 145 | 0.146 ms | 0.549 ms | 1.190 ms | 0 | 0 | pass |
+| After, Medium | 145 | 0.149 ms | 0.685 ms | 1.186 ms | 0 | 0 | pass |
+| After, High | 145 | 0.147 ms | 0.454 ms | 0.508 ms | 0 | 0 | pass |
+
+A test sends 40 `SendInput` events to a real window: after the change
+p50 is 0.18 ms and the maximum 0.50 ms; with the hint disabled it fails
+at 5.58 ms and 13.70 ms. The windowed latency harness now runs natively
+on the Windows desktop (`run.ps1`), so the second batch's "still open"
+item is closed.
+
+**Dropped ticks.** The 4 to 9 dropped ticks per 60 s in the raw-input
+runs were not caused by Raw Input: none lined up with a key event.
+They were CPU contention, with the sim thread at normal priority waiting
+more than a scheduler quantum after its timer fired. With three cargo
+builds loading the machine, five paired runs dropped 8,284, 35,674,
+14,695, 31,404 and 38,569 ticks at the default priority and 0, 0, 0, 0
+and 0 with the input and sim threads at time-critical priority (audio
+on the Pro Audio class). Sim wake lateness max fell from 88-365 ms to
+1.0-2.3 ms. The multimedia scheduler class was tried for the sim and
+input threads and rejected: under saturation it demoted them for about
+2 ms of every 10 ms and cost 80 to 82 dropped ticks per run.
+`KP_REALTIME_THREADS=0` restores the defaults.
+
+**Sound.** The app now reports the output device, stream and buffer
+sizes. The audio thread kept the stream about 1,024 frames ahead (21 ms
+in front of every block, plus the device's 10 ms buffer) and slept in
+5 ms parks that last about 10.5 ms on Windows. It now feeds the stream
+just in time before each device pull, with a 4 ms lead and a warm-up
+period, and the block is 240 frames (5 ms). Command to output, measured
+over 60 s windowed runs under the same load:
+
+| Configuration | p50 | Max | Underruns |
+| --- | --- | --- | --- |
+| Before (block 256, 1,024-frame queue) | 38.00 to 39.00 ms | 46.38 to 51.51 ms | 2 at Medium |
+| Lead 2 ms | 17.25 to 17.75 ms | 22.3 to 32.2 ms | 3 in 13 runs |
+| Lead 3 ms | 18.25 to 18.75 ms | 23.3 to 26.4 ms | 1 in 9 runs |
+| Lead 4 ms with warm-up (kept) | 19.50 to 20.00 ms | 24.06 to 32.67 ms | 0 in 9 runs |
+
+Unloaded, the kept setting gives p50 19.75 to 20.25 ms and maximum 24.87
+to 28.44 ms with no underruns. The floor is the device: a 10 ms buffer
+and a pull every 10 ms, about 15.5 ms plus the lead for the median; 4 ms
+is the smallest lead with no underrun under that load.
+
+**A contaminated run is not a result.** Two loaded Windows runs traced
+65 presses for 51 sent and 84 for 74, because the run shares its desktop
+and other programs' key events reach the trace. Their coil-to-move
+failures came from re-presses the driver never sent, with the simulation
+behaving correctly: from rest a bat moves 5 ticks after its coil
+energises, and a re-press 51 ticks after release, onto the falling bat,
+takes 11. The harness now compares the traced presses with the presses
+sent and the holds and gaps with the plan, marks a mismatch INVALID, and
+repeats the run up to three times. No check or limit changed. A
+headless test now pins the 5-tick and 11-tick figures.
+
+### Windows ports of the Linux-only tests
+
+73 tests ran only on Linux. 54 now have Windows counterparts and 19 stay
+Unix-only (FIFO, Unix socket, POSIX mode and ACL, glibc `snprintf`).
+Listed tests grow from 3,957 to 4,010 (53 new). On Windows
+`pin_assets`, `pin_sim` and `pin_tablegen` pass 1,642 with 3 skipped; the
+`pin_app` GPU feature set ran 2,349 with 2 failures: the stale
+Deep Current rules file (fixed on main) and a DOF bridge test whose
+stand-in was killed at the 1.5 s grace before it had started on a loaded
+machine. The second is fixed by waiting for the stand-in to start, and
+five consecutive runs of all 55 DOF and launcher tests pass.
+
+The ports found a product defect. `--latency-trace NUL`, and any
+Windows device, failed at start-up with "Incorrect function. (os error
+1)", because `std::fs::metadata` cannot read a Windows device, so the
+documented device-destination path could not be reached. It is fixed in
+`68bb5f1c`. The screenshot target now builds and runs on Windows with
+DX12, and the three capture targets (`appendix_f4`, `fidelity_compare`,
+`appendix_f4a`) pass their analytic metrics at unchanged thresholds.
+
+### Render R1: focus shadows and lamp light
+
+Measured on the lit Sky Deck pose with the ball at [0.283, 0.285] on the
+RTX 4070 (`r1/report.md`).
+
+- **Focus shadow map.** A second depth map of the room map's size,
+  fitted to the playfield box (plan plus 2 cm, up to 10 cm above). On
+  High a texel is about 0.4 mm; the room map's is 1.5 mm.
+- **Contact hardening.** A blocker search on a turned 5×5 grid takes the
+  nearest blocker, sets the penumbra from light size times depth
+  difference (1 to 24 texels) and filters on a grid turned 23°.
+- **Tinted shadows.** A transmittance map tints a receiver more than
+  3 mm behind a transparent face. The cover glass opts out of casting.
+- **Lamp pools.** The ball now shadows the diffuse pool of an insert or
+  bulb. Insert intensity went from 0.0015 to 0.0025 and global
+  illumination from 0.006 to 0.012. 0.0034 was tried first and made a
+  dim red insert clip under its own light by tick 16.
+
+Lamp-only shadow ratio on High, before to after:
+
+| View | Pixels below 0.9 | Pixels below 0.85 | Minimum ratio |
+| --- | --- | --- | --- |
+| F1, 1080p (play size) | 12 to 60 | 4 to 19 | 0.798 to 0.693 |
+| F1, 4K | 156 to 412 | 63 to 190 | 0.732 to 0.647 |
+| F7, 1080p | 47 to 167 | 8 to 45 | 0.769 to 0.676 |
+| F7, 4K | 289 to 920 | 86 to 308 | 0.645 to 0.511 |
+
+At play size the change is measurable and modest to the eye. The print
+is not blown out (clipped pixels at F1 1080p 0.421% to 0.461%, 99th
+percentile luminance 0.824 to 0.827). Analytic tests: the 50% edge of a
+soft ball shadow is within 1.9 px of the chord (54.82 px) at every
+height; the transmissive tint matches its prediction to 0.0003 per
+channel (one face 0.8466, 0.5648, 0.2824 against 0.8467, 0.5645,
+0.2822); behind the ball the pool keeps 0.222 of its light against a
+bound of 0.287.
+
+### Render R2: gate pose, ball mirror, dither, flipper blur
+
+Each item was measured for cost and visible gain at 720p on the RTX 4070
+(`r2/report.md`).
+
+| Item | Decision | Evidence |
+| --- | --- | --- |
+| Balls in the playfield lacquer (Medium, High) | Kept | F1 4K: 178 pixels differ by more than 2 levels, max 11; the rest of the frame is bit-identical. |
+| Posts in the lacquer | Rejected | Removing the lacquer's whole environment reflection moves the playfield by a median of 1 to 2 levels; three posts subtend far less. |
+| Flipper motion blur (High, 4x MSAA) | Kept | 1,558 to 2,512 pixels per stroke frame differ by more than 10 levels (max 162); a resting bat is bit-identical. |
+| Anisotropic print footprint | Rejected | Far-third gradient 28.59 against 26.52 for a 4K reference; 8:1 gives 28.64 (+0.2%) and shimmer index 0.3985 to 0.3980. No headroom. |
+| Room lights in the glass | Rejected | The ball is darker than the deck (0.153 against 0.279 display-linear), so any added reflection lowers contrast: a veil of 2, 5, 10 and 20% drops Michelson contrast by 2.5, 6.1, 11.4 and 20.5%. |
+| Output dither (Medium, High) | Kept | Flat runs of 16 pixels or more at 4K fall from 4,506 to 117 (max 395 to 25); the mean is kept (20.297, 20.300, 20.302). |
+
+The ball mirror traces the coat's reflected ray against the contact
+spheres and replaces the environment term only, so R1's lamp pools are
+not counted twice. The blur draws a turning bat as four copies along its
+arc, each on its own MSAA sample (capped at 0.3 rad; the sample masks
+make the depth test of each instant exact); shadow maps and probes draw
+one copy. A blocker-search early-out was also tried and rejected: it
+saved nothing measurable (High 1.973 ms without it against 1.945 to
+1.979 with it) and changed thin-wire shadow pixels.
+
+GPU frame time at 720p, p50, RTX 4070 (budgets Low unchanged, Medium
+1.5 ms, High 2.6 ms):
+
+| Preset | Second batch | After R1 | After R2 |
+| --- | --- | --- | --- |
+| Low | 0.22 ms | 0.221 ms | 0.219 ms |
+| Medium | 1.04 ms | 1.170 ms | 1.17 ms |
+| High | 1.53 ms | 1.971 ms | 1.97 ms |
+
+On High, soft penumbrae cost about 0.25 ms, the focus map about 0.17 ms
+and the transmissive pass about 0.01 ms; each had a visible gain at play
+size (3,343 pixels over 10 levels from soft penumbrae at F1 1080p; 5,527
+from the focus map).
+
+### OpenGL
+
+The forward shader was chosen by storage-buffer capability alone, so a
+native OpenGL device with storage buffers (llvmpipe through GL, the
+featureless context in the GPU tests) got the module whose blocker
+search reads a depth texture, which naga cannot write as GLSL. Two
+pipeline tests failed on Linux with that error at both heads of the
+branch (`linux/report.md`). The shader is now chosen by backend, and the
+GL variant runs the real blocker search through an unfilterable view of
+the same texture, not a fixed 3 cm blocker (`48523385`). A GL capture
+gives soft-shadow penumbrae of 6.08 and 23.26 px at two ball heights,
+the same as Vulkan. A DX12 High capture is bit-identical before and
+after. A CPU test translates every GL-selectable variant to GLSL ES 3.00,
+3.10 and 3.20 and desktop 3.30, 4.30 and 4.50 (`c10b3cc0`), so a
+translation failure is caught on any host.
+
+### Each table in its own hand
+
+The tables looked like the same hand had made them. Three kinds of
+change fixed that, each with a measure of how different two tables are:
+one minus the overlap (intersection over union) of the binarised shapes,
+over all 28 table pairs. Sheets are in `look/` (before) and
+`look_after/A`, `look_after/B`.
+
+- **Print.** Eight procedural hands and card layouts, picked by the
+  `[theme] fonts` line (no font files): Apex Circuit Speed and Timing
+  Sheet, Feature Lab Instrument and Lab Notebook, Sky Deck Stencil and
+  Flight Checklist, Penny Fair Tuscan and Handbill, Bell Garden Brush and
+  Seed Packet, Solar Relay Inline and Orbit Card, Night Post Neon,
+  Typewriter and Airmail Label, Deep Current Ripple and Chart Legend. The
+  grey box is byte-identical.
+- **Displays.** Eight procedural display faces and a scene set for each
+  table (Apex Circuit a red dot matrix, Feature Lab green).
+- **Finishes.** Plastics, trim, rubber and flipper bodies per table;
+  the shared trim fallback is gone.
+
+| Pairwise difference, minimum / mean | Before | After |
+| --- | --- | --- |
+| Print title | 0.000 / 0.360 | 0.446 / 0.711 |
+| Print label | 0.000 / 0.000 | 0.354 / 0.484 |
+| Print card | 0.114 / 0.507 | 0.477 / 0.667 |
+| Print border | 0.000 / 0.000 | 0.655 / 0.838 |
+| Display drawn mask (minimum) | 0.000 | 0.400 |
+| Display glyph (minimum) | 0.000 | 0.807 |
+
+The first print version made titles fuse and smeared labels at 1080p.
+Two tests written for the fix failed on it: letter and word spacing (472
+lines failed) and labels no less legible than plain ones at 0.5 px/mm
+(47 labels failed). Both pass now. High frame time is unchanged by the
+finishes (1.988 to 1.988 ms).
+
+### The first test pass on the card
+
+At `920a0de9` the whole suite ran for the first time on the RTX 4070,
+DX12, with `PIN_FORCE_FALLBACK_ADAPTER=0`: 8,860 of 8,862 passed. Both
+failures exist only on hardware.
+
+- **Dither mean 20.2519 against 20.3 (limit 0.03).** The card switches
+  the float to 8-bit conversion up to 0.063 of a code late, which the
+  graphics APIs allow, so about 4.5% of channels came out one code low.
+  The shader now rounds to whole codes itself (`91b2036a`). A new test
+  compares every channel with a CPU model: 8,138 of 196,608 channels
+  were off before and none are after, on the RTX in DX12 and Vulkan,
+  WARP and lavapipe. Means are 20.2973 / 20.3000 / 20.3023 on the first
+  three. The limits are unchanged.
+- **Shadows-off byte identity.** One of 49,152 channels differs by one
+  half-float step from the frozen base shader on the card: DX12 in every
+  scene, at (91, 80); Vulkan in scene 2 only. The same happens at the
+  start of the branch (`ae57c33b`), so nothing here caused it: the card's
+  compiler fuses and reorders the two shader texts differently. The test
+  now asks for exact identity on software adapters and the existing
+  Metal bound (one step, at most 16 channels) on hardware. That
+  relaxes the test on hardware, and it is stated here as such.
+
+### What the end-of-batch checks found
+
+At `65f548c1` three defects turned up that the test suite had passed.
+
+- **High stopped presenting for 1.7 to 2.0 s at the first flipper
+  press.** The masked MSAA pipelines for the swept bats (12 render
+  pipelines) and the reflection cube resources were built lazily. On
+  DX12 the first swept frame took 775 ms against 10 ms at rest, and the
+  windowed run showed a 2,019.7 ms gap starting at the first press (8.170
+  s), failing the key-to-photon check. They are now built at setup
+  (`85fe5d17`), at a cost of about 0.75 s longer table setup at High.
+  A test counts nine kinds of GPU object and finds none created during
+  play at any preset. Windowed after the fix, RTX 4070, DX12: max frame
+  gap 18.62, 17.77 and 17.95 ms; key to photon p50 / p99 14.5 / 23.1,
+  17.4 / 25.2 and 16.0 / 24.7 ms (Low, Medium, High); no dropped ticks.
+- **WebGL2 in real Chrome crashed at High.** The sample-mask pipelines
+  write `gl_SampleMask`, which GLSL ES 3.00 does not have. Chrome on
+  ANGLE with D3D11 on the RTX 4070 aborted; CI's SwiftShader accepts the
+  shader, which is why the browser job had passed. A device that cannot
+  write sample masks now never builds those pipelines (flipper blur is
+  off there) and a rejected optional pipeline degrades to a single copy
+  (`5a5b15a6`). After the fix, in real Chrome: WebGPU holds 60 fps at all
+  presets and WebGL2 holds 60 fps at Low but 31.15 fps at Medium and
+  31.04 at High. The mean difference between WebGL2 and WebGPU images
+  is 0.52, 1.19 and 4.13 codes (Low, Medium, High).
+- **Web size.** At the start of the branch the brotli modules were
+  2,616,461 B (WebGPU) and 3,150,874 B (WebGL2), the second already
+  5,146 B over the old budget. The display faces, scenes and liveries
+  added 12,956 and 13,622 B; R1 and R2 added 4,347 and 5,727 B. Reading
+  the scene's font key without the general TOML value type saved 1,935
+  and 1,446 B (`034ff8a0`). Other candidates were measured and not worth
+  it: deleting the three extra forward-shader copies saves 278 B and 864
+  B, and the packer keeps every WGSL line on purpose. Main's budgets are
+  now 3.0 and 3.5 MiB, which both modules fit.
+
+### Gate soak at `65f548c1`
+
+`scripts/gate_a3.sh` in WSL: Gate A3 pass and Gate A2 pass, 1,000 games
+per skill. Apex Circuit, Deep Current, Feature Lab and Sky Deck all
+show 0 stuck, 0 endless, 0 escaped and 0 non-finite, and 20 of 20
+replays identical. Long balls: Deep Current 2 at expert (the
+`lower_right_eos` bot) and Sky Deck 2 at expert. Standard-skill median
+game length is 66.3, 85.8, 75.6 and 114.1 s for those four tables in
+that order. Tick 99th percentile is 15.4 to 22.2 µs.
+
+### Linux full suite
+
+At `920a0de9`, lavapipe: 8,879 of 8,879 passed after the references the
+look batch moved were regenerated: 14 digest lines of the Feature Lab
+bundle (its backglass and 13 display scenes), nine recordings that differ
+only in the table hash and checksum (16 bytes each, the event streams
+byte-identical), and six snapshots confined to print and finish pixels.
+No tolerance and no test changed.
+
+### The merge of main
+
+Main (`9dd1bf5d`) added a post-process edge filter of its own, a
+multisample range of 2x and 8x, an edge-adaptive upscaler and score
+devices. The merge kept one filter (main's pass with this branch's
+edge-end search and a blend in linear light), kept dither as the final
+8-bit write, built sample masks only at 4x MSAA, and put the display
+faces into one font atlas with main's reel numerals.
+
+Main's diagonal-direction blend failed the shallow-edge test (slope
+0.125: RMS error 0.151 against 0.143 unfiltered on the RTX 4070, DX12),
+so the pass uses the edge-end search with a blend in linear light. One
+reference changed. The stair-step test's reference was the raw coverage
+read as a display value, while main's own test measures against linear
+coverage, and no filter meets both: a display-space blend gives main's
+test 51.1 against a limit under 49.2, and a linear blend gives 0.106
+against 0.086. The stair-step reference is now the displayed linear
+coverage, with the limit factor 0.6 unchanged. The ratios are 0.048,
+0.343, 0.277 and 0.505 for slopes 0.125, 0.2, 0.333 and 0.6. The same
+files regenerated with the merge: nine web recordings (16 bytes each)
+and the Feature Lab `cabinet.toml` digest. The score-device identity
+baseline was re-captured on the branch before the merge; the merged tree
+matches it byte for byte, so the merge changes none of those renders.
+
+### Third pass
+
+On the merged tree (`7b9acb5e`):
+
+| Check | Adapter | Result |
+| --- | --- | --- |
+| Full suite with GPU tests | lavapipe (software Vulkan), Linux | 9,116 of 9,116 passed |
+| Native tests that need no GPU | Windows | 8,466 of 8,466 passed |
+| Full suite with GPU tests | NVIDIA GeForce RTX 4070, DX12 | 9,096 of 9,098 passed |
+| Windowed run | RTX 4070, DX12 | Pass; max frame gap 19.2 / 17.8 / 18.1 ms (Low, Medium, High) |
+| Web size, brotli | n/a | 2,661,259 B (WebGPU) and 3,189,663 B (WebGL2) against 3.0 and 3.5 MiB |
+
+The two RTX failures are the reel-fields test and
+`pixel_identity_with_base_commit`. Both fail identically on main
+`9dd1bf5d` on this card, so they are inherited, not caused by this branch.
+
+### Known open items
+
+- **WebGL2 at Medium and High runs at about 31 fps in real Chrome on the
+  RTX 4070** (31.15 and 31.04 fps; WebGPU is at 60). The cause is not
+  established.
+- **Two RTX-only test failures inherited from main** (above).
+- **One flaky test.** `uv_mesh_flags_raise_no_validation_error` failed
+  once under parallel load on the RTX and passed alone and in the later
+  full run.
+- **The dither test does not cover edge pixels blended by the post
+  filter**; they are not dithered again.
+- **Native GPU test passes before `920a0de9` ran on the software
+  renderer**, not the card (the correction under
+  [the full pass on a Windows machine](#full-pass-on-a-windows-machine)).
+
+### Still deliberately not done
+
+Rubber spin reversal, wall materials other than wood, a cabinet that
+stops after a nudge, and sub-stepped slings and plunger. There is no
+measured evidence to justify changing every recorded trajectory for
+any of them.
+
+<!-- verdict pending: WebGL2 frame-rate investigation and independent verification -->
