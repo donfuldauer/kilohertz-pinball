@@ -4,7 +4,7 @@
 # current tree (no target/, a fresh target directory) and records SHA256SUMS that verifies against
 # the files of target/web/dist/ (re-hashed through lib.sh; every file listed exactly once).
 # check_module.sh passes on both optimised modules; the raw and brotli sizes are reported against
-# the 2.5 / 3.0 MiB budgets (size_report.sh). The optimised WebGPU module then passes the #177
+# the 3.0 / 3.5 MiB budgets (size_report.sh). The optimised WebGPU module then passes the #177
 # Node checks (crates/pin_web/node/parity_node.mjs and probes_node.mjs, PIN_REQUIRE_NODE=1).
 # The unsupported-host exit 3 of build_web.sh / fetch_tools.sh is test_portability.sh's (AC1).
 # Needs: fetch_tools.sh run (tools are copied into the checkout), rustc 1.97.0 + the wasm32 target,
