@@ -384,8 +384,8 @@ PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 cargo test -p pin_web --test spec_web_s
 sh scripts/web/fetch_tools.sh                      # pinned tools -> target/web-tools/ (sha256 + size checked; --node: Node too)
 sh scripts/web/build_web.sh                        # webgpu + webgl artifacts, table bundles -> target/web/dist/ + SHA256SUMS
 sh scripts/web/build_web.sh --no-remap             # without host-path remapping (bytes then depend on paths and CARGO_HOME)
-sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu   # validate, imports, EH, relaxed SIMD, brotli <= 2.5 MiB
-sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl     # ... brotli <= 3.0 MiB
+sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu   # validate, imports, EH, relaxed SIMD, brotli <= 3.0 MiB
+sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl     # ... brotli <= 3.5 MiB
 sh scripts/web/size_report.sh                      # raw / gzip / brotli of both artifacts
 node scripts/web/serve.cjs target/web/dist 8790    # 127.0.0.1, strict CSP, no COOP/COEP; prints "serve.cjs listening <url> root <dir>"
 KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh   # every scripts/web test, PASS/FAIL table (`quick`: no cold builds)
@@ -472,8 +472,8 @@ The browser version (design W20; #178 KP-084). Commands are in "Commands"; the r
 - `check_module.sh` fails, naming the check, on a module that does not
   validate with the pinned feature list, imports anything but its wasm-bindgen glue
   (`./pin_web_bg.js`; no `env.*`, no `wasi_*`), uses `try_table` or mixes it with legacy `try`,
-  uses a relaxed-SIMD opcode, or is above its brotli budget (quality 11, lgwin 24: WebGPU 2.5 MiB,
-  WebGL2 3.0 MiB).
+  uses a relaxed-SIMD opcode, or is above its brotli budget (quality 11, lgwin 24: WebGPU 3.0 MiB,
+  WebGL2 3.5 MiB).
 - `serve.cjs` (Node 22 built-ins only) binds 127.0.0.1 by default; every response
   carries the strict CSP, `.wasm` is `application/wasm` with an ETag, paths stay inside the root,
   and there is no COOP/COEP (`--coop` adds them for profiling only). `--host 0.0.0.0` on macOS may
