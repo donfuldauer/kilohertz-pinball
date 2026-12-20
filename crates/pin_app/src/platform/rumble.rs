@@ -250,7 +250,7 @@ mod tests {
         HapticEvent::new(tick, HapticKind::CoilFire { coil: CoilId(0) }, 1.0)
     }
 
-    /// KP-006 (SPEC §4 3.4): `reset` stops the motors only when they were
+    /// KP-006: `reset` stops the motors only when they were
     /// on, and leaves no queued impulse or running envelope behind.
     #[test]
     fn kp006_reset_turns_off_only_running_motors() {
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(d.poll(7), None);
     }
 
-    /// KP-006 (SPEC §4 3.4): a tick going backwards in `service` is a new
+    /// KP-006: a tick going backwards in `service` is a new
     /// session: the old envelope is stopped at once and never resumes.
     #[test]
     fn kp006_service_resets_on_a_backwards_tick() {
