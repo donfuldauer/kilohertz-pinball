@@ -186,6 +186,77 @@ fn kp237_scene_trails_off_identical_on_draws_along_path() {
     assert!(on.trail_history().is_empty());
 }
 
+/// Requirement "the trail pass draws into the main pass's targets" across
+/// every anti-aliasing mode of #531 KP-234 (off, post-process, MSAA 2x, 4x,
+/// 8x): for each mode this adapter supports, the trail pipeline's sample
+/// count equals the PBR pass's (a mismatch is a wgpu validation error, which
+/// fails the test), trails off stay bit-identical, and trails on draw a
+/// magenta-leaning ribbon of a few percent of the pixels. A mode the
+/// adapter does not support must be refused by `TableRenderer::new` (no
+/// silent fallback at this level).
+#[test]
+fn kp237_scene_trails_follow_every_aa_mode() {
+    use pin_render::post::{AaCapabilities, AaMode};
+    let ctx = gpu();
+    let (v, base) = table();
+    let caps = AaCapabilities::query(ctx);
+    let mut ran = Vec::new();
+    for mode in AaMode::ALL {
+        let mut opts = TableRenderOptions::default();
+        opts.post.aa = mode;
+        let make = || TableRenderer::new(ctx, wgpu::TextureFormat::Rgba8Unorm, SIZE, &v, opts);
+        if let Err(why) = caps.check(mode) {
+            assert!(make().is_err(), "{mode:?} unsupported ({why}) yet accepted");
+            println!("[kp237] {mode:?}: not supported here ({why})");
+            continue;
+        }
+        let mut plain = make().unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        let mut on = make().unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        on.set_trails(trails_on());
+        let mut off = make().unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        off.set_trails(trails_on());
+        off.set_trails(TrailParams::default());
+        let mut last = None;
+        for k in 0..20u64 {
+            let snap = frame(&base, &v, 100 + k * 16, k as f32 / 19.0);
+            let a = plain.render_to_image(ctx, &[], &snap).unwrap();
+            let b = off.render_to_image(ctx, &[], &snap).unwrap();
+            assert!(
+                a.pixels == b.pixels,
+                "{mode:?} frame {k}: trails off changed the frame"
+            );
+            let c = on.render_to_image(ctx, &[], &snap).unwrap();
+            last = Some((a, c));
+        }
+        let (a, c) = last.unwrap();
+        let total = (SIZE.0 * SIZE.1) as usize;
+        let (mut changed, mut magenta) = (0usize, 0usize);
+        for i in (0..total).map(|p| p * 4) {
+            let (p, q) = (&a.pixels[i..i + 3], &c.pixels[i..i + 3]);
+            if p != q {
+                changed += 1;
+                if i32::from(q[0]) + i32::from(q[2]) - 2 * i32::from(q[1])
+                    > i32::from(p[0]) + i32::from(p[2]) - 2 * i32::from(p[1])
+                {
+                    magenta += 1;
+                }
+            }
+        }
+        println!(
+            "[kp237] {mode:?}: {changed} of {total} pixels changed, {magenta} towards magenta"
+        );
+        assert!(changed > 50, "{mode:?}: no visible ribbon");
+        assert!(changed < total / 5, "{mode:?}: trail changed too much");
+        assert!(magenta * 2 > changed, "{mode:?}: {magenta} of {changed}");
+        ran.push(mode);
+    }
+    // Off, MSAA 4x and (in this build) the post-process mode run everywhere.
+    assert!(
+        ran.contains(&AaMode::Off) && ran.contains(&AaMode::Msaa4),
+        "{ran:?}"
+    );
+}
+
 /// Requirement "no per-frame allocation": after warm-up the hook records
 /// frames without allocating on the calling thread.
 #[test]

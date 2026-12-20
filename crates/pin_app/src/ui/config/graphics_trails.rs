@@ -87,7 +87,12 @@ impl<'de> Deserialize<'de> for TrailsColor {
 }
 
 /// The ball trail settings (`[graphics.trails]`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+///
+/// Equality compares the settings and the preserved [`extra`](Self::extra)
+/// keys, a NaN float among the latter equal to a NaN (a preserved
+/// `zzz = nan` is the same config after a save and a load, so equality is
+/// reflexive and the menu's change detection is not fooled by it).
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct TrailsConfig {
     /// Trails drawn at all (default `false`).
@@ -106,6 +111,38 @@ pub struct TrailsConfig {
     /// written back. Not a serde field: filled when the file is loaded.
     #[serde(skip)]
     pub extra: toml::Table,
+}
+
+impl PartialEq for TrailsConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.enabled == other.enabled
+            && self.length_ms == other.length_ms
+            && self.opacity == other.opacity
+            && self.color == other.color
+            && self.fade == other.fade
+            && tables_eq(&self.extra, &other.extra)
+    }
+}
+
+/// TOML table equality with NaN equal to NaN (the same keys, whatever
+/// their order).
+fn tables_eq(a: &toml::Table, b: &toml::Table) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(k, va)| b.get(k).is_some_and(|vb| values_eq(va, vb)))
+}
+
+/// TOML value equality with NaN equal to NaN.
+fn values_eq(a: &toml::Value, b: &toml::Value) -> bool {
+    use toml::Value as V;
+    match (a, b) {
+        (V::Float(x), V::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
+        (V::Array(x), V::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| values_eq(p, q))
+        }
+        (V::Table(x), V::Table(y)) => tables_eq(x, y),
+        _ => a == b,
+    }
 }
 
 impl Default for TrailsConfig {

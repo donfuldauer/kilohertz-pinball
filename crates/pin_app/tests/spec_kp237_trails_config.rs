@@ -81,7 +81,8 @@ fn t19_each_key_loads() {
     );
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(t, non_default());
-    for (body, check) in [
+    type Check = fn(&TrailsConfig) -> bool;
+    let cases: [(&str, Check); 8] = [
         ("enabled = true", |t: &TrailsConfig| t.enabled),
         ("length_ms = 1000", |t: &TrailsConfig| t.length_ms == 1000),
         ("length_ms = 50", |t: &TrailsConfig| t.length_ms == 50),
@@ -92,7 +93,8 @@ fn t19_each_key_loads() {
         ("color = \"ball\"", |t: &TrailsConfig| {
             t.color == TrailsColor::Ball
         }),
-    ] {
+    ];
+    for (body, check) in cases {
         let (t, w) = load_trails(body);
         assert!(w.is_empty(), "{body}: {w:?}");
         assert!(check(&t), "{body}: {t:?}");
@@ -157,7 +159,9 @@ fn t20_defaults_are_never_written() {
     assert!(!text.contains("trails"), "{text}");
     assert!(!text.contains("[graphics"), "{text}");
     assert_eq!(text, fixture("kp211_golden_default.toml"));
-    let t = AppConfig::default().to_toml_string();
+    let t = AppConfig::default()
+        .to_toml_string()
+        .expect("the default config serializes");
     assert!(!t.contains("trails") && !t.contains("[graphics"), "{t}");
     for name in ["populated", "messy", "dualstage"] {
         let load = AppConfig::from_toml_str(&fixture(&format!("kp211_input_{name}.toml")));

@@ -181,6 +181,35 @@ fn kp237_unknown_key_preserved_and_warned() {
     );
 }
 
+/// Requirement "unknown key preserved" (regression of the spec test t24,
+/// minimal input `zzz = nan`): a preserved unknown NaN float leaves
+/// `TrailsConfig` equality reflexive, so a saved and reloaded config equals
+/// the loaded one; other differences in `extra` still compare unequal.
+#[test]
+fn kp237_unknown_nan_key_keeps_equality_reflexive() {
+    let l = AppConfig::from_toml_str(
+        "[graphics.trails]
+zzz = nan
+nested = [nan, 1.5]
+",
+    );
+    let t = &l.config.graphics.trails;
+    assert!(matches!(t.extra.get("zzz"), Some(toml::Value::Float(x)) if x.is_nan()));
+    assert_eq!(t, &t.clone());
+    let text = l.config.to_toml_string().unwrap();
+    let back = AppConfig::from_toml_str(&text);
+    assert_eq!(back.config.graphics.trails, l.config.graphics.trails);
+    let mut other = t.clone();
+    other.extra.insert("zzz".into(), toml::Value::Float(1.0));
+    assert_ne!(&other, t);
+    let mut other = t.clone();
+    other.extra.remove("nested");
+    assert_ne!(&other, t);
+    let mut other = t.clone();
+    other.enabled = !other.enabled;
+    assert_ne!(&other, t);
+}
+
 /// Requirement "no regressions": a default config writes no new bytes (no
 /// `[graphics]` table), equal to the KP-211 golden; an explicitly default
 /// sub-section loads to an empty `[graphics]`.
