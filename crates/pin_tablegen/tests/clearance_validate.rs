@@ -1,5 +1,5 @@
-//! Subphase 2.8: the clearance validator on generated bundles (PLAN 2.8
-//! deliverable 2 and verification 2), its CLI, and a never-panics sweep.
+//! Subphase 2.8: the clearance validator on generated bundles (and verification 2), its CLI, and a
+//! never-panics sweep.
 
 mod support;
 
@@ -74,7 +74,7 @@ fn near(a: f32, b: f32, tol: f32) -> bool {
 
 // ------------------------------------------------------------ verification 2
 
-/// The open area of the Appendix A.3 main deck: right of the inlane and
+/// The open area of the main deck: right of the inlane and
 /// below the upper deck (which starts at y = 700 mm), kept a ball radius
 /// plus 1 mm clear of the deck edge (39.7 + 1 mm: y ≤ 659.3 mm), so the
 /// XL ball never reaches under or into the deck sheet.
@@ -82,7 +82,7 @@ const OPEN_AREA: [[f32; 2]; 4] = [[100.0, 0.0], [514.0, 0.0], [514.0, 655.0], [1
 
 #[test]
 fn v2_xl_rejected_under_a_65_mm_deck_and_accepted_in_the_open_area() {
-    // The Appendix A.3 layout: a 65 mm upper deck (layer 1) over the main deck.
+    // The layout: a 65 mm upper deck (layer 1) over the main deck.
     let layout = layout("apex_layout.toml");
     let deck = &layout.decks[0];
     assert_eq!((deck.layer, deck.z), (1, 65.0));
@@ -119,7 +119,7 @@ fn v2_xl_rejected_under_a_65_mm_deck_and_accepted_in_the_open_area() {
     assert_eq!(validate_bundle(&vfs).unwrap(), r);
     std::fs::remove_dir_all(dir).unwrap();
 
-    // Layer 0 alone (Appendix A's restriction) still runs under the deck.
+    // Layer 0 alone ('s restriction) still runs under the deck.
     base.balls.restrict = vec![restrict(XL, &[0], &[])];
     let r = check(&layout, &base.to_toml_string().unwrap(), "v2_layer0");
     assert_eq!(
@@ -145,7 +145,7 @@ fn v2_xl_rejected_under_a_65_mm_deck_and_accepted_in_the_open_area() {
     );
 }
 
-/// Tester defect D1: a restriction area of any size lying under the deck
+/// Tester defect: a restriction area of any size lying under the deck
 /// is rejected, wherever it is (the area itself is sampled, not only a
 /// grid over the deck).
 #[test]

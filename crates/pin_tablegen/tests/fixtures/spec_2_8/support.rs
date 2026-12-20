@@ -2,8 +2,7 @@
 //!
 //! Black box: bundles are produced with the merged 4.3 generator
 //! (`pin_tablegen::layout::{generate, write_bundle}`) from text fixtures and
-//! checked through the published 2.8 contract (DECISIONS.md "2.8 — Clearance
-//! validator public API").
+//! checked through the published 2.8 contract.
 
 #![allow(dead_code)]
 

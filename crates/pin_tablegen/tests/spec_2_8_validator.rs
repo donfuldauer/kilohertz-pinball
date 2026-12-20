@@ -25,7 +25,7 @@ use support::*;
 
 // ------------------------------------------------------------ fixtures
 
-/// The upper deck of PLAN.md Appendix A.3: layer 1 at `z` mm over the
+/// The upper deck: layer 1 at `z` mm over the
 /// upper-right quarter of the playfield.
 fn deck(z: f32) -> String {
     format!(
@@ -34,6 +34,21 @@ fn deck(z: f32) -> String {
 layer = 1
 z = {z:?}
 outline = [[260.0, 700.0], [514.0, 700.0], [514.0, 1070.0], [260.0, 1070.0]]
+material = "acrylic"
+"#
+    )
+}
+
+/// [`deck`] with its outline drawn 1 mm inside the cabinet wall's centre
+/// line (x ≤ 513, y ≤ 1069), so it passes over no drawn layer-0 wall: the fixture for bundles that
+/// must pass `validate`.
+fn deck_inside(z: f32) -> String {
+    format!(
+        r#"
+[[decks]]
+layer = 1
+z = {z:?}
+outline = [[260.0, 700.0], [513.0, 700.0], [513.0, 1069.0], [260.0, 1069.0]]
 material = "acrylic"
 "#
     )
@@ -170,7 +185,7 @@ fn c2_restrictions_that_still_reach_under_the_deck_are_rejected() {
 
 #[test]
 fn c2_profiles_count_wherever_the_table_declares_them() {
-    // Only in a restriction (as the Appendix A example writes it), without
+    // Only in a restriction (as the example writes it), without
     // an area: declared, so checked.
     let b = format!("profiles = [{STD:?}]\nrestrict = [ {{ profile = {XL:?}, layers = [0] }} ]");
     let (_, r) = run(
@@ -284,7 +299,7 @@ width = {width:?}
 
 #[test]
 fn lane_width_rejects_a_ball_wider_than_the_lane_and_accepts_a_wide_lane() {
-    // 32 mm lane (Appendix A.3): fine for 27 mm, too narrow for 31.75 mm.
+    // 32 mm lane: fine for 27 mm, too narrow for 31.75 mm.
     let (l, r) = run(
         "lane-32",
         &layout_toml(&lane(32.0)),
@@ -574,7 +589,7 @@ roll_deg = [0.0, 8.0, 0.0]
 
 #[test]
 fn wireform_gauge_rejects_a_ball_the_rails_cannot_carry() {
-    // 19 mm gauge (Appendix A): carries the 27 mm ball, not the 79.4 mm one.
+    // 19 mm gauge: carries the 27 mm ball, not the 79.4 mm one.
     let (l, r) = run(
         "wire-19",
         &layout_toml(""),
@@ -1030,7 +1045,7 @@ fn c2_reject_bundle(tag: &str) -> std::path::PathBuf {
 fn c2_accept_bundle(tag: &str) -> std::path::PathBuf {
     bundle(
         tag,
-        &layout_toml(&deck(65.0)),
+        &layout_toml(&deck_inside(65.0)),
         &table_toml(
             &balls_restricted(&[STD, XL], XL, &[0], Some(&OPEN_AREA)),
             "",
@@ -1302,7 +1317,7 @@ fn cli_generator_command_line_still_works_next_to_validate() {
     let work = temp_dir("cli-gen");
     let layout = work.join("layout.toml");
     let table = work.join("table_in.toml");
-    std::fs::write(&layout, layout_toml(&deck(65.0))).unwrap();
+    std::fs::write(&layout, layout_toml(&deck_inside(65.0))).unwrap();
     std::fs::write(
         &table,
         table_toml(

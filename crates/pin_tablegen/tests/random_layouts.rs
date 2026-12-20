@@ -1,4 +1,4 @@
-//! PLAN 4.3 verification 1 and 6: random valid layouts generate bundles
+//! Verification 1 and 6: random valid layouts generate bundles
 //! that pass 4.1 validation; random bytes and random (often invalid)
 //! layouts never panic.
 
@@ -144,6 +144,8 @@ fn deck() -> impl Strategy<Value = Deck> {
         20.0f32..200.0,
     )
         .prop_map(|(layer, z, p, w, h)| Deck {
+            slope_y: 0.0,
+            window: false,
             layer,
             z,
             outline: vec![p, [p[0] + w, p[1]], [p[0] + w, p[1] + h], [p[0], p[1] + h]],

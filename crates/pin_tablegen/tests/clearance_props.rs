@@ -74,6 +74,8 @@ fn deck() -> impl Strategy<Value = Deck> {
         20.0f32..300.0,
     )
         .prop_map(|(layer, z, p, w, h)| Deck {
+            slope_y: 0.0,
+            window: false,
             layer,
             z,
             outline: vec![p, [p[0] + w, p[1]], [p[0] + w, p[1] + h], [p[0], p[1] + h]],
@@ -276,13 +278,13 @@ fn the_rich_table_carries_the_standard_ball_but_not_the_xl_ball() {
 
 // ---------------------------------------------------------------- KP-054
 // Issue #135: the finer spatial index gives the verdicts of the reference
-// uniform grid on random hand-built scenes (SPEC §4 Subphase 2.8).
+// uniform grid on random hand-built scenes.
 
 use pin_assets::{MeshData, NodeExtras};
 use pin_tablegen::clearance::{SpatialIndex, validate_clearance_indexed};
 use std::collections::BTreeMap;
 
-/// The Appendix A.3 apex table (standard and powerball profiles, the XL
+/// The apex table (standard and powerball profiles, the XL
 /// ball restricted to layer 0), loaded once, with its generated scene.
 fn kp054_apex() -> &'static (LoadedTable, GltfScene) {
     static APEX: OnceLock<(LoadedTable, GltfScene)> = OnceLock::new();
@@ -575,7 +577,7 @@ fn kp054_triangles(scene: &GltfScene) -> usize {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// SPEC 2.8 (kp054, issue #135): on random scenes (walkable flat and
+    /// Kp054, issue #135: on random scenes (walkable flat and
     /// tilted main-deck patches, upper decks on other layers at gaps around
     /// the 27 mm and 79.4 mm balls' limits, steep walls, 2–400 mm random
     /// triangles, coincident copies, zero-area triangles, clustered or
@@ -604,7 +606,7 @@ proptest! {
     }
 }
 
-/// SPEC 2.8 (kp054): the random-scene generator reaches the cases the
+/// Kp054: the random-scene generator reaches the cases the
 /// property is about (a deck too low for the XL ball and one high enough,
 /// beside walls and degenerate triangles), so the property is not
 /// vacuous.

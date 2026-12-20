@@ -36,7 +36,7 @@ pub fn base_table_path() -> PathBuf {
     fixture_dir().join("base/table.toml")
 }
 
-/// The hand-written base manifest (the Appendix A example plus `lamp_a..lamp_h`).
+/// The hand-written base manifest (the example plus `lamp_a..lamp_h`).
 pub fn base_table() -> TableManifest {
     let text = std::fs::read_to_string(base_table_path()).unwrap();
     TableManifest::from_toml_str(&text).unwrap()
@@ -47,7 +47,7 @@ pub fn layout_fixture(name: &str) -> LayoutManifest {
     LayoutManifest::from_toml_str(&text).unwrap()
 }
 
-/// PLAN.md Appendix A.3, verbatim.
+/// Verbatim.
 pub fn a3_layout() -> LayoutManifest {
     layout_fixture("a3_layout.toml")
 }

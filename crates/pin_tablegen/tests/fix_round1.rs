@@ -131,7 +131,52 @@ fn b2_output_within_gltf_budgets() {
     });
     let g = generate(&l, &apex_base()).unwrap();
     let (dir, _, scene) = load(&g, "b2");
-    assert_eq!(scene.meshes.len(), 2002);
+    // The 2002 nodes of the layout (floor, wall, 2000 posts) are colliders.
+    let colliders: Vec<&str> = scene
+        .meshes
+        .iter()
+        .filter(|m| m.extras.collider)
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(colliders.len(), 2002);
+    assert!(colliders.iter().all(|n| !n.starts_with("visual:")));
+    // #104: the wall and every post get a `visual:` node, every
+    // steel post a `#cap` detail, and the base table's parts their visuals.
+    let visual = |prefix: &str| {
+        scene
+            .meshes
+            .iter()
+            .filter(|m| m.name.starts_with(prefix))
+            .count()
+    };
+    assert_eq!(visual("visual:walls["), 1);
+    assert_eq!(visual("visual:posts["), 2 * 2000);
+    // #106: and its mechs and magnets theirs.
+    let base_parts = visual("visual:flipper:")
+        + visual("visual:rollover:")
+        + visual("mech:")
+        + visual("visual:mech:")
+        + visual("visual:magnet:")
+        // #107: kit III (the base table's wireform `return_wireform` with
+        // its supports on the posts under it).
+        + visual("visual:return_wireform")
+        + visual("visual:lamp:")
+        + visual("visual:part:")
+        + visual("visual:apron")
+        + visual("visual:trough_cover");
+    assert!(visual("mech:") > 0 && visual("visual:magnet:") > 0);
+    // The tube node, and supports where the wire passes over posts.
+    let tubes = scene
+        .meshes
+        .iter()
+        .filter(|m| m.name == "visual:return_wireform")
+        .count();
+    assert_eq!(tubes, 1);
+    // The posts of the first row stand on the front edge (y = 0) and reach
+    // in front of it: a ball could be there, so no apron.
+    assert_eq!(visual("visual:apron"), 0);
+    assert_eq!(scene.meshes.len(), 2002 + 1 + 2 * 2000 + base_parts);
+    assert!(scene.meshes.len() <= pin_assets::GltfLimits::default().max_meshes);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

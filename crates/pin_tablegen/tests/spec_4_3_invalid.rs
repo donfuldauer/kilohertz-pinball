@@ -124,6 +124,8 @@ fn missing_spline_reference_in_the_a3_example() {
 fn deck_layer_above_seven_names_the_deck() {
     let mut layout = plain();
     layout.decks.push(Deck {
+        slope_y: 0.0,
+        window: false,
         layer: 9,
         z: 60.0,
         outline: vec![
@@ -142,6 +144,8 @@ fn deck_layer_above_seven_names_the_deck() {
 fn degenerate_deck_outline_names_the_deck() {
     let mut layout = plain();
     layout.decks.push(Deck {
+        slope_y: 0.0,
+        window: false,
         layer: 1,
         z: 60.0,
         outline: vec![[100.0, 500.0], [300.0, 500.0]],
@@ -357,6 +361,8 @@ fn apply(layout: &mut LayoutManifest, d: &Damage) {
             false,
         )),
         Damage::BadDeckLayer(layer) => layout.decks.push(Deck {
+            slope_y: 0.0,
+            window: false,
             layer: *layer,
             z: 60.0,
             outline: vec![
@@ -368,6 +374,8 @@ fn apply(layout: &mut LayoutManifest, d: &Damage) {
             material: Material::Acrylic,
         }),
         Damage::ThinDeck => layout.decks.push(Deck {
+            slope_y: 0.0,
+            window: false,
             layer: 1,
             z: 60.0,
             outline: vec![[cx, cy], [cx + 90.0, cy], [cx + 45.0, cy]],

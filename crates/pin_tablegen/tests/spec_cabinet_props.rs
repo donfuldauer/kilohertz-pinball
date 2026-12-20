@@ -1,5 +1,5 @@
 //! Property and robustness tests for the cabinet generator (issue #110, KP-029):
-//! REQ-CAB-001, REQ-CAB-003, REQ-CAB-007 and R11 (a `cabinet.toml` is untrusted input).
+//! and R11 (a `cabinet.toml` is untrusted input).
 #![allow(dead_code)]
 
 use pin_assets::{GltfScene, MeshData, Vfs, load_gltf};
@@ -121,11 +121,11 @@ fn check_output(g: &CabinetGeometry) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
-    /// REQ-CAB-001 / REQ-CAB-003 / REQ-CAB-007: over valid overrides the output is
+    /// Over valid overrides the output is
     /// deterministic, loads, is finite, has the fixed node list, legs touch the floor and
     /// shafts equal their leg length.
     #[test]
-    fn req_cab_003_generated_cabinet_invariants(
+    fn generated_cabinet_invariants(
         preset in 0usize..3,
         width in 450u32..=700,
         length in 1000u32..=1500,
@@ -142,9 +142,9 @@ proptest! {
     }
 }
 
-/// REQ-CAB-003: the property above is not vacuous: its corner values resolve and pass.
+/// The property above is not vacuous: its corner values resolve and pass.
 #[test]
-fn req_cab_003_property_inputs_are_not_all_rejected() {
+fn property_inputs_are_not_all_rejected() {
     let mut accepted = 0;
     for preset in 0..3 {
         for (w, l, ll) in [(560, 1315, 724), (600, 1200, 700), (520, 1100, 650)] {

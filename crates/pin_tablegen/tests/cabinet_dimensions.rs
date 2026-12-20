@@ -1,5 +1,5 @@
-//! KP-029 (#110): the cabinet model's dimensions follow the geometry
-//! (REQ-CAB-001, REQ-CAB-003, REQ-CAB-007): body, wall tops, lockdown bar,
+//! KP-029 (#110): the cabinet model's dimensions follow the geometry: body, wall tops, lockdown
+//! bar,
 //! glass, legs and levelers within 1 mm for each preset; legs stand on the
 //! floor plane z = 0; nothing is hard-coded; legs are independent.
 
@@ -29,12 +29,21 @@ fn check_dimensions(g: &CabinetGeometry, what: &str) {
     close(hi[0], w / 2.0, MM, &format!("{what} body +x"));
     close(lo[1], 0.0, MM, &format!("{what} body front y"));
     close(hi[1], l, MM, &format!("{what} body rear y"));
+    // Bounds span both sides. The bottom reaches its minimum on the
+    // lower leg side. The front/rear and bar span the inner wall width.
+    let sign = if g.body_bottom_height_mm(1., 0.) < g.body_bottom_height_mm(0., 0.) {
+        -1.
+    } else {
+        1.
+    };
+    let high = sign * f64::from(b.width) / 2.;
+    let inner = high - sign * f64::from(b.wall_thickness);
     // Body bottom underside follows body_bottom_height_mm.
     close(
         lo[2],
         pin_core::fmath::min_f64(
-            g.body_bottom_height_mm(0.0),
-            g.body_bottom_height_mm(f64::from(b.length)),
+            g.body_bottom_height_mm(-high, 0.0),
+            g.body_bottom_height_mm(-high, f64::from(b.length)),
         ) / 1000.0,
         MM,
         &format!("{what} body bottom"),
@@ -43,14 +52,14 @@ fn check_dimensions(g: &CabinetGeometry, what: &str) {
     let (_, fhi) = bounds(&scene, &["cabinet.body.front"]);
     close(
         fhi[2],
-        g.floor_height_mm(0.0, f64::from(b.front_height)) / 1000.0,
+        g.floor_height_mm(inner, 0.0, f64::from(b.front_height)) / 1000.0,
         MM,
         &format!("{what} front wall top"),
     );
     let (_, rhi) = bounds(&scene, &["cabinet.body.rear"]);
     close(
         rhi[2],
-        g.floor_height_mm(f64::from(b.length), f64::from(b.rear_height)) / 1000.0,
+        g.floor_height_mm(inner, f64::from(b.length), f64::from(b.rear_height)) / 1000.0,
         MM,
         &format!("{what} rear wall top"),
     );
@@ -60,7 +69,7 @@ fn check_dimensions(g: &CabinetGeometry, what: &str) {
     );
     close(
         shi[2],
-        f64::from(rhi[2]),
+        g.floor_height_mm(high, f64::from(b.length), f64::from(b.rear_height)) / 1000.,
         MM,
         &format!("{what} side wall top"),
     );
@@ -68,7 +77,11 @@ fn check_dimensions(g: &CabinetGeometry, what: &str) {
     let (_, bhi) = bounds(&scene, &["cabinet.lockdown_bar"]);
     close(
         bhi[2],
-        g.lockdown_bar_top_height_mm() / 1000.0,
+        g.floor_height_mm(
+            inner,
+            0.,
+            f64::from(b.front_height) + f64::from(b.lockdown_bar.height),
+        ) / 1000.0,
         MM,
         &format!("{what} lockdown bar top"),
     );
@@ -124,7 +137,7 @@ fn check_dimensions(g: &CabinetGeometry, what: &str) {
     close(all_lo[2], 0.0, 1e-4, &format!("{what} global min z"));
 }
 
-/// Acceptance (REQ-CAB-001, REQ-CAB-007): width, length, wall tops, body
+/// Acceptance: width, length, wall tops, body
 /// bottom, lockdown bar top, glass width and leg lengths match each preset
 /// within 1 mm; legs touch the floor plane.
 #[test]
@@ -134,7 +147,7 @@ fn presets_match_within_one_millimetre() {
     }
 }
 
-/// Acceptance: the Appendix E floor heights of the presets (body bottom,
+/// Acceptance: the floor heights of the presets (body bottom,
 /// lockdown bar top) and leg lengths, as numbers.
 #[test]
 fn appendix_e_heights() {
@@ -160,7 +173,7 @@ fn appendix_e_heights() {
     close(lo[2], 0.481, MM, "modern body bottom 481 mm");
 }
 
-/// REQ-CAB-007: the levelers stand on z = 0 at extension_min, the preset
+/// The levelers stand on z = 0 at extension_min, the preset
 /// extension and extension_max, on every leg independently.
 #[test]
 fn levelers_touch_the_floor_over_their_range() {
@@ -186,7 +199,7 @@ fn levelers_touch_the_floor_over_their_range() {
     }
 }
 
-/// REQ-CAB-003: nothing is hard-coded: body width, length and heights,
+/// Nothing is hard-coded: body width, length and heights,
 /// the lockdown bar height and every control position set in a
 /// `cabinet.toml` move the model.
 #[test]
@@ -251,7 +264,7 @@ coin_door = { centre = [10.0, 0.0, 200.0], width = 280.0, height = 300.0 }
     );
     close(
         (lo[2] + hi[2]) * 0.5,
-        g.floor_height_mm(0.0, f64::from(cd.centre[2])) / 1000.0,
+        g.floor_height_mm(f64::from(cd.centre[0]), 0.0, f64::from(cd.centre[2])) / 1000.0,
         MM,
         "coin door z",
     );
@@ -270,7 +283,7 @@ coin_door = { centre = [10.0, 0.0, 200.0], width = 280.0, height = 300.0 }
     );
     close(
         (lo[2] + hi[2]) * 0.5,
-        g.floor_height_mm(f64::from(p[1]), f64::from(p[2])) / 1000.0,
+        g.floor_height_mm(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])) / 1000.0,
         MM,
         "housing z",
     );
@@ -292,7 +305,7 @@ coin_door = { centre = [10.0, 0.0, 200.0], width = 280.0, height = 300.0 }
     }
 }
 
-/// REQ-CAB-007: legs are set independently. Restyling only rear_left
+/// Legs are set independently. Restyling only rear_left
 /// (section shape, finish, colour, bracket, bolt) changes only rear_left's
 /// nodes and material; changing its length as well changes the other
 /// legs' nodes and materials not at all (the body follows the new rear

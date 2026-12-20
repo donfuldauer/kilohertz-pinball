@@ -1,5 +1,5 @@
 //! KP-030 (#111): the backbox and the inside art blades in `cabinet.glb`
-//! (SPEC §7.3, REQ-CAB-001, REQ-CAB-002 surfaces, REQ-CAB-003), checked
+//! (surfaces), checked
 //! analytically against the backbox model contract: the node and material
 //! lists, the bounds, the translite opening and score-display window (by
 //! front-facing triangle coverage), the display and translite quads and
@@ -62,7 +62,7 @@ impl Face {
         };
         Face {
             y0: f64::from(bb.front_y),
-            zb: g.floor_height_mm(f64::from(bb.front_y), f64::from(bb.bottom_z)),
+            zb: g.floor_height_mm(0.0, f64::from(bb.front_y), f64::from(bb.bottom_z)),
             s,
             c,
         }
@@ -182,13 +182,13 @@ fn assert_lists(scene: &GltfScene) {
     assert_eq!(mats, MATERIAL_NAMES.to_vec());
 }
 
-/// REQ-CAB-001: 37 nodes and 24 materials in the contract order for every
+/// 37 nodes and 24 materials in the contract order for every
 /// preset; the nine backbox and blade nodes follow the 28 #110 nodes, are
 /// non-empty, finite, UV-mapped in [0, 1], static (identity transform, no
 /// extras) and use the section F materials; the file loads through
 /// `pin_assets::load_gltf`.
 #[test]
-fn req_cab_001_backbox_nodes_and_materials() {
+fn backbox_nodes_and_materials() {
     assert_eq!(NODE_NAMES.len(), 37);
     assert_eq!(MATERIAL_NAMES.len(), 24);
     for (i, (name, _)) in NEW_NODES.iter().enumerate() {
@@ -235,12 +235,12 @@ fn req_cab_001_backbox_nodes_and_materials() {
     }
 }
 
-/// REQ-CAB-003 and acceptance: for every preset the bounds set spans
+/// And acceptance: for every preset the bounds set spans
 /// `x` in `±W/2`, `y` in `[front_y, front_y + depth]` and `z` from
 /// `floor_height_mm(front_y, bottom_z)` to `backbox_top_height_mm()`,
 /// within 1 mm.
 #[test]
-fn req_cab_003_backbox_size_matches_the_preset() {
+fn backbox_size_matches_the_preset() {
     for id in PRESETS {
         let g = preset(id);
         let bb = &g.backbox;
@@ -257,7 +257,7 @@ fn req_cab_003_backbox_size_matches_the_preset() {
         near(hi[2], g.backbox_top_height_mm(), 1.0, "z max");
         near(hi[2] - lo[2], f64::from(bb.height), 1.0, "height");
     }
-    // The preset's published top heights (Appendix E).
+    // The preset's published top heights.
     near(
         preset("classic_standard").backbox_top_height_mm(),
         1930.0,
@@ -276,7 +276,7 @@ fn req_cab_003_backbox_size_matches_the_preset() {
 /// exactly the translite opening and the speaker panel's is exactly the
 /// score-display window, for every preset (0.5 mm in, 0.5 mm out).
 #[test]
-fn req_cab_003_openings_match_the_preset() {
+fn openings_match_the_preset() {
     for id in PRESETS {
         let g = preset(id);
         let bb = &g.backbox;
@@ -371,12 +371,12 @@ fn assert_corner_uvs(m: &MeshData, f: &Face, w: f64, what: &str) {
     }
 }
 
-/// Acceptance (display aspect) and REQ-CAB-003: the display is one quad
+/// Acceptance (display aspect): the display is one quad
 /// (4 vertices, 2 triangles) facing the player, `score_display.width` by
 /// `height` in the face plane, centred at `(0, centre_v)`, 5 mm behind the
 /// face, its aspect within 2 % of `pixels`, its UVs the whole texture.
 #[test]
-fn req_cab_003_display_quad_size_aspect_and_uvs() {
+fn display_quad_size_aspect_and_uvs() {
     for id in PRESETS {
         let g = preset(id);
         let sd = &g.backbox.score_display;
@@ -425,12 +425,12 @@ fn req_cab_003_display_quad_size_aspect_and_uvs() {
     );
 }
 
-/// REQ-CAB-003: the backglass sheet is `backglass.width x height x
+/// The backglass sheet is `backglass.width x height x
 /// thickness`, centred on the translite opening, its front on the frame's
 /// rear face (`w = T`), covering the opening; its front face is UV-mapped
 /// upper-left (0, 0) to lower-right (1, 1).
 #[test]
-fn req_cab_003_translite_sheet_covers_the_opening() {
+fn translite_sheet_covers_the_opening() {
     for id in PRESETS {
         let g = preset(id);
         let bb = &g.backbox;
@@ -519,10 +519,10 @@ fn assert_grilles(g: &CabinetGeometry, scene: &GltfScene) {
     }
 }
 
-/// REQ-CAB-003: one disc per grille at its `(u, v)` and diameter, 2 mm
+/// One disc per grille at its `(u, v)` and diameter, 2 mm
 /// proud, at least 16 segments, for every preset.
 #[test]
-fn req_cab_003_grille_discs() {
+fn grille_discs() {
     for id in PRESETS {
         let g = preset(id);
         assert_eq!(g.backbox.grilles.len(), 2);
@@ -531,12 +531,12 @@ fn req_cab_003_grille_discs() {
     }
 }
 
-/// REQ-CAB-001 (hinge): two mirrored bracket plates at least 40 mm wide,
+/// Hinge: two mirrored bracket plates at least 40 mm wide,
 /// inside `±W/2` and `[front_y, front_y + depth]`, between the lower of the
 /// backbox bottom and the rear wall top and 100 mm above the backbox
 /// bottom; they reach both.
 #[test]
-fn req_cab_001_hinge_bounds() {
+fn hinge_bounds() {
     for id in PRESETS {
         let g = preset(id);
         let bb = &g.backbox;
@@ -544,7 +544,7 @@ fn req_cab_001_hinge_bounds() {
         let scene = load(&generate(&g).glb);
         let ps = verts(&scene, "cabinet.backbox.hinge");
         let (lo, hi) = extent(&ps);
-        let rwt = g.floor_height_mm(f64::from(g.body.length), f64::from(g.body.rear_height));
+        let rwt = g.floor_height_mm(0.0, f64::from(g.body.length), f64::from(g.body.rear_height));
         let hw = f64::from(bb.width) / 2.0;
         assert!(lo[0] >= -hw - 1e-3 && hi[0] <= hw + 1e-3);
         assert!(lo[1] >= f64::from(bb.front_y) - 1e-3);
@@ -581,18 +581,22 @@ fn blade_edges(g: &CabinetGeometry, y: f64) -> (f64, f64) {
     let w_top = fh + (rh - fh) * y / f64::from(b.length);
     let pitch = libm::tan(f64::from(m.pitch_deg).to_radians());
     (
-        g.floor_height_mm(y, f64::from(m.height) + (y - f64::from(m.inset)) * pitch),
-        g.floor_height_mm(y, w_top - 2.0 * f64::from(b.glass_channel.width)),
+        g.floor_height_mm(
+            0.0,
+            y,
+            f64::from(m.height) + (y - f64::from(m.inset)) * pitch,
+        ),
+        g.floor_height_mm(0.0, y, w_top - 2.0 * f64::from(b.glass_channel.width)),
     )
 }
 
-/// REQ-CAB-001 / REQ-CAB-002 surfaces: each blade is 3 mm thick against its
+/// Surfaces: each blade is 3 mm thick against its
 /// side wall's inner face, from `mount.inset` to the rear wall's inner
 /// face, its bottom edge on the playfield plane and its top under the glass
 /// channel notch; the two are mirror images; the inner face's UVs cover
 /// 0..1.
 #[test]
-fn req_cab_001_blades_line_the_inner_walls() {
+fn blades_line_the_inner_walls() {
     let mut geoms: Vec<CabinetGeometry> = PRESETS.iter().map(|id| preset(id)).collect();
     geoms.push(from_toml(
         "[mount]\ninset = 60.0\nheight = 250.0\npitch_deg = 7.5\n",
@@ -684,12 +688,12 @@ fn changed(a: &GltfScene, b: &GltfScene) -> Vec<String> {
         .collect()
 }
 
-/// REQ-CAB-003 (data-driven): a `cabinet.toml` override of each `[backbox]`
+/// Data-driven: a `cabinet.toml` override of each `[backbox]`
 /// key moves the corresponding geometry and only backbox nodes: the first
 /// 28 nodes and the blades never change (not even for `front_y` or
 /// `bottom_z`).
 #[test]
-fn req_cab_003_every_backbox_key_is_data() {
+fn every_backbox_key_is_data() {
     let base_g = preset("classic_standard");
     let base = load(&generate(&base_g).glb);
     let cases: &[(&str, &[&str])] = &[
@@ -814,10 +818,10 @@ fn req_cab_003_every_backbox_key_is_data() {
     }
 }
 
-/// REQ-CAB-003: an LCD mode (`kind`, `pixels`, window size) and 1, 2 and 8
+/// An LCD mode (`kind`, `pixels`, window size) and 1, 2 and 8
 /// grilles from `cabinet.toml`.
 #[test]
-fn req_cab_003_lcd_mode_and_grille_counts() {
+fn lcd_mode_and_grille_counts() {
     let g = from_toml(
         "[backbox.score_display]\nkind = \"lcd\"\npixels = [1920, 1080]\nwidth = 320.0\nheight = 180.0\ncentre_v = 100.0\n\
          [backbox]\ngrilles = []\n",
@@ -1286,11 +1290,11 @@ fn scaled_backbox(width: f32, height: f32, depth: f32) -> CabinetGeometry {
     g
 }
 
-/// REQ-CAB-005 (R11), issue #229: a backbox shallower than two wall-thickness
+/// (R11), issue #229: a backbox shallower than two wall-thickness
 /// panels is rejected naming `backbox.depth`, for the historical failing
 /// seed (depth 1e-6) and just under 2T = 38 mm.
 #[test]
-fn req_cab_005_backbox_depth_too_shallow_for_its_panels_is_rejected() {
+fn backbox_depth_too_shallow_for_its_panels_is_rejected() {
     for depth in [1e-6_f32, 37.9] {
         let g = scaled_backbox(300.0, 300.0, depth);
         let e = generate_cabinet(&g)
@@ -1308,10 +1312,10 @@ fn req_cab_005_backbox_depth_too_shallow_for_its_panels_is_rejected() {
     );
 }
 
-/// REQ-CAB-001: exactly 2T is accepted and every part of the bounds set
+/// Exactly 2T is accepted and every part of the bounds set
 /// lies in `[front_y, front_y + depth]` (1 mm); so does a normal depth.
 #[test]
-fn req_cab_001_backbox_depth_boundary_keeps_parts_inside_depth() {
+fn backbox_depth_boundary_keeps_parts_inside_depth() {
     let t = preset("classic_standard").body.wall_thickness;
     assert!((t - 19.0).abs() < 1e-6);
     for depth in [2.0 * t, 250.0] {
@@ -1336,10 +1340,10 @@ fn req_cab_001_backbox_depth_boundary_keeps_parts_inside_depth() {
     );
 }
 
-/// REQ-CAB-005: a width or height below 2T is rejected naming its key;
+/// A width or height below 2T is rejected naming its key;
 /// exactly 2T is accepted.
 #[test]
-fn req_cab_005_backbox_width_and_height_below_two_panels_are_rejected() {
+fn backbox_width_and_height_below_two_panels_are_rejected() {
     let g = scaled_backbox(300.0, 10.0, 250.0);
     assert_eq!(generate_cabinet(&g).unwrap_err().element, "backbox.height");
     let g = scaled_backbox(10.0, 300.0, 250.0);
@@ -1354,10 +1358,10 @@ fn req_cab_005_backbox_width_and_height_below_two_panels_are_rejected() {
     }
 }
 
-/// REQ-CAB-005 check order: value errors keep naming `backbox.depth`, and
+/// Check order: value errors keep naming `backbox.depth`, and
 /// the panel-room rule precedes the angled-front rule.
 #[test]
-fn req_cab_005_backbox_depth_error_order() {
+fn backbox_depth_error_order() {
     for depth in [0.0_f32, f32::NAN, -1.0, 4000.0 * 1000.0] {
         let g = scaled_backbox(300.0, 300.0, depth);
         assert_eq!(

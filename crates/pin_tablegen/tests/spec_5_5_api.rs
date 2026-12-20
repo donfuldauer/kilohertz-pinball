@@ -2,9 +2,7 @@
 //! tablegen spec tests touch the `pin_tablegen::backbox` API, included with
 //! `#[path]` (an empty test crate on its own).
 //!
-//! BOUND TO THE REAL API (5.5-FIX1, DECISIONS "5.5 — spec adapter bound to
-//! the real API"; 5.5-FIX1b, DECISIONS "5.5 — backbox outline and walls
-//! (spec-test ruling)"): the real input is `backbox_layout.toml`
+//! BOUND TO THE REAL API (5.5-FIX1; 5.5-FIX1b): the real input is `backbox_layout.toml`
 //! (`pin_tablegen::backbox` rustdoc), whose `[backbox]` now has a real
 //! optional polygon `outline` and real `[[backbox.walls]]` polylines with
 //! the same TOML shape as the assumed block. The adapter passes the assumed
@@ -24,8 +22,7 @@
 //! panics"), not the names. The names below follow the conventions of the
 //! merged `pin_tablegen::layout` module (`parse_layout`,
 //! `parse_layout_bytes`, `generate`, `GenError { element, message }`,
-//! `GeneratedTable { glb, .. }`); see DECISIONS "5.5-T — Assumed backbox API
-//! of the spec tests". If the implementation differs, only this file needs
+//! `GeneratedTable { glb, .. }`). If the implementation differs, only this file needs
 //! to change.
 //!
 //! Assumed layout block (TOML, mm, like `layout.toml`):
