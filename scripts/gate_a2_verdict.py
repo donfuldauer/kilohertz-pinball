@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate A2 verdict (PLAN Gate A2, table soak), computed from artifacts only.
+"""Gate A2 verdict (table soak), computed from artifacts only.
 
 Run it as ``python3 -I scripts/gate_a2_verdict.py OUT``. It reads what
 ``scripts/gate_a2.sh`` left under OUT and never runs a simulation, so the
@@ -40,10 +40,11 @@ report.rs, schema 1); the median is the nearest-rank quantile of
 import json
 import math
 import os
+import re
 import sys
 
 SKILLS = ("novice", "standard", "expert")
-# PLAN Gate A2 "the three tables".
+# "the three tables".
 REQUIRED_TABLES = ("apex_circuit", "feature_lab", "sky_deck")
 GATE_GAMES = 1000
 GATE_REPLAYS = 20
@@ -55,14 +56,13 @@ TICKS_PER_S = 1000.0
 BALL_KINDS = ("StuckBall", "EndlessBall", "EscapedBall", "NonFinite")
 # FindingKind::LongBall: a ball past the 300 s endless limit that later
 # drained naturally after broad play. Reported, never failing
-# (docs/DECISIONS.md "fix-a2-longball — LongBall reporting for drained long balls").
+# (LongBall reporting for drained long balls).
 LONG_BALL_KINDS = ("LongBall",)
 SCRIPT_KINDS = ("ScriptError",)
 QUEUE_KINDS = ("QueueOverflow",)
 THIN_SHOTS = 3
 HEX16 = frozenset("0123456789abcdef")
-# Context REPORT lines the brief names (docs/DECISIONS.md "gate-a2-runner — modes that
-# are not observable; table-specific REPORT lines").
+# Context REPORT lines for modes that are not observable (table-specific REPORT lines).
 APEX_NOT_SOAK_COVERED = (
     "not soak-covered (covered by apex_game.rs / spec_6_1_rules.rs): "
     "Firewall Save, Apex Jackpot [6.1-a2-modes]"
@@ -176,6 +176,92 @@ def judge_soundness(v, t, skill, r):
     ok = qo["QueueOverflow"] == 0 and ovf == 0
     v.add("PASS" if ok else "FAIL", t, "A2.1c zero command-queue overflows [%s]" % skill,
           "QueueOverflow=%d, counters.script_queue_overflows=%d" % (qo["QueueOverflow"], ovf))
+
+
+# The whole-game observation may span a second interval. A ball never may.
+CHECKPOINT = 600_000
+GAME_LIMIT = 2 * CHECKPOINT
+# A2's CLI uses the production 300 s detector. observe_balls removes drains
+# before observe_endless checks the remaining balls for age > 300000.
+# A drain at age 300001 never had a live observation beyond that threshold.
+FIRST_LONG_DRAIN = 300_002
+
+
+def duration_error(report):
+    """Cross-check the continuous simulation's proof against the game and drain totals."""
+    games = report["games"]
+    cfg, summary = report["config"], report["summary"]
+    if (any(type(n) is not int for n in (cfg["max_game_ticks"], cfg["games"], summary["games"],
+                                         summary["ticks"], summary["balls"]))
+            or cfg["max_game_ticks"] != GAME_LIMIT or cfg["games"] != len(games) or summary["games"] != len(games)):
+        return "unexpected game count or whole-game limit"
+    dist = report["distributions"]
+    if type(dist["ball_time_censored"]) is not int or dist["ball_time_censored"] != 0:
+        return "censored ball times: %s" % dist["ball_time_censored"]
+    longest = dist["ball_time_ms"]["max"]
+    if type(longest) is not int or not 0 < longest < CHECKPOINT:
+        return "invalid longest ball: %s ms" % longest
+
+    rows = report.get("continuations", [])
+    if not isinstance(rows, list):
+        return "invalid continuations"
+    proofs = {}
+    for row in rows:
+        i = row["game"]
+        if type(i) is not int or i in proofs:
+            return "invalid or duplicate checkpoint for game %s" % i
+        proofs[i] = row
+    long_games = set()
+    for finding in report["findings"]:
+        if finding["kind"] == "LongBall":
+            i, tick = finding["game"], finding["tick"]
+            if (type(i) is not int or not 0 <= i < len(games) or type(tick) is not int
+                    or not FIRST_LONG_DRAIN - 1 <= tick < games[i]["ticks"]):
+                return "invalid LongBall game or tick"
+            long_games.add(i)
+    if (longest >= FIRST_LONG_DRAIN) != bool(long_games):
+        return "longest ball inconsistent with LongBall findings"
+    drained = ticks = 0
+    for i, g in enumerate(games):
+        if (type(g["game"]) is not int or g["game"] != i or g["end"] != "game_over"
+                or type(g["ticks"]) is not int or not 0 < g["ticks"] <= GAME_LIMIT
+                or type(g["balls"]) is not int or g["balls"] < 1):
+            return "invalid or incomplete game %d" % i
+        ticks += g["ticks"]
+        drained += g["balls"]
+        if g["ticks"] <= CHECKPOINT:
+            continue
+        row = proofs.pop(i, None)
+        if row is None:
+            return "game %d missing checkpoint" % i
+        if (any(type(row[k]) is not int for k in ("checkpoint_tick", "prior_drains", "max_ball_ms", "end_tick"))
+                or row["checkpoint_tick"] != CHECKPOINT
+                or not re.fullmatch("[0-9a-f]{16}", row["checkpoint_hash"])
+                or not 1 <= row["prior_drains"] <= g["balls"]
+                or (row["prior_drains"] == g["balls"] and g["ticks"] > CHECKPOINT + 5_000)
+                or not 0 < row["max_ball_ms"] <= longest
+                or (row["max_ball_ms"] >= FIRST_LONG_DRAIN) != (i in long_games)
+                or row["end_tick"] != g["ticks"] or row["end_hash"] != g["state_hash"]
+                or not re.fullmatch("[0-9a-f]{16}", row["end_hash"])):
+            return "game %d invalid checkpoint, lifetime or terminal evidence" % i
+    if proofs:
+        return "checkpoint without extended game: %d" % min(proofs)
+    if ticks != summary["ticks"] or drained != summary["balls"]:
+        return "summary ticks or balls disagree with game totals"
+    if any(type(n) is not int or drained != n for n in (report["counters"]["balls_drained"], dist["ball_time_ms"]["count"])):
+        return "drains and completed ball samples disagree"
+    return None
+
+
+def judge_duration(v, t, skill, report):
+    try:
+        error = duration_error(report)
+    except (KeyError, TypeError, ValueError) as exc:
+        error = "malformed whole-game evidence: %s" % exc
+    detail = error or "%d complete games, %d continuations, zero censored balls" % (
+        len(report["games"]), len(report.get("continuations", [])))
+    v.add("FAIL" if error else "PASS", t, "A2.1d whole games and natural drains [%s]" % skill, detail)
+    return {} if error else {row["game"]: row for row in report.get("continuations", [])}
 
 
 def judge_coverage(v, t, skill, r):
@@ -322,6 +408,7 @@ def judge_table(v, out, t, run):
               "no build record" if rc is None else "build.sh exit %d (see %s/logs/build.log)" % (rc, tdir))
 
     reports = {}
+    checkpoints = {}
     for skill in SKILLS:
         r, err = read_json(os.path.join(tdir, "soak_%s" % skill, "soak_report.json"))
         src = "soak_%s" % skill
@@ -348,14 +435,14 @@ def judge_table(v, out, t, run):
                   "no exit status recorded" if src_rc is None else
                   "pin_sim soak exit %d (see %s/logs/%s.log)" % (src_rc, tdir, src))
         judge_soundness(v, t, skill, r)
+        checkpoints[skill] = judge_duration(v, t, skill, r)
         judge_coverage(v, t, skill, r)
         wall = r.get("timing", {}).get("wall_s")
         if wall is not None:
             v.add("REPORT", t, "soak wall time [%s]" % skill, "%s s, %s threads" % (wall, r.get("timing", {}).get("threads")))
 
-    # Context lines from the 6.1 queue items (the brief's only table-specific lines;
-    # docs/DECISIONS.md "gate-a2-runner — modes that are not observable; table-specific
-    # REPORT lines").
+    # Context lines from the 6.1 queue items (the only table-specific lines;
+    # modes that are not observable; table-specific REPORT lines).
     if t == "apex_circuit":
         v.add("REPORT", t, "A2.2 modes", APEX_NOT_SOAK_COVERED)
         for skill in SKILLS:
@@ -424,9 +511,15 @@ def judge_table(v, out, t, run):
     if st is None or rep is None:
         v.add("FAIL", t, crit, "no full standard report" if st is None else "no re-run report: %s" % err)
     else:
+        repeated = judge_duration(v, t, "standard repeat", rep)
         full = {as_int(g.get("game"), -1): g for g in st.get("games", [])}
         again = {as_int(g.get("game"), -1): g for g in rep.get("games", [])}
         bad = []
+        # Coverage may be incomplete in the shorter repeat. Physical faults still fail.
+        faults = kind_count(rep, BALL_KINDS + SCRIPT_KINDS + QUEUE_KINDS)
+        if any(faults.values()) or any(rep.get("counters", {}).get(k) != 0 for k in
+                                       ("balls_escaped", "script_faults", "script_queue_overflows")):
+            bad.append("re-run soundness failure: %s" % fmt_counts(faults))
         for i in range(replays):
             a, b = full.get(i), again.get(i)
             if a is None or b is None:
@@ -441,6 +534,8 @@ def judge_table(v, out, t, run):
                 elif (a["seed"], a["state_hash"]) != (b["seed"], b["state_hash"]):
                     bad.append("game %d: %s/%s vs %s/%s" % (i, a["seed"], a["state_hash"],
                                                              b["seed"], b["state_hash"]))
+                elif repeated.get(i) != checkpoints["standard"].get(i):
+                    bad.append("game %d checkpoint mismatch" % i)
         threads = "threads %s vs %s" % (st.get("timing", {}).get("threads"), rep.get("timing", {}).get("threads"))
         v.add("PASS" if not bad and replays > 0 else "FAIL", t, crit,
               ("%d/%d equal, %s" % (replays - len(bad), replays, threads)) + ("; " + "; ".join(bad[:3]) if bad else ""))

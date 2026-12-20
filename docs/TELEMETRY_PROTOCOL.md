@@ -1,6 +1,6 @@
-# Kilohertz Pinball UDP Telemetry Protocol, version 1
+# Kilohertz Pinball UDP Telemetry Protocol, versions 1 and 2
 
-Status: **normative**. This is the written copy of PLAN.md Appendix B plus
+Status: **normative**. This is the written copy of the protocol (v1 and the opt-in v2) plus
 the rules Subphase 3.4 fixed for the implementation (`pin_core::telemetry`
 for the wire format, `pin_audio::telemetry` for the encoder and sender).
 A change to anything in sections 2–4 is a breaking contract change
@@ -153,12 +153,10 @@ roll is not an impulse and is not part of the telemetry stream.
   1000 simulation ticks (rule 4), and the mirror recovers once a complete,
   sufficiently recent full state (all of its datagrams) is delivered and
   applied; any of those datagrams can be lost or reordered, so on a lossy
-  link there is no guaranteed time bound. An unambiguous session id would be
-  a breaking change (new `version`). The session id is deferred to a version
-  2 header: it is taken up only as part of a v2 protocol bump made for other
-  reasons, or if reconnect bugs show up in practice (a listener mistaking a
-  delayed full state for a sender restart, or the reverse); see GitHub issue
-  #12.
+  link there is no guaranteed time bound. Opt-in v2 adds an ordered
+  session identifier to distinguish these cases. A v1 packet from a delayed
+  full state is byte-identical to the corresponding packet from a fresh
+  sender at the same tick and levels (#12, telemetry_sessions.rs).
 - Example (lamp 1 at full, tick `0x1122334455667788`, full-state flag; a
   real full state would carry all 832 entries over 5 datagrams):
 
@@ -220,3 +218,41 @@ configured to send telemetry (KP-006). It is not part of the wire contract.
   says why). The bridge must be installed next to the engine
   (`dof_bridge/KilohertzDofBridge.exe` or `KilohertzDofBridge.exe`); when it is
   missing one stderr line says so and the table runs without DOF.
+
+## 9. Version 2, ordered session identity (CR-019)
+
+Sections 2–6 remain normative for version 1, the default. A v2 listener
+must be installed before enabling v2 output. The engine accepts the
+top-level config.toml option `telemetry_v2 = true`.
+
+Version 2 retains every field and offset in the common 16-byte header,
+sets byte 4 to 2 and appends an unsigned 64-bit little-endian session id at
+offset 16. Entries start at offset 24 and retain the v1 format and ordering.
+Reject datagrams unless the length is exactly `24 + 8 × entry_count` and
+all §3 checks for magic, count and kinds pass. Maximum payload is 1464
+bytes. All chunks of a tick use the same id. The v1 example above with
+session 7 becomes
+
+```text
+50 4E 54 4C 02 01 01 00 88 77 66 55 44 33 22 11
+07 00 00 00 00 00 00 00 02 00 01 00 00 00 80 3F
+```
+
+One sender owns a listener endpoint. The sender advances its id on
+restart, table load or a backwards tick, beginning with a full state. An
+ordinary resync keeps the current id. Compare ids with unsigned wrapping
+subtraction. An id is newer if its distance from the current id is between
+1 and 2⁶³−1 inclusive. The application samples Unix time in nanoseconds
+on attachment outside the simulation. If the system clock moves backwards
+between process launches, restart the listener as well. Embedded encoders
+can supply their own persistent increasing generation instead.
+
+The first accepted v2 packet must be a full-state chunk. A newer full
+state with a different id resets per-element ticks and starts a fresh
+mirror. Reject older or ambiguous generations, deltas from unknown
+generations and v1 packets after entering v2 mode. Restart the listener
+before reverting to v1. Within one session, never infer a restart from
+tick order. Ignore every packet below the last full-state tick, including
+late full states. Apply §6 per-element ordering to the remaining packets,
+accepting same-tick chunks. As in v1, packet loss can delay a complete
+resync.
