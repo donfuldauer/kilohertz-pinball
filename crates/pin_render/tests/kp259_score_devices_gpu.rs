@@ -17,9 +17,12 @@
 //!
 //! Pixel identity (backward compatibility): `pixel_identity_with_base_commit`
 //! compares renders of pre-existing scenes with `fixtures/kp259/baseline/`,
-//! captured on the base commit 751280e with `PIN_UPDATE_BASELINE=1` and
+//! captured on the base commit with `PIN_UPDATE_BASELINE=1` and
 //! `KP259_BASELINE_OUT=<dir>` (this file copied into a detached worktree of the
-//! base commit). In normal runs it compares and never writes.
+//! base commit; on lavapipe). The base was 751280e; since the fidelity branch
+//! merged main it is 034ff8a0, that branch before the merge, whose display
+//! look (faces, translite integration, rewritten table score scenes) the
+//! merge keeps. In normal runs it compares and never writes.
 #![cfg(feature = "gpu-tests")]
 
 use pin_core::SceneId;
