@@ -1,4 +1,4 @@
-//! Backbox render pass (PLAN §4 Subphase 5.5).
+//! Backbox render pass.
 //!
 //! Owner: Subphase 5.5.
 //!
@@ -18,9 +18,9 @@
 //! * GPU: [`BackboxRenderer`] (offscreen colour + depth target sized from the
 //!   backglass art rectangle, cleared transparent, depth-tested, two-sided
 //!   Lambert with an ambient floor) and [`encode_backglass_with_backbox`] /
-//!   [`render_backglass_with_backbox_to_image`].
+//!   `render_backglass_with_backbox_to_image` (native only).
 //!
-//! # Depth compositing (DECISIONS.md "5.5 — Backbox depth compositing")
+//! # Depth compositing
 //! The translite layers are drawn back to front by `depth` (0 = back). The
 //! backbox sits at a plane depth (default [`DEFAULT_PLANE_DEPTH`] = 0.5):
 //! layers with `depth < plane` are drawn first (behind it), then the backbox
@@ -46,10 +46,11 @@ mod scene;
 mod tests;
 mod toys;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use renderer::render_backglass_with_backbox_to_image;
 pub use renderer::{
     BACKBOX_COLOR_FORMAT, BACKBOX_DEPTH_FORMAT, BALL_COLOR, BALL_RADIUS_M, BackboxLighting,
-    BackboxRenderer, MAX_BACKBOX_BALLS, encode_backglass_with_backbox,
-    render_backglass_with_backbox_to_image, shader_sources,
+    BackboxRenderer, MAX_BACKBOX_BALLS, encode_backglass_with_backbox, shader_sources,
 };
 pub use scene::{
     BACKBOX_FAR_M, BACKBOX_NEAR_M, BackboxMesh, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,

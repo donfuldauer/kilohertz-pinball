@@ -8,8 +8,7 @@ use pin_core::schema::backglass::{BackboxCamera, BackglassManifest};
 
 /// The backbox plane's position among the translite layer depths when
 /// `backglass.toml` does not say: between depth 0 (the background, drawn
-/// behind the backbox) and depth 1 (frame and logo, drawn over it). See
-/// DECISIONS.md "5.5 — Backbox depth compositing".
+/// behind the backbox) and depth 1 (frame and logo, drawn over it).
 pub const DEFAULT_PLANE_DEPTH: f32 = 0.5;
 
 /// Near clip plane of the backbox camera, m.

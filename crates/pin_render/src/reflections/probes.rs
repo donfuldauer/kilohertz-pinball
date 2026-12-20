@@ -5,8 +5,10 @@ use super::{
     ReflectionSource, ReflectiveBall, face_basis, face_camera,
 };
 use crate::gpu::{GpuContext, GpuError};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pbr::HdrImage;
 use crate::pbr::{
-    DEPTH_FORMAT, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, NO_PROBE, PbrRenderer,
+    DEPTH_FORMAT, ExternalTarget, FrameDesc, HDR_FORMAT, MaterialTexturesId, NO_PROBE, PbrRenderer,
     ReflectionBinding,
 };
 
@@ -69,12 +71,13 @@ struct FaceBasisUniform {
 ///
 /// Memory: a `PROBE_RESOLUTION`² × [`MAX_PROBES`] `Rgba16Float` atlas
 /// (2 MiB) plus one capture cube (six `CUBE_FACE_RESOLUTION`² faces and a
-/// depth buffer). Each capture renders six faces with the PBR renderer, one
-/// submitted command buffer per face (the renderer's uploads apply at the
-/// next submit), the last one followed by the octahedral remap.
+/// depth buffer). Each capture renders six faces followed by the octahedral
+/// remap. By default each face has its own submission. The application can
+/// opt into a single submission with [`Self::prepare_cube_with_submit`].
 pub struct OctahedralProbes {
     config: ProbeConfig,
     scheduler: ProbeScheduler,
+    #[cfg(not(target_arch = "wasm32"))]
     atlas: wgpu::Texture,
     layer_views: Vec<wgpu::TextureView>,
     atlas_bind: wgpu::BindGroup,
@@ -86,6 +89,13 @@ pub struct OctahedralProbes {
     basis_buffer: wgpu::Buffer,
     draw_layers: Vec<u32>,
     positions: Vec<[f32; 3]>,
+}
+
+/// The six cameras share one validated draw list and its parallel bindings.
+struct CaptureScene<'a> {
+    frame: &'a FrameDesc<'a>,
+    materials: Option<&'a [Option<MaterialTexturesId>]>,
+    batch: bool,
 }
 
 impl OctahedralProbes {
@@ -102,6 +112,7 @@ impl OctahedralProbes {
         // the guard on an early return pops the scope.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("probe atlas"),
             size: wgpu::Extent3d {
                 width: PROBE_RESOLUTION,
@@ -151,9 +162,16 @@ impl OctahedralProbes {
         let face_size = wgpu::Extent3d {
             width: CUBE_FACE_RESOLUTION,
             height: CUBE_FACE_RESOLUTION,
-            depth_or_array_layers: 6,
+            // GL infers Cube for six square layers, but remap samples a
+            // D2Array. The spare layer is never captured or sampled.
+            depth_or_array_layers: if ctx.adapter_info().backend == wgpu::Backend::Gl {
+                7
+            } else {
+                6
+            },
         };
         let faces = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("probe faces"),
             size: face_size,
             mip_level_count: 1,
@@ -170,6 +188,7 @@ impl OctahedralProbes {
         });
         let face_depth = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("probe face depth"),
                 size: wgpu::Extent3d {
                     depth_or_array_layers: 1,
@@ -293,7 +312,7 @@ impl OctahedralProbes {
             multiview_mask: None,
             cache: None,
         });
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(e) = crate::gpu::pop_scope(scope, "reflections") {
             return Err(GpuError::InvalidArgument(format!(
                 "probe shaders/pipelines: {e}"
             )));
@@ -301,6 +320,7 @@ impl OctahedralProbes {
         Ok(OctahedralProbes {
             config,
             scheduler: ProbeScheduler::new(config.budget),
+            #[cfg(not(target_arch = "wasm32"))]
             atlas,
             layer_views,
             atlas_bind,
@@ -333,6 +353,7 @@ impl OctahedralProbes {
 
     /// Reads probe `slot` back as a `PROBE_RESOLUTION`² linear image (pixel
     /// `(x, y)` holds direction `oct_decode([(x + ½)/R, (y + ½)/R])`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_probe(&self, ctx: &GpuContext, slot: usize) -> Result<HdrImage, GpuError> {
         if slot >= MAX_PROBES {
             return Err(GpuError::InvalidArgument(format!(
@@ -343,14 +364,148 @@ impl OctahedralProbes {
         crate::post::readback::read_hdr_layer(ctx, &self.atlas, slot as u32)
     }
 
+    /// Like [`ReflectionSource::prepare`], with a hook for timing each face.
+    /// The caller must submit each buffer immediately, on `ctx`'s queue,
+    /// before the next face updates the shared uniforms.
+    ///
+    /// # Errors
+    /// A failed probe capture, as for [`ReflectionSource::prepare`].
+    pub fn prepare_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        self.prepare_scene(
+            ctx,
+            pbr,
+            CaptureScene {
+                frame,
+                materials: None,
+                batch: false,
+            },
+            balls,
+            submit,
+        );
+        Ok(())
+    }
+
+    /// As [`Self::prepare_with_submit`], using the main view's texture
+    /// bindings in the same draw order. Missing textures stay untextured.
+    ///
+    /// # Errors
+    /// Invalid bindings fail before scheduling or submitting any probe.
+    pub fn prepare_textured_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        pbr.check_materials(frame, materials)?;
+        self.prepare_scene(
+            ctx,
+            pbr,
+            CaptureScene {
+                frame,
+                materials: Some(materials),
+                batch: false,
+            },
+            balls,
+            submit,
+        );
+        Ok(())
+    }
+
+    /// Application capture with one submission per scheduled cube on
+    /// supported Windows DX12/Vulkan devices. Otherwise submits per face,
+    /// like [`Self::prepare_with_submit`]. Submit each command buffer
+    /// immediately on `ctx`'s queue before returning from the callback.
+    /// Optional textures follow the original frame's draw order.
+    ///
+    /// # Errors
+    /// Invalid material bindings fail before scheduling or submitting work.
+    pub fn prepare_cube_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        materials: Option<&[Option<MaterialTexturesId>]>,
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        if let Some(bindings) = materials {
+            pbr.check_materials(frame, bindings)?;
+        }
+        self.prepare_scene(
+            ctx,
+            pbr,
+            CaptureScene {
+                frame,
+                materials,
+                batch: true,
+            },
+            balls,
+            submit,
+        );
+        Ok(())
+    }
+
+    fn prepare_scene(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        scene: CaptureScene<'_>,
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) {
+        let frame = scene.frame;
+        self.positions.clear();
+        self.positions.extend(balls.iter().map(|b| b.position));
+        let mut updates = [usize::MAX; PROBE_BUDGET as usize];
+        let scheduled = self.scheduler.schedule(&self.positions);
+        for (u, &s) in updates.iter_mut().zip(scheduled) {
+            *u = s;
+        }
+        if updates[0] != usize::MAX {
+            let env = |c: [f32; 3]| {
+                let c = c.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+                [c[0], c[1], c[2], 0.0]
+            };
+            self.basis.env_sky = env(frame.environment.sky);
+            self.basis.env_horizon = env(frame.environment.horizon);
+            self.basis.env_ground = env(frame.environment.ground);
+            ctx.queue()
+                .write_buffer(&self.basis_buffer, 0, bytemuck::bytes_of(&self.basis));
+        }
+        for &i in updates.iter().filter(|&&i| i != usize::MAX) {
+            self.capture(ctx, pbr, &scene, &balls[i], i, submit);
+        }
+        self.draw_layers.clear();
+        self.draw_layers.resize(frame.draws.len(), NO_PROBE);
+        for (i, b) in balls.iter().enumerate() {
+            if let (Some(slot), Some(layer)) = (
+                self.scheduler.probe_for_ball(i),
+                self.draw_layers.get_mut(b.draw),
+            ) {
+                *layer = slot as u32;
+            }
+        }
+    }
+
     /// Captures the probe of `ball` into atlas layer `slot`.
     fn capture(
         &self,
         ctx: &GpuContext,
         pbr: &mut PbrRenderer,
-        frame: &FrameDesc<'_>,
+        scene: &CaptureScene<'_>,
         ball: &ReflectiveBall,
         slot: usize,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
     ) {
         let radius = if ball.radius.is_finite() {
             ball.radius.abs()
@@ -359,31 +514,35 @@ impl OctahedralProbes {
         };
         let near = (self.config.near_factor * radius).max(1e-4);
         let far = self.config.far.max(near * 2.0);
-        for face in 0..6 {
-            let cam = face_camera(ball.position, face, near, far);
-            // Transparent black: the remap fills uncovered texels with the
-            // environment.
-            let face_frame = FrameDesc {
-                camera: &cam,
-                clear: [0.0; 4],
-                ..*frame
-            };
+        let first = face_camera(ball.position, 0, near, far);
+        let batch = scene.batch && pbr.prepare_cube_views(&first);
+        let mut encode_face = pbr.probe_capture(*scene.frame, scene.materials, batch);
+        let faces_per_submit = if batch { 6 } else { 1 };
+        for start in (0..6).step_by(faces_per_submit) {
+            let end = start + faces_per_submit;
             let mut encoder =
                 ctx.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("probe capture"),
                     });
-            pbr.encode_to_target(
-                &mut encoder,
-                &face_frame,
-                &ExternalTarget {
-                    color: &self.face_views[face],
-                    depth: &self.face_depth,
-                    width: CUBE_FACE_RESOLUTION,
-                    height: CUBE_FACE_RESOLUTION,
-                },
-            );
-            if face == 5 {
+            for face in start..end {
+                let cam = if face == 0 {
+                    first
+                } else {
+                    face_camera(ball.position, face, near, far)
+                };
+                encode_face(
+                    &mut encoder,
+                    &cam,
+                    &ExternalTarget {
+                        color: &self.face_views[face],
+                        depth: &self.face_depth,
+                        width: CUBE_FACE_RESOLUTION,
+                        height: CUBE_FACE_RESOLUTION,
+                    },
+                );
+            }
+            if end == 6 {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("probe remap"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -404,7 +563,7 @@ impl OctahedralProbes {
                 pass.set_bind_group(0, &self.remap_bind, &[]);
                 pass.draw(0..3, 0..1);
             }
-            ctx.queue().submit([encoder.finish()]);
+            submit(encoder.finish());
         }
     }
 }
@@ -421,38 +580,9 @@ impl ReflectionSource for OctahedralProbes {
         frame: &FrameDesc<'_>,
         balls: &[ReflectiveBall],
     ) -> Result<(), GpuError> {
-        self.positions.clear();
-        self.positions.extend(balls.iter().map(|b| b.position));
-        let mut updates = [usize::MAX; PROBE_BUDGET as usize];
-        let scheduled = self.scheduler.schedule(&self.positions);
-        for (u, &s) in updates.iter_mut().zip(scheduled) {
-            *u = s;
-        }
-        if updates[0] != usize::MAX {
-            let env = |c: [f32; 3]| {
-                let c = c.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
-                [c[0], c[1], c[2], 0.0]
-            };
-            self.basis.env_sky = env(frame.environment.sky);
-            self.basis.env_horizon = env(frame.environment.horizon);
-            self.basis.env_ground = env(frame.environment.ground);
-            ctx.queue()
-                .write_buffer(&self.basis_buffer, 0, bytemuck::bytes_of(&self.basis));
-        }
-        for &i in updates.iter().filter(|&&i| i != usize::MAX) {
-            self.capture(ctx, pbr, frame, &balls[i], i);
-        }
-        self.draw_layers.clear();
-        self.draw_layers.resize(frame.draws.len(), NO_PROBE);
-        for (i, b) in balls.iter().enumerate() {
-            if let (Some(slot), Some(layer)) = (
-                self.scheduler.probe_for_ball(i),
-                self.draw_layers.get_mut(b.draw),
-            ) {
-                *layer = slot as u32;
-            }
-        }
-        Ok(())
+        self.prepare_with_submit(ctx, pbr, frame, balls, &mut |cb| {
+            ctx.queue().submit([cb]);
+        })
     }
 
     fn binding(&self) -> ReflectionBinding<'_> {
@@ -479,11 +609,13 @@ impl EnvironmentReflections {
     pub fn new(ctx: &GpuContext, pbr: &PbrRenderer) -> EnvironmentReflections {
         let device = ctx.device();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
             label: Some("no probes"),
             size: wgpu::Extent3d {
                 width: 1,
                 height: 1,
-                depth_or_array_layers: 1,
+                // Match the PBR fallback even on GL adapters with storage buffers.
+                depth_or_array_layers: 2,
             },
             mip_level_count: 1,
             sample_count: 1,

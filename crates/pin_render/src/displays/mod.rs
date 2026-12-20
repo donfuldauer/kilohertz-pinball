@@ -1,4 +1,4 @@
-//! Backglass and dual-mode score display (PLAN §4 Subphase 5.3).
+//! Backglass and dual-mode score display.
 //!
 //! Owner: Subphase 5.3. Stub created by Subphase 1.1.
 //!
@@ -12,8 +12,12 @@
 //!     drive levels; the shader draws round dots, unlit dots faintly visible.
 //!   * **LCD** ([`LcdRenderer`]): a 16:9 compositor of rectangles, sprites and
 //!     scalable "vector" text from an [`LcdDrawList`].
+//! * **Fonts** ([`DisplayFonts`]): the kit's built-in 5×7 / 8×16 bitmap
+//!   fonts or a bundle's `font_dmd_*` sheets; persist values
+//!   ([`PersistValues`]) fill the `{persist:<key>}` scene text placeholder
+//!   ([`expand_text_with`]).
 //! * **Scenes** ([`Scene`], [`SceneLibrary`], [`ScenePlayer`]): the display
-//!   scene format (TOML; DECISIONS "5.3 — Display scene format") shown by the
+//!   scene format (TOML) shown by the
 //!   rules' `display_scenes` commands, plus placeholder scenes
 //!   ([`PLACEHOLDER_SCENES`]). Without an active scene the display shows the
 //!   score view (formatted by [`format_score`] / [`score_lines`]).
@@ -21,7 +25,7 @@
 //!   into its viewport in the topology plan: a PiP rectangle on the playfield
 //!   window or a dedicated window.
 //! * **Render to texture** ([`BackglassTexture`], [`ScoreTexture`];
-//!   KP-017, REQ-VIEW-002): the translite and the score display drawn by the
+//!   KP-017): the translite and the score display drawn by the
 //!   renderers above into their own sampleable [`DISPLAY_TEXTURE_FORMAT`]
 //!   texture with a full mip chain (area-weighted average of the stored
 //!   bytes; the 2 × 2 box average for exact 2:1 reductions),
@@ -57,28 +61,47 @@
 
 mod backglass;
 mod dmd;
+mod fonts;
+mod instrument;
+pub use instrument::{
+    CLASSIC_GHOSTING, CLASSIC_GLOW, COMMA_BIT, CellStyle, DECADE_STAGGER_MS, DEFAULT_ADVANCE_MS,
+    DEFAULT_LAMP_GLOW, DEFAULT_LAMP_LIT, DEFAULT_LAMP_PRINT, DEFAULT_LAMP_RADIUS,
+    DEFAULT_LAMP_UNLIT, Instrument, InstrumentCell, InstrumentStyle, LampLabel, MAX_LAMP_DECADE,
+    MAX_LAMP_LABEL_CHARS, MAX_SCORE_LAMPS, PERIOD_BIT, ReelFont, ScoreLamp, SegmentTechnology,
+};
 mod lcd;
+mod media;
+pub use media::{MediaHardware, SceneAudioAction, SceneAudioCue};
 mod quad;
 mod routing;
 mod scene;
 mod score;
 mod texture;
+mod video;
+pub(crate) use texture::{MIP_LINEAR_WGSL, MIP_WGSL};
+pub use video::{VideoClip, VideoFrame};
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use backglass::render_backglass_to_image;
 pub use backglass::{
     BackglassDesc, BackglassLayer, BackglassRenderer, LAMP_REDRAW_EPSILON, LayerBlend, LayerLamp,
-    render_backglass_to_image,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use dmd::render_dmd_to_image;
 pub use dmd::{
     DMD_128X32, DMD_192X64, DMD_BACKGROUND, DMD_DOT_RADIUS, DMD_UNLIT_LEVEL, DmdFont, DmdFrame,
-    DmdGeometry, DmdRenderer, DmdSpec, dmd_dot_color, dmd_geometry, dmd_text_dots, dmd_tint,
-    render_dmd_to_image,
+    DmdGeometry, DmdRenderer, DmdSpec, dmd_dot_color, dmd_geometry, dmd_text_dots,
+    dmd_text_dots_with, dmd_tint,
 };
+pub use fonts::{DisplayFonts, FONT_5X7_ASSET, FONT_8X16_ASSET, MAX_ASSETS_TOML_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+pub use lcd::render_lcd_to_image;
 pub use lcd::{
     GLYPH_ADVANCE_UNITS, GLYPH_STROKE_HALF_WIDTH, LcdDrawList, LcdItem, LcdRenderer, LcdSpec,
-    TEXT_FIT, render_lcd_to_image, vector_text_width,
+    MAX_STYLE_TEXTURES, TEXT_FIT, vector_text_width,
 };
 pub use routing::{
     ChangeTracker, DisplayContent, DisplayDirty, DisplayRoute, DisplaySet, ScoreDisplayConfig,
@@ -90,10 +113,14 @@ pub use scene::{
     VAlign, parse_color, placeholder_scene,
 };
 pub use score::{
-    MAX_PLAYERS, OTHER_PLAYER_EMPHASIS, PlayerRow, SCORE_COLUMN_WIDTH, ScoreLines, ScoreState,
-    ScoreText, expand_text, format_score, format_score_with, score_lines, score_view_layout,
+    MAX_PERSIST_KEYS, MAX_PLAYERS, OTHER_PLAYER_EMPHASIS, PersistValues, PlayerRow,
+    SCORE_COLUMN_WIDTH, ScoreLines, ScoreState, ScoreText, expand_text, expand_text_with,
+    format_score, format_score_with, score_lines, score_view_layout,
 };
-pub use texture::{BackglassTexture, DISPLAY_TEXTURE_FORMAT, ScoreTexture, mip_level_count};
+pub use texture::{
+    BackglassTexture, DISPLAY_TEXTURE_FORMAT, DISPLAY_TEXTURE_SRGB_FORMAT, ScoreTexture,
+    mip_level_count,
+};
 
 use core::fmt;
 
@@ -251,6 +278,7 @@ impl RgbaImage {
 /// read pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImageSet {
+    videos: video::Videos,
     images: BTreeMap<String, RgbaImage>,
 }
 

@@ -1,4 +1,4 @@
-//! Presenting to one to three window surfaces (PLAN §2.2, D19).
+//! Presenting to one to three window surfaces.
 //!
 //! Surfaces are created on the main thread from SDL windows
 //! ([`create_surface`]) and handed to the render thread inside
@@ -16,6 +16,7 @@
 //!   thread. While a hand-off is in flight, further redraws of that surface
 //!   wait (they stay pending), so the render thread never blocks on it.
 
+use super::LayerTarget;
 use super::blit::Blit;
 use super::{GpuContext, GpuError, PresentChoice, choose_present_mode};
 use crate::debug::{Camera, DebugLine, DebugLines, DebugRenderer};
@@ -32,7 +33,7 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 /// # Safety
 /// The window (and its display connection) must outlive the returned surface.
 ///
-/// How the engine guarantees it (DECISIONS "6.0 — window lifetime", issue
+/// How the engine guarantees it (issue
 /// #9a): the caller wraps the window, or a token that owns it, in a
 /// [`WindowGuard`] and passes a clone as [`SurfaceSource::keep_alive`]. The
 /// [`SurfaceSet`] slot keeps that clone until its surface is dropped, and a
@@ -71,8 +72,7 @@ pub unsafe fn create_surface<W: HasDisplayHandle + HasWindowHandle>(
 /// Replaces `old` with a new surface for the same window on `instance`
 /// (#239, KP-112): a device-loss rebuild on DX12 or Vulkan presents through
 /// a fresh surface, because wgpu reconfigures a surface's existing swap
-/// chain, which stays bound to the dead device (DECISIONS "#239 KP-112 —
-/// surfaces are recreated for a DX12 or Vulkan rebuild").
+/// chain, which stays bound to the dead device.
 ///
 /// The window's raw handles are those [`create_surface`] (or an earlier
 /// `recreate_surface`) recorded for `old`. `old` is dropped first, which
@@ -325,6 +325,9 @@ pub(super) fn rescale_viewports(
     out
 }
 
+/// Unscaled logical viewports and the window size they were authored for.
+pub type ViewportPlan = (ArrayVec<(SurfaceRole, Rect), 3>, (u32, u32));
+
 /// One window's surface as handed from the main thread to the render thread.
 pub struct SurfaceSource {
     /// Index of the window in `TopologyPlan::windows` (as in [`WindowEvent`]).
@@ -334,7 +337,10 @@ pub struct SurfaceSource {
     pub viewports: ArrayVec<(SurfaceRole, Rect), 3>,
     /// The surface (created with [`create_surface`]).
     pub surface: wgpu::Surface<'static>,
-    /// Logical window size (the plan's bounds).
+    /// Set to `None` for a fresh window. A recovered window keeps this
+    /// plan for subsequent resizes, avoiding accumulated rounding errors.
+    pub original_plan: Option<ViewportPlan>,
+    /// Current logical window size (the bounds of `viewports`).
     pub logical_size: (u32, u32),
     /// Drawable size in physical pixels.
     pub pixel_size: (u32, u32),
@@ -346,6 +352,16 @@ pub struct SurfaceSource {
 }
 
 impl SurfaceSource {
+    /// Track a logical resize while a dissolved set is awaiting recovery.
+    /// Only debug surfaces carry logical viewports scaled at resize time.
+    /// Table-view sources keep the authored plan and scale directly to pixels.
+    pub fn resize_recovered_viewports(&mut self, size: (u32, u32)) {
+        if let Some((planned, from)) = &self.original_plan {
+            self.logical_size = size;
+            self.viewports = rescale_viewports(planned, *from, size);
+        }
+    }
+
     /// The window's primary role (the playfield if no viewport is listed).
     pub fn role(&self) -> SurfaceRole {
         self.viewports
@@ -585,6 +601,84 @@ struct Presenter {
     handle: Option<JoinHandle<()>>,
     /// Offscreen source texture (`Rgba8Unorm`), recreated on resize.
     source: Option<wgpu::Texture>,
+    /// Where the thread leaves its surface when its job channel closes
+    /// (#232), for [`SurfaceSet::into_sources`]. Empty while it runs and
+    /// after a panic (the surface was dropped while unwinding).
+    handback: HandBack<wgpu::Surface<'static>>,
+}
+
+/// A value a thread hands back when it ends normally (#232): the thread
+/// stores it as its last act ([`HandBack::put`]); the owner takes it after
+/// the join ([`HandBack::take`]). Whichever side drops the last clone drops
+/// a value never taken, so a detached thread that hands back late still
+/// drops it on its own thread, before the window guard `spawn_guarded`
+/// drops after the body.
+struct HandBack<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for HandBack<T> {
+    fn clone(&self) -> Self {
+        HandBack(Arc::clone(&self.0))
+    }
+}
+
+impl<T> HandBack<T> {
+    /// An empty slot.
+    fn new() -> HandBack<T> {
+        HandBack(Arc::new(Mutex::new(None)))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<T>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Leaves `value` for the owner.
+    fn put(&self, value: T) {
+        *self.slot() = Some(value);
+    }
+
+    /// The value handed back, if any.
+    fn take(&self) -> Option<T> {
+        self.slot().take()
+    }
+}
+
+impl Presenter {
+    /// Ends the presenter loop and waits (bounded by
+    /// [`PRESENTER_JOIN_TIMEOUT`]) for the thread; returns the surface it
+    /// handed back. `None` when the thread panicked (its surface was dropped
+    /// while unwinding) or did not stop in time (it is detached and drops
+    /// the surface itself, before its window guard).
+    fn stop_and_take_surface(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> (Option<wgpu::Surface<'static>>, PresenterFrames) {
+        self.tx = None;
+        let finished = self.join(timeout);
+        let n = self.presented.load(Ordering::Acquire);
+        if finished {
+            (self.handback.take(), PresenterFrames::Complete(n))
+        } else {
+            (None, PresenterFrames::Partial(n))
+        }
+    }
+
+    /// Consumes the handle once. Leave the hand-back slot intact until
+    /// all other presenters have stopped too.
+    fn join(&mut self, timeout: std::time::Duration) -> bool {
+        let Some(h) = self.handle.take() else {
+            return false;
+        };
+        if join_with_timeout(&h, timeout) {
+            let _ = h.join();
+            true
+        } else {
+            // The detached thread owns its surface and window guard.
+            eprintln!("pin_render: presenter thread did not stop within {timeout:?}; detaching it");
+            false
+        }
+    }
 }
 
 struct PresentJob {
@@ -601,20 +695,8 @@ pub const PRESENTER_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::fro
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        self.tx = None; // ends the presenter loop after the current job
-        if let Some(h) = self.handle.take() {
-            if join_with_timeout(&h, PRESENTER_JOIN_TIMEOUT) {
-                let _ = h.join();
-            } else {
-                // A stalled swap chain: detach rather than hang shutdown. The
-                // thread still owns the surface, and its `WindowGuard` keeps
-                // the window alive until it exits (DECISIONS "6.0 — window
-                // lifetime", issue #9a).
-                eprintln!(
-                    "pin_render: presenter thread did not stop within {PRESENTER_JOIN_TIMEOUT:?}; detaching it"
-                );
-            }
-        }
+        self.tx = None;
+        self.join(PRESENTER_JOIN_TIMEOUT);
     }
 }
 
@@ -647,7 +729,7 @@ struct Slot {
     viewports: ArrayVec<(SurfaceRole, Rect), 3>,
     /// Viewports and logical size as planned; resizes rescale from these
     /// (not from the current rectangles, so rounding does not accumulate).
-    planned: (ArrayVec<(SurfaceRole, Rect), 3>, (u32, u32)),
+    planned: ViewportPlan,
     choice: PresentChoice,
     format: wgpu::TextureFormat,
     /// How display layers reach this surface's frames.
@@ -680,6 +762,34 @@ pub struct SurfaceSet {
     /// for the device to go idle and fails if another thread submits
     /// meanwhile.
     gpu_lock: Arc<Mutex<()>>,
+}
+
+fn threaded(slot: &mut Slot) -> Option<&mut Presenter> {
+    match &mut slot.present {
+        Present::Thread(p) => Some(p),
+        Present::Direct { .. } => None,
+    }
+}
+
+/// A direct surface's destruction may wait for device idle. Close all
+/// hand-offs first so joins cannot depend on a later slot being closed.
+/// Keep every slot and hand-back surface alive throughout both passes.
+fn retire_presenters<T>(slots: &mut [T], get: fn(&mut T) -> Option<&mut Presenter>) -> bool {
+    for p in slots.iter_mut().filter_map(get) {
+        p.tx = None;
+    }
+    let mut joined = true;
+    for p in slots.iter_mut().filter_map(get) {
+        // Always try the remaining handles even if one was detached.
+        joined &= p.join(PRESENTER_JOIN_TIMEOUT);
+    }
+    joined
+}
+
+impl Drop for SurfaceSet {
+    fn drop(&mut self) {
+        retire_presenters(&mut self.slots, threaded);
+    }
 }
 
 /// Failed (re)configurations of one surface (1.4 review N-a): every failed
@@ -765,6 +875,32 @@ impl ConfigureLog {
 /// Longest wait for the device to go idle between configuration attempts.
 const CONFIGURE_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Calls a frame's playfield-present callback once, for the first
+/// playfield surface that presented
+/// ([`SurfaceSet::render_with_present_hook`]).
+struct PlayfieldPresentOnce<'a> {
+    on_present: &'a mut dyn FnMut(),
+    fired: bool,
+}
+
+impl<'a> PlayfieldPresentOnce<'a> {
+    fn new(on_present: &'a mut dyn FnMut()) -> Self {
+        Self {
+            on_present,
+            fired: false,
+        }
+    }
+
+    /// A surface with `role` presented (or was handed to its presenter
+    /// thread): calls the callback if it is the frame's first playfield.
+    fn presented(&mut self, role: SurfaceRole) {
+        if role == SurfaceRole::Playfield && !self.fired {
+            self.fired = true;
+            (self.on_present)();
+        }
+    }
+}
+
 /// Configures `surface`, serialised with submissions by `gpu_lock`.
 ///
 /// `Surface::configure` first waits for the device to go idle and reports a
@@ -801,7 +937,7 @@ pub(crate) fn try_configure_now(
     for _ in 0..CONFIGURE_ATTEMPTS {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(device, config);
-        match pollster::block_on(scope.pop()) {
+        match crate::gpu::pop_scope(scope, "configure surface") {
             None => {
                 log.succeeded();
                 return true;
@@ -825,6 +961,20 @@ fn lock(m: &Mutex<()>) -> MutexGuard<'_, ()> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Runs `submit` and then `present` (a `queue.present` of a swap-chain
+/// image) as one critical section under `gpu_lock` (#430): a present
+/// uses the queue, so it must not overlap another thread's submit or
+/// present, or a `Surface::configure` / surface drop (wgpu-hal runs
+/// `vkDeviceWaitIdle` there, which needs every queue of the device
+/// externally synchronised). The lock is a leaf and not reentrant: the
+/// swap-chain acquire (`get_current_texture`) and any reconfigure
+/// ([`try_configure`] takes the lock itself) run outside this call.
+fn locked_submit_then_present(gpu_lock: &Mutex<()>, submit: impl FnOnce(), present: impl FnOnce()) {
+    let _g = lock(gpu_lock);
+    submit();
+    present();
+}
+
 fn pick_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> {
     // Prefer a non-sRGB 8-bit format so debug colours land unchanged, like
     // the offscreen path; otherwise the first offered format (the fallback
@@ -843,225 +993,6 @@ fn pick_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> 
             )
         })
         .or_else(|| caps.formats.first().copied())
-}
-
-/// How display layers (DMD, LCD, backglass: [`crate::displays`]) are
-/// composited onto a target texture of a given format (issue #10).
-///
-/// The displays blend in display-encoded (sRGB-valued) space, as 2D art
-/// tools do. On a non-sRGB target that is what fixed-function blending does
-/// already. On an `*Srgb` target the blend unit decodes the destination to
-/// linear, blends and re-encodes, so a half-transparent layer would blend in
-/// linear space; the layers are therefore drawn through the target's
-/// non-sRGB twin format (`Rgba8UnormSrgb` → `Rgba8Unorm`, `Bgra8UnormSrgb`
-/// → `Bgra8Unorm`), which stores the same bytes without conversion.
-///
-/// Build the display renderers for [`layer_format`](Self::layer_format) and
-/// draw them through a [`LayerCompositor`] built from this target.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum LayerTarget {
-    /// Layers are drawn through the target's own view and the renderers are
-    /// built for this format. Every non-sRGB target; also an `*Srgb` target
-    /// that allows neither a twin view nor copies (then the display shaders
-    /// decode their output and blending happens in linear space: the
-    /// degraded last resort).
-    Direct(wgpu::TextureFormat),
-    /// An `*Srgb` target whose texture lists its non-sRGB twin in
-    /// `view_formats` (surfaces need
-    /// [`wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS`]): layers are drawn
-    /// through a twin-format view of the same texture. No extra pass.
-    TwinView {
-        /// The target (surface) format.
-        target: wgpu::TextureFormat,
-        /// Its non-sRGB twin, the layer format.
-        twin: wgpu::TextureFormat,
-    },
-    /// An `*Srgb` target without twin views but with `COPY_SRC | COPY_DST`:
-    /// the target is copied into a twin-format scratch texture (a raw byte
-    /// copy: the formats differ only in sRGB-ness), the layers are drawn
-    /// there and the result is copied back.
-    Intermediate {
-        /// The target (surface) format.
-        target: wgpu::TextureFormat,
-        /// Its non-sRGB twin, the layer and scratch format.
-        twin: wgpu::TextureFormat,
-    },
-}
-
-impl LayerTarget {
-    /// The layer target for a target texture of `format` on a device with
-    /// `downlevel` flags whose target texture allows `usages`.
-    ///
-    /// A non-sRGB format gives [`Direct`](Self::Direct). An `*Srgb` format
-    /// gives [`TwinView`](Self::TwinView) when `downlevel` has
-    /// [`SURFACE_VIEW_FORMATS`](wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
-    /// (DX12, Metal, Vulkan with `VK_KHR_swapchain_mutable_format`), else
-    /// [`Intermediate`](Self::Intermediate) when `usages` has `COPY_SRC` and
-    /// `COPY_DST`, else `Direct` (degraded: linear-space blending).
-    pub fn for_target(
-        format: wgpu::TextureFormat,
-        downlevel: wgpu::DownlevelFlags,
-        usages: wgpu::TextureUsages,
-    ) -> LayerTarget {
-        let twin = format.remove_srgb_suffix();
-        if !format.is_srgb() || twin == format {
-            return LayerTarget::Direct(format);
-        }
-        if downlevel.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) {
-            LayerTarget::TwinView {
-                target: format,
-                twin,
-            }
-        } else if usages.contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST) {
-            LayerTarget::Intermediate {
-                target: format,
-                twin,
-            }
-        } else {
-            LayerTarget::Direct(format)
-        }
-    }
-
-    /// The format of the target texture.
-    pub fn target_format(&self) -> wgpu::TextureFormat {
-        match *self {
-            LayerTarget::Direct(f) => f,
-            LayerTarget::TwinView { target, .. } | LayerTarget::Intermediate { target, .. } => {
-                target
-            }
-        }
-    }
-
-    /// The format to build the display renderers for (the twin, except for
-    /// [`Direct`](Self::Direct)).
-    pub fn layer_format(&self) -> wgpu::TextureFormat {
-        match *self {
-            LayerTarget::Direct(f) => f,
-            LayerTarget::TwinView { twin, .. } | LayerTarget::Intermediate { twin, .. } => twin,
-        }
-    }
-
-    /// The `view_formats` the target texture (or surface configuration)
-    /// must list: the twin for [`TwinView`](Self::TwinView), else none.
-    pub fn view_formats(&self) -> Vec<wgpu::TextureFormat> {
-        match *self {
-            LayerTarget::TwinView { twin, .. } => vec![twin],
-            LayerTarget::Direct(_) | LayerTarget::Intermediate { .. } => Vec::new(),
-        }
-    }
-
-    /// Usages the target texture needs on top of `RENDER_ATTACHMENT`:
-    /// `COPY_SRC | COPY_DST` for [`Intermediate`](Self::Intermediate), else
-    /// none.
-    pub fn extra_usages(&self) -> wgpu::TextureUsages {
-        match self {
-            LayerTarget::Intermediate { .. } => {
-                wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST
-            }
-            LayerTarget::Direct(_) | LayerTarget::TwinView { .. } => wgpu::TextureUsages::empty(),
-        }
-    }
-}
-
-/// Composites display layers onto frames of a [`LayerTarget`].
-///
-/// Per frame: [`begin`](Self::begin) gives the view to draw the layers
-/// into (`None`: the caller's own view of the frame), the layers are
-/// recorded, then [`end`](Self::end). On a [`LayerTarget::Direct`] target
-/// both calls record and allocate nothing, so the non-sRGB path is
-/// unchanged. The [`LayerTarget::Intermediate`] scratch texture is created
-/// on first use and again only when the frame size changes.
-#[derive(Debug)]
-pub struct LayerCompositor {
-    target: LayerTarget,
-    scratch: Option<wgpu::Texture>,
-}
-
-impl LayerCompositor {
-    /// A compositor for frames of `target`.
-    pub fn new(target: LayerTarget) -> LayerCompositor {
-        LayerCompositor {
-            target,
-            scratch: None,
-        }
-    }
-
-    /// The layer target.
-    pub fn target(&self) -> LayerTarget {
-        self.target
-    }
-
-    /// Prepares `frame` (a texture of the target format, created with the
-    /// target's [`view_formats`](LayerTarget::view_formats) and
-    /// [`extra_usages`](LayerTarget::extra_usages)) for the layers and
-    /// returns the view to draw them into, of format
-    /// [`layer_format`](LayerTarget::layer_format); `None` means "draw
-    /// through your own view of `frame`" ([`LayerTarget::Direct`], or a
-    /// frame whose format is not this target's). Content already recorded
-    /// into `frame` is kept under the layers.
-    pub fn begin(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &wgpu::Texture,
-    ) -> Option<wgpu::TextureView> {
-        if frame.format() != self.target.target_format() {
-            return None;
-        }
-        match self.target {
-            LayerTarget::Direct(_) => None,
-            LayerTarget::TwinView { twin, .. } => {
-                Some(frame.create_view(&wgpu::TextureViewDescriptor {
-                    label: Some("display layers (twin view)"),
-                    format: Some(twin),
-                    ..Default::default()
-                }))
-            }
-            LayerTarget::Intermediate { twin, .. } => {
-                let size = frame.size();
-                let stale = self.scratch.as_ref().is_none_or(|t| t.size() != size);
-                if stale {
-                    self.scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("display layers (scratch)"),
-                        size,
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: twin,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    }));
-                }
-                let scratch = self.scratch.as_ref()?;
-                encoder.copy_texture_to_texture(
-                    frame.as_image_copy(),
-                    scratch.as_image_copy(),
-                    size,
-                );
-                Some(scratch.create_view(&wgpu::TextureViewDescriptor::default()))
-            }
-        }
-    }
-
-    /// Finishes the layers of `frame` (the texture given to
-    /// [`begin`](Self::begin)): copies the scratch texture back for
-    /// [`LayerTarget::Intermediate`]; nothing otherwise.
-    pub fn end(&self, encoder: &mut wgpu::CommandEncoder, frame: &wgpu::Texture) {
-        if frame.format() != self.target.target_format() {
-            return;
-        }
-        if let (LayerTarget::Intermediate { .. }, Some(scratch)) = (self.target, &self.scratch)
-            && scratch.size() == frame.size()
-        {
-            encoder.copy_texture_to_texture(
-                scratch.as_image_copy(),
-                frame.as_image_copy(),
-                frame.size(),
-            );
-        }
-    }
 }
 
 fn surface_config(
@@ -1106,19 +1037,67 @@ impl SurfaceSet {
         sources: Vec<SurfaceSource>,
         opts: SurfaceOptions,
     ) -> Result<SurfaceSet, GpuError> {
-        let device = ctx.device().clone();
-        let queue = ctx.queue().clone();
-        let gpu_lock = Arc::new(Mutex::new(()));
-        let mut slots = Vec::with_capacity(sources.len());
-        for src in sources {
+        Self::try_new(ctx, sources, opts).map_err(|e| e.0)
+    }
+
+    /// [`new`](Self::new) that hands the sources back on failure, for
+    /// another attempt after a device loss (#232): every source not yet
+    /// consumed and every surface already configured
+    /// ([`into_sources`](Self::into_sources)), with the windows whose
+    /// surface was lost (a presenter thread that could not be spawned or
+    /// did not hand its surface back) and their guards.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), with the recovered sources and lost windows.
+    pub fn try_new(
+        ctx: &GpuContext,
+        sources: Vec<SurfaceSource>,
+        opts: SurfaceOptions,
+    ) -> Result<SurfaceSet, SetBuildError> {
+        let mut set = SurfaceSet {
+            device: ctx.device().clone(),
+            queue: ctx.queue().clone(),
+            slots: Vec::with_capacity(sources.len()),
+            overlay_lines: DebugLines::new(64),
+            gpu_lock: Arc::new(Mutex::new(())),
+        };
+        let mut rest = sources.into_iter();
+        while let Some(src) = rest.next() {
+            if let Err(err) = set.add_slot(ctx, src, opts) {
+                let (e, src, lost) = *err;
+                let (mut back, mut gone) = set.into_sources();
+                back.extend(src);
+                back.extend(rest);
+                gone.extend(lost);
+                return Err(Box::new((e, back, gone)));
+            }
+        }
+        Ok(set)
+    }
+
+    /// Configures `src` on the set's device and adds its slot. On failure
+    /// the error and the source when it was not consumed, or its lost
+    /// window when it was (a presenter thread that could not be spawned).
+    fn add_slot(
+        &mut self,
+        ctx: &GpuContext,
+        src: SurfaceSource,
+        opts: SurfaceOptions,
+    ) -> Result<(), SlotError> {
+        let (device, queue, gpu_lock) = (&self.device, &self.queue, &self.gpu_lock);
+        {
             let role = src.role();
             let caps = src.surface.get_capabilities(ctx.adapter());
-            let format = pick_format(&caps).ok_or_else(|| {
-                GpuError::Surface(format!(
-                    "window {} ({role:?}): surface not supported by the adapter",
-                    src.window
-                ))
-            })?;
+            let Some(format) = pick_format(&caps) else {
+                return Err(Box::new((
+                    GpuError::Surface(format!(
+                        "window {} ({role:?}): surface not supported by the adapter",
+                        src.window
+                    )),
+                    Some(src),
+                    None,
+                )));
+            };
             let mut choice = choose_present_mode(role, &caps.present_modes, opts.vrr);
             if opts.force_presenter_thread && role != SurfaceRole::Playfield {
                 choice = PresentChoice::PresenterThread(wgpu::PresentMode::Fifo);
@@ -1139,10 +1118,14 @@ impl SurfaceSet {
             };
             let config = surface_config(role, format, &caps, src.pixel_size, choice.mode(), layer);
             let configure_log = ConfigureLog::new(src.window, role);
-            if !try_configure_now(&device, &src.surface, &config, &gpu_lock, &configure_log) {
-                return Err(GpuError::Surface(format!(
-                    "window {} ({role:?}): surface configuration failed",
-                    src.window
+            if !try_configure_now(device, &src.surface, &config, gpu_lock, &configure_log) {
+                return Err(Box::new((
+                    GpuError::Surface(format!(
+                        "window {} ({role:?}): surface configuration failed",
+                        src.window
+                    )),
+                    Some(src),
+                    None,
                 )));
             }
             let (present, draw_format) = match choice {
@@ -1153,26 +1136,41 @@ impl SurfaceSet {
                     },
                     format,
                 ),
-                PresentChoice::PresenterThread(_) => (
-                    Present::Thread(spawn_presenter(
-                        &device,
-                        &queue,
+                PresentChoice::PresenterThread(_) => {
+                    let presenter = spawn_presenter(
+                        device,
+                        queue,
                         GuardedSurface {
                             surface: src.surface,
                             keep_alive: src.keep_alive.clone(),
                         },
                         config,
                         src.window,
-                        Arc::clone(&gpu_lock),
+                        Arc::clone(gpu_lock),
                         Arc::clone(&configure_log),
-                    )?),
-                    wgpu::TextureFormat::Rgba8Unorm,
-                ),
+                    );
+                    match presenter {
+                        Ok(p) => (Present::Thread(p), wgpu::TextureFormat::Rgba8Unorm),
+                        Err(e) => {
+                            return Err(Box::new((
+                                e,
+                                None,
+                                Some(LostSurface {
+                                    window: src.window,
+                                    role,
+                                    keep_alive: src.keep_alive,
+                                }),
+                            )));
+                        }
+                    }
+                }
             };
-            slots.push(Slot {
+            self.slots.push(Slot {
                 window: src.window,
                 role,
-                planned: (src.viewports.clone(), src.logical_size),
+                planned: src
+                    .original_plan
+                    .unwrap_or_else(|| (src.viewports.clone(), src.logical_size)),
                 viewports: src.viewports,
                 choice,
                 format: draw_format,
@@ -1184,18 +1182,95 @@ impl SurfaceSet {
                 needs_configure: false,
                 configure_log,
                 present,
-                lines: DebugRenderer::new(&device, draw_format),
-                overlay: DebugRenderer::new(&device, draw_format),
+                lines: DebugRenderer::new(device, draw_format),
+                overlay: DebugRenderer::new(device, draw_format),
                 _keep_alive: src.keep_alive,
             });
         }
-        Ok(SurfaceSet {
-            device,
-            queue,
-            slots,
-            overlay_lines: DebugLines::new(64),
-            gpu_lock,
-        })
+        Ok(())
+    }
+
+    /// Dissolves the set for a rebuild on a new device of the same instance
+    /// (#232, after a GPU device loss): every presenter thread is stopped
+    /// (its job channel closed, joined within [`PRESENTER_JOIN_TIMEOUT`])
+    /// and hands its surface back; every renderer is dropped. Returns, in
+    /// source order, each surface as a [`SurfaceSource`] with its window
+    /// guard, its current viewports, logical size and pixel size, and
+    /// separately a [`LostSurface`] for every window whose surface
+    /// could not be handed back (its presenter thread panicked, which drops
+    /// the surface, or did not stop in time and was detached; it then drops
+    /// the surface itself before its own guard clone). A surface stays
+    /// configured on the old device until a new set configures it.
+    pub fn into_sources(self) -> (Vec<SurfaceSource>, Vec<LostSurface>) {
+        let DissolvedSet { sources, lost, .. } = self.dissolve();
+        (sources, lost)
+    }
+
+    /// [`into_sources`](Self::into_sources) that also reports, per
+    /// presenter thread, its final frame count after joining (#313) or
+    /// a partial snapshot if the presenter had to be detached.
+    pub fn dissolve(mut self) -> DissolvedSet {
+        // No surface is released here: each goes into the recovery vector.
+        // Close all the hand-offs before waiting on any presenter.
+        for p in self.slots.iter_mut().filter_map(threaded) {
+            p.tx = None;
+        }
+        let mut back = Vec::with_capacity(self.slots.len());
+        let mut lost = Vec::new();
+        let mut presenter_frames = Vec::new();
+        for slot in std::mem::take(&mut self.slots) {
+            let Slot {
+                window,
+                role,
+                planned,
+                viewports,
+                logical_size,
+                pixel_size,
+                present,
+                lines,
+                overlay,
+                _keep_alive: keep_alive,
+                ..
+            } = slot;
+            drop((lines, overlay));
+            let surface = match present {
+                Present::Direct { surface, .. } => Some(surface),
+                // `p` drops (with any surface a late thread leaves in its
+                // hand-back slot) while `keep_alive` is still held.
+                Present::Thread(mut p) => {
+                    let (surface, count) = p.stop_and_take_surface(PRESENTER_JOIN_TIMEOUT);
+                    presenter_frames.push((role, count));
+                    surface
+                }
+            };
+            match surface {
+                Some(surface) => back.push(SurfaceSource {
+                    original_plan: Some(planned),
+                    window,
+                    viewports,
+                    surface,
+                    logical_size,
+                    pixel_size,
+                    keep_alive,
+                }),
+                None => lost.push(LostSurface {
+                    window,
+                    role,
+                    keep_alive,
+                }),
+            }
+        }
+        DissolvedSet {
+            sources: back,
+            lost,
+            presenter_frames,
+        }
+    }
+
+    /// Windows currently minimised or hidden (their surfaces are not
+    /// drawn), in source order; carried across a rebuild (#232).
+    pub fn minimized_windows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.slots.iter().filter(|s| s.minimized).map(|s| s.window)
     }
 
     /// Number of surfaces.
@@ -1221,6 +1296,17 @@ impl SurfaceSet {
     /// the caller must sleep instead of spinning.
     pub fn frame_paced(&self, statuses: &[SurfaceStatus]) -> bool {
         paced_by(self.slots.iter().map(|s| s.role), statuses)
+    }
+
+    /// The frames each presenter thread presented so far, `(role,
+    /// presented)` in source order (#313). Reads one atomic per presenter
+    /// thread and allocates nothing, so the render loop may call it every
+    /// frame.
+    pub fn presenter_thread_frames_by_role(&self) -> impl Iterator<Item = (SurfaceRole, u64)> + '_ {
+        self.slots.iter().filter_map(|s| match &s.present {
+            Present::Thread(p) => Some((s.role, p.presented.load(Ordering::Acquire))),
+            Present::Direct { .. } => None,
+        })
     }
 
     /// Frames handed to presenter threads and presented by them, in total.
@@ -1324,10 +1410,48 @@ impl SurfaceSet {
         camera: &Camera,
         hooks: &mut dyn SurfaceFrameHooks,
     ) -> ArrayVec<SurfaceStatus, 3> {
+        self.render_with_present_hook(lines, camera, hooks, &mut || {})
+    }
+
+    /// [`render_with`](Self::render_with) that also calls
+    /// `on_playfield_present` at the playfield's present (the
+    /// latency trace's present time of the frame). Statuses, hook order and
+    /// submits are exactly those of `render_with`.
+    ///
+    /// `on_playfield_present` is called at most once per call: for the first
+    /// surface with role [`SurfaceRole::Playfield`] whose status is
+    /// [`SurfaceStatus::Presented`] (a second presenting playfield in the
+    /// same frame does not call it again). It is never called for another
+    /// role, nor when no playfield presents (hidden, occluded, skipped,
+    /// busy). So it fires exactly once in every frame whose playfield
+    /// status is `Presented`, otherwise not at all.
+    ///
+    /// - A directly presented playfield calls it immediately after
+    ///   `queue.present` returned: after that surface's
+    ///   [`overlay`](SurfaceFrameHooks::overlay) and
+    ///   [`wrap_submit`](SurfaceFrameHooks::wrap_submit), before a
+    ///   suboptimal surface is reconfigured, before any later surface is
+    ///   drawn and before [`end_frame`](SurfaceFrameHooks::end_frame).
+    /// - A presenter-thread playfield calls it right after its frame was
+    ///   handed to the presenter thread (the hand-off is what `Presented`
+    ///   means there), before any later surface is drawn; not when the
+    ///   hand-off failed (`Busy` or `Skipped`).
+    ///
+    /// The set's internal GPU lock is never held during the call. The set
+    /// does not box or store the callback; a non-allocating callback keeps
+    /// the frame allocation-free.
+    pub fn render_with_present_hook(
+        &mut self,
+        lines: &DebugLines,
+        camera: &Camera,
+        hooks: &mut dyn SurfaceFrameHooks,
+        on_playfield_present: &mut dyn FnMut(),
+    ) -> ArrayVec<SurfaceStatus, 3> {
         hooks.begin_frame();
+        let mut present = PlayfieldPresentOnce::new(on_playfield_present);
         let mut out = ArrayVec::new();
         for i in 0..self.slots.len() {
-            let st = self.render_slot(i, lines, camera, hooks);
+            let st = self.render_slot(i, lines, camera, hooks, &mut present);
             if !out.is_full() {
                 out.push(st);
             }
@@ -1356,6 +1480,7 @@ impl SurfaceSet {
         lines: &DebugLines,
         camera: &Camera,
         hooks: &mut dyn SurfaceFrameHooks,
+        present: &mut PlayfieldPresentOnce<'_>,
     ) -> SurfaceStatus {
         {
             let s = &mut self.slots[i];
@@ -1438,11 +1563,16 @@ impl SurfaceSet {
                 .create_view(&wgpu::TextureViewDescriptor::default());
             draw(s, &mut encoder, &view, hooks);
             let cbs = hooks.wrap_submit(encoder.finish());
-            {
-                let _g = lock(&gpu_lock);
-                queue.submit(cbs);
-            }
-            queue.present(frame);
+            // Submit and present as one critical section (#430); the
+            // hook and a reconfigure (which locks itself) run unlocked.
+            locked_submit_then_present(
+                &gpu_lock,
+                || {
+                    queue.submit(cbs);
+                },
+                || queue.present(frame),
+            );
+            present.presented(s.role);
             if suboptimal && let Present::Direct { surface, config } = &s.present {
                 let ok = try_configure(&device, surface, config, &gpu_lock, &s.configure_log);
                 s.needs_configure = !ok;
@@ -1458,6 +1588,7 @@ impl SurfaceSet {
                     .is_none_or(|t| (t.width(), t.height()) != (pw, ph));
                 if stale {
                     p.source = Some(device.create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("presenter source"),
                         size: wgpu::Extent3d {
                             width: pw,
@@ -1492,7 +1623,7 @@ impl SurfaceSet {
                 height: ph,
             };
             match p.tx.as_ref().map(|tx| tx.try_send(job)) {
-                Some(Ok(())) => {}
+                Some(Ok(())) => present.presented(s.role),
                 Some(Err(TrySendError::Full(_))) => return SurfaceStatus::Busy,
                 Some(Err(TrySendError::Disconnected(_))) | None => {
                     p.busy.store(false, Ordering::Release);
@@ -1519,6 +1650,50 @@ impl SurfaceSet {
         self.slots.iter().map(|s| s.layer)
     }
 }
+
+/// A window whose surface was lost ([`SurfaceSet::try_new`],
+/// [`SurfaceSet::into_sources`]): its presenter thread could not be
+/// spawned, panicked (dropping the surface) or did not stop in time. The
+/// window's guard is kept so the window stays guarded.
+#[derive(Debug)]
+pub struct LostSurface {
+    /// Window index (as in the [`SurfaceSource`] it came from).
+    pub window: usize,
+    /// The window's primary role.
+    pub role: SurfaceRole,
+    /// The window guard (a clone of the one the thread held).
+    pub keep_alive: Option<WindowGuard>,
+}
+
+/// A presenter's frame counter at shutdown.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PresenterFrames {
+    /// The thread has terminated. Its lifetime count can be carried forward.
+    Complete(u64),
+    /// A detached thread may still finish a frame after this snapshot.
+    Partial(u64),
+}
+
+/// A dissolved [`SurfaceSet`] ([`SurfaceSet::dissolve`], #313): the
+/// surfaces handed back, the windows whose surface was lost, and the frames
+/// each presenter thread presented over its life.
+pub struct DissolvedSet {
+    /// Every surface handed back, in source order, as by
+    /// [`SurfaceSet::into_sources`].
+    pub sources: Vec<SurfaceSource>,
+    /// Every window whose surface could not be handed back.
+    pub lost: Vec<LostSurface>,
+    /// Every presenter thread in source order, including timed-out ones.
+    pub presenter_frames: Vec<(SurfaceRole, PresenterFrames)>,
+}
+
+/// Why [`SurfaceSet::try_new`] failed: the error, every source handed
+/// back and every window whose surface was lost.
+type SetBuildError = Box<(GpuError, Vec<SurfaceSource>, Vec<LostSurface>)>;
+
+/// Why [`SurfaceSet::add_slot`] failed: the error, the source when it was
+/// not consumed, its lost window when it was.
+type SlotError = Box<(GpuError, Option<SurfaceSource>, Option<LostSurface>)>;
 
 /// A surface handed to a presenter thread with the guard of its window.
 struct GuardedSurface {
@@ -1548,8 +1723,12 @@ fn spawn_presenter(
     let retry2 = Arc::clone(&retry);
     let busy2 = Arc::clone(&busy);
     let presented2 = Arc::clone(&presented);
+    let handback = HandBack::new();
+    let handback2 = handback.clone();
     // The thread holds the window guard (if any) and drops it only after the
-    // closure below, which owns the surface, has returned (issue #9a).
+    // closure below, which owns the surface, has returned (issue #9a). When
+    // the job channel closes the surface is handed back (#232); a panic
+    // drops it while unwinding, still before the guard.
     let guard = keep_alive.unwrap_or_else(|| WindowGuard::new(()));
     let handle = spawn_guarded(&format!("presenter-{window}"), guard, move || {
         let blit = Blit::new(&device, config.format);
@@ -1588,17 +1767,24 @@ fn spawn_presenter(
                     label: Some("presenter blit"),
                 });
                 blit.encode(&device, &mut encoder, &src, &dst);
-                {
-                    let _g = lock(&gpu_lock);
-                    queue.submit([encoder.finish()]);
-                }
-                queue.present(frame);
+                // The acquire above stays outside the lock (it may wait for
+                // vertical blank); the submit and present hold it together
+                // (#430).
+                let cb = encoder.finish();
+                locked_submit_then_present(
+                    &gpu_lock,
+                    || {
+                        queue.submit([cb]);
+                    },
+                    || queue.present(frame),
+                );
                 presented2.fetch_add(1, Ordering::AcqRel);
             } else {
                 retry2.store(true, Ordering::Release);
             }
             busy2.store(false, Ordering::Release);
         }
+        handback2.put(surface);
     })
     .map_err(|e| GpuError::Surface(format!("presenter thread: {e}")))?;
     Ok(Presenter {
@@ -1608,6 +1794,7 @@ fn spawn_presenter(
         presented,
         handle: Some(handle),
         source: None,
+        handback,
     })
 }
 
@@ -1653,6 +1840,104 @@ mod configure_log_tests {
             !log.may_attempt() && log.may_attempt(),
             "back-off restarts at 1"
         );
+    }
+}
+
+#[cfg(test)]
+mod present_once_tests {
+    use super::*;
+
+    /// #198: the playfield-present callback of
+    /// `SurfaceSet::render_with_present_hook` fires once, for the first
+    /// presented playfield only; other roles never fire it.
+    #[test]
+    fn fires_once_for_the_first_playfield_only() {
+        let mut calls = 0u32;
+        {
+            let mut cb = || calls += 1;
+            let mut once = PlayfieldPresentOnce::new(&mut cb);
+            once.presented(SurfaceRole::Backglass);
+            once.presented(SurfaceRole::Score);
+            assert!(!once.fired, "secondary roles do not fire");
+            once.presented(SurfaceRole::Playfield);
+            once.presented(SurfaceRole::Playfield);
+            once.presented(SurfaceRole::Backglass);
+            assert!(once.fired);
+        }
+        assert_eq!(calls, 1, "a second playfield does not fire again");
+    }
+
+    /// #198: a frame with no presented playfield never fires.
+    #[test]
+    fn no_playfield_present_no_call() {
+        let mut calls = 0u32;
+        {
+            let mut cb = || calls += 1;
+            let mut once = PlayfieldPresentOnce::new(&mut cb);
+            once.presented(SurfaceRole::Backglass);
+        }
+        assert_eq!(calls, 0);
+    }
+}
+
+#[cfg(test)]
+mod gpu_lock_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::sync::TryLockError;
+
+    fn held(m: &Mutex<()>) -> bool {
+        matches!(m.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
+    /// #430: a direct or
+    /// presenter-thread present runs with its submit as one critical
+    /// section under the gpu_lock, submit first; the lock is free
+    /// afterwards, so a reconfigure (`try_configure` locks itself) after
+    /// it does not deadlock.
+    #[test]
+    fn submit_and_present_hold_the_gpu_lock_together() {
+        let gpu_lock = Mutex::new(());
+        let order = RefCell::new(Vec::new());
+        locked_submit_then_present(
+            &gpu_lock,
+            || {
+                assert!(held(&gpu_lock), "submit under the lock");
+                order.borrow_mut().push("submit");
+            },
+            || {
+                assert!(held(&gpu_lock), "present under the lock");
+                order.borrow_mut().push("present");
+            },
+        );
+        assert_eq!(*order.borrow(), ["submit", "present"]);
+        assert!(!held(&gpu_lock), "released afterwards");
+        {
+            let _reconfigure = lock(&gpu_lock);
+            assert!(held(&gpu_lock));
+        }
+    }
+
+    /// #430: a poisoned lock is
+    /// still taken (it guards no data), so a panic on another thread never
+    /// stops presenting.
+    #[test]
+    fn a_poisoned_gpu_lock_still_serialises_submit_and_present() {
+        let gpu_lock = std::sync::Arc::new(Mutex::new(()));
+        let l2 = std::sync::Arc::clone(&gpu_lock);
+        let _ = std::thread::spawn(move || {
+            let _g = l2.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(gpu_lock.is_poisoned());
+        let mut ran = 0;
+        locked_submit_then_present(
+            &gpu_lock,
+            || ran += 1,
+            || assert!(gpu_lock.try_lock().is_err()),
+        );
+        assert_eq!(ran, 1);
     }
 }
 
@@ -1718,7 +2003,7 @@ mod layer_target_tests {
                 assert_eq!((t.target_format(), t.layer_format()), (f, twin));
                 assert_eq!(t.view_formats(), vec![twin]);
                 assert!(t.extra_usages().is_empty());
-                assert!(!t.layer_format().is_srgb());
+                assert!(!t.layer_format().has_srgb_suffix());
             }
             let t = LayerTarget::for_target(f, D::VIEW_FORMATS, U::RENDER_ATTACHMENT | COPY);
             assert_eq!(t, LayerTarget::Intermediate { target: f, twin });
@@ -1775,9 +2060,9 @@ mod layer_target_tests {
         );
     }
 
-    /// REQ-LAT-006: playfield latency 1, secondary surfaces 2, rest unchanged.
+    /// Playfield latency 1, secondary surfaces 2, rest unchanged.
     #[test]
-    fn req_lat_006_surface_config_frame_latency_per_role() {
+    fn surface_config_frame_latency_per_role() {
         let caps = wgpu::SurfaceCapabilities {
             formats: vec![F::Bgra8Unorm],
             present_modes: vec![wgpu::PresentMode::Fifo],
@@ -1912,5 +2197,139 @@ mod recreate_tests {
         assert!(matches!(e, GpuError::Surface(ref m) if m == "refused"));
         assert_eq!(*log.borrow(), ["drop 1", "drop 2"]);
         assert_eq!(registry_take(&reg, 2), None);
+    }
+}
+
+/// The presenter-thread hand-back slot (#232), GPU-free.
+#[cfg(test)]
+mod handback_tests {
+    use super::HandBack;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct Probe(Arc<AtomicU32>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// D.1 (#232): the slot is empty until the thread
+    /// puts its surface, is taken once, and a surface never taken is
+    /// dropped with the last clone, on whichever thread holds it.
+    #[test]
+    fn handback_takes_once_and_the_last_clone_drops_an_untaken_value() {
+        let drops = Arc::new(AtomicU32::new(0));
+        let owner = HandBack::new();
+        let thread_side = owner.clone();
+        let d = Arc::clone(&drops);
+        std::thread::spawn(move || thread_side.put(Probe(d)))
+            .join()
+            .unwrap();
+        assert!(owner.take().is_some());
+        assert!(owner.take().is_none());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        // The owner is gone before the thread hands back: the thread's
+        // clone is the last and drops the value on that thread.
+        let thread_side = owner.clone();
+        drop(owner);
+        let d = Arc::clone(&drops);
+        std::thread::spawn(move || {
+            thread_side.put(Probe(d));
+            drop(thread_side);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod retire_tests {
+    use super::*;
+
+    fn presenter(tx: SyncSender<PresentJob>, handle: JoinHandle<()>) -> Presenter {
+        Presenter {
+            tx: Some(tx),
+            busy: Arc::new(AtomicBool::new(false)),
+            retry: Arc::new(AtomicBool::new(false)),
+            presented: Arc::new(AtomicU64::new(0)),
+            handle: Some(handle),
+            source: None,
+            handback: HandBack::new(),
+        }
+    }
+
+    #[test]
+    fn surface_set_closes_all_then_joins_before_any_slot_drops() {
+        struct SlotProbe {
+            presenter: Option<Presenter>,
+            stopped: Arc<AtomicU64>,
+        }
+        impl Drop for SlotProbe {
+            fn drop(&mut self) {
+                assert_eq!(self.stopped.load(Ordering::Acquire), 2);
+            }
+        }
+        let stopped = Arc::new(AtomicU64::new(0));
+        let (tx1, rx1) = sync_channel::<PresentJob>(1);
+        let (tx2, rx2) = sync_channel::<PresentJob>(1);
+        let (done, wait) = sync_channel(1);
+        let n = stopped.clone();
+        let first = std::thread::spawn(move || {
+            assert!(rx1.recv().is_err());
+            // Joining the first presenter before closing the second
+            // would time out and detach this thread.
+            wait.recv().unwrap();
+            n.fetch_add(1, Ordering::Release);
+        });
+        let n = stopped.clone();
+        let second = std::thread::spawn(move || {
+            assert!(rx2.recv().is_err());
+            n.fetch_add(1, Ordering::Release);
+            done.send(()).unwrap();
+        });
+        let mut slots = [
+            None,
+            Some(presenter(tx1, first)),
+            Some(presenter(tx2, second)),
+        ]
+        .map(|presenter| SlotProbe {
+            presenter,
+            stopped: stopped.clone(),
+        });
+        assert!(retire_presenters(&mut slots, |s| s.presenter.as_mut()));
+        for p in slots.iter().filter_map(|s| s.presenter.as_ref()) {
+            assert!(p.tx.is_none() && p.handle.is_none());
+        }
+        drop(slots);
+    }
+
+    #[test]
+    fn timed_out_presenter_is_detached_only_once() {
+        let (tx, rx) = sync_channel::<PresentJob>(1);
+        let (finish, wait) = sync_channel(1);
+        let (done, finished) = sync_channel(1);
+        let counter = Arc::new(AtomicU64::new(7));
+        let worker = counter.clone();
+        let mut p = presenter(
+            tx,
+            std::thread::spawn(move || {
+                assert!(rx.recv().is_err());
+                wait.recv().unwrap();
+                worker.fetch_add(1, Ordering::Release);
+                done.send(()).unwrap();
+            }),
+        );
+        p.presented = counter.clone();
+        let (surface, sample) = p.stop_and_take_surface(std::time::Duration::ZERO);
+        assert!(surface.is_none());
+        assert_eq!(sample, PresenterFrames::Partial(7));
+        assert!(p.handle.is_none());
+        drop(p);
+        finish.send(()).unwrap();
+        finished.recv().unwrap();
+        assert_eq!(counter.load(Ordering::Acquire), 8);
     }
 }
