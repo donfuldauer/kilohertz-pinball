@@ -1132,7 +1132,9 @@ mod kp259_gpu {
             ("values_per_division=2", 0.32, 0.45),
         ] {
             let img = render(&format!("{src}\n{field}"), 3_517).unwrap();
-            let diff = changed(&base, &img);
+            // Threshold 16/255: tolerates cross-adapter rounding (1-few codes),
+            // still far below a real field change (tens to 100+ codes).
+            let diff = changed_by(&base, &img, 16);
             assert!(diff.len() > 20, "{field} changed {} pixels", diff.len());
             for (x, y) in diff {
                 let r = dial_radius(x, y, 100);
@@ -1167,7 +1169,11 @@ mod kp259_gpu {
             ("bezel_color='#2050ff'", false),
         ] {
             let img = render(&format!("{src}\n{field}"), 3_517).unwrap();
-            let diff = changed(&base, &img);
+            // The bezel case runs a different shader path (`mechanical_custom`)
+            // whose window pixels Metal rounds a few codes differently from
+            // `mechanical`; tolerate that (<= 16/255) but not a real spill.
+            let thresh = if want_inside { 0 } else { 16 };
+            let diff = changed_by(&base, &img, thresh);
             assert!(diff.len() > 20, "{field}");
             for (x, y) in diff {
                 if want_inside {
