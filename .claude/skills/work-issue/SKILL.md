@@ -558,7 +558,8 @@ no scheduled task exists yet, nothing starts automatically: creating it is a per
 ## Never
 
 Start a session to chain to the next issue (a coordinator's child sessions, PROCESS.md P1
-"Coordinated runs", are allowed); archive, delete or interrupt a session, or create,
+"Coordinated runs", are allowed); archive a session (a coordinator archiving its own finished
+child sessions, PROCESS.md P1 "Coordinated runs", is allowed), delete or interrupt one, or create,
 fire, update or delete a scheduled task (PROCESS.md P1 "Unattended sessions"); delete a branch,
 local or remote, or rewrite git history (reset, rebase, force-push); start an issue whose dependencies are not
 satisfied; push to `main`; merge with a failing required check or an unresolved thread; skip,

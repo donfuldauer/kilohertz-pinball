@@ -140,7 +140,6 @@
       "Bash(gh api -X DELETE *)",
       "Bash(gh api --method DELETE *)",
       "Bash(gh repo delete *)",
-      "mcp__claude-code-remote__archive_session",
       "mcp__claude-code-remote__unarchive_session",
       "mcp__claude-code-remote__interrupt_session",
       "mcp__claude-code-remote__create_trigger",
