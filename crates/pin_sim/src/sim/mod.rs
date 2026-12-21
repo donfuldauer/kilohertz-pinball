@@ -17,7 +17,7 @@ use pin_core::input::HapticsTelemetryEvent;
 use pin_core::profiles::BUILTIN_PROFILE_NAMES;
 use pin_core::script::MAX_SWITCHES;
 use pin_core::snapshot::{BallState, FrameStateSnapshot, MAX_BALLS, MAX_FLIPPERS};
-use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, ScriptError, SwitchEdge};
+use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, ScriptError, SessionSettings, SwitchEdge};
 use pin_input::{FlipperStagingRouter, InputIngest};
 use pin_physics::ball::{BallEvents, BallSolver};
 use pin_physics::ball_ext::Remanence;
@@ -64,6 +64,8 @@ pub struct SimConfig {
     /// Seed of the sim-owned [`Pcg32`] the script draws from (recorded in
     /// replays).
     pub seed: u64,
+    /// Immutable game-start settings recorded alongside the seed.
+    pub session: SessionSettings,
     /// Lua limits; default [`LuaConfig::engine`] (100 000 instructions,
     /// 2 MiB per callback).
     pub lua: LuaConfig,
@@ -75,6 +77,7 @@ impl Default for SimConfig {
     fn default() -> Self {
         Self {
             seed: DEFAULT_SEED,
+            session: SessionSettings::default(),
             lua: LuaConfig::engine(),
             wasm: WasmConfig::engine(),
         }

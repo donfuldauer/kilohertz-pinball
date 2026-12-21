@@ -25,14 +25,21 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/selftest/fixture")
 }
 
-/// The embedded bundle and recording are byte for byte what
+/// The embedded bundle and recording in its original v1 envelope are byte for byte what
 /// `pin_web::fixtures` builds (`replay_table_zip`, `ci_recording`).
 /// `PIN_WEB_BLESS=1` rewrites them.
 #[test]
 fn embedded_fixture_matches_generator() {
     let zip = fixtures::replay_table_zip().expect("replay_table zip");
     let hash = fixtures::table_hash(&zip).expect("table hash");
-    let rec = fixtures::ci_recording(hash).to_bytes();
+    let generated = fixtures::ci_recording(hash).to_bytes();
+    assert_eq!(&generated[..8], b"KHZREPL\0");
+    assert_eq!(generated[8..12], 2u32.to_le_bytes());
+    // KP-214: keep the embedded v1 recording frozen across the header upgrade.
+    let mut rec = generated[..44].to_vec();
+    rec[8..12].copy_from_slice(&1u32.to_le_bytes());
+    rec.extend_from_slice(&generated[84..generated.len() - 8]);
+    rec.extend_from_slice(&pin_sim::hash::fnv1a64(&rec).to_le_bytes());
     assert_eq!(fixtures::CI_TICKS, FIXTURE_TICKS);
     if std::env::var("PIN_WEB_BLESS").is_ok_and(|v| v == "1") {
         std::fs::write(fixture_dir().join("replay_table.zip"), &zip).unwrap();
@@ -40,6 +47,12 @@ fn embedded_fixture_matches_generator() {
         return;
     }
     assert!(FIXTURE_BUNDLE == zip.as_slice(), "embedded bundle drifted");
+    let old = pin_sim::replay::Recording::from_bytes(FIXTURE_RECORDING).unwrap();
+    assert_eq!(old.session, pin_core::SessionSettings::default());
+    assert!(
+        old.to_bytes() == generated,
+        "upgraded embedded recording drifted"
+    );
     assert!(
         FIXTURE_RECORDING == rec.as_slice(),
         "embedded recording drifted"
