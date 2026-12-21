@@ -1019,7 +1019,7 @@ are work-unit issues.
 | `FrameStateSnapshot`, `TripleBuffer` | `pin_core::snapshot`, `pin_core::triple_buffer` | 1.1; mech motion slots and lamp positions KP-008 (#88) |
 | `HostCommandQueue` clearing rule | `pin_core::script` | 1.1; doc CR-008 |
 | Game-flow surface (`GameView`, game commands and callbacks, `PLAYER_SLOTS`) | `pin_core::script` | CR-028 (KP-212, #509) |
-| `table.toml`, `backglass.toml`, `layout.toml` | `pin_core::schema`, fixtures `crates/pin_core/fixtures/` | 1.1; `[[mechs]]` parameters CR-004 (2.4); `[balls] restrict` area CR-005 (2.8); `[dof]` 3.5 |
+| `table.toml`, `backglass.toml`, `layout.toml` | `pin_core::schema`, fixtures `crates/pin_core/fixtures/` | 1.1; `[[mechs]]` parameters CR-004 (2.4); `[balls] restrict` area CR-005 (2.8); `[dof]` 3.5; `[game]` and `[[part_adjust]]` CR-029 (KP-213, #510) |
 | `glass.toml` | `pin_core::schema::glass` | CR-007 (PR #26) |
 | `cabinet.toml`, presets `crates/pin_core/data/cabinet_presets.toml`, `playfield_attitude` | `pin_core::schema::cabinet` | CR-012 (KP-009, #89) |
 | Part styles, material library, table theme, part placement, built-ins `crates/pin_core/data/materials.toml` and `part_styles.toml` | `pin_core::schema::parts` | CR-013 (KP-010, #90) |

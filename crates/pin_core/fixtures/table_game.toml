@@ -1,0 +1,131 @@
+# A table that opts into engine game flow with `[game]` and declares Easy and Hard
+# placements of adjustable parts with `[[part_adjust]]` (CR-029, KP-213).
+# Its layout is `layout_adjust.toml`.
+schema_version = 1
+
+[meta]
+id = "game_flow_example"
+name = "Game Flow Example"
+author = "Reference"
+version = "1.0.0"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+pitch_deg = 6.5
+players_max = 4
+
+[balls]
+profiles = ["standard_steel"]
+
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+
+[[switches]]
+id = "trough_1"
+number = 11
+kind = "trough"
+
+[[switches]]
+id = "trough_2"
+number = 12
+kind = "trough"
+
+[[switches]]
+id = "trough_3"
+number = 13
+kind = "trough"
+
+[[switches]]
+id = "shooter_lane"
+number = 20
+kind = "rollover"
+position = [494.0, 120.0, 0.0]
+radius = 12.0
+
+[[switches]]
+id = "left_outlane"
+number = 21
+kind = "rollover"
+position = [30.0, 240.0, 0.0]
+radius = 12.0
+
+[[switches]]
+id = "right_outlane"
+number = 22
+kind = "rollover"
+position = [484.0, 240.0, 0.0]
+radius = 12.0
+
+[[switches]]
+id = "drain"
+number = 23
+kind = "opto"
+position = [257.0, 40.0, 0.0]
+radius = 40.0
+
+[[coils]]
+id = "trough_eject"
+number = 10
+kind = "kicker"
+
+[[coils]]
+id = "auto_launch"
+number = 11
+kind = "autoplunger"
+
+# The engine owns game flow: start, players, balls, extra balls, ball save, tilt and
+# game over. The rules keep scoring, features and modes.
+[game]
+balls_per_game = 3
+trough_switches = ["trough_1", "trough_2", "trough_3"]
+shooter_switch = "shooter_lane"
+outlane_switches = ["left_outlane", "right_outlane"]   # also trigger Super Slow-Motion
+drain_switch = "drain"                                  # the drain zone between the flippers
+serve_coil = "trough_eject"
+launch = "auto_launch"         # omit: the player launches
+max_players = 4
+ball_save_default_ms = 8000
+extra_ball_value = 250000
+modes = ["standard", "practice", "arcade", "one_ball", "tournament"]
+
+# A stand-alone rubber ring; its size is adjustable.
+[[parts]]
+id = "upper_ring"
+kind = "rubber_ring"
+position = [257.0, 600.0, 0.0]
+overrides = { ring_size = "ring_25" }
+
+# The left outlane post (layout.toml posts[0]): Easy closes the outlane, Hard opens it.
+[[part_adjust]]
+part = "posts[0]"
+[part_adjust.easy]
+position = [56.0, 352.0, 0.0]
+[part_adjust.hard]
+position = [64.0, 346.0, 0.0]
+[part_adjust.hard.overrides]
+diameter = 12.0
+
+# The right outlane post (posts[1]).
+[[part_adjust]]
+part = "posts[1]"
+[part_adjust.easy]
+position = [458.0, 352.0, 0.0]
+[part_adjust.hard]
+position = [450.0, 346.0, 0.0]
+
+# The rubber ring: a larger ring on Easy, a smaller one on Hard.
+[[part_adjust]]
+part = "upper_ring"
+[part_adjust.easy.overrides]
+ring_size = "ring_32"
+[part_adjust.hard]
+position = [257.0, 610.0, 0.0]
+rotation_deg = [0.0, 0.0, 15.0]
+[part_adjust.hard.overrides]
+ring_size = "ring_19"
