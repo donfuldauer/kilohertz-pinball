@@ -371,6 +371,7 @@ lt "$d90" "$d270" || fail "playfield turned the wrong way ($d90 >= $d270)"
 lt "$d90" "$d0" || fail "playfield not turned ($d90 >= $d0)"
 
 # 6. The menu's Cabinet tab is drawn over the playfield window.
+region "$b" "$pf_geo" "$work/pf_b.png"
 region "$c" "$pf_geo" "$work/pf_c.png"
 d_menu=$(mad "$work/pf_c.png" "$work/pf_b.png")
 note "menu: playfield window with the Cabinet tab vs B: $d_menu"

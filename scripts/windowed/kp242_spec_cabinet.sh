@@ -7,8 +7,8 @@
 #   0 playfield  1080x1080+0+0
 #   1 backglass   640x480+1080+0
 #   2 score       480x120+1080+480
-# Runs (each a fresh app on the grey-box bundle, captured the same time
-# after the first presented frame, on the attract screen):
+# Runs (each a fresh app on the grey-box bundle, captured after settling
+# at the first fully lit attract title with the start prompt visible):
 #   A1, A2  scripts/windowed/fixtures/kp242_spec/config_a.toml: cabinet mode,
 #           every [cabinet] key at its default
 #   B       scripts/windowed/fixtures/kp242_spec/config_b.toml: playfield
@@ -32,13 +32,14 @@
 #       turn (each difference above the tolerance), so (b) to (d) can fail
 # Outputs (never committed): <out_dir>/A1.png, A2.png, B.png (root
 # captures), <out_dir>/<run>_<role>.png (crops), <out_dir>/summary.txt (the
-# numbers and the verdict), <out_dir>/app_<run>.log (stderr).
+# numbers and the verdict), <out_dir>/app_<run>.log (stderr) and, if any,
+# <out_dir>/<run>.rejected.png (last frame waiting for the score).
 # Missing Xvfb, ImageMagick import/convert or python3 is exit 2. No xwd or
 # xdotool is used.
 # Environment: CARGO_TARGET_DIR (default <repo>/target), KP_GREYBOX_BUNDLE
 # (default <target>/greybox), KP242_PROFILE (release, the default, or dev),
 # KP242_REBUILD=1 (rebuild pin_app even when the binary is present),
-# KP242_SETTLE_S (seconds after the first frame before the capture,
+# KP242_SETTLE_S (seconds after the first frame before polling the score,
 # default 6), KP242_TOL_CONST (default 2), LP_NUM_THREADS (default 2).
 set -eu
 if [ "$#" -ne 1 ]; then
@@ -133,8 +134,89 @@ DISPLAY=:$(tr -d '\n' <"$dispfile")
 export DISPLAY
 rm -f "$dispfile"
 
-# run <name> <config>: a fresh app, captured $settle s after its first
-# presented frame, then stopped.
+# The first playfield present does not synchronize the score animation.
+# Test each fresh root independently and keep the original PNG bytes.
+capture_ready() {
+  python3 -I - "$app_pid" "$out" "$1" "$summary" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+pid, out, run, summary = sys.argv[1:]
+root = Path(out) / (run + ".png")
+rejected = root.with_suffix(".rejected.png")
+deadline = time.monotonic() + 24  # Six 4 s attract cycles at normal speed.
+
+
+def note(msg):
+    line = f"run {run}: {msg}"
+    print(line, flush=True)
+    with open(summary, "a") as log:
+        print(line, file=log)
+
+
+def remaining():
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError("score readiness timed out")
+    return seconds
+
+
+def check_app():
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        raise RuntimeError("app ended during score capture")
+
+
+def capture():
+    root.unlink(missing_ok=True)
+    rejected.unlink(missing_ok=True)
+    for attempt in range(1, 101):
+        check_app()
+        frame = subprocess.check_output(["import", "-window", "root", "png:-"], timeout=remaining())
+        check_app()
+        if not frame:
+            raise RuntimeError("empty root capture")
+        # Check the original size before cropping just the score for readiness.
+        data = subprocess.check_output(
+            ["convert", "png:-", "-format", "%wx%h\n", "-write", "info:-",
+             "-crop", "480x120+1080+480", "+repage", "-depth", "8", "rgb:-"],
+            input=frame, timeout=remaining())
+        size, _, score = data.partition(b"\n")
+        if size != b"1920x1080" or len(score) != 480 * 120 * 3:
+            raise RuntimeError(f"invalid root size {size!r} or score length {len(score)}")
+        # At full drive the orange DMD's red channel saturates. Use whole
+        # rows so neither horizontal orientation is preferred. The title
+        # fades in over 400 ms and the prompt blinks every 500 ms.
+        red = score[::3]
+        title = sum(r >= 254 for r in red[:480 * 60])
+        prompt = sum(r >= 254 for r in red[-480 * 30:])
+        note(f"attempt {attempt}: lit pixels title={title} prompt={prompt}")
+        check_app()
+        remaining()
+        if title >= 32 and prompt >= 32:
+            root.write_bytes(frame)
+            return
+        rejected.write_bytes(frame)
+        # Vary the interval to avoid locking onto the blink period.
+        if attempt < 100:
+            time.sleep(min(remaining(), (0.13, 0.19, 0.23)[attempt % 3]))
+    raise RuntimeError("score not ready after 100 attempts")
+
+
+try:
+    capture()
+except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+    note(f"score capture failed: {error}")
+    sys.exit(1)
+PY
+}
+
+# run <name> <config>: a fresh app, settled for $settle s after its first
+# presented frame, captured at the ready score phase, then stopped.
 run() {
   log=$out/app_$1.log
   : >"$log"
@@ -155,7 +237,7 @@ run() {
   done
   sleep "$settle"
   kill -0 "$app_pid" 2>/dev/null || fail "run $1: the app ended before the capture"
-  import -window root "$out/$1.png"
+  capture_ready "$1" || fail "run $1: could not capture the ready score"
   kill -0 "$app_pid" 2>/dev/null || fail "run $1: the app ended during the capture"
   kill "$app_pid" 2>/dev/null || :
   wait "$app_pid" 2>/dev/null || :
