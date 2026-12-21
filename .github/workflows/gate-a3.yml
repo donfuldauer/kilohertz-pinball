@@ -35,6 +35,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Toolchain (rustc 1.97.0)
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "1.97.0" ]; then
+            echo "::error::rustc $version, expected exactly 1.97.0"; exit 1
+          fi
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: a3-cargo-v1
@@ -83,6 +91,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Toolchain (rustc 1.97.0)
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "1.97.0" ]; then
+            echo "::error::rustc $version, expected exactly 1.97.0"; exit 1
+          fi
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: a3-cargo-v1

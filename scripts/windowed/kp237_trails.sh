@@ -28,8 +28,8 @@
 # trail pixels;
 # the config.toml written by the app holds `[graphics.trails]` with
 # `enabled = true`; the app is still running at the end.
-# Keys always go through XTest from a python3 ctypes helper (libX11/libXtst)
-# that fakes exactly one keycode (XKeysymToKeycode), never through xdotool:
+# Keys always go through the shared XTest helper (xtest_keys.sh / xtest_keys.py: one
+# keycode per event, never xdotool):
 # xdotool cannot send a bare right-hand modifier (`xdotool key Control_R`
 # presses Control_L then Control_R, `Shift_R` presses Shift_L then Shift_R),
 # so the menu's Left/Right/Up/Down (LCtrl/RCtrl/LShift/RShift) would cancel
@@ -47,6 +47,7 @@ if [ "$#" -ne 1 ]; then
   exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
+KP_WINDOWED_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -97,9 +98,8 @@ export SDL_AUDIO_DRIVER=dummy
 xvfb_pid=
 app_pid=
 cleanup() {
-  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || :
-  [ -n "$xvfb_pid" ] && kill "$xvfb_pid" 2>/dev/null || :
-  [ -n "${xtest_py:-}" ] && rm -f "$xtest_py" || :
+  if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || :; fi
+  if [ -n "$xvfb_pid" ]; then kill "$xvfb_pid" 2>/dev/null || :; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -118,45 +118,9 @@ DISPLAY=:$(tr -d '\n' <"$dispfile")
 export DISPLAY
 rm -f "$dispfile"
 
-# The XTest helper used for every key (never xdotool, see the header): `xtest.py <down|up|tap> <key>`, key
-# an X keysym name (F1, space) or `code:<n>` for a raw keycode.
-xtest_py=$(mktemp)
-cat >"$xtest_py" <<'PY'
-import ctypes, sys, time
-x11 = ctypes.CDLL("libX11.so.6")
-xt = ctypes.CDLL("libXtst.so.6")
-x11.XOpenDisplay.restype = ctypes.c_void_p
-x11.XStringToKeysym.restype = ctypes.c_ulong
-x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
-x11.XFlush.argtypes = [ctypes.c_void_p]
-x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-d = x11.XOpenDisplay(None)
-if not d:
-    sys.exit("cannot open the X display")
-action, key = sys.argv[1], sys.argv[2]
-if key.startswith("code:"):
-    code = int(key[5:])
-else:
-    code = x11.XKeysymToKeycode(d, x11.XStringToKeysym(key.encode()))
-if code == 0:
-    sys.exit("unknown key " + key)
-xt.XTestFakeMotionEvent(d, -1, 640, 360, 0)
-if action in ("down", "tap"):
-    xt.XTestFakeKeyEvent(d, code, 1, 0)
-    x11.XFlush(d)
-if action == "tap":
-    time.sleep(0.15)
-if action in ("up", "tap"):
-    xt.XTestFakeKeyEvent(d, code, 0, 0)
-x11.XFlush(d)
-x11.XCloseDisplay(d)
-PY
-# key <down|up|tap> <key>: one synthetic key event, exactly one keycode (XTest).
-key() {
-  python3 -I "$xtest_py" "$1" "$2"
-}
+# key <down|up|tap> <key>: the shared XTest sender (xtest_keys.sh).
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
+. "$KP_WINDOWED_DIR/xtest_keys.sh"
 
 # capture <file>: the X root as PNG; fails on a blank (single-colour) image.
 capture() {
@@ -192,7 +156,7 @@ start_app() {
   done
   if [ "$have_xdotool" = 1 ]; then
     win=$(xdotool search --sync --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || :)
-    [ -n "$win" ] && xdotool windowactivate "$win" 2>/dev/null || :
+    if [ -n "$win" ]; then xdotool windowactivate "$win" 2>/dev/null || :; fi
   fi
   sleep "$settle"
 }
