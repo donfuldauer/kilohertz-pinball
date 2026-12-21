@@ -490,3 +490,62 @@ pub fn regression_snapshot(ctx: &GpuContext, img: &RgbaImage, name: &str) {
         info.name
     );
 }
+
+/// The [`regression_snapshot`] limit of `ctx`'s adapter: [`SNAP_TOL_LAVAPIPE`]
+/// on lavapipe, [`SNAP_TOL_OTHER`] on every other adapter.
+pub fn snapshot_tolerance(ctx: &GpuContext) -> f64 {
+    if ctx.adapter_info().name.to_lowercase().contains("llvmpipe") {
+        SNAP_TOL_LAVAPIPE
+    } else {
+        SNAP_TOL_OTHER
+    }
+}
+
+/// The stored `spec_kp027_support/snapshots/<name>.pgm` as `(w, h, luma)`.
+pub fn stored_snapshot(name: &str) -> (u32, u32, Vec<u8>) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/spec_kp027_support/snapshots")
+        .join(format!("{name}.pgm"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+        panic!(
+            "snapshot {} missing ({e}); run once on lavapipe with KP027_BLESS=1 after the \
+             analytic checks pass",
+            path.display()
+        )
+    });
+    let mut fields = Vec::new();
+    let mut at = 0;
+    while fields.len() < 4 {
+        while bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let start = at;
+        while !bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        fields.push(String::from_utf8_lossy(&bytes[start..at]).into_owned());
+    }
+    assert_eq!(fields[0], "P5", "{name}: not a binary PGM");
+    let (w, h): (u32, u32) = (fields[1].parse().unwrap(), fields[2].parse().unwrap());
+    let px = bytes[at + 1..].to_vec();
+    assert_eq!(px.len(), (w * h) as usize, "{name}: truncated");
+    (w, h, px)
+}
+
+/// Mean absolute difference (0..255) of two luma reductions `w` cells wide,
+/// over the cells of `roi` (`[x0, y0, x1, y1)` in cells; `None`: all).
+pub fn luma_mean_diff(a: &[u8], b: &[u8], w: u32, roi: Option<[u32; 4]>) -> f64 {
+    assert_eq!(a.len(), b.len(), "luma reductions of different sizes");
+    let h = a.len() as u32 / w;
+    let [x0, y0, x1, y1] = roi.unwrap_or([0, 0, w, h]);
+    let (mut sum, mut n) = (0.0, 0.0);
+    for y in y0..y1.min(h) {
+        for x in x0..x1.min(w) {
+            let i = (y * w + x) as usize;
+            sum += f64::from(a[i].abs_diff(b[i]));
+            n += 1.0;
+        }
+    }
+    assert!(n > 0.0, "empty region {roi:?}");
+    sum / n
+}

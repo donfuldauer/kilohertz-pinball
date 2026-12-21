@@ -2459,6 +2459,48 @@ impl TableRenderer {
         self.cabinet_buttons
     }
 
+    /// The playfield shadow detail in use: the quality preset's
+    /// (`RenderQuality::settings().shadow_detail`, applied with shadows on)
+    /// or [`ShadowDetail::OFF`](pin_render::pbr::ShadowDetail::OFF).
+    pub fn shadow_detail(&self) -> pin_render::pbr::ShadowDetail {
+        self.pbr.shadow_detail()
+    }
+
+    /// Replaces the playfield shadow detail from the next frame (the focus
+    /// map, its contact-hardening filter and the tinted shadows); it takes
+    /// effect only with shadows on. For tools and tests that take one
+    /// feature of a preset away; the app keeps the preset's.
+    pub fn set_shadow_detail(&mut self, detail: pin_render::pbr::ShadowDetail) {
+        self.pbr.set_shadow_detail(detail);
+    }
+
+    /// Whether the playfield's clear coat mirrors the balls (the preset's
+    /// `coat_reflections` with shadows on).
+    pub fn coat_reflections(&self) -> bool {
+        self.pbr.coat_reflections()
+    }
+
+    /// Turns the clear-coat ball mirror on or off from the next frame
+    /// (only with shadows on). For tools and tests; the app keeps the
+    /// preset's.
+    pub fn set_coat_reflections(&mut self, on: bool) {
+        self.pbr.set_coat_reflections(on);
+    }
+
+    /// Whether the post chain's motion blur is on (the preset's).
+    pub fn motion_blur(&self) -> bool {
+        self.post.config().motion_blur.enabled
+    }
+
+    /// Turns motion blur on or off from the next frame: the post chain's
+    /// velocity blur and the bats' per-sample sweep under 4× MSAA. For
+    /// tools and tests; the app keeps the preset's.
+    pub fn set_motion_blur(&mut self, on: bool) {
+        let mut config = *self.post.config();
+        config.motion_blur.enabled = on;
+        self.post.set_config(config);
+    }
+
     /// Number of cabinet nodes drawn (0 when the table has no cabinet:
     /// its frames are drawn exactly as without one).
     pub fn cabinet_node_count(&self) -> usize {
