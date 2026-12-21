@@ -8,6 +8,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dof;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod feedback;
 pub mod mechanical_audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;
