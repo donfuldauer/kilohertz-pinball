@@ -1437,9 +1437,9 @@ energises, and a re-press 51 ticks after release, onto the falling bat,
 takes 11. The harness now compares the traced presses with the presses
 sent and the holds and gaps with the plan, marks a mismatch INVALID, and
 repeats the run up to three times. No latency limit changed, but the
-input-hygiene check was wrong in one respect: it treats a press the app
-lost as contaminated input and retries, where a lost press is a failure
-of the app. This is being fixed so that a lost press fails the run.
+input-hygiene check was wrong in one respect: it treated a press the app
+lost as contaminated input and retried, where a lost press is a failure
+of the app. Commit 2d7a3d0e fixed it: a lost press now fails the run.
 <!-- hygiene fix: see "After verification" -->
 A headless test now pins the 5-tick and 11-tick figures.
 
@@ -1868,7 +1868,9 @@ and not by a whole-table reference at Medium or High: `shadows_soft_gpu_tests`,
 `swept_gpu_tests`, `bat_sweep_gpu`, `post_dither_gpu`, the probe-cull
 byte-identity test, the preset wiring asserts in `quality.rs`, and
 `materials.rs` with the lamp constants test. Whole-frame Medium and High
-references are being added; they are recorded under "After verification".
+references were added afterwards (ab518b75) and are recorded under "After
+verification"; they catch soft shadows and motion blur but not the
+clear-coat ball mirror, whose only guard remains `coat_reflection_gpu_tests`.
 
 **Not verified.** The verifier did not check coverage, the Linux windowed
 latency run, the sound-latency numbers beyond what the commit bodies say,
