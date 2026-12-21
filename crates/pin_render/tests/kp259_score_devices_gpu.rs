@@ -22,7 +22,10 @@
 //! base commit; on lavapipe). The base was 751280e; since the fidelity branch
 //! merged main it is 034ff8a0, that branch before the merge, whose display
 //! look (faces, translite integration, rewritten table score scenes) the
-//! merge keeps. In normal runs it compares and never writes.
+//! merge keeps. The two table cases (`table_bell_garden`, `table_solar_relay`)
+//! were re-captured on the current tree when the display-margin fix widened
+//! the bell_garden lamp pill and narrowed the solar_relay lamp labels (every
+//! device case is unchanged). In normal runs it compares and never writes.
 #![cfg(feature = "gpu-tests")]
 
 use pin_core::SceneId;

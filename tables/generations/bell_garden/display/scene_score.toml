@@ -228,9 +228,9 @@ color = "#e9f5ea"
 [[layers]]
 kind = "rect"
 x = 0.068
-y = 0.849222
+y = 0.844
 w = 0.264
-h = 0.091556
+h = 0.102
 color = "#e9f5ea"
 
 [[layers]]
@@ -262,9 +262,9 @@ color = "#e9f5ea"
 [[layers]]
 kind = "rect"
 x = 0.368
-y = 0.849222
+y = 0.844
 w = 0.264
-h = 0.091556
+h = 0.102
 color = "#e9f5ea"
 
 [[layers]]
@@ -296,9 +296,9 @@ color = "#e9f5ea"
 [[layers]]
 kind = "rect"
 x = 0.668
-y = 0.849222
+y = 0.844
 w = 0.264
-h = 0.091556
+h = 0.102
 color = "#e9f5ea"
 
 [[layers]]

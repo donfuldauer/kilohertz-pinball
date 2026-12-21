@@ -77,6 +77,13 @@ pub(super) fn display_of(dir: &str) -> ScoreDisplayConfig {
 
 /// The state every capture shows: one player, ball 1, 1,234,560 points.
 pub(super) fn persist_for(scene: &Scene) -> PersistValues {
+    persist_with(scene, 1, 12_000, 7)
+}
+
+/// The persist values of `scene`'s `{persist:<key>}` placeholders: `ball`
+/// is `ball`, points-like keys (bonus, jackpot, score, award) are
+/// `points`, other counters `counter`.
+fn persist_with(scene: &Scene, ball: i64, points: i64, counter: i64) -> PersistValues {
     let mut names = Vec::new();
     for l in &scene.layers {
         let text = match &l.kind {
@@ -94,18 +101,17 @@ pub(super) fn persist_for(scene: &Scene) -> PersistValues {
     }
     let mut p = PersistValues::new(names.clone());
     for (i, n) in names.iter().enumerate() {
-        // Points-like keys carry a five-digit award; counters a digit.
-        let points = ["bonus", "jackpot", "score", "award"]
+        let is_points = ["bonus", "jackpot", "score", "award"]
             .iter()
             .any(|k| n.contains(k));
         p.set(
             i as u16,
             if n == "ball" {
-                1
-            } else if points {
-                12_000
+                ball
+            } else if is_points {
+                points
             } else {
-                7
+                counter
             },
         );
     }
@@ -242,58 +248,69 @@ pub(super) fn glyph_cells(text: &str, origin: [f32; 2], cell: f32) -> Vec<[f32; 
 
 /// Rasterises `list` at `1 / scale` of the canvas.
 pub(super) fn raster_lcd(list: &LcdDrawList, scale: f32) -> Raster {
+    let mut r = lcd_canvas(list, scale);
+    for item in &list.items {
+        draw_lcd_item(&mut r, item, scale);
+    }
+    r
+}
+
+/// An empty raster of `list`'s canvas at `1 / scale`.
+fn lcd_canvas(list: &LcdDrawList, scale: f32) -> Raster {
     let (w, h) = (
         (list.width as f32 / scale) as usize,
         (list.height as f32 / scale) as usize,
     );
-    let mut r = Raster::new(w, h, rgb01(list.background));
+    Raster::new(w, h, rgb01(list.background))
+}
+
+/// Draws one item of an LCD draw list into `r` (at `1 / scale`).
+fn draw_lcd_item(r: &mut Raster, item: &LcdItem, scale: f32) {
+    let w = r.w;
     let s = |v: [f32; 4]| v.map(|c| c / scale);
-    for item in &list.items {
-        match item {
-            LcdItem::Rect { rect, color } => {
-                let c = [color[0], color[1], color[2]];
-                let a = f32::from(color[3]) / 255.0;
-                let (x0, y0, x1, y1) = r.span(s(*rect));
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        if c == ART {
-                            r.art[y * w + x] = true;
-                        } else if a >= 0.99 {
-                            r.art[y * w + x] = false;
-                        }
-                    }
-                }
-                let c = if c == ART { [128; 3] } else { c };
-                r.fill(s(*rect), rgb01(c), a, false);
-            }
-            LcdItem::Image { rect, .. } | LcdItem::Video { rect, .. } => {
-                let (x0, y0, x1, y1) = r.span(s(*rect));
-                for y in y0..y1 {
-                    for x in x0..x1 {
+    match item {
+        LcdItem::Rect { rect, color } => {
+            let c = [color[0], color[1], color[2]];
+            let a = f32::from(color[3]) / 255.0;
+            let (x0, y0, x1, y1) = r.span(s(*rect));
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if c == ART {
                         r.art[y * w + x] = true;
-                        r.rgb[y * w + x] = [0.5; 3];
+                    } else if a >= 0.99 {
+                        r.art[y * w + x] = false;
                     }
                 }
             }
-            LcdItem::Instrument { rect, color, .. } => {
-                let c = [color[0], color[1], color[2]];
-                r.fill(s(*rect), rgb01(c).map(|v| v * 0.6), 1.0, false);
-            }
-            LcdItem::Text {
-                text,
-                origin,
-                cell,
-                color,
-            } => {
-                let c = rgb01([color[0], color[1], color[2]]);
-                let a = f32::from(color[3]) / 255.0;
-                for g in glyph_cells(text, *origin, *cell) {
-                    r.fill(s(g), c, a, true);
+            let c = if c == ART { [128; 3] } else { c };
+            r.fill(s(*rect), rgb01(c), a, false);
+        }
+        LcdItem::Image { rect, .. } | LcdItem::Video { rect, .. } => {
+            let (x0, y0, x1, y1) = r.span(s(*rect));
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    r.art[y * w + x] = true;
+                    r.rgb[y * w + x] = [0.5; 3];
                 }
             }
         }
+        LcdItem::Instrument { rect, color, .. } => {
+            let c = [color[0], color[1], color[2]];
+            r.fill(s(*rect), rgb01(c).map(|v| v * 0.6), 1.0, false);
+        }
+        LcdItem::Text {
+            text,
+            origin,
+            cell,
+            color,
+        } => {
+            let c = rgb01([color[0], color[1], color[2]]);
+            let a = f32::from(color[3]) / 255.0;
+            for g in glyph_cells(text, *origin, *cell) {
+                r.fill(s(g), c, a, true);
+            }
+        }
     }
-    r
 }
 
 /// A DMD frame as dot colours; glyph dots are those that change when the
@@ -792,6 +809,286 @@ fn check_dmd(name: &str, id: &str, spec: &DmdSpec, scene: &Scene, out: &mut Legi
     }
 }
 
+// ---------------------------------------------------------------------------
+// Margins: glyph ink stays clear of its box and of the display edge.
+// ---------------------------------------------------------------------------
+
+/// Smallest gap between an LCD text's glyph ink and the edge of its backing
+/// panel (or of the display when no panel lies under it), pixels on the
+/// 1080p player's view ([`VIEW_W`] × [`VIEW_H`]; 18 px of a 1920 × 1080
+/// canvas, about 2.6 px at 720p): two rows of the smallest legend (7 px
+/// cell). The lamp labels seen touching their boxes at 720p measured 1.1
+/// to 1.6 px.
+const MIN_LCD_MARGIN_PX: f32 = 2.0;
+/// Smallest gap between DMD glyph ink and the display edge or another
+/// layer's lit edge ([`MIN_DMD_EDGE_LEVEL`]), dots: two unlit dots, so a
+/// lit stroke never reads as joined to a rim, a frame or the panel edge.
+const MIN_DMD_MARGIN_DOTS: i64 = 2;
+/// Free dots a score layer's ink keeps inside the layer's box (the score
+/// view is clipped to it; less than one and a glyph is cut).
+const MIN_SCORE_BOX_DOTS: i64 = 1;
+/// The drive level from which another layer's dot is an edge the DMD
+/// margin is measured to (half of full drive): rims, frames, flags and other
+/// text. Fainter dots (a graticule at a fifth of full drive, say) are
+/// ground texture a text may sit close to.
+const MIN_DMD_EDGE_LEVEL: u8 = 128;
+
+/// The score states a scene is checked at for margins: the captures'
+/// sample, the idle machine (`ball == 0` prints the credits only), the
+/// longest single-player line (an eleven-character score, ball 9,
+/// credits 9) and a four-player game on ball 9 (the longest
+/// `PLAYER <p>  BALL <b>` line and four long scores).
+pub(super) fn margin_states() -> Vec<ScoreState> {
+    let sample = super::identity_tests::sample_state();
+    vec![
+        sample.clone(),
+        ScoreState {
+            ball: 0,
+            credits: 0,
+            ..sample.clone()
+        },
+        ScoreState {
+            scores: [99_999_999, 0, 0, 0],
+            ball: 9,
+            credits: 9,
+            ..sample.clone()
+        },
+        ScoreState {
+            scores: [99_999_999; 4],
+            players: 4,
+            current_player: 3,
+            ball: 9,
+            credits: 9,
+        },
+    ]
+}
+
+/// The persist values a scene is checked at for margins: those of the
+/// captures ([`persist_for`]) and the longest each key shows (ball 9,
+/// points-like keys 99,999 per award and counters 99).
+pub(super) fn margin_persists(scene: &Scene) -> Vec<PersistValues> {
+    vec![persist_for(scene), persist_with(scene, 9, 99_999, 99)]
+}
+
+/// How far the clear ground around a run of ink reaches, in raster
+/// pixels: the Chebyshev distance from the ink rectangle `ink` (inclusive
+/// pixel bounds) to the nearest pixel outside it that differs from the
+/// ground (`differs(x, y)`), or to the raster edge, at most `cap`.
+fn clear_reach(
+    (w, h): (usize, usize),
+    ink: [i64; 4],
+    cap: i64,
+    differs: impl Fn(usize, usize) -> bool,
+) -> i64 {
+    let (w, h) = (w as i64, h as i64);
+    let mut m = ink[0]
+        .min(ink[1])
+        .min(w - 1 - ink[2])
+        .min(h - 1 - ink[3])
+        .min(cap);
+    for d in 1..=m {
+        let (x0, y0, x1, y1) = (ink[0] - d, ink[1] - d, ink[2] + d, ink[3] + d);
+        let ring = (x0..=x1)
+            .flat_map(|x| [(x, y0), (x, y1)])
+            .chain((y0 + 1..y1).flat_map(|y| [(x0, y), (x1, y)]));
+        if ring
+            .into_iter()
+            .any(|(x, y)| differs(x as usize, y as usize))
+        {
+            m = d - 1;
+            break;
+        }
+    }
+    m
+}
+
+/// Canvas pixels per raster pixel of the LCD margin raster.
+const MARGIN_SCALE: f32 = 2.0;
+
+fn margin_lcd(name: &str, id: &str, spec: &LcdSpec, scene: &Scene, out: &mut Legibility) {
+    let view = (VIEW_W / spec.width as f32).min(VIEW_H / spec.height as f32);
+    let cap = (16.0 / view / MARGIN_SCALE).ceil() as i64;
+    let scene = &art_as_rects(scene, ART);
+    let mut worst: std::collections::BTreeMap<String, f32> = Default::default();
+    for st in margin_states() {
+        for persist in margin_persists(scene) {
+            for t in margin_times(scene) {
+                let list =
+                    LcdDrawList::compose_with(spec, scene, t, &st, &ImageSet::new(), &persist);
+                let mut r = lcd_canvas(&list, MARGIN_SCALE);
+                for item in &list.items {
+                    if let LcdItem::Text {
+                        text,
+                        origin,
+                        cell,
+                        color,
+                    } = item
+                    {
+                        let plain = super::faces::plain_text(text);
+                        let ink = glyph_cells(text, *origin, *cell)
+                            .into_iter()
+                            .reduce(|a, b| {
+                                [
+                                    a[0].min(b[0]),
+                                    a[1].min(b[1]),
+                                    a[2].max(b[2]),
+                                    a[3].max(b[3]),
+                                ]
+                            });
+                        if let (false, true, Some(ink)) =
+                            (plain.trim().is_empty(), color[3] >= 26, ink)
+                        {
+                            let px = |v: f32| (v / MARGIN_SCALE).floor() as i64;
+                            let ink = [px(ink[0]), px(ink[1]), px(ink[2]) - 1, px(ink[3]) - 1];
+                            // The ground: what lies under the text's centre.
+                            let at = |x: usize, y: usize| y * r.w + x;
+                            let c = at(
+                                ((ink[0] + ink[2]) / 2).clamp(0, r.w as i64 - 1) as usize,
+                                ((ink[1] + ink[3]) / 2).clamp(0, r.h as i64 - 1) as usize,
+                            );
+                            let (ground, ground_art) = (r.rgb[c], r.art[c]);
+                            let m = clear_reach((r.w, r.h), ink, cap, |x, y| {
+                                let i = at(x, y);
+                                r.art[i] != ground_art
+                                    || (0..3).any(|k| (r.rgb[i][k] - ground[k]).abs() > 0.02)
+                            });
+                            let m = m as f32 * MARGIN_SCALE * view;
+                            let e = worst.entry(plain).or_insert(f32::MAX);
+                            *e = e.min(m);
+                        }
+                    }
+                    draw_lcd_item(&mut r, item, MARGIN_SCALE);
+                }
+            }
+        }
+    }
+    for (text, m) in worst {
+        out.lines
+            .push(format!("{name:13} {id:24} {text:22} margin {m:5.2}px"));
+        if m < MIN_LCD_MARGIN_PX {
+            out.failures.push(format!(
+                "{name} {id}: {text:?} ink {m:.2}px from its box (minimum {MIN_LCD_MARGIN_PX}px)"
+            ));
+        }
+    }
+}
+
+/// The settled moments a scene's margins are checked at: its shape
+/// moments ([`SHAPE_TIMES`], within the scene's duration).
+fn margin_times(scene: &Scene) -> impl Iterator<Item = u64> + '_ {
+    SHAPE_TIMES.into_iter().map(move |t| {
+        if scene.duration_ms > 0 {
+            t.min(scene.duration_ms - 1)
+        } else {
+            t
+        }
+    })
+}
+
+/// Lit-dot rectangle `[x0, y0, x1, y1]` (inclusive) where `a` and `b`
+/// differ.
+fn dmd_ink(a: &DmdFrame, b: &DmdFrame) -> Option<[i64; 4]> {
+    let mut r: Option<[i64; 4]> = None;
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if a.get(x, y) != b.get(x, y) {
+                let (x, y) = (i64::from(x), i64::from(y));
+                r = Some(r.map_or([x, y, x, y], |r| {
+                    [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)]
+                }));
+            }
+        }
+    }
+    r
+}
+
+fn margin_dmd(name: &str, id: &str, spec: &DmdSpec, scene: &Scene, out: &mut Legibility) {
+    let fonts = DisplayFonts::builtin();
+    let images = ImageSet::new();
+    let (w, h) = (i64::from(spec.width), i64::from(spec.height));
+    let mut worst: std::collections::BTreeMap<String, i64> = Default::default();
+    for (k, layer) in scene.layers.iter().enumerate() {
+        // A moving layer may slide in from off the display.
+        if layer.from.is_some() || !matches!(layer.kind, LayerKind::Text(_) | LayerKind::Score) {
+            continue;
+        }
+        // The score layer's box in dots (as the DMD lays the score view out).
+        let score_box = matches!(layer.kind, LayerKind::Score).then(|| {
+            let (fw, fh) = (spec.width as f32, spec.height as f32);
+            let edge = |v: f32| (v - 0.5).ceil() as i64;
+            [
+                edge((layer.x * fw).max(0.0)),
+                edge((layer.y * fh).max(0.0)),
+                edge(((layer.x + layer.w) * fw).min(fw)) - 1,
+                edge(((layer.y + layer.h) * fh).min(fh)) - 1,
+            ]
+        });
+        let mut without = scene.clone();
+        without.layers.remove(k);
+        // Edges are what stays put: a moving layer (a sweep, a slide) only
+        // passes by.
+        let mut fixed = without.clone();
+        fixed.layers.retain(|l| l.from.is_none());
+        for st in margin_states() {
+            for persist in margin_persists(scene) {
+                let label = match &layer.kind {
+                    LayerKind::Text(t) => expand_text_with(t, &st, &persist),
+                    _ => format!("score view ({} player)", st.player_count()),
+                };
+                if label.trim().is_empty() {
+                    continue;
+                }
+                for t in margin_times(scene) {
+                    match scene.presentation(layer, t) {
+                        Some(state) if state.0.opacity >= 0.999 => {}
+                        _ => continue,
+                    }
+                    let a = DmdFrame::compose_with(spec, scene, t, &st, &images, &fonts, &persist);
+                    let b =
+                        DmdFrame::compose_with(spec, &without, t, &st, &images, &fonts, &persist);
+                    let Some(ink) = dmd_ink(&a, &b) else {
+                        continue;
+                    };
+                    let b = DmdFrame::compose_with(spec, &fixed, t, &st, &images, &fonts, &persist);
+                    // The ground: the other layers' dot under the ink's centre.
+                    let ground = b.get(
+                        ((ink[0] + ink[2]) / 2) as u32,
+                        ((ink[1] + ink[3]) / 2) as u32,
+                    );
+                    let level = |c: [u8; 3]| c.into_iter().max().unwrap_or(0);
+                    let mut m = clear_reach((w as usize, h as usize), ink, 16, |x, y| {
+                        let c = b.get(x as u32, y as u32);
+                        c != ground && level(c) >= MIN_DMD_EDGE_LEVEL
+                    });
+                    // The score view is clipped to its layer box: a dot of
+                    // the box stays free on every side, else a glyph is cut.
+                    if let Some(bx) = score_box {
+                        let free = (ink[0] - bx[0])
+                            .min(ink[1] - bx[1])
+                            .min(bx[2] - ink[2])
+                            .min(bx[3] - ink[3]);
+                        if free < MIN_SCORE_BOX_DOTS {
+                            m = m.min(free);
+                        }
+                    }
+                    let e = worst.entry(label.clone()).or_insert(i64::MAX);
+                    *e = (*e).min(m);
+                }
+            }
+        }
+    }
+    for (text, m) in worst {
+        out.lines
+            .push(format!("{name:13} {id:24} {text:22} margin {m:3} dots"));
+        if m < MIN_DMD_MARGIN_DOTS {
+            out.failures.push(format!(
+                "{name} {id}: {text:?} ink {m} dots from its box or the display edge (minimum \
+                 {MIN_DMD_MARGIN_DOTS})"
+            ));
+        }
+    }
+}
+
 pub(super) fn legibility() -> Legibility {
     let mut out = Legibility::default();
     for (name, scenes) in table_scenes() {
@@ -799,17 +1096,94 @@ pub(super) fn legibility() -> Legibility {
         let config = display_of(dir);
         for (id, scene) in &scenes {
             match &config {
-                ScoreDisplayConfig::Lcd(spec) => check_lcd(name, id, spec, scene, &mut out),
-                ScoreDisplayConfig::Dmd(spec) => check_dmd(name, id, spec, scene, &mut out),
+                ScoreDisplayConfig::Lcd(spec) => {
+                    check_lcd(name, id, spec, scene, &mut out);
+                    margin_lcd(name, id, spec, scene, &mut out);
+                }
+                ScoreDisplayConfig::Dmd(spec) => {
+                    check_dmd(name, id, spec, scene, &mut out);
+                    margin_dmd(name, id, spec, scene, &mut out);
+                }
             }
         }
     }
     out
 }
 
+/// The Apex Circuit score view's two lines: `(stroke weight, mean drive)`
+/// of the score (upper) and of the status line (lower), from the score
+/// layer's own dots. The stroke weight is the share of lit dots with a lit
+/// dot beside them in the row: 1 for strokes two dots wide, near 0.5 for
+/// single-dot verticals with run-on bars.
+fn apex_line_weights() -> [(f32, f32); 2] {
+    let ScoreDisplayConfig::Dmd(spec) = display_of("apex_circuit") else {
+        panic!("apex_circuit is a DMD table")
+    };
+    let src = std::fs::read_to_string(tables_root().join("apex_circuit/display/scene_score.toml"))
+        .unwrap();
+    let scene = Scene::from_toml_str(&src).unwrap();
+    let k = scene
+        .layers
+        .iter()
+        .position(|l| matches!(l.kind, LayerKind::Score))
+        .unwrap();
+    let mut without = scene.clone();
+    without.layers.remove(k);
+    let st = super::identity_tests::sample_state();
+    let (fonts, images, persist) = (
+        DisplayFonts::builtin(),
+        ImageSet::new(),
+        persist_for(&scene),
+    );
+    let a = DmdFrame::compose_with(&spec, &scene, 1_500, &st, &images, &fonts, &persist);
+    let b = DmdFrame::compose_with(&spec, &without, 1_500, &st, &images, &fonts, &persist);
+    let ink = |x: u32, y: u32| x < spec.width && a.get(x, y) != b.get(x, y);
+    // The status line is bottom-aligned in the lower third of the box.
+    let split = spec.height * 2 / 3;
+    [0..split, split..spec.height].map(|rows| {
+        let (mut lit, mut paired, mut drive) = (0u32, 0u32, 0f32);
+        for y in rows.clone() {
+            for x in 0..spec.width {
+                if ink(x, y) {
+                    lit += 1;
+                    paired += u32::from((x > 0 && ink(x - 1, y)) || ink(x + 1, y));
+                    drive += f32::from(a.get(x, y)[0]) / 255.0;
+                }
+            }
+        }
+        (paired as f32 / lit as f32, drive / lit as f32)
+    })
+}
+
+/// Apex Circuit's status line is as bright as its score, as the score
+/// view intends (it gives both lines full emphasis, `ScoreText::emphasis`
+/// 1.0): both drive their dots fully, and the status line's strokes are as
+/// heavy as the score's (stroke weight at least 90 % of the score's). With
+/// the single-dot strokes it had, a lit dot rendered at about 2 px a dot
+/// (a 720p window) lost half its light to the gaps beside it and the
+/// status read dim.
+#[test]
+fn apex_status_line_is_as_bright_as_the_score() {
+    let [score, status] = apex_line_weights();
+    println!(
+        "apex score stroke weight {:.3} drive {:.3}; status stroke weight {:.3} drive {:.3}",
+        score.0, score.1, status.0, status.1
+    );
+    assert!((status.1 - score.1).abs() < 1e-3, "{score:?} {status:?}");
+    assert!(status.0 >= 0.9 * score.0, "{score:?} {status:?}");
+}
+
 /// Every text a themed table's scenes print is tall enough, stroked thick
 /// enough and contrasted enough on the 1080p player's view, and stays on
-/// the display.
+/// the display; and its glyph ink keeps a clear margin to its box and to
+/// the display edge (at least [`MIN_LCD_MARGIN_PX`] on an LCD,
+/// [`MIN_DMD_MARGIN_DOTS`] dots on a dot matrix) for the longest strings
+/// the scene can show ([`margin_states`], [`margin_persists`]). On the
+/// scene files before the margin rule, Solar Relay's, Penny Fair's and
+/// Bell Garden's "GAME OVER" lamp labels sat 1.1, 1.3 and 1.6 px from
+/// their boxes, Penny Fair's "BALL" 0.7 px, and Apex Circuit's status line
+/// one dot from the display's bottom edge (its game-over score under its
+/// match line).
 #[test]
 fn themed_display_text_is_legible() {
     let l = legibility();

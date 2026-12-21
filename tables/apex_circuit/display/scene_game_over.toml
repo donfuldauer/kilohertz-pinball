@@ -242,6 +242,7 @@ size = 0.24
 color = "#f2f2f2"
 start_ms = 145
 fade_in_ms = 120
+end_ms = 1750
 [[audio]]
 action = "stop"
 track = 0

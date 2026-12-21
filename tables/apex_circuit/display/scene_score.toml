@@ -135,7 +135,7 @@ color = "#9a9a9a"
 [[layers]]
 kind = "rect"
 x = 0.203125
-y = 0.6875
+y = 0.65625
 w = 0.59375
 h = 0.03125
 color = "#5a5a5a"
@@ -143,9 +143,9 @@ color = "#5a5a5a"
 [[layers]]
 kind = "score"
 x = 0.023438
-y = 0.0
+y = 0.03125
 w = 0.953125
-h = 1.0
+h = 0.9375
 color = "#ffffff"
 [[audio]]
 sound = "music_theme"

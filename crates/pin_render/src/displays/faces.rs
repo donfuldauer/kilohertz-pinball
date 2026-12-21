@@ -39,8 +39,9 @@ pub enum Face {
     /// The kit's 5×7 / 8×16 fonts (or a bundle's replacement sheets).
     #[default]
     Default,
-    /// Forward-slanted forms: the 5×7 with its upper rows stepped right
-    /// (6×7, tight enough for a long caption on a dot matrix) and the 8×16
+    /// Forward-slanted forms: the 5×7 with its upper rows stepped right and
+    /// its strokes doubled where no counter closes (6×7, tight enough for a
+    /// long caption on a dot matrix, as heavy as the numerals) and the 8×16
     /// sheared to 11×16 for big numerals.
     Italic,
     /// A square 3×5 instrument readout, drawn by hand.
@@ -341,7 +342,7 @@ fn build_small(face: Face) -> Option<FaceFont> {
     let (w, h, transform): (usize, usize, fn(char, Grid) -> Grid) = match face {
         Face::Default => return None,
         Face::Readout => return Some(readout()),
-        Face::Italic => (6, 7, |_, g| shear(&g, 6, |y| usize::from(y < 3))),
+        Face::Italic => (6, 7, |_, g| oblique_bold(&g)),
         Face::Stencil => (6, 7, |_, g| stencil(bold(g))),
         Face::Slab => (7, 7, slab),
         Face::Rounded => (10, 14, |_, g| rounded(g)),
@@ -372,6 +373,29 @@ fn shear(g: &Grid, w: usize, shift: impl Fn(usize) -> usize) -> Grid {
         for x in 0..g.w {
             if g.px[y][x] {
                 out.set((x + shift(y)) as isize, y as isize, true);
+            }
+        }
+    }
+    out
+}
+
+/// The small italic: the 5 × 7 glyph with its top three rows shifted one
+/// dot right (the slant) and every stroke doubled to the right where that
+/// closes no one-dot counter, in a cell six wide. Two-dot strokes keep the
+/// small DMD lines (the score view's status line) as heavy as the large
+/// italic numerals above them; single-dot strokes read at half the light
+/// once the dots are drawn about 2 px apart.
+fn oblique_bold(g: &Grid) -> Grid {
+    let mut out = Grid::new(6, g.h);
+    for y in 0..g.h {
+        let s = usize::from(y < 3);
+        for x in 0..g.w {
+            if g.px[y][x] {
+                out.set((x + s) as isize, y as isize, true);
+                let open = |i: usize| i >= g.w || !g.px[y][i];
+                if open(x + 1) && open(x + 2) {
+                    out.set((x + s + 1) as isize, y as isize, true);
+                }
             }
         }
     }

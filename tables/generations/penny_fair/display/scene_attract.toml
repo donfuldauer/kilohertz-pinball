@@ -280,17 +280,17 @@ color = "#f8da94"
 
 [[layers]]
 kind = "rect"
-x = 0.04
+x = 0.028
 y = 0.3
-w = 0.15
+w = 0.174
 h = 0.4
 color = "#d9a441"
 
 [[layers]]
 kind = "rect"
-x = 0.046
+x = 0.034
 y = 0.311
-w = 0.138
+w = 0.162
 h = 0.378
 color = "#2a0f08"
 
@@ -435,7 +435,7 @@ kind = "text"
 text = "GAME OVER"
 x = 0.815
 y = 0.84
-w = 0.29
+w = 0.28
 size = 0.068
 color = "#f8da94"
 alpha = 0.6
