@@ -1878,10 +1878,75 @@ them.
 
 ### After verification
 
-Two items are in progress and will be recorded here: the input-hygiene
-fix so that a lost press fails the windowed run, and whole-frame Medium
-and High reference images. Until they land green, the statements above
-about those two items describe intent, not result.
+Three items followed the verification, each in its own commit. All three
+landed green.
+
+**A lost press now fails the windowed run (`2d7a3d0e`).** The input-hygiene
+check now separates input the app lost from input it never sent. When
+fewer presses are traced than were sent, or a release or re-press only
+makes sense if a press was lost, the run fails at once and is not
+retried. INVALID (retried up to three times) now covers only extra input
+the driver did not send. The unit tests `a_lost_press_fails`,
+`a_foreign_extra_key_is_invalid` and `a_clean_trace_passes` pin this
+down. The old test that called a lost press INVALID asserted the defect
+and was replaced. `scripts/windowed/run.ps1` on the RTX 4070 (DX12) at
+`ab518b75` passed at Low, Medium and High on the first attempt, with no
+INVALID run and no retry:
+
+| Preset | Presses sent / traced | Key to photon p50 / p99 | Drain gap max | Dropped ticks |
+| --- | --- | --- | --- | --- |
+| Low | 133 / 133 | 14.6 / 23.0 ms | 1.57 ms | 0 of 59,999 |
+| Medium | 133 / 133 | 16.0 / 25.1 ms | 1.46 ms | 0 of 59,999 |
+| High | 129 / 129 | 16.0 / 25.0 ms | 1.54 ms | 0 of 59,999 |
+
+**Display text keeps clear of its panel edges (`c042b3d0`).** Some lamp
+labels touched the edges of their panels. Solar Relay's GAME OVER had
+1.1 px of clearance, Penny Fair's had 1.3 px and its BALL label 0.7 px,
+and Bell Garden's GAME OVER had 1.6 px (1080p view). The Apex dot-matrix
+status line ran to the bottom row with a one-dot stroke. The scenes were
+changed so that every label has at least 2.2 px. The small italic DMD
+face now has a doubled stroke, so the status line has 0.97 of the
+score's stroke weight (0.53 before) at the same full drive. The design
+drives both at full brightness, so the status line was made heavier
+rather than given a brighter colour. `themed_display_text_is_legible` now requires 2 px (LCD) or 2
+dots (DMD) of clear ground around every text item in worst-case states,
+and it fails on the old scenes. Moved references, regenerated on
+lavapipe: the three Apex Circuit web recordings (15 bytes each, the
+table hash and checksum only) and the two table cases of the score-device
+baseline. The Apex four-player score grid still overlaps at nine-digit
+scores. That fix belongs to the score layout, not the scenes.
+
+**Whole-frame Medium and High references (`ab518b75`).**
+`preset_reference_gpu.rs` renders Sky Deck and Deep Current at Medium and
+High with shadows on, as the app configures them. The fixed state has a
+ball resting on a lit insert, a second ball hopping beside it and a bat
+halfway through its stroke, seen from a fixed close camera at 640 × 360.
+The comparison and the limits are the existing ones: 3/255 on lavapipe,
+where the references were stored, and 8/255 elsewhere. Each frame is
+compared whole and over two fixed regions, the soft shadow edge and the
+bat tip. Against the lavapipe references, WARP differs by 0.05 to 0.14
+and the RTX 4070 by 0.15 to 0.34 over the whole frame, and by at most
+0.19 in a region. Each feature was then turned off to show what the
+references catch:
+
+| Feature turned off | Whole frame | Region | Caught |
+| --- | --- | --- | --- |
+| Soft shadows (Medium, High) | 0.30 to 0.70 | shadow 12.5 to 19.6 | yes, on all three adapters |
+| Motion blur (High) | 0.32 to 0.34 | bat 20.5 to 23.9 | yes, on all three adapters |
+| Clear-coat ball mirror | ≤ 0.006 | 0.0 (largest cell 2) | no |
+
+The coat mirror changes no 4 × 4 cell by more than 2/255 in any view
+tried, which is under every limit. These references therefore do not
+guard it, and `coat_reflection_gpu_tests` remains its only check.
+
+**Gates at `ab518b75`.**
+
+| Check | Result |
+| --- | --- |
+| Full suite on lavapipe | 9,126 of 9,126 passed (39 skipped) |
+| `pin_render`, `pin_app`, `pin_web` on the RTX 4070 (DX12) | 3,998 of 4,000 passed; the two failures are the inherited ones above |
+| fmt, clippy (workspace, all targets, `gpu-tests`, `-D warnings`) | clean |
+| Web size, brotli | 2,660,904 B (WebGPU) and 3,190,053 B (WebGL2) against 3.0 and 3.5 MiB |
 
 ### Where returns stand
 
