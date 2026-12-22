@@ -1,8 +1,8 @@
 //! #163 gate round 11: captive Newton balls are published as ordinary
-//! `FrameStateSnapshot::balls` entries (SPEC Appendix A "Dynamic mesh slot
+//! `FrameStateSnapshot::balls` entries ("Dynamic mesh slot
 //! convention": "Captive balls are published as ordinary `balls` entries and
-//! take no extra slots"; SPEC Subphase 2.2 captive balls on a 1D spline;
-//! REQ-VIS-002). Every check goes through the production publisher
+//! take no extra slots"; captive balls on a 1D spline). Every check goes through the production
+//! publisher
 //! (`Simulation::load` + `advance`).
 
 mod spec_kp023_support;
@@ -77,7 +77,7 @@ fn assert_captive_at_start(sim: &Simulation, b: &BallState, layer: u8, at_load: 
     );
 }
 
-/// SPEC Appendix A: one Newton chain and no free balls publishes exactly
+/// One Newton chain and no free balls publishes exactly
 /// one ball (the captive one); `balls_in_play` stays free-only (0).
 fn one_captive_no_free(tag: &str, mech: &'static str, layer: u8) {
     let b = bundle(tag, &[mech], QUIET);
@@ -98,20 +98,20 @@ fn one_captive_no_free(tag: &str, mech: &'static str, layer: u8) {
     });
 }
 
-/// SPEC Appendix A "Dynamic mesh slot convention" (captive balls are
+/// "Dynamic mesh slot convention" (captive balls are
 /// ordinary `balls` entries), layer 0.
 #[test]
 fn spec_appendix_a_captive_ball_published_layer_0() {
     one_captive_no_free("cap_l0", NEWTON, 0);
 }
 
-/// SPEC Appendix A: the captive ball carries the mech's `layer`.
+/// The captive ball carries the mech's `layer`.
 #[test]
 fn spec_appendix_a_captive_ball_published_layer_1() {
     one_captive_no_free("cap_l1", NEWTON_LAYER_1, 1);
 }
 
-/// SPEC Subphase 2.2 / Appendix A: with one free ball the free ball comes
+/// With one free ball the free ball comes
 /// first (index 0) and the captive one second (index 1); after the free
 /// ball strikes it, the captive velocity is finite and parallel to the
 /// path (+y).
@@ -163,7 +163,7 @@ fn spec_2_2_captive_after_free_ball_and_struck_velocity_along_path() {
     });
 }
 
-/// SPEC Appendix A / CR-011 capacity: 16 free balls fill the array; the
+/// CR-011 capacity: 16 free balls fill the array; the
 /// captive ball is dropped (never overwrites a free ball) and counted once
 /// per tick in `captive_balls_unpublished`.
 #[test]

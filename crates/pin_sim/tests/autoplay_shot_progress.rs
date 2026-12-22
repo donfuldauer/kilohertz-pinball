@@ -1,4 +1,4 @@
-//! SPEC §4 Subphase 2.9 (Gate A2), work item #138 / KP-057: black-box tests
+//! (Gate A2), work item #138 / KP-057: black-box tests
 //! of the autoplay fixes.
 //!
 //! * `#138 acceptance 1`: `[[shots]]` progress is kept per ball. A sequence
@@ -238,7 +238,7 @@ fn shots(out: &GameOutcome, info: &TableInfo) -> (u64, u64) {
     )
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 1` (1a): s1 and s2 of `drop_bank`
+/// `#138 acceptance 1` (1a): s1 and s2 of `drop_bank`
 /// on ball A, A drains normally, ball B is served, s3 on ball B: the shot
 /// is not credited.
 #[test]
@@ -262,7 +262,7 @@ fn shot_started_on_one_ball_and_finished_after_a_drain_is_not_credited() {
     );
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 1` (1b): s1, s2, s3 all on one
+/// `#138 acceptance 1` (1b): s1, s2, s3 all on one
 /// ball are credited once.
 #[test]
 fn shot_completed_on_one_ball_is_credited_once() {
@@ -281,7 +281,7 @@ fn shot_completed_on_one_ball_is_credited_once() {
     assert_eq!(lane, 1);
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 1` (1c): the sequence completed
+/// `#138 acceptance 1` (1c): the sequence completed
 /// twice in a row on one ball counts twice (in-ball credit unchanged; a
 /// completion resets the progress).
 #[test]
@@ -300,7 +300,7 @@ fn shot_completed_twice_on_one_ball_is_credited_twice() {
     assert_eq!(bank, 2);
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 1` (1d): s1 and s2 on ball A; A
+/// `#138 acceptance 1` (1d): s1 and s2 on ball A; A
 /// leaves the table and ball B is served between two observations (no
 /// drain counted, B possibly in A's solver slot); s3 on B: the serve clears
 /// the progress, so the shot is not credited.
@@ -329,7 +329,7 @@ fn a_new_ball_clears_shot_progress_even_without_a_drain() {
     assert_eq!(bank, 0, "the serve of ball B clears ball A's progress");
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 1` (1e, no regression): the
+/// `#138 acceptance 1` (1e, no regression): the
 /// fixture's own shot `drop_lane` (`top_rollover`, `bumper_ring`) with an
 /// unrelated switch between its two switches, on one ball, is credited
 /// once, as before the change; after a drain and a serve the same sequence
@@ -505,7 +505,7 @@ fn check_subjects(s: &Endless<'_>) {
     );
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 2`: on `clean`, the bumper's
+/// `#138 acceptance 2`: on `clean`, the bumper's
 /// positionless ring switch closes next to ball A, while ball B sits on
 /// `top_rollover` and closes it less often. Each ball's EndlessBall names
 /// the switch that ball hit: B's names `top_rollover`, never
@@ -525,7 +525,7 @@ fn endless_ball_subject_with_a_positionless_bumper_switch() {
     });
 }
 
-/// SPEC §4 Subphase 2.9, `#138 acceptance 2`: the same on the grey box with
+/// `#138 acceptance 2`: the same on the grey box with
 /// a drop target's positionless switch (`drop_1_sw`, drop target at
 /// (200, 470) mm) next to ball A and ball B on the positioned
 /// `shooter_lane` opto, at two hit-rate ratios.
@@ -633,7 +633,7 @@ fn play(
     }
 }
 
-/// SPEC §4 Subphase 2.9, `#138 deliverable 3` (3a): a ball dropped from
+/// `#138 deliverable 3` (3a): a ball dropped from
 /// rest above the vertical flipper falls (under gravity, in the flipper's
 /// own plane) into the bat's swept sector; the bot, given the table, makes
 /// a flip or cradle decision and presses the button, so the EOS switch
@@ -687,7 +687,7 @@ fn bot_flips_a_flipper_standing_in_a_vertical_plane() {
     }
 }
 
-/// SPEC §4 Subphase 2.9, `#138 deliverable 3` (3b): a ball resting far from
+/// `#138 deliverable 3` (3b): a ball resting far from
 /// the vertical flipper in the table plane makes no flip decision and the
 /// flipper is never pressed.
 #[test]
@@ -721,7 +721,7 @@ fn clean_run(seed: u64) -> (BotStats, Vec<FlipperModel>) {
     (bot.stats(), bot.flipper_models())
 }
 
-/// SPEC §4 Subphase 2.9, `#138 deliverable 3` (3c, regression): on the
+/// `#138 deliverable 3` (3c, regression): on the
 /// unmodified `clean` table (both flippers in the table plane) the bot is
 /// deterministic for a seed, plays (makes flip decisions), and models each
 /// flipper with its declared geometry (76 mm bat, ±50° sweep).

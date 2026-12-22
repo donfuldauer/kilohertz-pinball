@@ -1,6 +1,6 @@
 //! Subphase 2.9 gate step 6: the bot drives the simulation from outside the
 //! tick path, so the ticks of a bot-played game still allocate nothing (the
-//! Lua VM's arena aside, PLAN.md §2.3 rule 4) and the tick itself is the
+//! Lua VM's arena aside) and the tick itself is the
 //! same code the replay hashes cover.
 
 #[path = "fixtures/autoplay/support.rs"]

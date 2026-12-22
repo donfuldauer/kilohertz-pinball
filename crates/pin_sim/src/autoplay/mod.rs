@@ -25,7 +25,7 @@
 //! **Mode starts** are observed through a `[persist]` key named
 //! `mode:<id>` that the script increments when the mode starts
 //! ([`table::MODE_PERSIST_PREFIX`]); the simulation does not expose the
-//! `display_scenes` commands (DECISIONS.md "2.9 — mode-start signal").
+//! `display_scenes` commands.
 
 pub mod bot;
 pub mod monitor;
@@ -38,8 +38,9 @@ pub use bot::{
 };
 pub use monitor::{GameMonitor, GameOutcome};
 pub use report::{
-    CheckStatus, CounterTotals, Distribution, Finding, FindingKind, GATE_A1_GAMES, GameEnd,
-    GameSummary, GateA1Verdict, GateCheck, ModeCount, ShotCount, SoakReport, SwitchCount, Timing,
+    CHECKPOINT_TICK, CheckStatus, Continuation, CounterTotals, Distribution, Finding, FindingKind,
+    GATE_A1_GAMES, GameEnd, GameSummary, GateA1Verdict, GateCheck, ModeCount, ShotCount,
+    SoakReport, SwitchCount, Timing, continuations_valid,
 };
 pub use soak::{
     RecordSoakError, RecordedSoak, SoakConfig, TickHistogram, bot_seed, check_record_selection,

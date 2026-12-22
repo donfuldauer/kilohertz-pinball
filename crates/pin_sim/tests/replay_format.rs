@@ -3,15 +3,24 @@
 //! every malformed field.
 
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent};
+use pin_core::session::{
+    ArcadeParams, Difficulty, DistanceParams, FlipsParams, GameMode, PhysicsPreset, PhysicsTuning,
+    PracticeParams, SessionOptions, SessionSettings, TimeParams, TournamentParams,
+};
 use pin_sim::hash::fnv1a64;
+use pin_sim::replay::game::{
+    GAME_HEADER_BYTES, GAME_MAGIC, GAME_OP_BYTES, GAME_TRAILER_BYTES, GAME_VERSION,
+};
 use pin_sim::replay::{
     EVENT_BYTES, HEADER_BYTES, MAGIC, MAX_TICKS, Recording, ReplayError, TRAILER_BYTES, VERSION,
 };
+use pin_sim::replay::{GameOp, GameRecording, check_settings};
 use proptest::prelude::*;
 
 fn sample() -> Recording {
     Recording {
         seed: 0x4B485A,
+        session: SessionSettings::default(),
         table_hash: 0x0123_4567_89ab_cdef,
         ticks: 50,
         events: vec![
@@ -47,15 +56,19 @@ fn round_trip_and_layout() {
 
 #[test]
 fn tick_count_is_capped() {
-    // A valid 52-byte file declaring u64::MAX ticks is refused, not run.
+    // Valid 52-byte v1 and 92-byte v2 envelopes cannot bypass the tick cap.
     let mut r = Recording::new(1, 2);
     r.ticks = u64::MAX;
-    let b = r.to_bytes();
-    assert_eq!(b.len(), 52);
-    assert_eq!(
-        Recording::from_bytes(&b),
-        Err(ReplayError::TooManyTicks(u64::MAX))
-    );
+    let v1 = legacy(&MAGIC, 1, 2, u64::MAX, &[]);
+    let v2 = r.to_bytes();
+    assert_eq!(v1.len(), 52);
+    assert_eq!(v2.len(), 92);
+    for b in [v1, v2] {
+        assert_eq!(
+            Recording::from_bytes(&b),
+            Err(ReplayError::TooManyTicks(u64::MAX))
+        );
+    }
     r.ticks = MAX_TICKS + 1;
     let e = Recording::from_bytes(&r.to_bytes()).unwrap_err();
     assert_eq!(e, ReplayError::TooManyTicks(MAX_TICKS + 1));
@@ -105,10 +118,10 @@ fn malformed_files_are_rejected() {
         Err(ReplayError::BadLength { .. })
     ));
     let mut b = good.clone();
-    b[8] = 2;
+    b[8] = 3;
     assert_eq!(
         Recording::from_bytes(&b),
-        Err(ReplayError::UnsupportedVersion(2))
+        Err(ReplayError::UnsupportedVersion(3))
     );
     assert!(matches!(
         Recording::from_bytes(&good[..good.len() - 1]),
@@ -163,6 +176,10 @@ fn malformed_files_are_rejected() {
             actual: 2,
         },
         ReplayError::Checksum,
+        ReplayError::BadSettings { field: "preset" },
+        ReplayError::SettingsMismatch {
+            field: "practice.minutes",
+        },
         ReplayError::BadEvent { index: 3 },
         ReplayError::TableMismatch {
             recorded: 1,
@@ -193,6 +210,7 @@ proptest! {
         b.extend_from_slice(&VERSION.to_le_bytes());
         b.extend_from_slice(&[0u8; 24]);
         b.extend_from_slice(&count.to_le_bytes());
+        b.extend_from_slice(&Recording::new(0, 0).to_bytes()[44..HEADER_BYTES]);
         b.extend_from_slice(&tail);
         if seal && b.len() >= HEADER_BYTES + TRAILER_BYTES {
             reseal(&mut b);
@@ -229,7 +247,7 @@ proptest! {
             .collect();
         events.sort_by_key(|(t, _)| *t);
         let n = events.len();
-        let r = Recording { seed, table_hash: table, ticks, events };
+        let r = Recording { seed, table_hash: table, session: SessionSettings::default(), ticks, events };
         let mut b = r.to_bytes();
         prop_assert_eq!(
             u64::from_le_bytes(b[36..44].try_into().unwrap()),
@@ -288,7 +306,248 @@ proptest! {
             })
             .collect();
         events.sort_by_key(|(t, _)| *t);
-        let r = Recording { seed, table_hash: table, ticks: 100, events };
+        let r = Recording { seed, table_hash: table, session: SessionSettings::default(), ticks: 100, events };
         prop_assert_eq!(Recording::from_bytes(&r.to_bytes()).unwrap(), r);
+    }
+}
+
+/// Original 44-byte header, written without using the current codec.
+fn legacy(magic: &[u8; 8], seed: u64, table: u64, ticks: u64, payload: &[u8]) -> Vec<u8> {
+    assert_eq!(payload.len() % 24, 0);
+    let mut bytes = magic.to_vec();
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    for value in [seed, table, ticks, payload.len() as u64 / 24] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(payload);
+    bytes.extend_from_slice(&fnv1a64(&bytes).to_le_bytes());
+    bytes
+}
+
+fn parse(bytes: &[u8]) -> Result<(SessionSettings, Vec<u8>), ReplayError> {
+    if bytes.starts_with(&GAME_MAGIC) {
+        let r = GameRecording::from_bytes(bytes)?;
+        Ok((r.session, r.to_bytes()))
+    } else {
+        let r = Recording::from_bytes(bytes)?;
+        Ok((r.session, r.to_bytes()))
+    }
+}
+
+#[test]
+fn v1_upgrades_preserve_every_payload_bit_and_each_version_enforces_its_length() {
+    assert_eq!(
+        (VERSION, HEADER_BYTES, EVENT_BYTES, TRAILER_BYTES),
+        (2, 84, 24, 8)
+    );
+    assert_eq!(
+        (
+            GAME_VERSION,
+            GAME_HEADER_BYTES,
+            GAME_OP_BYTES,
+            GAME_TRAILER_BYTES
+        ),
+        (2, 84, 24, 8)
+    );
+    let mut input = Recording::new(9, 7);
+    let mut game = GameRecording::new(9, 7);
+    for ticks in [0, MAX_TICKS] {
+        input.ticks = ticks;
+        game.ticks = ticks;
+        if ticks > 0 {
+            input
+                .events
+                .push((ticks, InputEvent::axis(0, CabinetAxis::Plunger, -0.0)));
+            game.ops.push((
+                ticks,
+                GameOp::Nudge {
+                    dv: [1.0, -2.0, -0.0],
+                },
+            ));
+        }
+        for (magic, v2) in [(&MAGIC, input.to_bytes()), (&GAME_MAGIC, game.to_bytes())] {
+            let payload = &v2[84..v2.len() - 8];
+            assert_eq!(payload.len(), if ticks == 0 { 0 } else { 24 });
+            if ticks > 0 {
+                assert_eq!(payload[20..24], (-0.0f32).to_le_bytes());
+            }
+            let v1 = legacy(magic, 9, 7, ticks, payload);
+            assert_eq!(v1.len(), 52 + payload.len());
+            assert_eq!(v2.len(), 92 + payload.len());
+            for (file, start) in [(&v1, 44), (&v2, 84)] {
+                let (session, upgraded) = parse(file).unwrap();
+                assert_eq!(session, SessionSettings::default());
+                assert_eq!(upgraded, v2);
+                for end in 8..file.len() {
+                    assert!(parse(&file[..end]).is_err());
+                }
+                let mut bad = file.clone();
+                bad[36..44].copy_from_slice(&u64::MAX.to_le_bytes());
+                assert_eq!(
+                    parse(&bad),
+                    Err(ReplayError::BadLength {
+                        expected: u64::MAX,
+                        actual: file.len() as u64
+                    })
+                );
+                if ticks > 0 {
+                    let mut bad = file.clone();
+                    bad[start..start + 8].fill(0);
+                    reseal(&mut bad);
+                    assert_eq!(parse(&bad), Err(ReplayError::BadEvent { index: 0 }));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn both_writers_store_even_inactive_settings_at_the_same_offsets() {
+    let raw = SessionOptions {
+        mode: GameMode::Flips,
+        players: 2,
+        player_limit: 3,
+        difficulty: Difficulty::Easy,
+        preset: PhysicsPreset::Custom,
+        practice: PracticeParams { minutes: None },
+        time: TimeParams { minutes: 22 },
+        flips: FlipsParams { flips: 258 },
+        distance: DistanceParams { metres: 1027 },
+        arcade: ArcadeParams {
+            ball_save_s: 19,
+            score_step: 0x08070605,
+            switch_hits: 0x0a09,
+            slow_scale_permille: 267,
+            slow_duration_s: 6,
+        },
+        tournament: TournamentParams {
+            pitch_raise_mdeg: 524,
+        },
+        tuning: PhysicsTuning {
+            flipper_strength: 269,
+            flipper_rubber_liveliness: 270,
+            bumper_sling_strength: 271,
+            rolling_friction: 272,
+            rubber_restitution: 273,
+            pitch_offset_mdeg: -257,
+            nudge_strength: 274,
+            tilt_sensitivity: 275,
+        },
+    };
+    let (session, changed) = SessionSettings::new(raw);
+    assert!(!changed);
+    let mut input = sample();
+    input.session = session;
+    let mut game = GameRecording::new(9, 7);
+    game.session = session;
+    game.ticks = 2;
+    game.ops.push((
+        1,
+        GameOp::Nudge {
+            dv: [0.0, -0.0, 1.0],
+        },
+    ));
+    for bytes in [input.to_bytes(), game.to_bytes()] {
+        assert_eq!(
+            bytes[44..84],
+            [
+                5, 2, 3, 0, 2, 0, 22, 19, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 6, 0, 12, 2, 13, 1,
+                14, 1, 15, 1, 16, 1, 17, 1, 255, 254, 18, 1, 19, 1,
+            ]
+        );
+        let (decoded, canonical) = parse(&bytes).unwrap();
+        assert_eq!(decoded.options(), raw);
+        assert_eq!(canonical, bytes);
+    }
+}
+
+#[test]
+fn checksum_precedes_rejection_of_every_noncanonical_session_field() {
+    let patches: &[(usize, &[u8], &str)] = &[
+        (44, &[8], "mode"),
+        (45, &[5], "players"),
+        (46, &[0], "player_limit"),
+        (47, &[3], "difficulty"),
+        (48, &[3], "preset"),
+        (49, &[7], "practice.minutes"),
+        (50, &[0], "time.minutes"),
+        (51, &[31], "arcade.ball_save_s"),
+        (52, &[24], "flips.flips"),
+        (54, &[0, 0], "distance.metres"),
+        (56, &[0; 4], "arcade.score_step"),
+        (60, &[0; 2], "arcade.switch_hits"),
+        (62, &[99], "arcade.slow_scale_permille"),
+        (64, &[7], "arcade.slow_duration_s"),
+        (65, &[1], "reserved"),
+        (66, &[255; 2], "tournament.pitch_raise_mdeg"),
+        (68, &[0; 2], "tuning.flipper_strength"),
+        (70, &[0; 2], "tuning.flipper_rubber_liveliness"),
+        (72, &[0; 2], "tuning.bumper_sling_strength"),
+        (74, &[0; 2], "tuning.rolling_friction"),
+        (76, &[0; 2], "tuning.rubber_restitution"),
+        (78, &[0, 128], "tuning.pitch_offset_mdeg"),
+        (80, &[0; 2], "tuning.nudge_strength"),
+        (82, &[0; 2], "tuning.tilt_sensitivity"),
+        (44, &[7], "difficulty"),
+        (44, &[7, 1, 4, 2, 2], "preset"),
+    ];
+    for good in [
+        Recording::new(0, 0).to_bytes(),
+        GameRecording::new(0, 0).to_bytes(),
+    ] {
+        for &(at, patch, field) in patches {
+            let mut bad = good.clone();
+            bad[at..at + patch.len()].copy_from_slice(patch);
+            assert_eq!(parse(&bad), Err(ReplayError::Checksum));
+            reseal(&mut bad);
+            let err = parse(&bad).unwrap_err();
+            assert_eq!(err, ReplayError::BadSettings { field });
+            assert!(err.to_string().contains(field));
+        }
+        let mut bad = good;
+        bad[44] = GameMode::Tournament.index();
+        bad[47] = Difficulty::Hard.index();
+        bad[82] ^= 1;
+        reseal(&mut bad);
+        assert_eq!(
+            parse(&bad),
+            Err(ReplayError::BadSettings {
+                field: "tuning.tilt_sensitivity"
+            })
+        );
+    }
+    let default = SessionSettings::default();
+    let mut edit = default.options();
+    edit.arcade.slow_duration_s = 6;
+    edit.tuning.pitch_offset_mdeg = 1;
+    let changed = SessionSettings::new(edit).0;
+    assert_eq!(check_settings(changed, changed), Ok(()));
+    let err = check_settings(default, changed).unwrap_err();
+    assert_eq!(
+        err,
+        ReplayError::SettingsMismatch {
+            field: "arcade.slow_duration_s"
+        }
+    );
+    assert!(err.to_string().contains("settings mismatch"));
+    assert!(err.to_string().contains("arcade.slow_duration_s"));
+}
+
+proptest! {
+    /// The length and checksum always match. Random extension edits must
+    /// either fail validation or survive decoding and re-encoding exactly.
+    #[test]
+    fn checksummed_session_edits_are_canonical(edits in prop::collection::vec((44usize..84, any::<u8>()), 1..41)) {
+        for mut bytes in [sample().to_bytes(), GameRecording::new(1,2).to_bytes()] {
+            for &(at, byte) in &edits {
+                bytes[at] = byte;
+            }
+            reseal(&mut bytes);
+            match parse(&bytes) {
+                Ok((_, encoded)) => prop_assert_eq!(encoded, bytes),
+                Err(ReplayError::BadSettings { .. }) => (),
+                Err(e) => prop_assert!(false, "unexpected error: {e}"),
+            }
+        }
     }
 }

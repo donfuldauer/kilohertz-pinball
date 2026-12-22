@@ -1,5 +1,4 @@
-//! Work item vuk-remove-ball (DECISIONS.md "vuk-remove-ball — hold release
-//! on ball removal"): removing a ball that a VUK holds, through
+//! Work item vuk-remove-ball: removing a ball that a VUK holds, through
 //! `Simulation::remove_ball` or the tick's own drain, releases the hold at
 //! once. A ball spawned into the freed solver slot afterwards is a fresh,
 //! free ball (it is captured only through the normal capture path), and the

@@ -3,26 +3,44 @@
 //! Owner: Subphase 2.5. Stub created by Subphase 1.1.
 //!
 //! A [`Recording`] is everything needed to reproduce a run on the same
-//! binary and machine (D9): the RNG seed, the bundle's
+//! binary and machine: the RNG seed and session settings, the bundle's
 //! [`table_hash`](crate::Simulation::table_hash), the number of ticks, and
 //! every input event with the tick it was fed to. [`Recorder`] produces one
 //! while stepping a [`Simulation`]; [`replay`] loads the bundle with the
-//! recorded seed, refuses a different table, feeds the same events on the
+//! recorded seed and session, refuses a different table, feeds the same events on the
 //! same ticks and returns the final [`state_hash`](crate::Simulation::state_hash).
 //! State injected through the test API while recording is not recorded.
 //!
-//! # File format (version 1, little-endian)
+//! # File format (little-endian)
+//!
+//! Writers emit v2. Readers also accept v1, whose 44-byte header ends
+//! after the count. A v1 recording gets [`SessionSettings::default`]
+//! (Standard, one player, Normal difficulty, Realistic physics). Saving
+//! it upgrades the header and checksum while preserving every payload bit.
+//! In v2, tags use their stable `index()` values. Invalid tags, nonzero
+//! reserved bytes or any [`SessionSettings::new`] correction are errors,
+//! including for inactive parameters and Tournament overrides.
 //!
 //! | offset | size | field |
 //! |---|---|---|
 //! | 0 | 8 | magic `b"KHZREPL\0"` |
-//! | 8 | 4 | version `u32` = 1 |
+//! | 8 | 4 | version `u32` = 2 |
 //! | 12 | 8 | seed `u64` |
 //! | 20 | 8 | table hash `u64` |
 //! | 28 | 8 | ticks `u64` |
 //! | 36 | 8 | event count `n` `u64` |
-//! | 44 | 24·n | events |
-//! | 44 + 24·n | 8 | FNV-1a 64 of every byte before it |
+//! | 44 | 4 | mode, players, player limit, difficulty (each `u8`) |
+//! | 48 | 4 | preset, Practice minutes (0 untimed), Time minutes, Arcade ball-save seconds (each `u8`) |
+//! | 52 | 4 | flips, distance in metres (each `u16`) |
+//! | 56 | 4 | Arcade score step `u32` |
+//! | 60 | 4 | Arcade switch hits, slow scale in per mille (each `u16`) |
+//! | 64 | 2 | slow duration in seconds, reserved zero (each `u8`) |
+//! | 66 | 2 | Tournament pitch raise in millidegrees `u16` |
+//! | 68 | 10 | flipper strength, flipper rubber liveliness, bumper/sling strength, rolling friction, rubber restitution (each `u16` per mille) |
+//! | 78 | 2 | pitch offset in millidegrees `i16` |
+//! | 80 | 4 | nudge strength, tilt sensitivity (each `u16` per mille) |
+//! | 84 | 24·n | events |
+//! | 84 + 24·n | 8 | FNV-1a 64 of every byte before it |
 //!
 //! An event is 24 bytes: tick `u64`, timestamp (ns) `u64`, kind `u8`
 //! (0 button, 1 axis), code `u8` (`CabinetInput` / `CabinetAxis` index in
@@ -43,10 +61,18 @@
 //! --record-games`, `pin_sim <bundle> --replay-game FILE`).
 
 pub mod game;
+mod header;
 
-pub use game::{GameOp, GameOpSink, GameRecording, GameReplay, replay_game};
+use header::Header;
+pub use header::check_settings;
+
+pub use game::{
+    GameOp, GameOpSink, GameRecording, GameReplay, apply_game_op, replay_game,
+    replay_game_with_settings,
+};
 
 use core::fmt;
+use pin_core::SessionSettings;
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_core::sim::SimStep;
 use std::path::Path;
@@ -57,9 +83,9 @@ use crate::{SimConfig, SimError, Simulation};
 /// File magic.
 pub const MAGIC: [u8; 8] = *b"KHZREPL\0";
 /// Current format version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Header size, bytes.
-pub const HEADER_BYTES: usize = 44;
+pub const HEADER_BYTES: usize = 84;
 /// Size of one event, bytes.
 pub const EVENT_BYTES: usize = 24;
 /// Largest `ticks` a recording may declare (2³² ticks ≈ 49.7 days of
@@ -76,6 +102,8 @@ pub struct Recording {
     pub seed: u64,
     /// [`Simulation::table_hash`] of the bundle.
     pub table_hash: u64,
+    /// Game-start settings. Version 1 recordings use [`SessionSettings::default`].
+    pub session: SessionSettings,
     /// Number of ticks run.
     pub ticks: u64,
     /// `(tick, event)` in feeding order (ticks non-decreasing).
@@ -108,6 +136,16 @@ pub enum ReplayError {
     },
     /// The recording declares more than [`MAX_TICKS`] ticks.
     TooManyTicks(u64),
+    /// A v2 recording contains a noncanonical session.
+    BadSettings {
+        /// Invalid setting or reserved byte.
+        field: &'static str,
+    },
+    /// The recorded and requested sessions differ.
+    SettingsMismatch {
+        /// First differing setting in wire order.
+        field: &'static str,
+    },
     /// The bundle is not the recorded table.
     TableMismatch {
         /// The recording's table hash.
@@ -126,7 +164,10 @@ impl fmt::Display for ReplayError {
         match self {
             ReplayError::BadMagic => f.write_str("not a replay file (bad magic)"),
             ReplayError::UnsupportedVersion(v) => {
-                write!(f, "unsupported replay version {v} (expected {VERSION})")
+                write!(
+                    f,
+                    "unsupported replay version {v} (expected 1 or {VERSION})"
+                )
             }
             ReplayError::BadLength { expected, actual } => write!(
                 f,
@@ -137,9 +178,13 @@ impl fmt::Display for ReplayError {
                 write!(f, "replay declares {t} ticks (at most {MAX_TICKS})")
             }
             ReplayError::BadEvent { index } => write!(f, "replay event {index} is malformed"),
+            ReplayError::BadSettings { field } => write!(f, "invalid replay setting {field}"),
+            ReplayError::SettingsMismatch { field } => {
+                write!(f, "replay settings mismatch at {field}")
+            }
             ReplayError::TableMismatch { recorded, bundle } => write!(
                 f,
-                "recording is for table {recorded:016x}, bundle is {bundle:016x}"
+                "recording is for table {recorded:016x}, bundle is {bundle:016x} (table hash mismatch)"
             ),
             ReplayError::Sim(e) => write!(f, "{e}"),
             ReplayError::Io(m) => write!(f, "I/O error: {m}"),
@@ -176,27 +221,28 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 }
 
 impl Recording {
-    /// An empty recording for `seed` and `table_hash`.
+    /// An empty recording for `seed` and `table_hash` with the default session.
     #[must_use]
     pub fn new(seed: u64, table_hash: u64) -> Self {
         Self {
             seed,
             table_hash,
+            session: SessionSettings::default(),
             ticks: 0,
             events: Vec::new(),
         }
     }
 
-    /// The file bytes (format in the [module documentation](self)).
+    /// The version 2 file bytes (format in the [module documentation](self)).
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER_BYTES + EVENT_BYTES * self.events.len() + 8);
-        out.extend_from_slice(&MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
-        out.extend_from_slice(&self.seed.to_le_bytes());
-        out.extend_from_slice(&self.table_hash.to_le_bytes());
-        out.extend_from_slice(&self.ticks.to_le_bytes());
-        out.extend_from_slice(&(self.events.len() as u64).to_le_bytes());
+        let mut out = Header {
+            seed: self.seed,
+            table_hash: self.table_hash,
+            ticks: self.ticks,
+            session: self.session,
+        }
+        .encode(&MAGIC, self.events.len());
         for (tick, e) in &self.events {
             out.extend_from_slice(&tick.to_le_bytes());
             out.extend_from_slice(&e.timestamp_ns.to_le_bytes());
@@ -214,63 +260,36 @@ impl Recording {
         out
     }
 
-    /// Parses file bytes. Never panics; the only allocation is the event
+    /// Parses v1 (default session) or v2 (validated session) bytes. Never panics; the only allocation is the event
     /// vector, sized from a count already checked against `bytes.len()`.
     ///
     /// # Errors
     /// See [`ReplayError`] (`BadMagic`, `UnsupportedVersion`, `BadLength`,
-    /// `Checksum`, `BadEvent`).
+    /// `Checksum`, `TooManyTicks`, `BadSettings`, `BadEvent`).
     pub fn from_bytes(bytes: &[u8]) -> Result<Recording, ReplayError> {
-        if bytes.len() < MAGIC.len() || bytes[..MAGIC.len()] != MAGIC {
-            return Err(ReplayError::BadMagic);
-        }
-        if bytes.len() < HEADER_BYTES + TRAILER_BYTES {
-            return Err(ReplayError::BadLength {
-                expected: (HEADER_BYTES + TRAILER_BYTES) as u64,
-                actual: bytes.len() as u64,
-            });
-        }
-        let version = u32_at(bytes, 8);
-        if version != VERSION {
-            return Err(ReplayError::UnsupportedVersion(version));
-        }
-        let seed = u64_at(bytes, 12);
-        let table_hash = u64_at(bytes, 20);
-        let ticks = u64_at(bytes, 28);
-        let count = u64_at(bytes, 36);
-        let expected = count
-            .saturating_mul(EVENT_BYTES as u64)
-            .saturating_add((HEADER_BYTES + TRAILER_BYTES) as u64);
-        if expected != bytes.len() as u64 {
-            return Err(ReplayError::BadLength {
-                expected,
-                actual: bytes.len() as u64,
-            });
-        }
-        let body = bytes.len() - TRAILER_BYTES;
-        if fnv1a64(&bytes[..body]) != u64_at(bytes, body) {
-            return Err(ReplayError::Checksum);
-        }
-        if ticks > MAX_TICKS {
-            return Err(ReplayError::TooManyTicks(ticks));
-        }
-        // `count` events fit in `bytes`, so this capacity is bounded by the
-        // input length.
-        let n = (body - HEADER_BYTES) / EVENT_BYTES;
-        let mut events = Vec::with_capacity(n);
+        let (
+            Header {
+                seed,
+                table_hash,
+                ticks,
+                session,
+            },
+            payload,
+        ) = Header::parse(bytes, &MAGIC)?;
+        let records = payload.chunks_exact(EVENT_BYTES);
+        let mut events = Vec::with_capacity(records.len());
         let mut last_tick = 0u64;
-        for index in 0..n {
-            let at = HEADER_BYTES + index * EVENT_BYTES;
+        for (index, bytes) in records.enumerate() {
             let bad = || ReplayError::BadEvent {
                 index: index as u64,
             };
-            let tick = u64_at(bytes, at);
-            let timestamp_ns = u64_at(bytes, at + 8);
-            let (kind, code) = (bytes[at + 16], usize::from(bytes[at + 17]));
-            if bytes[at + 18] != 0 || bytes[at + 19] != 0 {
+            let tick = u64_at(bytes, 0);
+            let timestamp_ns = u64_at(bytes, 8);
+            let (kind, code) = (bytes[16], usize::from(bytes[17]));
+            if bytes[18] != 0 || bytes[19] != 0 {
                 return Err(bad());
             }
-            let value = u32_at(bytes, at + 20);
+            let value = u32_at(bytes, 20);
             if tick == 0 || tick > ticks || tick < last_tick {
                 return Err(bad());
             }
@@ -298,6 +317,7 @@ impl Recording {
         Ok(Recording {
             seed,
             table_hash,
+            session,
             ticks,
             events,
         })
@@ -377,8 +397,8 @@ fn replay_safe(e: InputEvent) -> Option<InputEvent> {
 
 impl Recorder {
     /// Starts recording `sim`, which must be at tick 0 (just loaded; the
-    /// seed and table hash are taken from it). A recording holds only the
-    /// seed and the inputs and [`replay`] starts from a fresh load, so a run
+    /// seed, session and table hash are taken from it).
+    /// [`replay`] starts from a fresh load, so a run
     /// that already advanced could not be reproduced. For the same reason
     /// `sim` must run with the default script limits
     /// ([`SimConfig::default`]'s `lua` and `wasm`), which [`replay`] uses:
@@ -402,7 +422,10 @@ impl Recorder {
             cfg.lua,
             cfg.wasm
         );
-        let rec = Recording::new(sim.config().seed, sim.table_hash());
+        let rec = Recording {
+            session: cfg.session,
+            ..Recording::new(cfg.seed, sim.table_hash())
+        };
         Self {
             sim,
             rec,
@@ -448,9 +471,22 @@ impl Recorder {
         (self.sim, self.rec)
     }
 
-    /// Runs `rec`'s ticks on `sim` (normally freshly loaded with `rec.seed`),
-    /// feeding the recorded events; returns the final state hash.
+    /// Plays a trusted recording. Use [`Self::try_play`] for untrusted data.
+    ///
+    /// # Panics
+    /// If the tick count exceeds [`MAX_TICKS`] or the table or session differs.
     pub fn play(sim: &mut Simulation, rec: &Recording) -> u64 {
+        Self::try_play(sim, rec).expect("recording must match the simulation")
+    }
+
+    /// Feed recorded inputs from the next tick through `rec.ticks` and return
+    /// the final state hash. Normally `sim` starts at tick zero with `rec.seed`.
+    ///
+    /// # Errors
+    /// [`ReplayError::TooManyTicks`], [`ReplayError::TableMismatch`] or
+    /// [`ReplayError::SettingsMismatch`] before any tick, even on a continuation.
+    pub fn try_play(sim: &mut Simulation, rec: &Recording) -> Result<u64, ReplayError> {
+        check_playback(sim, rec.table_hash, rec.session, rec.ticks)?;
         let mut scratch = Vec::new();
         let mut out = *sim.snapshot();
         let mut next = 0usize;
@@ -464,17 +500,17 @@ impl Recorder {
             }
             sim.step_1ms(tick, &scratch, &mut out);
         }
-        sim.state_hash()
+        Ok(sim.state_hash())
     }
 }
 
 /// Checks the bundle's table hash against `rec` (before building anything or
-/// running `on_init`), loads it with the recorded seed, replays `rec` and
+/// running `on_init`), loads it with the recorded seed and session, replays `rec` and
 /// returns the final [`Simulation::state_hash`].
 ///
 /// The script runs with the default engine limits
 /// ([`SimConfig::default`]: `LuaConfig::engine()` / `WasmConfig::engine()`);
-/// the recording stores only the seed, so a run recorded with other limits
+/// the recording omits script limits, so a run recorded with other limits
 /// does not replay identically.
 ///
 /// Run it on a thread with enough stack for a Wasm script (see
@@ -487,32 +523,67 @@ impl Recorder {
 /// it would not load); [`ReplayError::Sim`] when the recorded table does not
 /// load.
 pub fn replay(bundle: &Path, rec: &Recording) -> Result<u64, ReplayError> {
-    if rec.ticks > MAX_TICKS {
-        return Err(ReplayError::TooManyTicks(rec.ticks));
+    let config = checked_config(bundle, rec.seed, rec.table_hash, rec.session, rec.ticks)?;
+    let mut sim = Simulation::load(bundle, config)?;
+    Recorder::try_play(&mut sim, rec)
+}
+
+/// Replay only if the complete recorded session matches `expected`.
+///
+/// # Errors
+/// [`ReplayError::SettingsMismatch`] before opening the bundle or initializing
+/// scripts, otherwise the same errors as [`replay`].
+pub fn replay_with_settings(
+    bundle: &Path,
+    rec: &Recording,
+    expected: SessionSettings,
+) -> Result<u64, ReplayError> {
+    check_settings(rec.session, expected)?;
+    replay(bundle, rec)
+}
+
+fn check_ticks(ticks: u64) -> Result<(), ReplayError> {
+    if ticks > MAX_TICKS {
+        return Err(ReplayError::TooManyTicks(ticks));
     }
+    Ok(())
+}
+
+fn check_table(recorded: u64, bundle: u64) -> Result<(), ReplayError> {
+    if recorded != bundle {
+        return Err(ReplayError::TableMismatch { recorded, bundle });
+    }
+    Ok(())
+}
+
+// Pre-load check prevents script initialization on the wrong table.
+fn checked_config(
+    bundle: &Path,
+    seed: u64,
+    table_hash: u64,
+    session: SessionSettings,
+    ticks: u64,
+) -> Result<SimConfig, ReplayError> {
+    check_ticks(ticks)?;
     let vfs = pin_assets::Vfs::open(bundle).map_err(SimError::from)?;
-    let bundle_hash = crate::load::bundle_hash(&vfs)?;
-    drop(vfs);
-    if bundle_hash != rec.table_hash {
-        return Err(ReplayError::TableMismatch {
-            recorded: rec.table_hash,
-            bundle: bundle_hash,
-        });
-    }
-    let mut sim = Simulation::load(
-        bundle,
-        SimConfig {
-            seed: rec.seed,
-            ..SimConfig::default()
-        },
-    )?;
-    if sim.table_hash() != rec.table_hash {
-        return Err(ReplayError::TableMismatch {
-            recorded: rec.table_hash,
-            bundle: sim.table_hash(),
-        });
-    }
-    Ok(Recorder::play(&mut sim, rec))
+    check_table(table_hash, crate::load::bundle_hash(&vfs)?)?;
+    Ok(SimConfig {
+        seed,
+        session,
+        ..SimConfig::default()
+    })
+}
+
+// Also check the actual load, including callers supplying their own simulation.
+fn check_playback(
+    sim: &Simulation,
+    table_hash: u64,
+    session: SessionSettings,
+    ticks: u64,
+) -> Result<(), ReplayError> {
+    check_ticks(ticks)?;
+    check_table(table_hash, sim.table_hash())?;
+    check_settings(session, sim.config().session)
 }
 
 #[cfg(test)]

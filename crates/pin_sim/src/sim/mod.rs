@@ -3,6 +3,9 @@
 //!
 //! Owner: Subphase 2.5.
 
+mod mechanical;
+pub use mechanical::Strike;
+
 use arrayvec::ArrayVec;
 use core::fmt;
 use glam::Vec3;
@@ -14,15 +17,19 @@ use pin_core::input::HapticsTelemetryEvent;
 use pin_core::profiles::BUILTIN_PROFILE_NAMES;
 use pin_core::script::MAX_SWITCHES;
 use pin_core::snapshot::{BallState, FrameStateSnapshot, MAX_BALLS, MAX_FLIPPERS};
-use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, ScriptError, SwitchEdge};
+use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, ScriptError, SessionSettings, SwitchEdge};
 use pin_input::{FlipperStagingRouter, InputIngest};
 use pin_physics::ball::{BallEvents, BallSolver};
 use pin_physics::ball_ext::Remanence;
 use pin_physics::flipper::FlipperSet;
-use pin_physics::mech::MechSet;
+use pin_physics::mech::{MechSet, SpringSet};
 use pin_physics::world::{ColliderHandle, GuideCurve, StaticWorld, TransitionSet, Wireform};
-use pin_script::lua::{LuaConfig, LuaScriptBackend};
-use pin_script::wasm::{WasmConfig, WasmScriptBackend};
+use pin_script::lua::LuaConfig;
+#[cfg(feature = "native-backends")]
+use pin_script::lua::LuaScriptBackend;
+use pin_script::wasm::WasmConfig;
+#[cfg(feature = "native-backends")]
+use pin_script::wasm::WasmScriptBackend;
 
 use crate::hash::Fnv64;
 
@@ -57,6 +64,8 @@ pub struct SimConfig {
     /// Seed of the sim-owned [`Pcg32`] the script draws from (recorded in
     /// replays).
     pub seed: u64,
+    /// Immutable game-start settings recorded alongside the seed.
+    pub session: SessionSettings,
     /// Lua limits; default [`LuaConfig::engine`] (100 000 instructions,
     /// 2 MiB per callback).
     pub lua: LuaConfig,
@@ -68,6 +77,7 @@ impl Default for SimConfig {
     fn default() -> Self {
         Self {
             seed: DEFAULT_SEED,
+            session: SessionSettings::default(),
             lua: LuaConfig::engine(),
             wasm: WasmConfig::engine(),
         }
@@ -166,11 +176,85 @@ pub struct SimCounters {
     pub captive_balls_unpublished: u32,
 }
 
+/// A rules backend supplied by the host through
+/// [`Simulation::load_from_vfs_with_script`]: for
+/// example the web build's Wasm engine, or a test stub. The defaulted
+/// methods describe a backend that never faults, never overflows and is not
+/// exempt from the allocation guard.
+///
+/// The host is responsible for sandboxing what it supplies (R11); the
+/// built-in loader still refuses a `script_entry` it cannot run.
+pub trait ExternalScript: pin_core::TableScriptBackend {
+    /// Commands dropped because a `HostCommandQueue` list was full, since
+    /// load (read by [`Simulation::script_queue_overflows`]). Default 0.
+    fn overflow_count(&self) -> u32 {
+        0
+    }
+
+    /// Whether the backend is in its safe "tilt" state after a fault (read
+    /// by [`Simulation::script_faulted`]). Default `false`.
+    fn is_faulted(&self) -> bool {
+        false
+    }
+
+    /// Faults since load (read by [`Simulation::script_fault_count`]).
+    /// Default 0.
+    fn fault_count(&self) -> u32 {
+        0
+    }
+
+    /// The error behind the last fault (read by
+    /// [`Simulation::script_error`]). Default `None`.
+    fn last_error(&self) -> Option<&ScriptError> {
+        None
+    }
+
+    /// Whether calls into the backend run inside the allocation guard's
+    /// exempt scope (R4: only a VM allocating from its own capped arena may
+    /// be exempt). Default `false`: the backend must not allocate during
+    /// `step_1ms()`.
+    fn alloc_exempt(&self) -> bool {
+        false
+    }
+}
+
 /// The rules backend, kept concrete so its fault state and overflow counter
-/// stay readable (DECISIONS.md "2.5 — script backend construction").
+/// stay readable.
 pub(crate) enum Script {
+    /// The built-in Lua backend.
+    #[cfg(feature = "native-backends")]
     Lua(Box<LuaScriptBackend>),
+    /// The built-in (wasmtime) Wasm backend.
+    #[cfg(feature = "native-backends")]
     Wasm(Box<WasmScriptBackend>),
+    /// A host-supplied backend ([`ExternalScript`]).
+    External(Box<dyn ExternalScript>),
+}
+
+impl Script {
+    /// The backend as the contract trait.
+    pub(crate) fn backend(&mut self) -> &mut dyn pin_core::TableScriptBackend {
+        match self {
+            #[cfg(feature = "native-backends")]
+            Script::Lua(b) => b.as_mut(),
+            #[cfg(feature = "native-backends")]
+            Script::Wasm(b) => b.as_mut(),
+            Script::External(b) => b.as_mut(),
+        }
+    }
+
+    /// Whether script calls run inside the allocation guard's exempt scope
+    /// (R4: Lua's capped arena only; Wasm never; external per
+    /// [`ExternalScript::alloc_exempt`]).
+    pub(crate) fn alloc_exempt(&self) -> bool {
+        match self {
+            #[cfg(feature = "native-backends")]
+            Script::Lua(_) => true,
+            #[cfg(feature = "native-backends")]
+            Script::Wasm(_) => false,
+            Script::External(b) => b.alloc_exempt(),
+        }
+    }
 }
 
 /// The drive of one flipper coil: staging button, script hold, script pulse.
@@ -186,8 +270,7 @@ pub(crate) struct FlipperDrive {
     pub energised: bool,
 }
 
-/// A diverter mech bound to collider nodes (DECISIONS.md "2.5 — diverters,
-/// gates and Newton balls").
+/// A diverter mech bound to collider nodes.
 #[derive(Clone, Debug)]
 pub(crate) struct DiverterBinding {
     pub id: DiverterId,
@@ -243,7 +326,7 @@ pub(crate) enum SlotSource {
 }
 
 /// Per-mech constants of the dynamic mesh slot of one `[[mechs]]` entry
-/// (SPEC Appendix A "Dynamic mesh slot convention", REQ-VIS-002), built at
+/// ("Dynamic mesh slot convention"), built at
 /// load so that `publish_snapshot` reads them without allocating. Entry
 /// `i` is mech `i`; at most `MAX_DYNAMIC_MESHES` entries.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -282,7 +365,7 @@ pub(crate) struct PendingEdge {
     pub tick: u64,
 }
 
-/// A deterministic, GPU-free table simulation (PLAN.md §2.2, Subphase 2.5).
+/// A deterministic, GPU-free table simulation (Subphase 2.5).
 ///
 /// [`load`](Simulation::load) builds it from a bundle and runs the script's
 /// `on_init`; every [`step_1ms`](pin_core::sim::SimStep::step_1ms) (or
@@ -300,7 +383,7 @@ pub(crate) struct PendingEdge {
 /// 5. collect the new switch states and edges and the haptic events;
 /// 6. publish the [`FrameStateSnapshot`]: balls, flippers, lamps, GI and
 ///    one dynamic mesh slot per `[[mechs]]` entry in `table.toml` order (at
-///    most `MAX_DYNAMIC_MESHES`; SPEC Appendix A, REQ-VIS-002), read from
+///    most `MAX_DYNAMIC_MESHES`), read from
 ///    the mech set, the gate and diverter bindings and the Newton chains
 ///    without writing any simulation state.
 ///
@@ -315,13 +398,12 @@ pub(crate) struct PendingEdge {
 /// smaller, so tests and the `pin_sim` binary run the simulation on a
 /// spawned thread with a larger stack.
 ///
-/// **Allocation:** stepping never allocates in Rust engine code (D5). The
+/// **Allocation:** stepping never allocates in Rust engine code. The
 /// Lua VM allocates in its capped arena when the script creates objects, and
 /// now and then even when it does not: the collector shrinks the VM's
 /// call-info list and the next call regrows it. Those allocations happen
 /// inside [`ExemptScope`](crate::alloc_guard::ExemptScope)s around the Lua
-/// calls (PLAN.md §2.3 rule 4; DECISIONS.md "2.5 — allocation guard and the
-/// Lua arena"). Wasm calls are not exempt.
+/// calls. Wasm calls are not exempt.
 pub struct Simulation {
     pub(crate) cfg: SimConfig,
     pub(crate) ids: TableIds,
@@ -334,6 +416,7 @@ pub struct Simulation {
     pub(crate) flippers: FlipperSet,
     pub(crate) drives: ArrayVec<FlipperDrive, MAX_FLIPPERS>,
     pub(crate) mechs: MechSet,
+    pub(crate) springs: SpringSet,
     pub(crate) remanence: Remanence,
     /// Table magnet id → solver magnet id.
     pub(crate) magnets: Vec<(MagnetId, MagnetId)>,
@@ -651,7 +734,7 @@ impl Simulation {
     /// After [`load`](Simulation::load): those of `on_init` (e.g. the attract
     /// scene). Output only: the simulation never reads them back, so they
     /// change neither [`state_hash`](Self::state_hash) nor replays. Copied
-    /// in tick step 3 into fixed-capacity storage (no allocation, D5);
+    /// in tick step 3 into fixed-capacity storage (no allocation);
     /// Subphase 6.0 routes them to the display renderer.
     #[must_use]
     pub fn display_scenes(&self) -> &[SceneId] {
@@ -682,7 +765,7 @@ impl Simulation {
     /// and output only: the queue is cleared at the start of the next
     /// tick's step 2, so reading it changes neither
     /// [`state_hash`](Self::state_hash) nor replays. Returns a reference: no
-    /// allocation, lock or copy (D5).
+    /// allocation, lock or copy.
     #[must_use]
     pub fn last_commands(&self) -> &HostCommandQueue {
         &self.cmd
@@ -699,8 +782,11 @@ impl Simulation {
     #[must_use]
     pub fn script_queue_overflows(&self) -> u32 {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.overflow_count(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.overflow_count(),
+            Script::External(b) => b.overflow_count(),
         }
     }
 
@@ -709,8 +795,11 @@ impl Simulation {
     #[must_use]
     pub fn script_faulted(&self) -> bool {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.is_faulted(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.is_faulted(),
+            Script::External(b) => b.is_faulted(),
         }
     }
 
@@ -718,8 +807,11 @@ impl Simulation {
     #[must_use]
     pub fn script_fault_count(&self) -> u32 {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.fault_count(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.fault_count(),
+            Script::External(b) => b.fault_count(),
         }
     }
 
@@ -727,8 +819,11 @@ impl Simulation {
     #[must_use]
     pub fn script_error(&self) -> Option<&ScriptError> {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.last_error(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.last_error(),
+            Script::External(b) => b.last_error(),
         }
     }
 
@@ -779,6 +874,13 @@ impl Simulation {
         &self.mechs
     }
 
+    /// Suspended owners in playfield mesh order. Linear displacement is in
+    /// metres and angular displacement in radians from installed equilibrium.
+    #[must_use]
+    pub fn spring_set(&self) -> &SpringSet {
+        &self.springs
+    }
+
     /// The table's interned names.
     #[must_use]
     pub fn ids(&self) -> &TableIds {
@@ -798,7 +900,8 @@ impl Simulation {
     /// bits of position, velocity, angular velocity and orientation, its
     /// layer and profile; the 256 switch-hit counts; the switch bitset;
     /// every reported score (queue player index and value, ascending); every
-    /// flipper's relative angle and angular velocity (body order); and the
+    /// flipper's relative angle and angular velocity (body order), each suspension's
+    /// linear then angular coordinates and rates (first mesh order), and the
     /// RNG state (the next `u64` a clone of the sim's `Pcg32` would draw).
     #[must_use]
     pub fn state_hash(&self) -> u64 {
@@ -838,6 +941,17 @@ impl Simulation {
         for d in &self.drives {
             h.write_f32(self.flippers.relative_angle_rad(d.id));
             h.write_f32(self.flippers.angular_velocity(d.id));
+        }
+        for i in 0..self.springs.len() {
+            // Include every generalized coordinate and its velocity, even
+            // when different combinations give the same instantaneous pose.
+            for axis in 0..6 {
+                let Some((position, speed)) = self.springs.axis_state(i, axis) else {
+                    break;
+                };
+                h.write_f32(position);
+                h.write_f32(speed);
+            }
         }
         h.write_u64(self.rng.clone().next_u64());
         h.finish()

@@ -96,8 +96,7 @@ pub fn of_kind<'a>(r: &'a SoakReport, name: &str) -> Vec<&'a Finding> {
         .collect()
 }
 
-/// Findings other than `TickBudget`, whose input is wall-clock time (D8:
-/// tests never assert on it).
+/// Findings other than `TickBudget`, whose input is wall-clock time (tests never assert on it).
 pub fn sim_findings(r: &SoakReport) -> Vec<&Finding> {
     r.findings
         .iter()

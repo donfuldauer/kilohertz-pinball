@@ -1,6 +1,6 @@
 # Spec fixtures for Subphase 2.5 (Independent Tester)
 
-Written from the brief's pinned API and PLAN Appendix A alone.
+Written from the brief's pinned API and alone.
 
 | Path | Purpose |
 | --- | --- |

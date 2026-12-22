@@ -1,5 +1,4 @@
-//! Work item w7pre-backbox-colliders (DECISIONS.md "w7pre-backbox-colliders
-//! — backbox colliders in the runtime world"): a bundle's
+//! Work item w7pre-backbox-colliders: a bundle's
 //! `backbox_colliders.glb` (written by `pin_tablegen::backbox`) is loaded
 //! into the simulation's static world after the playfield colliders and the
 //! glass, on the backbox layer; a bundle without it loads exactly as before.

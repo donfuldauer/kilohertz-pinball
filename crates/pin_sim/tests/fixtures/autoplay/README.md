@@ -10,11 +10,17 @@ generated part of `table.toml` inside a folder with
 
     pin_tablegen layout.toml --table table.toml --out . --force
 
-All of them share one playfield: 514 x 1070 mm at 6.5 deg, two flippers whose
+They share a basic layout: 514 x 1070 mm at 6.5 deg, two flippers whose
 inlane walls meet the flipper bases, a centre drain into a closed V basin
 with the `trough` switch, and a serve from dispenser `trough_exit` at the
 top. The rules are a three-ball game started by `start`; a mode start
 increments the mode's `mode:<id>` persist key (how the soak observes it).
+
+The clean fixture alone terminates each inlane at the top of the
+corresponding 11 mm flipper base. The others keep their historical
+geometry. In particular, `script_error` retains the original clean
+playfield so the #277 release regression can still reproduce and name
+both inlane pockets before checking the six-game clean soak.
 
 | bundle | planted defect | expected finding (subject) |
 |---|---|---|
