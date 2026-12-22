@@ -26,12 +26,13 @@ PATHS (on a gate review, also the gate issue's owned paths and the `fix paths` c
 gate review PR; check 8). Report `requirements` and `failures` per item (per thread URL where given), so the
 Orchestrator can resolve each thread on its own result. A single-brief run is unchanged.
 
-**No-commit round.** A round answered only with thread replies, PR or issue comments, a PR
-description edit or new issues (deferred findings) changes no commit, so the previous verifier
-result on that head stands and no run is needed (PROCESS.md P5 "Batching"). If the Orchestrator
-asks anyway, confirm each deferred finding links an existing `work-unit` issue or a decision
-comment on the review PR, report `requirements: <n confirmed / n deferred findings>`, and return
-`pass` if all do.
+**No-commit round.** For replies, comments, PR description edits or new issues alone, reuse
+verification only if the head SHA is unchanged and the last documented result is a still-current
+full `pass` on that exact SHA covering the applicable brief (PROCESS.md P5 "Batching"). If it is
+missing, failed, superseded or for a different head or scope, run the normal checks below.
+When asked to verify the round, also confirm each deferred finding links an existing `work-unit`
+issue or a decision comment on the review PR. Report `requirements: <n confirmed / n deferred findings>`.
+Return `pass` only with a valid full pass and all links confirmed. A missing link fails the round.
 
 ## Checks (all must pass)
 

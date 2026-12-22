@@ -19,11 +19,12 @@ the `plan-from-request` skill instead.
 
 1. `git fetch origin` and check out the latest `main`.
 2. Read the open `work-unit` issues' phases, dependencies and latest comments (attempt and
-   failure history), the most recently closed gate review PR's closing comment (the last reviewed
-   head, PROCESS.md P6 "Review PR" step 1), and the `human` issues closed since the last run
+   failure history), the gate review closing comments to find the last reviewed head (PROCESS.md
+   P6 "Review PR" step 1), and the `human` issues closed since the last run
    (actions a person has completed).
-3. List open PRs you created (`list_pull_requests` or `gh pr list`). Each open PR is driven to
-   merge (step 4) before new work on the same paths starts, except the PR of an issue labelled
+3. List open PRs you created (`list_pull_requests` or `gh pr list`). Drive each issue PR to
+   merge (step 4) and review PR to unmerged close-out (P6) before new work on the same paths
+   starts, except the PR of an issue labelled
    `status:blocked-failure`: it waits for a person and reserves no paths (§1).
 4. Set `FABLE_ALLOWANCE` (Claude Code) or T3 availability (Gemini / Antigravity) for this session's
    classifier calls (PROCESS.md P4): `insufficient` if the session reports a current rate limit,
@@ -107,7 +108,7 @@ Merges make new issues ready (`work-issue` §7 step 3): go back to §1.
 The phase's last open issue (an optional `status:blocked-failure` issue that P7 item 4 skips does
 not count; a review fix issue of an open gate review never is a gate issue, PROCESS.md P6 "Gate
 issue") is its gate issue: `work-issue` §6 runs its CodeRabbit gate review (cumulative since
-the reviewed head named in the previous gate review PR's closing comment) before it merges, and the same review closes the
+the last reviewed head under P6 "Review PR" step 1) before it merges, and the same review closes the
 milestone when it is also the tracking issue's last open sub-issue; a blocking finding too large
 for the gate branch becomes a new issue the gate issue depends on.
 
@@ -115,11 +116,13 @@ When every issue with a phase's `phase:` label is complete under the merged-PR r
 merged PR, checked via `issue_read` `closed_by_pull_requests` and `pull_request_read` with the gh search fallback in `work-issue` §1 step 2, or replaced as `work-issue` §1 step 2 describes; or optional and blocked under P7),
 run the phase gate from PROCESS.md P5 on `main`: the full three-OS CI matrix of the last push to
 `main`, replay hashes, earlier phases' tests, the tick-time benchmark (method in
-`docs/DEVELOPMENT.md`), and any automated gate the phase owns (A1, A2, A3). Green: post the
-phase-gate result (commit SHA and CI run) as a comment on the gate's review PR, whose closing
-comment already names `reviewed <sha>` (the reviewed head CodeRabbit approved, not the merge
-commit; PROCESS.md P6 "Gate reviews" step 7); no git tag (D39). Red: each failure becomes a new issue against the owning area; never
-pause for a person.
+`docs/DEVELOPMENT.md`), any automated gate the phase owns (A1, A2, A3) and applicable milestone
+exit criteria. Require the P6 step 6 outcome for the issue or missed gate first. Only step 5
+unavailability permits `Gate <gate> closed: unreviewed (<reason>)`, with no reviewed SHA and
+no change to the last reviewed base. Reviewed gates retain `Gate <gate> closed: reviewed <reviewed head sha>`.
+The round-eight `capped` rule is separate. On green, post the phase-gate result (commit SHA
+and CI run) in a separate comment on the review PR. Leave the closing line intact. No git tag
+(D39). On red, each failure becomes a new issue against the owning area. Never pause for a person.
 
 ## 6. When to stop
 

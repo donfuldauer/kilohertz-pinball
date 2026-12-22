@@ -1,6 +1,6 @@
 ---
 name: pr-watch
-description: "Gemini / Antigravity PR watch-and-fix workflow (standing in for Claude Code's subscribe_pr_activity / auto-fix): schedules non-blocking check-ins on an open PR, inspects CI (every PR) and, on phase/milestone gate review PRs only, CodeRabbit reviews via gh, addresses every finding (fix, verify, reply with evidence, resolve conversations yourself), requests @coderabbitai review or @coderabbitai approve when needed, and runs to completion until PR checks are green and, for a gate, CodeRabbit approves (docs/PROCESS.md P6)."
+description: "Gemini / Antigravity PR watch-and-fix workflow (standing in for Claude Code's subscribe_pr_activity / auto-fix): schedules non-blocking check-ins on an open PR, inspects CI (every PR) and, on phase/milestone gate review PRs only, CodeRabbit reviews via gh, addresses every finding (fix, verify, reply with evidence, resolve conversations yourself), requests @coderabbitai review or @coderabbitai approve when needed, and runs to completion until PR checks are green and the applicable gate conditions hold (docs/PROCESS.md P6)."
 ---
 
 # pr-watch (Gemini / Antigravity)
@@ -8,7 +8,7 @@ description: "Gemini / Antigravity PR watch-and-fix workflow (standing in for Cl
 This skill is the **Gemini / Antigravity** equivalent of Claude Code's PR auto-fix /
 `subscribe_pr_activity` workflow (`docs/PROCESS.md` P6). Because Antigravity does not have a
 built-in GitHub-webhook PR subscription, `pr-watch` drives an open pull request to **green CI checks**
-(and, for a phase or milestone gate, **CodeRabbit approval** of its gate review PR) through
+(and, for a phase or milestone gate, the applicable P6 review outcome) through
 bounded, non-blocking check-ins, resolving every review thread itself once justified. Routine
 unit-of-work PRs get no CodeRabbit review (`docs/PROCESS.md` P6).
 
@@ -20,9 +20,9 @@ configured; `docs/PROCESS.md` P1). Never sleep-poll in a foreground loop.
 - Pull request number `<P>` (if omitted, detect the open PR for the current branch with
   `gh pr view --json number,url,headRefName,headRefOid`). A split missed gate has no `<P>`; it is
   watched from any of its area PRs (§1).
-- Whether to merge once ready (`work-issue` §7 merges automatically when all P6 merge conditions
-  hold; standalone invocations stop and report once all checks are green and, for a gate,
-  CodeRabbit approved, unless the user explicitly asked to merge). A merge only ever applies to a
+- Determine the action up front. `work-issue` §7 merges when all P6 conditions hold or closes
+  out a missed gate. Standalone runs stop and report unless a merge or missed-gate close-out
+  was requested. A merge only ever applies to a
   `<P>` whose base is `main` (`gh pr view <P> --json baseRefName` is `main`); a review-only PR
   (base `review-base/<gate>`: a step-2 gate review PR, a `review/<gate>-missed` backstop PR, or an
   area PR) is never merged by `pr-watch`, whatever was requested (§2).
@@ -34,7 +34,7 @@ threads:
 
 1. **PR metadata, labels, checks and reviews:**
    ```sh
-   gh pr view <P> --json number,url,state,headRefName,headRefOid,labels,reviewDecision,statusCheckRollup,reviews,comments
+   gh pr view <P> --json number,url,state,baseRefName,headRefName,headRefOid,labels,reviewDecision,statusCheckRollup,reviews,comments
    ```
    Determine whether CodeRabbit review is required (`docs/PROCESS.md` P6 "Gate reviews"; retired
    `review:skip` / `review:sanity` / `review:full` labels are ignored):
@@ -63,8 +63,8 @@ threads:
      is the area PR's own `headRefOid`, and it counts only while the gate-head SHA the area PR
      records as built-from (its description or its latest rebuild comment) equals `<P>`'s
      `headRefOid`; otherwise the area PR is stale (rebuild it as `work-issue` §6 step 2 says, then
-     ask for review). The gate merges at its reviewed head (P6 "Review PR" step 6): any commit
-     on `<P>` above the commit CodeRabbit last reviewed and approved needs another review round.
+     ask for review). Pin the candidate at `<P>`'s current head for every outcome (P6 "Review PR"
+     step 6). A new head needs a new review round.
      If the gate review PR is not open yet, open it as `work-issue` §6 describes.
      - **Missed-gate backstop review** (P6 "Gate issue" (3)): when the review PR has head branch
        `review/<gate>-missed` (base `review-base/<gate>`), its gate issue's PR already merged, so
@@ -75,19 +75,16 @@ threads:
        ordinary PRs (watched as routine PRs) that are then merged into the review branch; push
        nothing to the review branch otherwise (§3.A step 3). Each closes a review fix issue,
        which is not a gate issue and does not wait for this review (P6 "Gate issue", "Review fix
-       issues"). The last reviewed head is recorded as
-       `reviewed <sha>` in the review PR's closing comment (the commit CodeRabbit last reviewed
-       and approved, never a later `main` commit; P6 "Review PR" step 6), and no phase-gate
-       result is recorded until the review is approved. The backstop review PR is never merged (§2): its reviewed head is its candidate
-       head, CI, the `work-verifier` `pass` and the phase's automated gates must hold on that head
-       before the approval is recorded, and it is closed unmerged through the close-out of P6
-       "Review PR" step 6 ("Missed gate"), in place of step 7's merge.
+       issues"). The backstop head is the candidate, never a later `main` tip. Apply §2 and
+       P6 "Review PR" step 6 ("Missed gate") to close unmerged. Record a phase-gate result
+       only after close-out and the P5 checks on `main`.
        **Split missed gate** (P6 "Review PR" step 3): when the backstop review was split into area
        PRs (heads `review/<gate>-<area>`, base `review-base/<gate>`), there is no gate issue PR
        and no single review PR, so there is no `<P>`. Its role is taken by the gate head: the
        `main` commit the backstop was cut at plus any later merges of `main`, read from the
-       built-from SHA the area PRs record (description or latest rebuild comment; the newest one
-       when they differ, the others being stale). Wherever this skill reads `<P>`'s
+       common built-from SHA the area PRs record (description or latest rebuild comment).
+       Check it against the `main` commit last brought into the backstop. Missing or conflicting
+       records block completion until stale areas are rebuilt. Wherever this skill reads `<P>`'s
        `headRefOid`, use the gate-head SHA; wherever it reads `<P>` itself, read each area PR
        `<R>` instead with
        `gh pr view <R> --json number,url,state,baseRefName,headRefName,headRefOid,labels,reviewDecision,statusCheckRollup,reviews,comments`.
@@ -105,7 +102,7 @@ threads:
        (`gh workflow run ci.yml --ref review/<gate>-missed`). Every open area PR is a review PR
        `<R>`: read the findings, threads and approval of each in turn, and watch them all. An area
        PR counts only while its built-from SHA equals the gate head, otherwise it is stale and is
-       rebuilt (`work-issue` §6 step 2). The gate completes only when every area PR is approved on its own head. Fixes still land
+       rebuilt (`work-issue` §6 step 2). Apply §2 item 2 to each area's own head. Fixes still land
        through ordinary PRs to `main` (§3.A step 3), after which the area PRs are rebuilt from the
        new gate head. The
        gate-issue-PR flow above stays unchanged for every gate that has an open issue PR.
@@ -163,7 +160,8 @@ threads:
 
 ## 2. Check completion
 
-You are **done** when all applicable conditions hold on the current `headRefOid`:
+On every read, evaluate §3.B's availability rules for each current head **before** testing pending checks
+or verification. You are **done** when all applicable conditions hold on the candidate `headRefOid`:
 
 1. **CI green:** every required check (specifically the required `pr-checks` `CheckRun` aggregator
    and any other required check) is **present** in `statusCheckRollup` on `headRefOid` and passes
@@ -175,51 +173,60 @@ You are **done** when all applicable conditions hold on the current `headRefOid`
      `rules-wasm` when skipped by path filters), `status == "COMPLETED"` and
      `conclusion == "SUCCESS"`;
    - for `StatusContext` entries, `state == "SUCCESS"`.
-2. **CodeRabbit approved on the current head (gates only, per §1; waived for an `unreviewed` gate, §3.D):** on every gate review PR,
-   `coderabbitai` has an effective `APPROVED` review covering that review PR's current head (§1)
-   that has not been superseded by a later
+
+   Only exclude the nonrequired CodeRabbit review signal for a head found unavailable under
+   §3.B. Never exclude a required check or an actual workflow on that account.
+2. **Gate review outcome.** For a reviewed gate, require `coderabbitai`'s effective `APPROVED`
+   review on each review PR's own current head (§1), without a superseding
    `CHANGES_REQUESTED` or `DISMISSED` review (a subsequent `COMMENTED` review does not retract an
-   existing approval). On a routine PR this item is satisfied automatically.
+   existing approval). Only §3.B unavailability waives approval for that review and makes the
+   gate `unreviewed`. Other areas still follow their own review rules. The P6 round-eight
+   `capped` rule is separate. On a routine PR this item is satisfied automatically.
 3. **Every finding accounted for and every thread resolved (when review is required or any review
    comment exists):** every inline review thread has a disposition reply and `isResolved == true`,
    and every CodeRabbit review-body finding without an inline thread (outside-diff, additional, or
    summary items) has a recorded disposition (`docs/PROCESS.md` P6 "Gate reviews" step 4).
-4. **Verification passed:** `headRefOid` has a passing `work-verifier` result (required for any
-   merge under `docs/PROCESS.md` P6 and for any fix pushed in §3.A before resolving its
-   thread; for a standalone report-only run that pushes no fixes and does not merge, passing the
-   applicable test and conformance suites suffices when `work-verifier` was not run). If
-   verification is missing on `headRefOid`, follow §3.C before proceeding to approval or merge
-   steps.
+4. **Verification passed.** Require the last `work-verifier` result to be `pass` on the exact
+   candidate for every merge, planned missed-gate close-out and fix pushed under §3.A.
+   The sole fallback applies when nothing will close and the verifier has not run. In that case,
+   for a standalone report-only run that pushes no fixes and does not merge, passing the
+   applicable test and conformance suites suffices. For missing verification follow §3.C.
+   A failed verifier always blocks and goes to §3.A.
 
-When all applicable conditions hold:
-- If invoked from `work-issue`, continue to `work-issue` §7 (merge and unblock).
-- If `<P>`'s base is not `main` (`gh pr view <P> --json baseRefName`; for example a
-  `review/<gate>-missed` backstop PR, base `review-base/<gate>`), or there is no `<P>` (a split
-  missed gate: check each area PR with `gh pr view <R> --json baseRefName,state`; every one has
-  base `review-base/<gate>` and is never merged), never merge, even on an explicit request:
-  a missed-gate close-out additionally requires a passing `work-verifier` result on the candidate
-  head (the gate-head SHA for a split missed gate); passing test and conformance suites alone do
-  not close a missed gate (that fallback is only for a report-only run that closes nothing, §2
-  item 4). Report the approval and apply the review-only close-out of `docs/PROCESS.md` P6 "Gate reviews"
-  step 7, or for a missed gate step 6 ("Missed gate") (first close every review PR of the gate,
-  each area PR of a split missed gate included, without merging and with the closing comment,
-  `gh pr close <R> --comment "Gate <gate> closed: reviewed <reviewed head sha> ..."` (the commit
-  CodeRabbit last approved; or `Gate <gate> closed: unreviewed (<reason>)`), followed by the
-  review PR links, rounds, deferred issues and, on a missed gate, the review fix PRs; it is the
-  base of the next gate review (P6 "Review PR" step 1). Leave `review-base/<gate>` and the
-  `review/<gate>-*` branches in place (never delete a branch); nothing is committed to record
-  the gate. Once the P5 phase gate on `main` is green, post its result (commit SHA and CI run)
-  as a comment on the review PR).
+Before **any merge or close-out**, re-read the PR states, bases, branches and head SHAs (§1).
+Pin the candidate and require all applicable P6 conditions, including `main` push CI, branch
+freshness, candidate CI, verification, automated gates, milestone criteria and no open blocker.
+Reject stale area provenance and repeat the checks after any change. For a reviewed gate
+capture item 2's approvals before action and record the candidate as reviewed (the common
+built-from SHA for split gates). For §3.B unavailability skip the affected approval capture,
+name no reviewed head and retain the last reviewed base.
+
+When all applicable conditions hold, follow the original action:
+- If invoked from `work-issue`, continue to `work-issue` §7 (step 3 for a missed gate).
+- For a planned missed-gate close-out, never merge, even on an explicit request. Check
+  `gh pr view <R> --json baseRefName,state` on every review PR (base `review-base/<gate>`).
+  In particular, a missed-gate close-out additionally requires a passing `work-verifier` result on the candidate
+  head (the common built-from SHA for a split missed gate), and test and conformance suites alone do
+  not close a missed gate. Apply P6 "Review PR" step 6 ("Missed gate") to every review PR.
 - If invoked standalone, `<P>`'s base is `main`, and the user explicitly asked to merge, confirm
   every `docs/PROCESS.md` P6 merge condition holds on `headRefOid` — including a passing `work-verifier` result for
   `headRefOid` (test or conformance suites alone are not a substitute), dispositions for every
   CodeRabbit review-body finding without an inline thread (if reviewed), `main`'s last push CI
   green, and the branch up to date with `main` where required — and run
   `gh pr merge <P> --merge --match-head-commit <headRefOid>` (do not delete the
-  branch; the repository deletes merged branches automatically).
-- Otherwise (standalone without an explicit merge request), stop scheduling check-ins and report
+  branch; the repository deletes merged branches automatically). For a gate then close the
+  review PRs unmerged under P6 step 7.
+- Otherwise stop scheduling check-ins and report
   the PR URL (each area PR's, and the gate-head SHA, for a split missed gate), head SHA, routine
   or gate, approval state (gates only), resolved threads, and CI results to the user.
+
+At gate close-out, close every review PR unmerged with first line
+`Gate <gate> closed: reviewed <reviewed head sha>` for a reviewed gate or
+`Gate <gate> closed: unreviewed (<reason>)` for unavailability. Include the review PR links,
+rounds, `capped` when applicable, deferred issues and merge commit (review fix PRs for a
+missed gate). Leave `review-base/<gate>` and the `review/<gate>-*` branches in place. Nothing
+is committed to record the gate. Once the P5 phase gate on `main` is green, post its result
+(commit SHA and CI run) as a separate comment on the review PR.
 
 ## 3. Act on findings, failures, missing approval, or missing verification
 
@@ -285,49 +292,60 @@ Handle the PR state in this order:
    ```
    **Never resolve** a thread that reports an unfixed R11 security issue or a verified unfixed
    correctness defect; fix and verify it first.
-6. After pushing fixes and resolving threads, schedule the next check-in (§4) so CI (and, on
-   a gate, CodeRabbit's requested re-review) can complete on the new head SHA.
+6. After pushing fixes and resolving threads, return to §1 on the new head SHA. Apply §3.B
+   before scheduling a check-in (§4).
 
 ### B. Checks or CodeRabbit are still pending or `IN_PROGRESS`
 
-If any required check from §2 item 1 has not yet appeared in `statusCheckRollup`, or if any CI
-check (or, on a gate, the CodeRabbit check on a review PR) is still pending, queued,
-or `IN_PROGRESS` (and no check has failed), wait via a non-blocking scheduled check-in (§4).
+On a gate, apply P6 "Review PR" step 5 to **each** current review PR head (§1) before waiting
+or letting a pending, queued or `IN_PROGRESS` signal block §3.C. Use that head's push time,
+requests, notices and reviews. Start fresh on a new head.
+
+1. A completed review covering this head supersedes earlier notices. Withheld approval is
+   never unavailability. Apply §2 item 2 and §3.E, including the P6 round limit.
+2. With no subsequent completed review on this head, a rate, review, usage or plan limit,
+   or a paused, skipped or failed review, makes CodeRabbit unavailable immediately. Never
+   re-ask after a rate-limit notice.
+3. Otherwise, if this head has no completed review, apply §3.D **even while pending**.
+   Once 15 minutes have elapsed since push and the one re-ask has been made, no review
+   means unavailable, regardless of the pending signal. The re-ask does not restart the clock.
+
+For an unavailable head stop review-only retries and check-ins immediately. Exclude only its
+nonrequired reviewer signal as in §2 item 1. Disposition all posted findings under §3.A.
+Continue with §2's checks and §3.C for the original merge, close-out or report action. Never bypass
+another area's review, required CI, an actual workflow or any other applicable condition.
+
+If a required check is missing, or a CI check or still-available review is pending, queued or
+`IN_PROGRESS` with no failure, schedule a bounded check-in (§4). CI runner holds follow P6
+independently of review availability.
 
 ### C. Verification is missing for `headRefOid`
 
-If CI checks on `headRefOid` satisfy §2 item 1, every finding (if any) is accounted for and every
-thread is resolved, and no check is pending or `IN_PROGRESS`, but §2 item 4 is not yet satisfied
-on `headRefOid` (whether or not CodeRabbit has approved yet):
+Once §2 items 1 and 3 hold and §3.B leaves no pending check, obtain any missing §2 item 4
+evidence on the candidate, whether or not approval has arrived.
 
-- **Merge requested (`work-issue` or standalone with an explicit merge request), or standalone
-  report-only run where a fix was pushed:** start `work-verifier` on `headRefOid`.
-  - If `work-verifier` returns `pass`, re-evaluate §2 and §3 on `headRefOid` (proceeding to §2's
-    merge or report steps on a routine PR or once CodeRabbit approved the gate, or to §3.D / §3.E if
-    a gate's CodeRabbit review or approval is still needed).
-  - If `work-verifier` returns `fail`, route and fix the failures under §3.A (commit, verify that
-    exact commit with `work-verifier`, push, and schedule the next check-in in §4).
-- **Standalone report-only run (no merge requested and no fixes pushed):** if neither `work-verifier`
-  nor the applicable test and conformance suites have passed on `headRefOid`, run the applicable
-  suites on `headRefOid`.
-  - If they pass, re-evaluate §2 and §3 on `headRefOid` (stopping and reporting under §2 if review
-    is not required (routine PR) or CodeRabbit already approved the gate, or continuing to §3.D / §3.E if a gate's CodeRabbit review or
-    approval is still needed).
-  - If they fail, route and fix under §3.A (which runs `work-verifier` on the fix commit before
-    pushing and resolving any thread).
+- **Merge, missed-gate close-out or any fix pushed.** Start `work-verifier` on the exact
+  candidate `headRefOid` (the common built-from SHA for a split missed gate) even if there
+  were no fixes and all suites passed.
+- **Standalone report only, with no push, merge or close-out.** If the verifier has not run,
+  run any missing test and conformance suites on that candidate.
+
+A failure blocks completion. Route it through §3.A and verify the fix before pushing or
+resolving threads. On success re-evaluate §2 and §3 on the same candidate.
 
 ### D. CodeRabbit has not reviewed the current head commit (gates only)
 
-Skip this section on a routine PR. Otherwise, if CI checks on `headRefOid` satisfy §2 item 1,
-verification has passed (§2 item 4), and CodeRabbit is neither pending/`IN_PROGRESS` nor has
-reviewed that review PR's current head (§1) (for example after a fix push, or rate limiting):
+Skip routine PRs, unavailable reviews and heads already reviewed. Check the requests already
+posted for this review PR and SHA, including §3.A. Use `@coderabbitai full review` initially
+on a new review PR and `@coderabbitai review` for a new fix head. At the first check-in after
+that request with no completed review, send **one** re-ask, even while pending, only if none
+has been sent on this head. Never re-ask after a rate-limit notice.
 
 ```sh
 gh pr comment <R> --body "@coderabbitai review"
 ```
 
-(Use `@coderabbitai full review` for the first pass on a newly opened review PR.) Ask at most once per head commit, and not at all after a rate-limit notice (`docs/PROCESS.md` P6 "Gate reviews" step 5). If CodeRabbit is unavailable (it reports a rate, review, usage or plan limit, or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the push and that one ask), do not wait, re-ask or inform the user: disposition and resolve every thread it already posted (§3.A) and merge the gate as `unreviewed` (`docs/PROCESS.md` P6 "Gate reviews" step 6, "Unreviewed gate"), recording that in the review PR's closing comment (`Gate <gate> closed: unreviewed (<reason>)`). Otherwise
-schedule the next check-in (§4).
+Return to §3.B's deadline check before scheduling anything.
 
 ### E. All findings resolved, checks green, and verification passed, but CodeRabbit has not approved yet (gates only)
 
@@ -341,22 +359,26 @@ approval:
 gh pr comment <R> --body "@coderabbitai approve"
 ```
 
-Then schedule the next check-in (§4).
+Apply P6 step 6's separate `capped` rule after round 8 if all its conditions hold. Otherwise
+schedule the next check-in (§4).
 
 ## 4. Schedule the next non-blocking check-in
 
-Never run a tight foreground `while` sleep-poll loop. Choose the check-in mechanism available in
-your current session:
+Never run a tight foreground `while` sleep-poll loop. Apply §3.B before every retry. Bound the
+interval by the earliest outstanding 15-minute no-review deadline, even during longer CI legs.
+Never schedule a check-in for an unavailable review or wait out a quota reset. Keep checking
+independent CI and other outstanding conditions. Choose the mechanism available in your session:
 
 1. **Antigravity App / CLI with the built-in `schedule` tool (`/schedule`):**
-   Schedule a one-shot timer (`DurationSeconds: 180` while waiting on CodeRabbit or fast checks;
+   Schedule a one-shot timer (shorten these intervals to meet the deadline above,
+   `DurationSeconds: 180` while waiting on CodeRabbit or fast checks;
    `300`–`600` for longer CI legs) whose prompt re-runs `pr-watch` on PR `#<P>` (for a split
    missed gate, on one of its area PRs), then end the turn
    so the conversation stays responsive.
 2. **Antigravity remote-agent VM without a `schedule` tool:**
    Launch a **single** bounded asynchronous check-in command in the background via `run_command`
    (`WaitMsBeforeAsync: 500`, `NotificationTimeoutSeconds: 600`) that sleeps once for the check-in
-   interval (e.g., 120–180 seconds) and then prints a single `gh pr view` + review-thread count
+   interval (shorten the example's 150 seconds to meet that deadline) and then prints a single `gh pr view` + review-thread count
    snapshot, and immediately stop calling tools so the runtime wakes you asynchronously when the
    background task finishes:
    ```sh
@@ -368,7 +390,7 @@ your current session:
    §2 holds. A stalled check is never a stop: a job cancelled because no hosted runner was
    acquired is a runner hold (`docs/PROCESS.md` P6 "Merge conditions"; re-run its failed jobs at
    most once an hour and keep checking in), a running job ends at its `timeout-minutes` and is
-   then handled as a failure under §3.A, and a CodeRabbit rate limit is handled by §3.D.
+   then handled as a failure under §3.A, and a CodeRabbit rate limit is handled by §3.B.
 3. **Unattended monitoring across sessions (Antigravity App):**
    The owner can configure a persistent `/automation` job that periodically runs `pr-watch` on open
    PRs.
