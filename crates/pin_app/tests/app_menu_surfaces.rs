@@ -1,4 +1,4 @@
-//! REQ-VIEW-006 (issue #84 / KP-004): `AppSurfaces::{playfield_format,
+//! Issue #84 / KP-004: `AppSurfaces::{playfield_format,
 //! set_menu_overlay, set_menu_state, menu_overlay}` on a real window and
 //! surface (GPU job: Xvfb + lavapipe, Metal on macOS; a missing display or
 //! adapter fails, never skips). SDL needs the main thread, so this is a
@@ -80,7 +80,7 @@ fn render_presented(
     n
 }
 
-/// REQ-VIEW-006: format, state and paints through `AppSurfaces`.
+/// Format, state and paints through `AppSurfaces`.
 fn run() -> pin_testmain::Outcome {
     let sdl = sdl3::init().expect("SDL_Init (a missing display is a failure here)");
     let video = sdl.video().expect("SDL video");
@@ -101,6 +101,7 @@ fn run() -> pin_testmain::Outcome {
     viewports.push((SurfaceRole::Playfield, Rect::new(0, 0, lw, lh)));
     let window_ref = keeper.windows().next().expect("window");
     let source = SurfaceSource {
+        original_plan: None,
         window: 0,
         viewports,
         // SAFETY: the keeper destroys the window only after the guard

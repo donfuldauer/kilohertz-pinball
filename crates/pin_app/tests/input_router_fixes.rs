@@ -376,7 +376,7 @@ fn a_later_neutral_replaces_an_earlier_pending_value() {
     assert_eq!(ev.len(), 1, "{ev:?}");
 }
 
-/// Issue #139: axis-as-button threshold boundary (SPEC §4 Subphase 3.2 and 6.0).
+/// Issue #139: axis-as-button threshold boundary.
 mod threshold_boundary {
     use pin_app::platform::{DIGITAL_NUDGE_MS, DIGITAL_NUDGE_STRENGTH, InputRouter};
     use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};

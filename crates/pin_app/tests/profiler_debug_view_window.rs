@@ -42,7 +42,7 @@ use pin_render::topology::{Rect, SurfaceRole};
 
 /// Render iterations a new window may take to become presentable.
 const WARM_UP_ITERS: u64 = 5_000_000;
-/// Bound on polls of the readback ring / the render thread (counts, D8).
+/// Bound on polls of the readback ring / the render thread (counts).
 const POLLS: u64 = 50_000_000;
 
 const NATIVE: [&str; 4] = ["windows", "cocoa", "x11", "wayland"];
@@ -66,6 +66,7 @@ fn source(
     let mut viewports = ArrayVec::new();
     viewports.push((role, Rect::new(0, 0, lw, lh)));
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the keeper owns the windows until the end of the test,

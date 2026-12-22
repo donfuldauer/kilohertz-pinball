@@ -6,7 +6,7 @@
 //!
 //! It needs a native SDL video driver and a GPU (Xvfb + lavapipe on Linux
 //! CI). Without them the test FAILS: it never skips (PR #21 review). There
-//! is no wall-clock cap (D8): a hung run is bounded by the CI job timeout
+//! is no wall-clock cap: a hung run is bounded by the CI job timeout
 //! (ci.yml `timeout-minutes: 45`); a failure prints the render diagnostics.
 
 mod support;

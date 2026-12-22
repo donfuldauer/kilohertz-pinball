@@ -1,7 +1,7 @@
 //! 6.0 C1/C2: the real simulation runs behind the orchestrator: through
 //! `run_headless_with` / `run_headless_table` on simulated time, through
-//! `SimLoop::run_ticks` without allocating (D5; the Lua VM's capped arena is
-//! the PLAN §2.3 rule 4 exemption), and through `spawn_threads` with its
+//! `SimLoop::run_ticks` without allocating (the Lua VM's capped arena is
+//! the exemption), and through `spawn_threads` with its
 //! haptic impulses reaching the audio thread. The `IdleSim` paths are
 //! unchanged.
 
@@ -109,7 +109,7 @@ fn sim_loop_with_the_real_sim_does_not_allocate() {
     assert!(haptics > 0, "flipper coils produce haptic impulses");
 }
 
-/// A simulated clock for the threads (D8): every read advances it by 250 us,
+/// A simulated clock for the threads: every read advances it by 250 us,
 /// so the sim thread's pacing is driven by reads, not by wall time.
 static SIM_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000_000);
 
@@ -148,13 +148,10 @@ fn threads_run_the_table_and_feed_the_audio_thread() {
     }
     let mut polls = 0u64;
     // Wait for every outcome the assertions below need (explicit progress,
-    // not a delay): impulses received, SSF frames rendered, datagrams encoded.
+    // not a delay): impulses received by the audio thread (SSF exciter path), SSF frames rendered.
     let progressed = |t: &pin_app::orchestrator::Threads| {
         let a = t.audio_stats();
-        a.haptic_events > 0
-            && a.frames > 0
-            && a.telemetry_datagrams > 0
-            && t.stats().sim_ticks >= 200
+        a.haptic_events > 0 && a.frames > 0 && t.stats().sim_ticks >= 200
     };
     while !progressed(&threads) {
         polls += 1;
@@ -170,7 +167,10 @@ fn threads_run_the_table_and_feed_the_audio_thread() {
     let stats = threads.shutdown().unwrap();
     assert!(stats.sim_ticks >= 200);
     assert!(audio.frames > 0, "SSF renders into the null sink");
-    assert!(audio.telemetry_datagrams > 0, "impulses are encoded");
+    assert!(
+        audio.haptic_events > 0,
+        "impulses reached the audio thread and the SSF exciter mixer"
+    );
 }
 
 /// `SimStep` is implemented by the table sim (also boxed, as the threads

@@ -1,0 +1,74 @@
+display_mode = "multi"
+playfield_display = 1
+backglass_display = 2
+score_display_monitor = 3
+show_pip = true
+camera_preset = "custom"
+camera_distance_m = 0.75
+camera_height_m = 0.5
+camera_pitch_deg = 52.5
+camera_fov_deg = 40.0
+camera_lateral_offset_m = 0.025
+score_display = "lcd"
+input_profile = "xbox"
+staging_mode = "dual_stage"
+shadows = false
+render_quality = "High"
+wireframe = true
+ui_scale = 1.75
+telemetry_v2 = true
+tables_dir = "/srv/tables"
+last_table = "/srv/tables/a.pinbundle"
+future_top = "kept"
+future_when = 1979-05-27T07:32:00Z
+
+[backglass_pip]
+corner = "top_left"
+width_fraction = 0.3
+extra_pip = 1
+
+[score_pip]
+corner = "bottom_left"
+width_fraction = 0.35
+
+[camera_overrides]
+alpha = "top_down"
+"beta table" = "follow_close"
+zulu = "cabinet"
+
+[calibration]
+dual_stage_lower = 0.2
+dual_stage_upper = 0.8
+future_cal = true
+
+[calibration.plunger]
+deadzone = 0.05
+rest_tracking_per_s = 2.5
+release_min_speed = 12.5
+release_window_ms = 200
+future_plunger = "x"
+
+[calibration.nudge]
+high_pass_hz = 1.5
+gain = 2.5
+curve_exponent = 1.5
+deadzone = 0.0625
+max = 3.5
+
+[audio]
+decoded_budget_mib = 1024
+future_audio = 7
+
+[telemetry]
+enabled = false
+endpoint = "10.0.0.5:4000"
+future_t = [1, 2]
+
+[dof]
+enabled = false
+future_d = "d"
+
+[future_section]
+a = 1
+[future_section.nested]
+b = 2

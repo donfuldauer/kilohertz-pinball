@@ -6,7 +6,7 @@
 //!   the adapter's timestamp features and nothing it lacks.
 //! * (e) GPU frame time: frames bracketed by [`GpuFrameTimer`] on that
 //!   device. With `TIMESTAMP_QUERY`, samples reach the profiler once the
-//!   readback ring drains (a bounded poll loop, no sleeps), each above 0 ns
+//!   readback ring drains (a bounded device wait, no sleeps), each above 0 ns
 //!   and below 10 s; without it, no timer, no samples, no panic. The test
 //!   prints which branch ran. Every submission of a timed frame is
 //!   bracketed by its own start/end pair (3 command buffers); a frame that
@@ -18,6 +18,16 @@
 //!   given; a HUD-enabled renderer with no text draws the same bytes as a
 //!   HUD-less one (the default, pre-change frame); with text it changes
 //!   pixels only inside its backdrop rectangle.
+//!
+//! The four tests share one device and run one at a time ([`serial`]):
+//! #257 (KP-119) reproduced a WARP/DX12 fault (`STATUS_HEAP_CORRUPTION`, or
+//! a misaligned-pointer panic in `ID3DBlob::clone` inside
+//! `Device::load_shader`) only when several test threads created pipelines
+//! on the one shared device, the upstream defect gfx-rs/wgpu#10547 (FXC
+//! blobs shared across threads by the DX12 shader cache; fixed on trunk,
+//! not in any 30.0.x release). The lock changes no assertion; see
+//! and follow-up #265, which revisits it once a
+//! wgpu release contains the fix.
 #![cfg(feature = "gpu-tests")]
 
 use pin_app::orchestrator::{
@@ -29,8 +39,7 @@ use pin_render::displays::RgbaImage;
 use pin_render::gpu::{GpuContext, wgpu};
 use std::sync::OnceLock;
 
-/// One context per test binary (lavapipe and many devices, DECISIONS
-/// "Wave 5 gate fix"). Panics without an adapter.
+/// One context per test binary (lavapipe and many devices). Panics without an adapter.
 fn gpu() -> &'static GpuContext {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| pin_render::gpu::context_for_tests("profiler_gpu"))
@@ -39,6 +48,20 @@ fn gpu() -> &'static GpuContext {
             "profiler_gpu needs a GPU adapter (PIN_REQUIRE_GPU=1 and a working \
              Vulkan/Metal/DX12 adapter, e.g. lavapipe); it never skips",
         )
+}
+
+/// Serialises every use of the shared device in this binary (#257,
+/// gfx-rs/wgpu#10547): each test holds the guard from its first statement to
+/// its end, because the fault state is shared by every call into the device
+/// and the queue, not only pipeline creation.
+static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Takes [`GPU_LOCK`] for one test. A poisoned lock (a test that failed while
+/// holding it) is taken anyway, so one failure does not mask the others.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// No meshes, no displays: the PBR environment through the post chain.
@@ -50,6 +73,14 @@ fn visuals() -> TableVisuals {
         displays: None,
         debug_lines: Vec::new(),
         warnings: Vec::new(),
+        pitch_deg: 6.5,
+        lamp_sources: Vec::new(),
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
@@ -73,6 +104,7 @@ fn timestamp_features() -> wgpu::Features {
 
 #[test]
 fn app_device_enables_the_adapters_timestamp_features() {
+    let _serial = serial();
     let ctx = gpu();
     let offered = ctx.adapter().features() & timestamp_features();
     let enabled = ctx.device().features();
@@ -84,8 +116,21 @@ fn app_device_enables_the_adapters_timestamp_features() {
     assert_eq!(enabled & timestamp_features(), offered);
 }
 
+/// A collect call advances the timer by one frame. A tight poll loop
+/// would age a pending map past its 120-frame timeout in microseconds
+/// under contention (#265). Finish the queued work and its map callbacks
+/// before collecting once, as in the timer's own device tests.
+fn drain_readbacks(ctx: &GpuContext, timer: &mut GpuFrameTimer) {
+    pin_render::gpu::wait_for_device(ctx.device(), pin_render::gpu::READBACK_WAIT_TIMEOUT)
+        .expect("GPU frame timer readback wait");
+    timer.collect();
+    assert_eq!(timer.in_flight(), 0, "readback ring never drained");
+    assert_eq!(timer.timed_out(), 0, "a pending readback was abandoned");
+}
+
 #[test]
 fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
+    let _serial = serial();
     let ctx = gpu();
     let p = Profiler::new();
     let supported = GpuFrameTimer::supported(ctx);
@@ -93,6 +138,7 @@ fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
     let mut r = renderer(ctx, size, false);
     let snap = FrameStateSnapshot::default();
     let target = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("timed frame"),
         size: wgpu::Extent3d {
             width: size.0,
@@ -154,17 +200,10 @@ fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
             // A frame that submitted nothing is not timed.
             timer.begin_frame();
             timer.end_frame(&mut submit);
-            // Drain the ring: a bounded count of non-blocking polls.
-            let mut polls = 0u64;
-            while timer.in_flight() > 0 && polls < 50_000_000 {
-                timer.collect();
-                polls += 1;
-                std::thread::yield_now();
-            }
-            assert_eq!(timer.in_flight(), 0, "readback ring never drained");
+            drain_readbacks(ctx, &mut timer);
             let s = p.reader.snapshot();
             println!(
-                "[profiler_gpu] {} samples recorded, {} discarded, after {polls} polls: {}",
+                "[profiler_gpu] {} samples recorded, {} discarded after readback: {}",
                 timer.recorded(),
                 timer.discarded(),
                 hud_lines(&s)[2]
@@ -210,6 +249,7 @@ fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
 /// Deterministic: a fresh timer's first frame always finds a free entry.
 #[test]
 fn submissions_beyond_the_cap_go_untimed() {
+    let _serial = serial();
     let ctx = gpu();
     let p = Profiler::new();
     let Some(mut timer) = GpuFrameTimer::new(ctx, p.present) else {
@@ -241,15 +281,9 @@ fn submissions_beyond_the_cap_go_untimed() {
     assert!(!timer.is_timing());
     // Outside a frame, a command buffer goes alone.
     assert_eq!(timer.bracket(empty()).len(), 1);
-    let mut polls = 0u64;
-    while timer.in_flight() > 0 && polls < 50_000_000 {
-        timer.collect();
-        polls += 1;
-        std::thread::yield_now();
-    }
-    assert_eq!(timer.in_flight(), 0, "readback ring never drained");
+    drain_readbacks(ctx, &mut timer);
     println!(
-        "[profiler_gpu] cap {cap}: {} recorded, {} discarded after {polls} polls",
+        "[profiler_gpu] cap {cap}: {} recorded, {} discarded after readback",
         timer.recorded(),
         timer.discarded()
     );
@@ -280,6 +314,7 @@ fn split(img: &RgbaImage, rect: [u32; 4]) -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn hud_draws_hud_lines_only_when_enabled() {
+    let _serial = serial();
     let ctx = gpu();
     let size = (768, 160);
     let snap = FrameStateSnapshot::default();

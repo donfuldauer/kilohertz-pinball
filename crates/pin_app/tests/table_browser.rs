@@ -1,4 +1,4 @@
-//! Issue #85 (KP-005, REQ-VIEW-006, SPEC §4 Subphase 4.4): the table browser
+//! Issue #85 (KP-005): the table browser
 //! wired into the app. Headless and GPU-free, simulated time only (no
 //! sleeps; blocking on the I/O worker's reply channel is not sleeping).
 //!
@@ -96,12 +96,12 @@ fn tick(app: Box<LoadedApp>, n: u64) -> (u64, u64) {
     })
 }
 
-/// REQ-VIEW-006 acceptance: with `<exe dir>/tables` holding two bundles the
+/// With `<exe dir>/tables` holding two bundles the
 /// worker's scan lists both (sorted, both ready) and a load of the chosen
 /// one gives a simulation that ticks from 0 and is a different table than
 /// the first; the swapped-in table starts like a fresh `--table` run (R3).
 #[test]
-fn req_view_006_scan_lists_both_and_load_runs_the_chosen_one() {
+fn scan_lists_both_and_load_runs_the_chosen_one() {
     let (exe, tables_dir) = exe_layout();
     let dir = browser_dir(&[], None, exe).expect("no --table: browser on");
     assert_eq!(&dir, tables_dir);
@@ -133,10 +133,10 @@ fn req_view_006_scan_lists_both_and_load_runs_the_chosen_one() {
     assert_eq!(hash, fresh, "same state as a fresh --table start (R3)");
 }
 
-/// REQ-VIEW-006: a broken bundle and a missing path fail with an error
+/// A broken bundle and a missing path fail with an error
 /// text; the worker keeps serving the following scan and load.
 #[test]
-fn req_view_006_failed_loads_keep_the_worker_serving() {
+fn failed_loads_keep_the_worker_serving() {
     let (_, tables_dir) = exe_layout();
     let root = fixtures::temp_dir("kp005_broken");
     let bad = root.join("broken");
@@ -156,10 +156,10 @@ fn req_view_006_failed_loads_keep_the_worker_serving() {
     assert_eq!(ok.sim.sim().tick(), 0);
 }
 
-/// REQ-VIEW-006: replies come back in request order; dropping the worker
+/// Replies come back in request order; dropping the worker
 /// with requests still queued joins it (no hang).
 #[test]
-fn req_view_006_replies_in_order_and_drop_joins() {
+fn replies_in_order_and_drop_joins() {
     let (_, tables_dir) = exe_layout();
     let root = fixtures::temp_dir("kp005_order");
     let w = IoWorker::spawn(MixerConfig::default());
@@ -186,11 +186,11 @@ fn req_view_006_replies_in_order_and_drop_joins() {
     drop(w);
 }
 
-/// REQ-VIEW-006: `--table` (any form) disables the browser; otherwise the
+/// `--table` (any form) disables the browser; otherwise the
 /// folder is `<exe dir>/tables`, a configured `tables_dir` wins, and a bare
 /// executable name gives `./tables`.
 #[test]
-fn req_view_006_browser_dir_resolution() {
+fn browser_dir_resolution() {
     let exe = Path::new("/srv/kp/pin_app");
     assert_eq!(browser_dir(&args(&["--table", "x"]), None, exe), None);
     assert_eq!(browser_dir(&args(&["--table=x"]), None, exe), None);
@@ -217,12 +217,12 @@ fn controller(dir: &Path, tables: Vec<TableEntry>, browser: bool) -> MenuControl
     c
 }
 
-/// REQ-VIEW-006: the menu hands loads and rescans to the app (enabled
+/// The menu hands loads and rescans to the app (enabled
 /// browser): one-shot flags, `Loading` until `finish_load`, `Busy` refusal,
 /// `Loaded` records `last_table` and closes, `Failed` keeps the error. With
 /// the browser disabled the #84 answer (`LOAD_NOT_WIRED`) is unchanged.
 #[test]
-fn req_view_006_menu_hand_off() {
+fn menu_hand_off() {
     let (_, tables_dir) = exe_layout();
     let w = IoWorker::spawn(MixerConfig::default());
     let tables = scan(&w, tables_dir);
@@ -279,11 +279,11 @@ fn req_view_006_menu_hand_off() {
     assert!(!c.take_rescan_request());
 }
 
-/// REQ-VIEW-006 full headless flow: worker scan -> menu list -> pick table 2
+/// Full headless flow: worker scan -> menu list -> pick table 2
 /// -> worker load -> `finish_load(Ok)`; `last_table` is the chosen bundle
 /// and `config.toml` round-trips it.
 #[test]
-fn req_view_006_full_flow_saves_last_table() {
+fn full_flow_saves_last_table() {
     let (exe, _) = exe_layout();
     let d = fixtures::temp_dir("kp005_flow");
     let cfg = d.join("config.toml");
@@ -320,7 +320,7 @@ fn req_view_006_full_flow_saves_last_table() {
 /// R11: bounded random names and contents through the worker's scan and
 /// load: no panic, no hang, one reply per request.
 #[test]
-fn req_view_006_worker_survives_random_bundles() {
+fn worker_survives_random_bundles() {
     let root = fixtures::temp_dir("kp005_fuzz");
     // A small deterministic LCG (test data only).
     let mut s: u64 = 0x5eed_0085;

@@ -1,0 +1,17 @@
+config.toml: audio.decoded_budget_mib: -3 is not a whole number of MiB; using the default
+config.toml: camera_overrides.: a table id must be 1..=128 bytes; using the default
+config.toml: camera_overrides.bad: "nonsense" is not a camera preset id; using the default
+config.toml: telemetry.enabled: 5 is not valid here (invalid type: integer `5`, expected a boolean
+in `telemetry.enabled`); using the default
+config.toml: wireframe: "yes" is not valid here (invalid type: string "yes", expected a boolean
+in `wireframe`); using the default
+config.toml: camera_distance_m: adjusted 100 to 4; using the default
+config.toml: playfield_display: 99 is not a monitor index 0..=15; using the default
+config.toml: ui_scale: 9 is outside 0.5..=4; using the default
+config.toml: backglass_pip.width_fraction: 7 is outside 0.05..=1; using the default
+config.toml: calibration.nudge.gain: 99 is outside 0..=10; using the default
+config.toml: telemetry.endpoint: must be "host:port" (1..=255 bytes); using the default
+config.toml: input_profile: must be "auto" or a profile id (1..=128 bytes); using the default
+config.toml: unknown key unknown_top (kept)
+config.toml: unknown key calibration.nudge.bogus (kept)
+config.toml: unknown key audio.extra (kept)

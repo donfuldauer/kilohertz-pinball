@@ -1,4 +1,4 @@
-//! The `--run-ms` cap and run conditions on supplied durations (D8): the
+//! The `--run-ms` cap and run conditions on supplied durations: the
 //! pure `RunLimits::check(&stats, elapsed)`, no sleeping, no process.
 
 use pin_app::orchestrator::{RunExit, RunLimits, StatsSnapshot};

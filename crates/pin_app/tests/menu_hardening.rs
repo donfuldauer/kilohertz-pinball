@@ -1,5 +1,5 @@
-//! Black-box tests of the #131 menu and config hardening (SPEC §4 Subphase
-//! 4.4; D25: scanned folders and images are untrusted): config save
+//! Black-box tests of the #131 menu and config hardening (scanned folders and images are
+//! untrusted): config save
 //! durability and edge cases, preview byte budgets, the virtualised table
 //! list and the `ui_scale` key and settings row.
 //!
@@ -77,7 +77,7 @@ mod unix_save {
         cfg.save(link).unwrap();
     }
 
-    /// SPEC §4.4 (#131 item 1): saving through a symlink writes the target,
+    /// #131 item 1: saving through a symlink writes the target,
     /// keeps the link and the target's mode 0600, and leaves no temp file.
     #[test]
     fn symlinked_config_save_updates_target_keeps_mode() {
@@ -96,7 +96,7 @@ mod unix_save {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4.4 (#131 item 1): a relative symlink target is resolved
+    /// #131 item 1: a relative symlink target is resolved
     /// against the link's directory.
     #[test]
     fn relative_symlink_save() {
@@ -118,7 +118,7 @@ mod unix_save {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4.4 (#131 item 1): a chain link -> link -> file reaches the
+    /// #131 item 1: a chain link -> link -> file reaches the
     /// final target and keeps every link.
     #[test]
     fn chained_symlink_save() {
@@ -146,7 +146,7 @@ mod unix_save {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4.4 (#131 item 1): a dangling symlink gets its target created.
+    /// #131 item 1: a dangling symlink gets its target created.
     #[test]
     fn dangling_symlink_save_creates_target() {
         let dir = temp_dir("hard_dangling");
@@ -173,7 +173,7 @@ mod unix_save {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4.4 (#131 item 1): a symlink loop is an error, not a hang.
+    /// #131 item 1: a symlink loop is an error, not a hang.
     #[test]
     fn symlink_loop_save_errors() {
         let dir = temp_dir("hard_loop");
@@ -187,7 +187,7 @@ mod unix_save {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4.4 (#131 item 2): a save keeps the mode of a regular file.
+    /// #131 item 2: a save keeps the mode of a regular file.
     #[test]
     fn save_keeps_regular_file_mode() {
         let dir = temp_dir("hard_mode");
@@ -207,7 +207,7 @@ mod unix_save {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// SPEC §4.4 (#131 item 3): a non-UTF-8 `last_table` / `tables_dir` is
+    /// #131 item 3: a non-UTF-8 `last_table` / `tables_dir` is
     /// omitted and never fails the save; the other settings survive.
     #[test]
     fn non_utf8_last_table_does_not_fail_save() {
@@ -238,7 +238,7 @@ mod unix_save {
     }
 }
 
-/// SPEC §4.4 (#131 item 4): a save into a fresh directory leaves only
+/// #131 item 4: a save into a fresh directory leaves only
 /// `config.toml` and round-trips.
 #[test]
 fn save_leaves_no_temp_file_and_round_trips() {
@@ -260,7 +260,7 @@ fn save_leaves_no_temp_file_and_round_trips() {
 
 // ------------------------------------------------------------------- T5
 
-/// SPEC §4.4 (#131 item 5): datetimes in unknown keys, tables and arrays
+/// #131 item 5: datetimes in unknown keys, tables and arrays
 /// are written back as datetimes, not strings.
 #[test]
 fn unknown_datetime_keys_stay_datetimes() {
@@ -326,7 +326,7 @@ fn has_long_fraction(text: &str) -> bool {
     false
 }
 
-/// SPEC §4.4 (#131 item 6): f32 values are written as shortest round-trip
+/// #131 item 6: f32 values are written as shortest round-trip
 /// decimals and reload bit-identical.
 #[test]
 fn f32_values_are_shortest_round_trip() {
@@ -368,7 +368,7 @@ fn plunger_deadzone_text(text: &str) -> String {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// SPEC §4.4 (#131 item 6): any in-range f32 survives save and load
+    /// #131 item 6: any in-range f32 survives save and load
     /// bit-identically and is written with at most 9 significant digits.
     #[test]
     fn f32_sweep_round_trips(x in 0.001f32..=0.5f32) {
@@ -405,7 +405,7 @@ fn invalid_keys(w: &[ConfigWarning]) -> Vec<&str> {
         .collect()
 }
 
-/// SPEC §4.4 (#131 item 7): the `ui_scale` key: default, valid values and
+/// #131 item 7: the `ui_scale` key: default, valid values and
 /// boundaries, every invalid spelling, persistence and unknown keys.
 #[test]
 fn ui_scale_key() {
@@ -459,7 +459,7 @@ fn ui_scale_key() {
 
 // ------------------------------------------------------------------- T8
 
-/// SPEC §4.4 (#131 item 7): `SettingRow::UiScale` sits after `ScoreDisplay`
+/// #131 item 7: `SettingRow::UiScale` sits after `ScoreDisplay`
 /// and before `DecodedAudioBudget` with the documented range.
 #[test]
 fn ui_scale_settings_row() {
@@ -469,7 +469,12 @@ fn ui_scale_settings_row() {
     let budget = pos(|r| matches!(r, SettingRow::DecodedAudioBudget));
     assert_eq!(scale, score + 1);
     assert_eq!(budget, scale + 1);
-    assert_eq!(SettingRow::DISPLAY.len(), 12);
+    assert_eq!(SettingRow::DISPLAY.len(), 15);
+    assert_eq!(
+        pos(|r| matches!(r, SettingRow::TableCameraPreset)),
+        budget + 1
+    );
+    assert_eq!(pos(|r| matches!(r, SettingRow::RenderQuality)) + 1, score);
 
     let r = SettingRow::UiScale.range().expect("a range");
     assert!(
@@ -524,7 +529,7 @@ fn ui_scale_settings_row() {
 
 // ------------------------------------------------------------------- T9
 
-/// SPEC §4.4 (#131 item 7): the effective scale multiplies, sanitises and
+/// #131 item 7: the effective scale multiplies, sanitises and
 /// clamps.
 #[test]
 fn effective_pixels_per_point_values() {
@@ -542,7 +547,7 @@ fn effective_pixels_per_point_values() {
 
 // ------------------------------------------------------------------ T10
 
-/// SPEC §4.4 (#131 item 7): the menu frame is laid out at `ui_scale` and
+/// #131 item 7: the menu frame is laid out at `ui_scale` and
 /// stays inside the panel rectangle.
 #[test]
 fn menu_frame_scales_with_ui_scale() {
@@ -662,7 +667,7 @@ fn identity(e: &TableEntry) -> Identity {
     (e.path.clone(), e.file_name.clone(), info)
 }
 
-/// SPEC §4.4, D25 (#131 item 8): 4,096 entries with 256x256 previews end
+/// #131 item 8: 4,096 entries with 256x256 previews end
 /// under the byte budget, keeping the first entries' previews.
 #[test]
 fn scan_budget_4096_entries() {
@@ -691,7 +696,7 @@ fn scan_budget_4096_entries() {
     assert_eq!(before, after);
 }
 
-/// SPEC §4.4, D25 (#131 item 8): the contract holds chunk by chunk with the
+/// #131 item 8: the contract holds chunk by chunk with the
 /// remaining budget, an exact-one-thumbnail budget keeps one, mixed sizes
 /// count by `rgba.len()`, broken entries count zero.
 #[test]
@@ -753,7 +758,7 @@ fn enforce_preview_budget_contract() {
 
 // ------------------------------------------------------------------ T12
 
-/// SPEC §4.4, D25 (#131 item 8): a real scan of 24 valid bundles with
+/// #131 item 8: a real scan of 24 valid bundles with
 /// 256x256 previews plus a broken one stays under the budget.
 #[test]
 fn real_scan_stays_under_budget() {
@@ -847,7 +852,7 @@ fn open_with(tables: Vec<TableEntry>) -> MenuState {
     m
 }
 
-/// SPEC §4.4 (#131 item 9): the table list is virtualised: a frame over
+/// #131 item 9: the table list is virtualised: a frame over
 /// 4,096 tables emits a bounded number of shapes.
 #[test]
 fn table_list_is_virtualised() {
@@ -907,7 +912,7 @@ fn texture_invariants(view: &MenuView) {
     );
 }
 
-/// SPEC §4.4, D25 (#131 item 10): the uploaded preview textures stay under
+/// #131 item 10: the uploaded preview textures stay under
 /// the byte budget while scrolling through many tables, and are dropped
 /// with their tables.
 #[test]
@@ -965,7 +970,7 @@ fn check_survivor(l: &pin_app::ui::ConfigLoad) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// D25 (#131 item 11): bounded random bytes never panic the config
+    /// #131 item 11: bounded random bytes never panic the config
     /// parser and always give a sane, re-loadable config.
     #[test]
     fn config_fuzz_still_survives_random_bytes(
@@ -975,7 +980,7 @@ proptest! {
         check_survivor(&l)?;
     }
 
-    /// D25 (#131 item 11): random `ui_scale` tokens and datetimes.
+    /// #131 item 11: random `ui_scale` tokens and datetimes.
     #[test]
     fn config_fuzz_ui_scale_and_datetimes(
         token in "[-+0-9.eEnaifNIA_]{0,12}",
