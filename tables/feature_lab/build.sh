@@ -6,7 +6,7 @@
 # `pin_tablegen build` generates the bundle: layout.toml -> playfield.glb,
 # backbox_layout.toml -> backbox.glb + backbox_colliders.glb (with the VUK
 # eject aimed), both merged into one table.toml; the rules, backglass,
-# layout, glass and display scenes are copied and pin_assetgen's placeholder
+# layout, glass, cabinet and display scenes are copied and pin_assetgen's placeholder
 # kit (title = the table's meta.name, "Feature Lab") is written. Then
 # pin_tablegen validate checks the clearances of every declared ball.
 set -eu
@@ -17,7 +17,7 @@ fi
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 cd "$(dirname "$0")"
-cargo run -q -p pin_tablegen -- build . --out "$out"
+cargo run -q -p pin_tablegen -- build . --out "$out" --print-density high
 # The Wasm port of the rules (Subphase 6.3) rides along when it is
 # committed; table.toml still selects rules.lua, so it is used only by a
 # bundle whose script_entry names rules.wasm.

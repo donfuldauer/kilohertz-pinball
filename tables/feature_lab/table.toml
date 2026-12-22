@@ -12,12 +12,18 @@ schema_version = 1
 id = "feature_lab"
 name = "Feature Lab"
 author = "Kilohertz Pinball"
-version = "1.0.0"
+version = "2.0.0"
 script_entry = "rules.lua"
 playfield_mesh = "playfield.glb"
 pitch_deg = 6.5
 players_max = 1
-palette = ["#1b263b", "#e0e1dd", "#ffb703"]
+palette = ["#0b1635", "#30edd5", "#ffb703", "#a885ff", "#f3fbff"]
+
+[theme]
+title = "Feature Lab"
+palette = ["#0b1635", "#30edd5", "#ffb703", "#a885ff", "#f3fbff"]
+motif = "atomic"
+fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
 
 # Every ball the table serves. The XL ball may only be in the XL area: the
 # chamber under the left inlane (layout.toml walls[3], walls[14],
@@ -49,23 +55,25 @@ tilt = 8
 # Switch zones are given at the playfield surface (z = 0 for layer 0); the
 # loader lifts each zone 13.5 mm (a standard ball's centre height).
 
-# Main drain: two overlapping trough zones spanning the drain funnel's
-# bottom (grey-box geometry).
+# The pickup spans the entire apron, even outside the funnel where
+# airborne multiballs can land. The two arcs reach y=56 at their peaks
+# and overlap by y=17. At y=13.5 the right arc stops before x=547,
+# clear of the shooter's closest legal ball centre (553.5).
 [[switches]]
 id = "trough_1"
 number = 10
 kind = "trough"
 layer = 0
-position = [225.0, 20.0, 0.0]
-radius = 36.0
+position = [149.0, -208.0, 0.0]
+radius = 264.0
 
 [[switches]]
 id = "trough_2"
 number = 11
 kind = "trough"
 layer = 0
-position = [289.0, 20.0, 0.0]
-radius = 36.0
+position = [405.0, -202.0, 0.0]
+radius = 258.0
 
 [[switches]]
 id = "lower_left_eos"
@@ -145,7 +153,7 @@ id = "shooter_lane"
 number = 25
 kind = "opto"
 layer = 0
-position = [492.0, 300.0, 0.0]
+position = [562.0, 300.0, 0.0]
 radius = 15.0
 
 # The plunger mech's switch: closed while a ball touches the plunger tip.
@@ -181,14 +189,14 @@ number = 32
 kind = "eos"
 
 # The backbox drain opto (layer 4), just above the drain hole (plane
-# u = 130, v = 12, mid-depth): every ball leaving the backbox closes it.
+# u = 142, v = 12, mid-depth): every ball leaving the backbox closes it.
 # Position = the ball centre there, table frame, minus the 13.5 mm lift.
 [[switches]]
 id = "bb_drain"
 number = 33
 kind = "opto"
 layer = 4
-position = [387.0, 918.75, 106.44]
+position = [399.0, 918.75, 106.44]
 radius = 22.0
 
 # --- Coils -------------------------------------------------------------------
@@ -240,7 +248,7 @@ kind = "autoplunger"
 
 # The shooter-lane gate (mech "walls[16]" below): kind "kicker" like the
 # 2.5 gate wiring (pin_sim tests/sim_mech_wiring.rs). Pulsed for 1.5 s with
-# every plunger pulse (rules.lua).
+# every plunger pulse (rules.lua), which needs a ball on the plunger tip.
 [[coils]]
 id = "lane_gate_coil"
 number = 11
@@ -298,7 +306,7 @@ staging = { type = "DedicatedButton", input = "left_flipper" }
 # The Banana: a curved bat of 76 mm chord bent on a 120 mm radius
 # (2 * asin(38 / 120) = 36.92 degrees, the sweep lint's arc), concave face
 # leading the swing, so its tip curls up the table
-# (docs/decisions/2026-11-18-w7pre-banana-pose.md).
+# (the W7 banana flipper pose).
 [[flippers]]
 id = "lower_right"
 coil = "right_flipper_coil"
@@ -319,8 +327,8 @@ staging = { type = "DedicatedButton", input = "right_flipper" }
 # zone, with its velocity, so no such zone may reach into the closed pocket:
 # from y 744 up, the strip between the cabinet wall and the orbit's outer
 # rail (<= 15.7 mm from the wall) is closed, and a ball returned there stays
-# stuck (docs/DECISIONS.md "PR #142 — Feature Lab bb_catch no longer returns
-# a ball into the closed pocket"). Under the backbox that strip reaches x 52
+# stuck (PR #142: Feature Lab bb_catch no longer returns
+# a ball into the closed pocket). Under the backbox that strip reaches x 52
 # from y 955.75 and x 64.75 at y 990, so the zones at y >= 955 start at x 66.
 # None of them affects a layer-0 ball.
 #
@@ -330,8 +338,8 @@ staging = { type = "DedicatedButton", input = "right_flipper" }
 # falls below the shelf outside the drain (back through the entry hole,
 # also when it moves towards the player or towards the back as it falls, up
 # to 0.6 m/s either way) returns to the playfield layer just above the
-# floor instead of falling out of the table (docs/DECISIONS.md "6.4-cr1 —
-# bb_catch covers a +y drift"). Both lie below the generated entry
+# floor instead of falling out of the table (6.4-cr1:
+# bb_catch covers a +y drift). Both lie below the generated entry
 # (0 -> 4) and drain (4 -> 0) zones and touch neither.
 [[layer_transitions]]
 id = "bb_catch"
@@ -391,12 +399,22 @@ zone = { min = [48.0, 870.0, 25.0], max = [150.0, 944.0, 46.0] }
 # clear band. It stays out of the entry zone (x >= 67, z 46..90) and the
 # drain zone, and spans only y 895..935: at y >= 744 the orbit's outer rail
 # is <= 15.7 mm from the cabinet wall, a closed pocket a ball must never be
-# returned into (docs/decisions/2026-11-19-6.4-a2fix.md "6.4-a2-catch").
+# returned into (the 6.4-a2-catch fix).
 [[layer_transitions]]
 id = "bb_catch_left"
 from_layer = 4
 to_layer = 0
 zone = { min = [45.0, 895.0, 25.0], max = [59.0, 935.0, 96.0] }
+
+# Keep the transfer plane below the shelf continuous for fast exits.
+# A ball can clear the hole and drift right of x 431 before it drops
+# to z 80. The receiver starts beside the generated drain and ends
+# in open field, short of the shooter channel at x 540.
+[[layer_transitions]]
+id = "bb_drain_right"
+from_layer = 4
+to_layer = 0
+zone = { min = [431.5, 870.0, 25.0], max = [485.0, 955.0, 80.0] }
 
 # --- Ball dispensers -----------------------------------------------------------
 
@@ -404,7 +422,7 @@ zone = { min = [45.0, 895.0, 25.0], max = [59.0, 935.0, 96.0] }
 [[dispensers]]
 id = "feed"
 number = 1
-exit_position = [492.0, 160.0, 13.5]
+exit_position = [562.0, 160.0, 13.5]
 exit_velocity = [0.0, -0.2, 0.0]
 contents = ["standard_steel"]
 
@@ -433,7 +451,7 @@ contents = ["jumbo_xl_resin"]
 [[dispensers]]
 id = "glo_feed"
 number = 4
-exit_position = [492.0, 160.0, 13.5]
+exit_position = [562.0, 160.0, 13.5]
 exit_velocity = [0.0, -0.2, 0.0]
 contents = ["uv_globall"]
 
@@ -444,7 +462,7 @@ contents = ["uv_globall"]
 # the right inlane is open playfield instead.
 # Moved 30 mm out from (100, 290) along the left inlane wall's normal with
 # its guard (layout.toml walls[12]) to widen the left inlane mouth
-# (docs/decisions/2026-11-19-6.4-a2fix.md "6.4-a2-inlane").
+# (the 6.4-a2-inlane fix).
 [[mechs]]
 id = "sling_left"
 kind = "sling"
@@ -479,23 +497,23 @@ id = "plunger"
 kind = "plunger"
 coil = "plunger_coil"
 switch = "plunger_tip"
-position = [492.0, 50.0, 0.0]
+position = [562.0, 50.0, 0.0]
 angle_deg = 90.0
 auto_pull = 0.9
 
 # The shooter-lane gate: layout.toml walls[16], across the gap between the
-# lane wall's top (470, 930) and the corner wall (470, 1000). Closed (solid)
+# lane wall's top (540, 930) and the corner wall (540, 1000). Closed (solid)
 # by default; open while lane_gate_coil is energised. The rules pulse the
 # coil for 1.5 s with each plunger pulse, so the plunged ball passes (it
 # crosses y 964..981 within 1.5 s); a ball kicked up the right side by the
 # bumpers cannot re-enter the lane from the top and be relaunched (Gate A2
-# run 1 EndlessBall, docs/decisions/2026-11-19-6.4-a2fix.md
-# "6.4-a2-gate").
+# run 1 EndlessBall, the
+# 6.4-a2-gate fix).
 [[mechs]]
 id = "walls[16]"
 kind = "gate"
 coil = "lane_gate_coil"
-position = [470.0, 965.0, 0.0]
+position = [540.0, 965.0, 0.0]
 
 # --- Coverage declarations (2.9 soak harness) ----------------------------------
 
@@ -606,4 +624,357 @@ keys = [
   "games_played", "high_score", "ball", "game_state", "mode_sel",
   "mode:banana_shots", "mode:backbox_play", "mode:xl_ball", "mode:magnet_compare", "mode:glo_ball",
   "cmp_release_ms_standard", "cmp_release_ms_low_rem",
+  "last_bonus", "player_id", "replays",
 ]
+
+
+# Keep a one-degree offset from a mirrored sling. It breaks a repeated
+# cross-table volley after a backbox return when neither bat is held.
+[[switches]]
+id = "sling_right_sw"
+number = 16
+kind = "leaf"
+
+[[coils]]
+id = "sling_right_coil"
+number = 5
+kind = "sling"
+
+[[mechs]]
+id = "sling_right"
+kind = "sling"
+coil = "sling_right_coil"
+switch = "sling_right_sw"
+position = [418.38, 324.8, 0.0]
+angle_deg = 144.0
+
+[[switches]]
+id = "outlane_left"
+number = 34
+kind = "trough"
+layer = 0
+position = [19.0, 317.0, 0.0]
+radius = 18.0
+
+[[switches]]
+id = "outlane_right"
+number = 35
+kind = "trough"
+layer = 0
+position = [520.0, 320.0, 0.0]
+radius = 18.0
+
+[[lamps]]
+id = "orbit"
+number = 42
+kind = "insert"
+color = "#30edd5"
+response = "led"
+
+[[lamps]]
+id = "vuk"
+number = 43
+kind = "insert"
+color = "#ffb703"
+response = "led"
+
+[[lamps]]
+id = "pops"
+number = 44
+kind = "insert"
+color = "#a885ff"
+response = "led"
+
+[[lamps]]
+id = "magnet"
+number = 45
+kind = "insert"
+color = "#ffb703"
+response = "led"
+
+[[lamps]]
+id = "skill"
+number = 46
+kind = "insert"
+color = "#f3fbff"
+response = "led"
+
+[[lamps]]
+id = "gi_sling_left"
+number = 47
+kind = "gi"
+color = "#d8fbff"
+position = [102.0, 309.0, 10.0]
+
+[[parts]]
+id = "gi_sling_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_sling_left"
+
+[[lamps]]
+id = "gi_sling_right"
+number = 48
+kind = "gi"
+color = "#d8fbff"
+position = [438.0, 323.0, 10.0]
+
+[[parts]]
+id = "gi_sling_right_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_sling_right"
+
+[[lamps]]
+id = "gi_apron_left"
+number = 49
+kind = "gi"
+color = "#d8fbff"
+position = [42.0, 27.0, 10.0]
+
+[[parts]]
+id = "gi_apron_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_apron_left"
+
+[[lamps]]
+id = "gi_apron_right"
+number = 50
+kind = "gi"
+color = "#d8fbff"
+position = [477.0, 64.0, 10.0]
+
+[[parts]]
+id = "gi_apron_right_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_apron_right"
+
+[[lamps]]
+id = "gi_orbit"
+number = 51
+kind = "gi"
+color = "#d8fbff"
+position = [34.0, 996.0, 10.0]
+
+[[parts]]
+id = "gi_orbit_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_orbit"
+
+[[lamps]]
+id = "gi_vuk"
+number = 52
+kind = "gi"
+color = "#d8fbff"
+position = [476.0, 568.0, 10.0]
+
+[[parts]]
+id = "gi_vuk_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_vuk"
+
+# The rolling guides clear 1.2 steel ball diameters. The outer wall
+# seals the cabinet up to the underside of the glass (glass.toml).
+[[part_styles]]
+id = "wall"
+kind = "wall"
+material = "wood_painted"
+color = "#223e67"
+height = 35.0
+
+[[part_styles]]
+id = "lab_perimeter"
+kind = "wall"
+material = "wood_painted"
+color = "#0b1635"
+height = 112.0
+
+[[parts]]
+id = "cabinet_wall"
+kind = "wall"
+style = "lab_perimeter"
+bind = "walls[0]"
+
+[[part_styles]]
+id = "post"
+kind = "post"
+material = "rubber_white"
+
+[[part_styles]]
+id = "pop_bumper"
+kind = "pop_bumper"
+material = "plastic_white"
+trim_material = "plastic_translucent"
+color = "#ffb703"
+
+[[part_styles]]
+id = "slingshot"
+kind = "slingshot"
+material = "rubber_white"
+trim_material = "plastic_white"
+color = "#30edd5"
+
+[[part_styles]]
+id = "lab_plastic"
+kind = "plastic"
+material = "plastic_translucent"
+color = "#a885ff"
+thickness = 3.0
+
+[[parts]]
+id = "plastic_sling_left"
+kind = "plastic"
+style = "lab_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[143.7, 265.3], [86.4, 347.2], [68.3, 334.6], [125.7, 252.6]] }
+
+[[parts]]
+id = "plastic_sling_right"
+kind = "plastic"
+style = "lab_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[453.6, 361.2], [396.3, 279.3], [414.3, 266.6], [471.7, 348.6]] }
+
+[[sounds]]
+id = "sfx_spinner"
+file = "audio/sfx_spinner.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_launch"
+file = "audio/sfx_launch.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "callout_ball_saved"
+file = "audio/callout_ball_saved.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_extra_ball"
+file = "audio/callout_extra_ball.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_mode_start"
+file = "audio/callout_mode_start.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_replay"
+file = "audio/callout_replay.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_high_score"
+file = "audio/callout_high_score.wav"
+bus = "callout"
+
+[[sounds]]
+id = "sfx_drain"
+file = "audio/sfx_drain.wav"
+bus = "sfx"
+
+[[scenes]]
+id = "scene_saved"
+file = "display/scene_saved.toml"
+
+[[scenes]]
+id = "scene_extra"
+file = "display/scene_extra.toml"
+
+[[scenes]]
+id = "scene_bonus"
+file = "display/scene_bonus.toml"
+
+[[scenes]]
+id = "scene_high"
+file = "display/scene_high.toml"
+
+[[scenes]]
+id = "scene_match"
+file = "display/scene_match.toml"
+
+# Explicit opt-in to the scenic plastics fitted to this layout.
+[[part_styles]]
+id = "scenery_feature_lab"
+kind = "plastic"
+material = "plastic_white"
+color = "#15cbb5"
+
+[[parts]]
+id = "orbit_guard"
+kind = "wall"
+style = "lab_perimeter"
+bind = "walls[22]"
+
+# A bouncing backbox return can vault the VUK roof onto the blind
+# side of its right rail. Leave 20 mm to the glass, less than one ball.
+[[part_styles]]
+id = "lab_screen"
+kind = "wall"
+material = "wood_painted"
+color = "#223e67"
+height = 92.0
+
+[[parts]]
+id = "launch_divider"
+kind = "wall"
+style = "lab_screen"
+bind = "walls[1]"
+
+[[parts]]
+id = "vuk_roof"
+kind = "wall"
+style = "lab_screen"
+bind = "walls[7]"
+
+[[parts]]
+id = "vuk_divider"
+kind = "wall"
+style = "lab_screen"
+bind = "walls[8]"
+
+[[parts]]
+id = "vuk_sill"
+kind = "wall"
+style = "lab_screen"
+bind = "walls[9]"
+
+# The backbox return can ride over the low inner orbit rail. Guard
+# the triangle on its field side all the way up to the 20 mm glass gap.
+[[parts]]
+id = "orbit_deflector"
+kind = "wall"
+style = "lab_screen"
+bind = "walls[11]"
+
+# Show reel generated by pin_assetgen. Append IDs to keep existing rule bindings stable.
+
+[[sounds]]
+id = "music_theme"
+file = "media/feature_lab/music_theme.wav"
+bus = "music"
+
+[[sounds]]
+id = "music_intro"
+file = "media/feature_lab/music_intro.wav"
+bus = "music"
+
+[[sounds]]
+id = "sfx_mode"
+file = "media/feature_lab/sfx_mode.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_award"
+file = "media/feature_lab/sfx_award.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_pass"
+file = "media/feature_lab/sfx_pass.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_final"
+file = "media/feature_lab/sfx_final.wav"
+bus = "sfx"

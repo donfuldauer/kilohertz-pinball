@@ -1,0 +1,169 @@
+# Geometry and electrical connections for Bell Garden.
+
+# Three overlapping trough sensors span the whole floor between the guides.
+
+[[switches]]
+id = "trough_1"
+number = 10
+kind = "trough"
+layer = 0
+position = [191.0, 20.0, 0.0]
+radius = 27.0
+
+[[switches]]
+id = "trough_2"
+number = 11
+kind = "trough"
+layer = 0
+position = [235.0, 20.0, 0.0]
+radius = 27.0
+
+[[switches]]
+id = "trough_3"
+number = 12
+kind = "trough"
+layer = 0
+position = [279.0, 20.0, 0.0]
+radius = 27.0
+
+[[switches]]
+id = "plunger_tip"
+number = 31
+kind = "leaf"
+
+[[switches]]
+id = "score01"
+number = 20
+kind = "ring"
+
+[[switches]]
+id = "score02"
+number = 21
+kind = "ring"
+
+[[switches]]
+id = "score03"
+number = 22
+kind = "ring"
+
+[[switches]]
+id = "lower_left_eos"
+number = 13
+kind = "eos"
+
+[[switches]]
+id = "lower_right_eos"
+number = 14
+kind = "eos"
+
+[[coils]]
+id = "left_flipper_coil"
+number = 1
+kind = "flipper"
+
+[[coils]]
+id = "right_flipper_coil"
+number = 2
+kind = "flipper"
+
+[[coils]]
+id = "bumper_1_coil"
+number = 6
+kind = "bumper"
+
+[[coils]]
+id = "bumper_2_coil"
+number = 7
+kind = "bumper"
+
+[[coils]]
+id = "bumper_3_coil"
+number = 8
+kind = "bumper"
+
+[[coils]]
+id = "plunger_coil"
+number = 10
+kind = "autoplunger"
+
+[[lamps]]
+id = "lamp01"
+number = 41
+kind = "insert"
+
+[[lamps]]
+id = "lamp02"
+number = 42
+kind = "insert"
+
+[[lamps]]
+id = "lamp03"
+number = 43
+kind = "insert"
+
+[[flippers]]
+id = "lower_left"
+coil = "left_flipper_coil"
+eos_switch = "lower_left_eos"
+collision_layer = 0
+base_position = [160.0, 150.0, 0.0]
+surface_normal = [0.0, 0.0, 1.0]
+rest_angle_deg = -30.0
+sweep_angle_deg = 50.0
+eos_angle_fraction = 0.92
+shape = { type = "StraightCapsule", length = 58.0, base_radius = 11.0, tip_radius = 6.5 }
+staging = { type = "DedicatedButton", input = "left_flipper" }
+
+[[flippers]]
+id = "lower_right"
+coil = "right_flipper_coil"
+eos_switch = "lower_right_eos"
+collision_layer = 0
+base_position = [310.0, 150.0, 0.0]
+surface_normal = [0.0, 0.0, 1.0]
+rest_angle_deg = 210.0
+sweep_angle_deg = -50.0
+eos_angle_fraction = 0.92
+shape = { type = "StraightCapsule", length = 58.0, base_radius = 11.0, tip_radius = 6.5 }
+staging = { type = "DedicatedButton", input = "right_flipper" }
+
+[[dispensers]]
+id = "feed"
+number = 1
+exit_position = [492.0, 160.0, 13.5]
+exit_velocity = [0.0, -0.2, 0.0]
+contents = ["standard_steel", "standard_steel", "standard_steel"]
+
+[[mechs]]
+id = "plunger"
+kind = "plunger"
+coil = "plunger_coil"
+switch = "plunger_tip"
+position = [492.0, 50.0, 0.0]
+angle_deg = 90.0
+auto_pull = 0.9
+
+[[mechs]]
+# Softer pop rings for this electromechanical kit. Speed is radial, in m/s.
+id = "bumper_1"
+kind = "bumper"
+kick_speed_m_s = 0.85
+coil = "bumper_1_coil"
+switch = "score01"
+position = [135.0, 608.0, 0.0]
+
+[[mechs]]
+id = "bumper_2"
+kind = "bumper"
+kick_speed_m_s = 0.85
+coil = "bumper_2_coil"
+switch = "score02"
+position = [235.0, 728.0, 0.0]
+
+[[mechs]]
+id = "bumper_3"
+kind = "bumper"
+kick_speed_m_s = 0.85
+coil = "bumper_3_coil"
+switch = "score03"
+position = [335.0, 608.0, 0.0]

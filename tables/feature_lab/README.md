@@ -1,7 +1,7 @@
 # Feature Lab (Subphase 6.4)
 
-A playable showcase table that exercises every restored feature, so that
-the automatic soak (Gate A2) and final acceptance cover them:
+This 584 × 1070 mm table uses the `classic_widebody` cabinet. The
+main playfield and the active backbox showcase five physical features.
 
 * the **Banana flipper** (2.6): the lower-right flipper is a `CurvedBanana`
   (76 mm chord on a 120 mm bend, 36.92 degree arc, positive sweep: the tip
@@ -25,21 +25,22 @@ the automatic soak (Gate A2) and final acceptance cover them:
   `tablegen:backbox.vuk` at the top of the main playfield's VUK lane and
   draining back onto the playfield.
 
-Design notes and choices: `docs/decisions/2026-11-18-6.4.md`.
 
 Only the sources live here; the generated `playfield.glb`,
 `backbox.glb`, `backbox_colliders.glb`, the merged `table.toml` and the
-placeholder art and sounds are build output and are not committed.
+generated art and sounds are build output and are not committed.
 
 | File | What |
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout of the main playfield: cabinet, shooter lane, inlanes, drain funnel, orbit lane, VUK lane, XL area |
 | `backbox_layout.toml` | the backbox: box, vertical flipper, VUK entry, drain, floor wall |
+| `cabinet.toml` | body, mount and playfield preset |
+| `rules-wasm/`, `rules.wasm` | matching WebAssembly rules and rebuild script |
 | `table.toml` | base manifest: switches, coils, flippers (Banana), magnet, dispensers, mechs, ball profiles and the XL restriction, shots, modes, scenes, persist keys |
 | `rules.lua` | rules (integer only): attract, 3-ball game, mode selector and the five modes, game over |
-| `backglass.toml` | placeholder translite, a 128 x 32 DMD and the `[backbox]` scene and camera |
-| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm walls) |
-| `display/*.toml` | display scenes (5.3 placeholders): attract, score, game over, one per mode |
+| `backglass.toml` | robot translite, a 128 × 32 orange DMD and the `[backbox]` scene and camera |
+| `glass.toml` | playfield glass underside, 112 mm (29 mm running rails with a high outer safety fence) |
+| `display/*.toml` | 13 scenes for attract, scoring, modes, awards and record entry |
 | `build.sh` | the one-command build |
 
 ## Build
@@ -57,8 +58,8 @@ runs `pin_tablegen build . --out <out_dir>`: `layout.toml` gives
 backbox VUK keeps its generated exit on layer 4 above the entry hole;
 `pin_tablegen::backbox::aim_backbox_vuk` only sets its eject, which the
 generator leaves unset; see the decisions file). The command then copies the
-rules, backglass, layout, glass and scenes and writes the `pin_assetgen`
-placeholder kit (title "Feature Lab", the table's palette, seed 0).
+rules, backglass, layout, glass, cabinet and scenes and writes the `pin_assetgen`
+illustrated kit (title "Feature Lab", the table's palette, seed 0).
 `build.sh` finally runs `pin_tablegen validate <out_dir>` (ball clearances of
 every declared ball, with the XL ball restricted to its area). The tests
 build the same bundle through the library, `pin_tablegen::backbox::build_from`
@@ -71,21 +72,39 @@ cargo run -p pin_app -- --table target/feature_lab_bundle
 cargo run -p pin_app -- --headless-ticks 10000 --table target/feature_lab_bundle
 ```
 
-## Keys
+## Playing the table
 
-Generic keyboard profile: Left/Right Shift flippers (the right one is the
-Banana), Left Ctrl the backbox flipper (`left_upper`), 1 start, Space or
-Return launch, the action button (`action`) advances the mode selector, T
-tilt.
+Start a free three-ball game with **1**. Press **Space** or **Enter** to
+launch and use **Left Shift** and **Right Shift** for the lower flippers.
+In the menu, press **I** or choose **Rules & pricing** to read the cards
+under the front glass. The left card lists scoring values and the right
+card explains the objectives. Press **Esc** to return to the menu. During
+play, **T** triggers tilt.
+
+Use **Left Ctrl** for the vertical flipper on the backbox mini-playfield.
+Press **A** to cycle through five modes. Shoot the highlighted lane to
+start the selected mode. During record entry, **A** changes your player ID.
 
 ## Mechanics
 
 * **Shooter lane and orbit** (grey-box geometry): the plunger serves every
   ball round the orbit top; the shooter-lane wall runs up to y 930, so a ball
-  on the playfield cannot drop back into the lane.
+  on the playfield cannot drop back into the lane. The divider, VUK roof
+  and the two sides enclosing its blind pocket stand 92 mm tall. Their
+  20 mm gap to the glass stops a 27 mm ball bouncing off the backbox return.
+  The 92 mm orbit deflector at `walls[11]` also keeps airborne returns
+  out of the enclosed pocket beside the left orbit.
+* **Ball returns** use an upper rubber post at (38, 415) to redirect
+  oblique rebounds from the first pop toward the flippers. The left
+  outlane still has a 33 mm opening along the cabinet side. On the right,
+  the sling and its guard sit 14 mm higher up the field, leaving 57.75 mm
+  at the narrow end of the return for two 27 mm balls to pass together.
+* **Apron pickup** spans the full floor behind the drain guides. A multiball
+  rebound over either guide still reaches the trough. The pickup stops short
+  of the plunger channel and the XL chamber has its own raised trough.
 * **Shooter-lane gate** (`layout.toml` walls[16], mech `walls[16]` of kind
   `gate` on coil `lane_gate_coil`, number 11): closes the 70 mm gap
-  between the lane wall's top (470, 930) and the corner wall at (470,
+  between the lane wall's top (540, 930) and the corner wall at (540,
   1000). It is closed (solid) by default and open while its coil is on; the
   rules pulse it for 1.5 s with every plunger pulse, so a plunged ball
   leaves the lane through it (plunges cross it at y 964..981 well within
@@ -95,7 +114,7 @@ tilt.
 * **Flippers**: a straight lower-left flipper and the Banana lower right.
   The Banana's curl sends its shots up the right of the table (mirrored
   cradle headings 96..118 degrees against 77..110 for the straight bat),
-  at the VUK lane; there is therefore only one slingshot, on the left.
+  at the VUK lane. The right sling is offset outward to clear this shot.
 * **Pop bumpers** as on the grey-box.
 * **VUK lane** (x 405..445, right of centre): a ball rolling up it reaches
   the VUK scoop at (425, 622); the rules eject it 0.4 s later into the
@@ -105,7 +124,13 @@ tilt.
   backbox plane plus 0.35 m/s across it; it rises out of the entry channel,
   lands on the vertical flipper (`left_upper`) or the floor, and leaves down
   the sloping floor through the drain (opto `bb_drain`) back onto the
-  playfield above `bumper_2`. It drains on its own without a flip. Safety
+  playfield above `bumper_2`. The 64 mm opening at table x 367–431 mm
+  clears two simultaneous arrivals with 10 mm to spare. The opto is
+  centred at x 399 mm. A fast ball can clear the shelf and travel
+  beyond x 431 mm before it reaches the transfer plane. The adjoining
+  `bb_drain_right` zone catches that flight at z 80 mm and transfers
+  the ball to the playfield with its velocity intact.
+  The mini-playfield drains without a flip. Safety
   transitions (4 -> 0) return a ball that falls back through the entry
   hole (a flipped ball that drops into the entry channel) to the
   playfield, also when it drifts towards the player or the back as it
@@ -176,19 +201,30 @@ Every mode start scores 2 000 and increments the persist key `mode:<id>`.
 `mode:banana_shots`, `mode:backbox_play`, `mode:xl_ball`,
 `mode:magnet_compare`, `mode:glo_ball` (start counts),
 `cmp_release_ms_standard`, `cmp_release_ms_low_rem` (last measured release
-time, ms; 0 until measured).
+time in ms, 0 until measured), `last_bonus`, `player_id` and `replays`.
 
 ## Rules
 
 * START begins a 3-ball game; each ball is served into the shooter lane and
-  launched with the launch button (the plunger's auto-plunger coil).
+  launched with the launch button (the plunger's auto-plunger coil). The
+  button fires the plunger for a new serve or a ball on the plunger tip
+  (`plunger_tip` closed); a press with no ball there does nothing, so it
+  cannot open the lane gate for balls kicked up the right side (Gate A2,
+  #271: a ball held on the magnet kept the bot pressing launch, the open
+  gate let three balls into the lane, and the stack was too heavy for one
+  plunge to clear the gate).
 * Every plunger pulse (the launch button, and the Glo-Ball's automatic
   plunge in `glo_ball`) also pulses `lane_gate_coil` (11) for 1.5 s: the
   shooter-lane gate opens for the plunged ball and is closed the rest of
   the time, so no ball re-enters the lane from the top.
 * A ball ends when the last ball in play has drained through a trough
-  switch (`trough_1`, `trough_2`, `xl_trough`); after the third the game is
-  over and the attract scene returns 4 s later.
+  switch (centre, outlane or XL). The first outlane loss within 5 s of
+  launch saves the ball. Two full orbits earn one extra ball per game.
+* Each scoring award banks 10 bonus points per whole 100. After the final
+  drain the score's tens digit is matched against the clock's last digit.
+  A match increments `replays`. A record enables ACTION to set a two-digit
+  `player_id` during the four seconds before attract resumes. The last
+  bonus is stored as `last_bonus`.
 * Points: bumper 10 (20 in `glo_ball`), sling 10, orbit entry 100, orbit
   top 5 000 when the orbit is made from the bottom (else 500, e.g. every
   plunge), a flipper shot (orbit entry, VUK lane, magnet opto or a bumper
@@ -198,7 +234,7 @@ time, ms; 0 until measured).
   flip that qualify an orbit or a flipper shot count only within the same
   player's ball.
 
-## Autoplay soak self-check
+## Historical autoplay soak self-check (v1)
 
 Release `pin_sim`, `pin_sim soak <bundle> --games 100 --seed 1 --skill
 <skill> --threads 2` (no `--gate`), on the bundle `build.sh` writes:
@@ -225,9 +261,8 @@ is about 120 mm above the pivot, near the top of the VUK's arc.
 The standard median game length (74 s) is inside 60..360 s. Scores do
 **not** rise with skill: the heuristic novice bot plays longer games on this
 table and hits more of everything (VUK lane, backbox, pops); re-weighting
-the points towards flipper shots kept the order (DECISIONS file "6.4 —
-scores by skill (R11e not met)", queue `docs/queue/6.4.md`).
+the points towards flipper shots kept the order (R11e not met).
 The same inversion occurs on the Apex and grey-box tables: its cause is the
 autoplay bot's flip timing in `pin_sim` (a 30 ms flip lead plus a one-sided
 0..jitter delay), fixed in the separate unit fix-2.9-bot-timing; the rules
-are not changed for it (queue `docs/queue/6.4.md`).
+are not changed for it.
