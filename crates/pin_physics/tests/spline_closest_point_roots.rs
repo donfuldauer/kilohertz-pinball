@@ -180,7 +180,7 @@ fn tight_curves_seeded_and_unseeded_agree() {
 
 /// Timing report (release, `--ignored`): unseeded and seeded queries near
 /// the tight curves, where sample intervals may hold several roots. Asserts
-/// nothing on time (PLAN §2.3 rule 5).
+/// nothing on time.
 #[test]
 #[ignore = "timing report; run with --release -- --ignored --nocapture"]
 fn report_tight_curve_query_time() {

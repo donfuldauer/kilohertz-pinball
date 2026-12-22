@@ -1,7 +1,7 @@
 //! Work item vuk-remove-ball: `MechSet::release_ball` drops a VUK's hold on
 //! a ball the caller removed from the solver, so a ball added to the same
 //! slot afterwards is free and is captured only through the normal capture
-//! path (DECISIONS.md "vuk-remove-ball — hold release on ball removal").
+//! path.
 
 #[path = "mech_util.rs"]
 mod util;
@@ -230,5 +230,104 @@ proptest! {
                 }
             }
         }
+    }
+}
+
+/// This guide crosses a solid layer-1 ceiling. A free ball would bounce
+/// downward. The lift constrains only its passenger, until the lip.
+fn tube() -> (Table, BallHandle) {
+    let mut spec = MechSpec::new(MechKind::Vuk, v(0., 0., -0.1324))
+        .with_coil(COIL)
+        .with_switch(SwitchId(SW));
+    spec.params.layer = Some(1);
+    spec.params.radius = Some(23.);
+    spec.params.exit_layer = Some(0);
+    spec.params.exit_offset = Some([0., 0., 150.]);
+    spec.params.eject_speed_m_s = Some(1.2);
+    spec.params.kick_speed_m_s = Some(1.2);
+    let ceiling = (v(0., 0., -0.06), v(0.2, 0.2, 0.002), 1 << 1);
+    let mut t = Table::new(&[spec], world(&[ceiling]), PITCH);
+    let h = t.ball(0.018, 0., v(-0.45, 0., 0.));
+    let b = t.solver.ball_mut(h).unwrap();
+    b.position.z = -0.1324 + radius(STEEL);
+    b.layer = 1;
+    t.tick();
+    assert!(t.closed(SW));
+    assert!(t.get(h).position.x > 0.017);
+    (t, h)
+}
+
+#[test]
+fn early_pulse_completes_seating_then_rises_through_the_guide_once() {
+    let (mut t, h) = tube();
+    t.mechs.fire_coil(COIL, 1);
+    let mut seated = false;
+    let mut above_ceiling = false;
+    let free = t.ball(0.1, 0.1, v(0.2, 0., 0.));
+    for _ in 0..200 {
+        let prev = t.get(h).position;
+        t.tick();
+        let b = t.get(h);
+        assert!(!t.closed(SW));
+        assert!(t.events.as_slice().is_empty(), "spurious guide contact");
+        assert!(b.position.distance(prev) <= 0.0022);
+        if b.layer == 0 {
+            assert!(seated && above_ceiling);
+            assert_eq!(t.mechs.vuk_ball(0), None);
+            assert!((b.position.z - 0.0176).abs() < 1e-6);
+            assert!(t.get(free).position.x > 0.11);
+            t.tick();
+            assert!(t.get(h).position.z > b.position.z + 0.001);
+            return;
+        }
+        assert_eq!(t.mechs.vuk_ball(0), Some(h));
+        if b.position.x == 0. && b.velocity == Vec3::ZERO {
+            seated = true;
+        }
+        if b.position.z > -0.04 {
+            assert!(seated);
+            above_ceiling = true;
+        }
+    }
+    panic!("missed release after a one-tick pulse");
+}
+
+#[test]
+fn clearing_during_seating_or_ascent_does_not_constrain_a_reused_slot() {
+    for ticks in [10, 110] {
+        let (mut t, h) = tube();
+        t.mechs.fire_coil(COIL, 1);
+        for _ in 0..ticks {
+            t.tick();
+        }
+        assert_eq!(t.mechs.vuk_ball(0), Some(h));
+        if ticks == 110 {
+            assert!(t.get(h).velocity.z > 1.);
+        }
+        t.solver.remove_ball(h).unwrap();
+        t.mechs.release_ball(h);
+        assert_eq!(t.ball(AWAY.0, AWAY.1, Vec3::X), h);
+        t.tick();
+        assert!(t.get(h).position.x > AWAY.0 + 0.0009);
+        assert_eq!(t.mechs.vuk_ball(0), None);
+        assert!(!t.closed(SW));
+    }
+}
+
+#[test]
+fn only_coaxial_powered_returns_across_the_surface_use_a_guide() {
+    use pin_core::schema::physics::through_playfield_lift as guided;
+    let up = [0., 0., 0.15];
+    assert!(guided(1, -0.1324, 0.023, 0, up, 1.2));
+    for (from, z, to, offset, speed) in [
+        (0, -0.1324, 0, up, 1.2),
+        (1, -0.1324, 2, up, 1.2),
+        (1, -0.01, 0, up, 1.2),
+        (1, -0.1324, 0, [0., 0., 0.], 1.2),
+        (1, -0.1324, 0, [0., 0., 0.1], 1.2),
+        (1, -0.1324, 0, [0., 0.01, 0.15], 1.2),
+        (1, -0.1324, 0, up, 0.),
+    ] {
+        assert!(!guided(from, z, 0.023, to, offset, speed));
     }
 }

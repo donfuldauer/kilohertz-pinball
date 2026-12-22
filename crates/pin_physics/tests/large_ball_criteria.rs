@@ -1,4 +1,4 @@
-//! Subphase 2.8 verification 1 and 3 (PLAN 2.8): a 79.4 mm ball against a
+//! Subphase 2.8 verification 1 and 3: a 79.4 mm ball against a
 //! 15.88 mm ball conserves momentum to the 2.2 tolerances, and the XL ball
 //! never tunnels through a flipper, up to the fastest bat the coil model
 //! produces.
@@ -201,7 +201,11 @@ fn c3_fastest_bat_does_not_swing_through_the_xl_ball() {
                 let h = xl_ball(&mut rig, start, Vec3::ZERO);
                 rig.flippers.set_energised(flip::LEFT, true);
                 let mut peak_tip = 0.0f32;
-                for _ in 0..80 {
+                // A loaded 1.2 N·m bat can still be below horizontal at
+                // 80 ms with KP-128's rising pull. Follow the ball until
+                // the weak stroke clears the end-angle line, checking
+                // the moving surface throughout.
+                for _ in 0..120 {
                     rig.step();
                     peak_tip = max_f32(
                         peak_tip,
@@ -211,6 +215,11 @@ fn c3_fastest_bat_does_not_swing_through_the_xl_ball() {
                         .flippers
                         .closest_point(0, 0.0, rig.ball(h).position)
                         .unwrap();
+                    let p = rig.ball(h).position;
+                    let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
+                    if (0.0..=flip::BAT_LEN).contains(&p.dot(bat)) {
+                        assert!(p.dot(Vec3::Z.cross(bat)) > 0.0, "XL crossed the moving bat");
+                    }
                     deepest = max_f32(deepest, r - cp.distance);
                     assert!(
                         cp.distance > r - 1.0e-3,

@@ -1,4 +1,4 @@
-//! Independent spec test (Subphase 2.2, gate step 6 / D5): `BallSolver::step`
+//! Independent spec test (Subphase 2.2, gate step 6): `BallSolver::step`
 //! never allocates — with balls in contact, ball–ball impacts, a pulsed magnet,
 //! sensors, a guide, a wireform, a Newton chain and an external-force hook.
 //! A counting global allocator (per thread) observes the hot loop.

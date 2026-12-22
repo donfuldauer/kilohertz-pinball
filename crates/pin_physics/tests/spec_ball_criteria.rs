@@ -1,4 +1,4 @@
-//! Independent spec tests (Subphase 2.2): the five PLAN.md 2.2 verification
+//! Independent spec tests (Subphase 2.2): the five verification
 //! criteria, with the brief's tolerances and parameter sweeps.
 //!
 //! Black-box against the FIXED API of `pin_physics::ball`.

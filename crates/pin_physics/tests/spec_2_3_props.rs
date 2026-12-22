@@ -102,7 +102,7 @@ fn tunnel_case(
 
 #[test]
 fn no_tunnelling_at_15_m_s_tip_speed_head_on() {
-    // Strong coils (3 N·m, the Appendix C maximum, and 8 N·m so the tip
+    // Strong coils (3 N·m, the maximum, and 8 N·m so the tip
     // passes 15 m/s whatever the coil model), fast balls, hits near the tip, flat mount.
     let mut fastest = 0.0f32;
     let (mut cases, mut hits) = (0u32, 0u32);

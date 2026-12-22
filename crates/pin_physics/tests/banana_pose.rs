@@ -41,7 +41,7 @@ use pin_physics::flipper::{BatShape, FlipperSet, FlipperTuning, StraightCapsule}
 use pin_physics::flipper_banana::{ConcaveSide, CurvedBanana};
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 
-// --- tolerances (docs/decisions/2026-11-18-w7pre-banana-pose.md) ---------
+// --- tolerances ---------
 
 /// World bat direction against the configured angle, degrees.
 const TOL_WORLD_DIR_DEG: f64 = 0.01;

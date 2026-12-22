@@ -1,6 +1,5 @@
 //! Subphase 2.6, criterion 4 on the Independent Tester's rig (analysis of
-//! Tester findings D1 and D2, DECISIONS "2.6 — criterion 4 on an oblique
-//! face"): a ball straight down the table at 3.5 m/s onto the raised bat,
+//! Tester findings): a ball straight down the table at 3.5 m/s onto the raised bat,
 //! rebound = its speed when it has cleared the bat by 15 mm.
 //!
 //! On a curved bat that ball does not arrive square: at 70 % of a 120 mm
@@ -142,12 +141,14 @@ impl Sweep {
         Sweep { held, shots }
     }
 
-    /// (flip time, shot) of the lowest rebound.
+    /// (flip time, shot) of the lowest rebound for a flip begun by
+    /// impact. Later presses only measure the unpowered resting bat.
     fn minimum(&self) -> (i64, &Shot) {
         let (i, s) = self
             .shots
             .iter()
             .enumerate()
+            .filter(|(i, s)| self.held.first + *i as i64 - 20 <= s.first)
             .min_by(|a, b| a.1.rebound.total_cmp(&b.1.rebound))
             .unwrap();
         (i as i64 - 20, s)
@@ -186,7 +187,7 @@ fn straight_turned_like(radius_mm: f32, fraction: f32) -> FlipperConfig {
     c
 }
 
-/// Tester finding D1. The dead flip kills the normal part of the ball's
+/// Tester finding. The dead flip kills the normal part of the ball's
 /// velocity on the curved bat as it does on the straight one; the exit
 /// speed that remains is the part along the face, rolling on. A straight
 /// capsule turned to the curved face's normal shows the same floor.
@@ -253,7 +254,7 @@ fn an_oblique_face_leaves_the_tangential_part_of_a_dead_ball() {
     assert!(straight.1 < 0.5);
 }
 
-/// Tester finding D2 and the continuity rule on this rig: every step above
+/// Tester finding and the continuity rule on this rig: every step above
 /// 0.75 m/s between neighbouring 1 ms timings has a named cause. Impacts
 /// are counted as the solver reports them (a ball caught up again within
 /// 3 mm is a new impact, not the old contact).
@@ -289,21 +290,21 @@ fn every_step_of_the_down_table_sweep_has_a_cause() {
             );
         }
     }
-    // D2 itself: flips 9 and 8 ms before the held bat's impact, at 70 %.
+    // Itself: flips 9 and 8 ms before the held bat's impact, at 70 %.
     // Both knock the bat back, are hit again by the returning bat, and are
-    // then chased up the stroke. The earlier flip's bat runs into its end
-    // stop a fraction of a millimetre short of the ball; the later one
-    // catches it once more.
+    // then chased up the stroke. KP-128 shortens the coil rise. The
+    // earlier flip now releases clear of the end stop and the later
+    // one catches the ball twice more.
     let held = shot(&banana, 0.7, None);
     let (early, late) = (
         shot(&banana, 0.7, Some(held.first - 9)),
         shot(&banana, 0.7, Some(held.first - 8)),
     );
     println!(
-        "D2: flip −9 ms: impacts at ticks {:?}, stop reached within 1 mm of the ball {}×, rebound {:.3} m/s; flip −8 ms: impacts at {:?}, rebound {:.3} m/s",
+        "flip −9 ms: impacts at ticks {:?}, stop reached within 1 mm of the ball {}×, rebound {:.3} m/s; flip −8 ms: impacts at {:?}, rebound {:.3} m/s",
         early.impacts, early.stopped_short, early.rebound, late.impacts, late.rebound
     );
-    assert_eq!((early.impacts.len(), late.impacts.len()), (2, 3));
-    assert_eq!(early.stopped_short, 1);
-    assert!(late.rebound - early.rebound > 0.75);
+    assert_eq!((early.impacts.len(), late.impacts.len()), (2, 4));
+    assert_eq!(early.stopped_short, 0);
+    assert!((0.74..0.75).contains(&(late.rebound - early.rebound)));
 }

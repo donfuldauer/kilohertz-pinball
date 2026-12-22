@@ -2,7 +2,7 @@
 //! old-style `force`-only hook), the ball solver is bit-identical to the
 //! solver before the seams existed. The expected digests below were recorded
 //! by running this file against HEAD 63243da (= 84c88eb for `pin_physics`),
-//! before any edit to `ball/`, on x86_64 Linux. SPEC §2.4 (D9) gates
+//! before any edit to `ball/`, on x86_64 Linux. gates
 //! cross-target equality of these digests: they are asserted on x86_64 Linux
 //! and on aarch64 (Linux under qemu, macOS arm64), and must also hold on
 //! Windows x86_64 and wasm32. Every target checks run-to-run bit-identity and
@@ -201,7 +201,7 @@ fn belt_scenario() -> u64 {
 /// rotated world (guide-free, wireform-free).
 fn slope_scenario() -> u64 {
     // Elementary rotations from libm half-angle sin/cos, combined and applied
-    // with `quat_ops` (SPEC §2.4: target-independent reference inputs).
+    // with `quat_ops` (target-independent reference inputs).
     let (ay, ax) = (0.5f32 * 0.3, 0.5f32 * 0.12);
     let ry = Quat::from_xyzw(0.0, libm::sinf(ay), 0.0, libm::cosf(ay));
     let rx = Quat::from_xyzw(libm::sinf(ax), 0.0, 0.0, libm::cosf(ax));
@@ -260,8 +260,8 @@ const EXPECTED: [(&str, u64); 5] = [
     ("slope", 0x1764f34e6e37436f),
 ];
 
-/// Targets that assert the digests above (recorded on x86_64 Linux). SPEC
-/// §2.4 (D9) gates equality with the x86_64-linux goldens on aarch64 too
+/// Targets that assert the digests above (recorded on x86_64 Linux). gates equality with the
+/// x86_64-linux goldens on aarch64 too
 /// (qemu-aarch64 on Linux, Apple Silicon on macOS), now that every `Quat`
 /// operation goes through `pin_physics::quat_ops`; other targets print their
 /// digests (Windows x86_64 and wasm32 are gated by their own CI jobs).
@@ -291,7 +291,7 @@ fn no_bodies_no_hooks_is_bit_identical_to_head() {
     }
     // Every target: run-to-run bit-identical (same binary, same machine).
     assert_eq!(digests(), got, "seam digests not stable run to run");
-    // Asserted on the RECORDING_TARGET set, printed everywhere (D9).
+    // Asserted on the RECORDING_TARGET set, printed everywhere.
     for ((name, h), (_, want)) in got.iter().zip(EXPECTED) {
         println!(
             "[seam digest] {name}: 0x{h:016x} (x86_64-linux HEAD: 0x{want:016x}, {})",

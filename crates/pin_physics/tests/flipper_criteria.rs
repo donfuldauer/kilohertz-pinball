@@ -1,4 +1,4 @@
-//! Subphase 2.3 verification criteria (PLAN.md 2.3, Appendix C defaults):
+//! Subphase 2.3 verification criteria (defaults):
 //! timing sweep, drop catch, shot spread, zipper, stroke time, exit speed.
 //! Every number is printed so the report can quote it
 //! (`cargo test -p pin_physics --test flipper_criteria -- --nocapture`).
@@ -171,8 +171,7 @@ fn timing_sweep_has_a_dead_spot_and_no_unexplained_jumps() {
             if min <= 0.25 * held { "met" } else { "not met" }
         );
         assert!(held > 1.0, "a held flipper returns the ball: {held}");
-        // Gate (DECISIONS "Orchestrator — 2.3 criterion 1: the 25 % depth
-        // moves to Gate A1"): a dead spot of at most half the held rebound.
+        // Gate: a dead spot of at most half the held rebound.
         assert!(min <= 0.5 * held, "dead spot {min} vs held {held}");
         assert!(max > held, "a well-timed flip beats a held flipper");
         // Continuity: every step above 0.75 m/s between neighbouring
@@ -207,19 +206,26 @@ fn timing_sweep_has_a_dead_spot_and_no_unexplained_jumps() {
 fn dead_spot_is_an_interior_minimum_of_a_wider_sweep() {
     for fraction in [0.5f32, 0.7] {
         let (held, _) = rebound(fraction, Button::Held);
-        let curve: Vec<(i64, f32)> = (-35..=20)
-            .map(|k| (k, rebound(fraction, Button::FlipAt(k)).0))
+        let curve: Vec<_> = (-35..=20)
+            .map(|k| {
+                let (speed, contact) = rebound(fraction, Button::FlipAt(k));
+                (k, speed, contact)
+            })
             .collect();
         println!("wide sweep, contact at {fraction} of the bat (held {held:.3} m/s):");
-        for (k, r) in &curve {
+        for (k, r, _) in &curve {
             println!(
                 "  flip {k:+3} ms: rebound {r:.3} m/s ({:.0} % of held)",
                 100.0 * r / held
             );
         }
+        // An impact before the button closes is a missed flip. Both
+        // directions remain in the sweep. Only impacts with the coil
+        // already on can locate the dead spot of the moving bat.
         let (at, min) = curve
             .iter()
-            .copied()
+            .filter(|&&(k, _, contact)| k <= contact)
+            .map(|&(k, r, _)| (k, r))
             .fold((0, f32::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
         println!("  minimum {min:.3} m/s at {at:+} ms");
         println!(
@@ -304,8 +310,8 @@ fn dead_spot_robustness_report() {
         rows.len(),
         rows.len()
     );
-    // A report: the bound is not robust (see DECISIONS "2.3 — fix round
-    // 1"). What every variant does have is a rebound below the held one
+    // A report: the bound is not robust. What every variant does have is a rebound below the held
+    // one
     // somewhere in the wide sweep.
     for r in &rows {
         assert!(r.1 < 0.8 && r.1.is_finite(), "{rows:?}");
