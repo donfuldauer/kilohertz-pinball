@@ -246,14 +246,18 @@ Rules run under the sandbox and budgets below.
 
 ## Rules modules (Wasm)
 
-Both WAT text (`.wat`) and binary rules (`.wasm`) run on the web under
-wasmi and on desktop under wasmtime. For browser play, package the table
-as a single zip of at most 32 MiB. Include the manifest at its root.
+In a table bundle, `meta.script_entry` must end in `.lua` or `.wasm`
+(case-insensitive). Compile WAT source (`.wat`) to a `.wasm` binary before
+packaging. Wasm rules run under wasmi on the web and wasmtime on desktop.
+For browser play, package the table as a single zip of at most 32 MiB.
+Include the manifest at its root.
 The web loader allows 64 MiB total uncompressed, 32 MiB per entry, a
 maximum compression ratio of 100 and up to 10 000 entries.
 
-A `.wasm` or `.wat` module named by `meta.script_entry` is checked before it
-is compiled; a module over any limit is a load error naming the limit.
+The native Wasm backend and the portable loader can also read WAT text.
+Bundle validation still requires a `.wasm` filename for Wasm rules.
+The loader checks the module before compilation. If the module exceeds a
+limit, the load error names that limit.
 
 - **Build guests in release.** Rules must be built in release. The headroom
   figures below were measured on a release and an `opt-level=s` build of a
@@ -266,10 +270,11 @@ is compiled; a module over any limit is a load error naming the limit.
   (`call_indirect` table-index encoding) by default, so both stay enabled.
 - **Compile-cost limits.** Each operator is charged by cost class (weight 1
   for plain operators, 8 for calls, 64 for `call_indirect`, table access, bulk
-  and library operators). Limits: `MAX_OPERATOR_COST` 131 072 (sum of
-  weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29 (per function, the
-  sum of the squares of the weights inside loops), `MAX_NESTING` 512 nested
-  blocks, loops nested at most 32 deep.
+  and library operators). The limits are `MAX_OPERATOR_COST` 131 072 (sum of
+  weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29, `MAX_NESTING` 512
+  nested blocks and loops nested at most 32 deep. To compute loop work,
+  sum the weights of all operators inside loops in each function, square
+  each function's total and add the squares across the module.
 - **Other size limits.** Binary at most 1 MiB; WAT text at most 4 MiB; at most
   2 048 functions; function body at most 256 KiB; locals 1 024 per function and
   65 536 in all; operators 65 536 per function; 4 096 blocks, loops and ifs in
