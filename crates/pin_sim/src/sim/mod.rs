@@ -590,7 +590,8 @@ impl Simulation {
 
     /// Overwrites the full state of ball `h` (position, orientation,
     /// velocities, profile, layer). Returns `false` for a stale handle or an
-    /// invalid state (non-finite, unknown profile, layer above 7).
+    /// invalid state (non-finite, zero-length orientation, unknown profile,
+    /// layer above 7).
     pub fn set_ball_state(&mut self, h: BallHandle, state: &BallState) -> bool {
         match self.physics_handle(h) {
             Some(ph) => {
