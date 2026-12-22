@@ -14,28 +14,6 @@
 //! The MSAA count of a preset may be one the adapter lacks;
 //! [`QualitySettings::resolved`] applies the fallback of
 //! [`AaCapabilities::resolve`] with its reason ([`ResolvedQuality`]).
-//!
-//! # Saved form (`config.toml`)
-//!
-//! A preset is saved as its lowercase name ([`RenderQuality::config_name`]):
-//! `render_quality = "minimum"` .. `"ultra"`; the values `"low"`, `"medium"`
-//! and `"high"` written before the presets were extended load as the presets
-//! of the same names. `Custom` is a table of integers, booleans and names
-//! (no floating-point value), inline or as a `[render_quality]` section:
-//!
-//! ```toml
-//! render_quality = { preset = "custom", render_scale_percent = 70, upscaler = "edge_adaptive",
-//!   sharpness_percent = 25, aa = "post_aa", shadows = "pcf3x3", shadow_map_size = 1024,
-//!   contact_shadows = true, bloom = true, bloom_levels = 4, motion_blur = true,
-//!   motion_blur_samples = 8, probe_captures = true, ray_query = false, texture_cap = 2048,
-//!   display_cap = 512, anisotropy = 1, trail_max_length_ms = 1000 }
-//! ```
-//!
-//! A missing key takes the [`Medium`](RenderQuality::Medium) value, an out of
-//! range number is clamped by [`QualitySettings::sanitized`], and a bare
-//! `"custom"` loads the Medium settings as `Custom`. An unknown preset name,
-//! an unknown name inside the table or a value of the wrong type is an error,
-//! so the configuration loader drops that one key with a warning.
 
 use super::{
     AaCapabilities, AaMode, AaResolution, PostConfig, UpscaleConfig, render_scale_percent,
@@ -43,7 +21,29 @@ use super::{
 use crate::pbr::{ShadowFilter, ShadowSettings, snap_anisotropy};
 
 /// A complete scene budget: one of five named presets in increasing order,
-/// or custom settings. Saved as described in the [module docs](self).
+/// or custom settings.
+///
+/// # Saved form (`config.toml`)
+///
+/// A preset is saved as its lowercase name ([`RenderQuality::config_name`]):
+/// `render_quality = "minimum"` .. `"ultra"`; the values `"low"`, `"medium"`
+/// and `"high"` written before the presets were extended load as the presets
+/// of the same names. `Custom` is a table of integers, booleans and names
+/// (no floating-point value), inline or as a `[render_quality]` section:
+///
+/// ```toml
+/// render_quality = { preset = "custom", render_scale_percent = 70, upscaler = "edge_adaptive",
+///   sharpness_percent = 25, aa = "post_aa", shadows = "pcf3x3", shadow_map_size = 1024,
+///   contact_shadows = true, bloom = true, bloom_levels = 4, motion_blur = true,
+///   motion_blur_samples = 8, probe_captures = true, ray_query = false, texture_cap = 2048,
+///   display_cap = 512, anisotropy = 1, trail_max_length_ms = 1000 }
+/// ```
+///
+/// A missing key takes the [`Medium`](RenderQuality::Medium) value, an out of
+/// range number is clamped by [`QualitySettings::sanitized`], and a bare
+/// `"custom"` loads the Medium settings as `Custom`. An unknown preset name,
+/// an unknown name inside the table or a value of the wrong type is an error,
+/// so the configuration loader drops that one key with a warning.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum RenderQuality {
     /// The integrated-GPU floor: the scene shades at 70 % of the output
@@ -540,7 +540,7 @@ mod saved {
 
     impl Serialize for RenderQuality {
         /// A named preset as its [`config_name`](RenderQuality::config_name);
-        /// `Custom` as the integer table of the [module docs](super) (of
+        /// `Custom` as the integer table described on [`RenderQuality`] (of
         /// its sanitised settings).
         fn serialize<S: Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
             let RenderQuality::Custom(s) = *self else {
@@ -630,7 +630,7 @@ mod saved {
     }
 
     impl<'de> Deserialize<'de> for RenderQuality {
-        /// A saved name or a `Custom` table (see the [module docs](super)).
+        /// A saved name or a `Custom` table (see [`RenderQuality`]).
         fn deserialize<D: Deserializer<'de>>(de: D) -> Result<RenderQuality, D::Error> {
             de.deserialize_any(QualityVisitor)
         }
