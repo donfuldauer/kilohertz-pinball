@@ -115,6 +115,8 @@ impl Vfs {
             && let Some(dir) = wrapper_folder(index.names())
         {
             index.strip_prefix(&dir);
+            // `__MACOSX/` counts only at the root, which has just moved.
+            index.retain(|name| !is_os_junk(name));
         }
         Ok(Vfs {
             backend: Backend::Zip(index),
