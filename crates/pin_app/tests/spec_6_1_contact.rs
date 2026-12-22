@@ -336,7 +336,7 @@ fn physics_contact_magnet_eddy_and_opto() {
     both.extend(opto.clone());
     contact_all(&both, "magnet sensors");
     // Physically: the eddy sensor does not see the ceramic Powerball, the
-    // opto does (DECISIONS D12; the Powerball Mania detector).
+    // opto does (the Powerball Mania detector).
     let (e, o) = (eddy[0].clone(), opto[0].clone());
     big_stack(move || {
         let mut sim = game();
@@ -499,7 +499,7 @@ fn every_playfield_switch_closes_by_physics_contact() {
 }
 
 // ---------------------------------------------------------------------------
-// Zipper (PLAN 2.3 criterion on this table)
+// Zipper (criterion on this table)
 // ---------------------------------------------------------------------------
 
 /// A scratch copy of the bundle whose rules hold both lower flippers'
@@ -647,7 +647,7 @@ fn zipper_sims() -> (Simulation, Simulation) {
     (open, shut)
 }
 
-/// The PLAN 2.3 Zipper numbers on this table: 48 mm open tip gap, 12 mm
+/// The Zipper numbers on this table: 48 mm open tip gap, 12 mm
 /// inward slide each (so 24 mm closed).
 #[test]
 fn zipper_declared_numbers_are_48mm_gap_and_12mm_slide() {

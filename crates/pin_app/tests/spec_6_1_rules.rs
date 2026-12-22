@@ -575,7 +575,13 @@ fn e_powerball_plunge_starts_mania_steel_does_not() {
         clear_table(&mut sim);
         sim.advance(50);
         assert_eq!(multiplier(&mut sim), 1);
+        // A clean plunge through the detector qualifies the first drain
+        // for the five-second save. The replacement is still ball one.
         next_ball(&mut sim);
+        assert_eq!(persist(&sim, "ball"), 1);
+        assert_eq!(snapshot_profiles(&sim), vec!["standard_steel".to_owned()]);
+        next_ball(&mut sim);
+        assert_eq!(persist(&sim, "ball"), 2);
         // Ball 2: the Powerball.
         assert_eq!(snapshot_profiles(&sim), vec![POWERBALL.to_owned()]);
         let eddy = hits(&sim, MAGNET_EDDY);
@@ -1030,7 +1036,12 @@ fn injected_situation_table() {
             ("ramp made", none, RAMP_MADE.into(), 10_000),
             ("drop", none, drop(0), 750),
             ("scoop", none, scoop(), 5_000),
-            ("inlane", none, LEFT_INLANE.into(), 100),
+            (
+                "inlane plus fixed return",
+                none,
+                LEFT_INLANE.into(),
+                100 + 5_000,
+            ),
             ("lane, no plunge", none, top_lanes()[0].clone(), 1_000),
             ("bumper in mania", mania, bumper(), 200),
             ("ramp in mania", mania, RAMP_MADE.into(), 20_000),

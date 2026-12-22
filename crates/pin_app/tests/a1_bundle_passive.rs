@@ -1,5 +1,5 @@
 //! Gate A1 on the grey-box bundle: "Energy never increases in any passive
-//! scene" (PLAN Gate A1), measured on the real grey-box bundle loaded into
+//! scene", measured on the real grey-box bundle loaded into
 //! the headless [`Simulation`], not on a physics rig.
 //!
 //! Scenes (cabinet inputs idle, no coil fired by the test; the rules script
@@ -11,7 +11,7 @@
 //!   face of `sling_left` at rest (its coil is not fired) and at the
 //!   shooter-lane wall;
 //! * (c) two balls colliding (one moving into one at rest, and head on);
-//! * a deterministic `proptest` sweep (fixed ChaCha seed, D9) of rest and
+//! * a deterministic `proptest` sweep (fixed ChaCha seed) of rest and
 //!   moving starts over the open playfield.
 //!
 //! Each scene runs 5 simulated seconds (or until a ball leaves the table,
@@ -50,10 +50,9 @@
 //! Ticks where a captive is at rest or moves away from every free ball near
 //! it are compared: a ball touching or chasing a receding
 //! captive must not gain energy (the receding-captive gravity defect, fixed
-//! in pin_physics, see DECISIONS "a1fix-A-resolved — receding-captive
-//! gravity defect fixed").
+//! in pin_physics).
 //!
-//! Simulated time only (rule 5); deterministic (D9).
+//! Simulated time only (rule 5); deterministic.
 
 mod support;
 
@@ -165,7 +164,7 @@ fn rounding_bound(b: &BallState, g: [f64; 3], m: f64, i: f64, r: f64) -> f64 {
 /// Whether a Newton captive ball can do work on a free ball during the
 /// coming tick (`dt` seconds), from the state at the start of the tick.
 ///
-/// Rule (documented in DECISIONS "a1fix-A-resolved"): with `n` the unit
+/// Rule (documented): with `n` the unit
 /// vector from the captive centre `qc` to the free ball centre `pb`, the
 /// captive approaches the ball when both
 ///
@@ -547,7 +546,7 @@ fn two_colliding_balls_never_gain_energy() {
     });
 }
 
-/// Deterministic property sweep (fixed ChaCha seed, D9): a ball starting
+/// Deterministic property sweep (fixed ChaCha seed): a ball starting
 /// anywhere in the open middle of the playfield (x 120..360, y 360..660 mm,
 /// clear of the drop target and the Newton ball)
 /// with a velocity of up to 3 m/s in any direction never gains energy.

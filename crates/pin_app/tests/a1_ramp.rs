@@ -257,3 +257,43 @@ fn ramp_is_made_across_a_band_of_the_entry_lane() {
         assert!(width >= 10.0, "made band {made:?}");
     });
 }
+
+/// Regression for the deck_exit drop seen in KP-027, Standard game 20.
+/// The same guide must deflect ordinary balls below the lip without
+/// displacing an airborne ball when the latter enters its layer.
+#[test]
+fn discharge_guide_clears_the_upper_deck_and_contains_lower_play() {
+    on_big_stack(|| {
+        let mut s = load();
+        // Tick 55287, immediately before the layer 1 -> 0 transition.
+        let h = s
+            .spawn_ball_on_layer(
+                "standard_steel",
+                1,
+                [0.443_656_62, 0.858_372_5, 0.063_459_84],
+                [0.218_335_87, -0.511_469_54, -0.023_131_814],
+            )
+            .unwrap();
+        s.advance(1);
+        let mut previous = s.ball(h).unwrap();
+        assert_eq!(previous.layer, 0);
+        for _ in 0..10 {
+            s.advance(1);
+            let next = s.ball(h).unwrap();
+            let dy = next.position_m[1] - previous.position_m[1];
+            assert!((-0.0006..-0.0004).contains(&dy), "deck discharge dy={dy}");
+            assert!(next.position_m[2] < previous.position_m[2]);
+            previous = next;
+        }
+
+        // Strike the same guide's midpoint along its normal on layer 0.
+        let mut s = load();
+        let h = s
+            .spawn_ball("standard_steel", mm3(447.4, 870.71), [1.06, -1.696, 0.0])
+            .unwrap();
+        s.advance(6);
+        let b = s.ball(h).unwrap();
+        assert_eq!(b.layer, 0);
+        assert!(b.velocity_m_s[0] < 0.0 && b.velocity_m_s[1] > 0.0);
+    });
+}

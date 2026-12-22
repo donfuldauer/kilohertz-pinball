@@ -1,5 +1,5 @@
 //! Shared helpers of the Feature Lab (6.4) tests: the bundle (built once
-//! per test binary through `pin_tablegen::backbox::build_from`, the
+//! per test binary through `pin_tablegen::backbox::build_from_hd`, the
 //! implementation `tables/feature_lab/build.sh` runs as `pin_tablegen
 //! build`), scratch directories, a big-stack thread, persist-key lookup and
 //! small state-injection helpers.
@@ -11,7 +11,7 @@
 pub mod build {
     #[allow(unused_imports)]
     pub use pin_tablegen::backbox::{
-        VUK_LATERAL_M_S, VUK_RISE_M_S, build_from, parse_hex, vuk_eject,
+        VUK_LATERAL_M_S, VUK_RISE_M_S, build_from_hd as build_from, parse_hex, vuk_eject,
     };
     use std::path::{Path, PathBuf};
 
@@ -299,4 +299,13 @@ pub fn outside(bounds: ([f32; 3], [f32; 3]), p: [f32; 3]) -> bool {
 /// on a face share points and count as overlapping.
 pub fn boxes_touch_or_overlap(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3])) -> bool {
     (0..3).all(|k| a.0[k] <= b.1[k] && b.0[k] <= a.1[k])
+}
+
+/// Standard balls drain through the centre funnel or one of the two
+/// outlane holes. A hit in the restricted XL gallery never counts.
+pub fn main_drains(s: &Simulation) -> u64 {
+    ["trough_1", "trough_2", "outlane_left", "outlane_right"]
+        .iter()
+        .map(|id| u64::from(s.switch_hits(id).unwrap()))
+        .sum()
 }

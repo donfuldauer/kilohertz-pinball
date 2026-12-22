@@ -306,7 +306,7 @@ fn flippers_shooter_lane_and_plunger_close_their_switches() {
         for (button, flipper, eos) in [
             ("left_flipper", "lower_left", "lower_left_eos"),
             ("right_flipper", "lower_right", "lower_right_eos"),
-            ("right_upper", "upper_right", "upper_right_eos"),
+            ("right_flipper", "upper_right", "upper_right_eos"),
         ] {
             let before = s.switch_hits(eos).unwrap();
             s.set_switch(button, true).unwrap();
@@ -370,6 +370,148 @@ fn an_unflipped_plunge_does_not_go_down_an_outlane() {
                 );
                 healthy(&s);
             }
+        }
+    });
+}
+
+/// A lofted ball can land behind the 35 mm drain funnel. Sweep the
+/// cabinet edge beneath the apron, including the pockets reached by
+/// both balls in the airborne regression cases.
+#[test]
+fn apron_catches_balls_behind_both_drain_guides() {
+    on_big_stack(|| {
+        let mut sim = load();
+        sim.advance(100);
+        for x in (0..=443)
+            .map(|i| i as f32 + 13.5)
+            .chain([137., 326.68, 398.68])
+        {
+            let t = run_trial(
+                &mut sim,
+                0,
+                mm(x, 13.5),
+                [0.; 3],
+                2,
+                &["trough_1", "trough_2"],
+            );
+            assert_eq!(t.drained, 1, "ball behind the guide at {x}");
+            assert!(t.gained.iter().any(|&n| n > 0), "no switch at {x}");
+            sim.advance(50); // Allow the trough switch to reopen.
+        }
+        let t = run_trial(
+            &mut sim,
+            0,
+            mm(483.5, 13.5),
+            [0.; 3],
+            2,
+            &["trough_1", "trough_2"],
+        );
+        assert_eq!(t.drained, 0, "shooter lane remains outside the pickup");
+        healthy(&sim);
+    });
+}
+
+/// Launch the high cross-field shot seen in Expert game 83. A ball
+/// flying 67 mm above the floor must rebound from the screen and return
+/// to the playfield, not fall outside the curved orbit.
+#[test]
+fn airborne_cross_shot_returns_from_the_upper_corner() {
+    on_big_stack(|| {
+        let mut sim = load();
+        sim.advance(100);
+        let t = run_trial(
+            &mut sim,
+            0,
+            [0.14942, 0.92502, 0.06744],
+            [-1.632, 5.45, 0.05],
+            5000,
+            &[],
+        );
+        assert!(t.path.iter().any(|b| b.position_m[1] > 1.0));
+        assert!(
+            t.path
+                .iter()
+                .all(|b| b.position_m[0] > 0.03 || b.position_m[1] < 0.88)
+        );
+        assert!(t.path.iter().any(|b| b.position_m[1] < 0.7));
+        healthy(&sim);
+    });
+}
+
+/// A loft across the shooter divider could land behind the plunger tip.
+/// Reproduce Expert 435, Standard 345 and Novice 600 during multiball.
+#[test]
+fn lofted_multiball_cannot_land_behind_the_shooter_tip() {
+    on_big_stack(|| {
+        for (start, v) in [
+            ([0.44048, 0.09744, 0.08658], [1.744, -1., -0.48]),
+            ([0.44272, 0.22747, 0.07698], [0.552, -1.04, -0.52]),
+            ([0.44072, 0.21463, 0.07229], [0.532, -0.94, -0.78]),
+        ] {
+            let mut sim = load();
+            sim.advance(10);
+            start_game(&mut sim);
+            let h = sim.spawn_ball("uv_globall", start, v).unwrap();
+            for _ in 0..500 {
+                sim.advance(1);
+                let Some(b) = sim.ball(h) else { break };
+                assert!(b.position_m[0] < 0.470, "crossed shooter divider: {b:?}");
+            }
+            healthy(&sim);
+        }
+    });
+}
+
+/// A slow return through the launch opening must reach the tip and
+/// relaunch normally without ever touching either under-apron pickup.
+#[test]
+fn returning_ball_can_be_plunged_again() {
+    on_big_stack(|| {
+        let mut sim = load();
+        sim.advance(10);
+        start_game(&mut sim);
+        let h = only_ball(&sim);
+        let mut ball = sim.ball(h).unwrap();
+        ball.position_m = mm(492., 915.);
+        ball.velocity_m_s = [0., -0.5, 0.];
+        assert!(sim.set_ball_state(h, &ball));
+        sim.advance(4000);
+        assert_eq!(sim.switch_closed("plunger_tip"), Some(true));
+        let before = sim.switch_hits("shooter_lane").unwrap();
+        press(&mut sim, "launch", 400);
+        sim.advance(600);
+        assert!(sim.switch_hits("shooter_lane").unwrap() > before);
+        assert!(sim.ball(h).unwrap().position_m[1] > 0.5);
+        assert_eq!(sim.counters().balls_drained, 0);
+        healthy(&sim);
+    });
+}
+
+/// Two lofts onto the outside of the orbit's inner rail used to drop
+/// behind its filler into a closed pocket at (74.63, 687.12) mm.
+#[test]
+fn airborne_orbit_approaches_clear_the_inner_filler() {
+    on_big_stack(|| {
+        for (p, v, spin) in [
+            (
+                [0.043212645, 0.57267356, 0.1046761],
+                [0.32183054, 0.99199075, -0.11142762],
+                [-1.8012924, -57.400845, 80.891525],
+            ),
+            (
+                [0.063694924, 0.6037332, 0.055687226],
+                [0.31360427, 0.70520675, -0.8444103],
+                [-5.604784, -52.189705, 65.2179],
+            ),
+        ] {
+            let mut sim = load();
+            let h = sim.spawn_ball("uv_globall", p, v).unwrap();
+            let mut ball = sim.ball(h).unwrap();
+            ball.angular_velocity_rad_s = spin;
+            assert!(sim.set_ball_state(h, &ball));
+            sim.advance(1000);
+            assert!(sim.ball(h).unwrap().position_m[1] < 0.615);
+            healthy(&sim);
         }
     });
 }

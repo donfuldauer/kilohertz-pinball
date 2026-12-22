@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Tables and bundles
 // ---------------------------------------------------------------------------
 
-/// The three tables with Wasm ports (PLAN 6.3).
+/// The three tables with Wasm ports.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Table {
     /// `tables/apex_circuit`.
@@ -219,16 +219,17 @@ fn build_generated(src: &Path, out: &Path) {
         seed: 0,
     };
     generate_kit(&meta, out).expect("placeholder kit");
+    pin_assetgen::media::write_scene_media(&base, out).expect("display media");
 }
 
 fn build_lua_bundle(t: Table, out: &Path) {
     match t {
         Table::Apex | Table::SkyDeck => build_generated(&t.src(), out),
         Table::FeatureLab => {
-            // The Feature Lab build (`pin_tablegen::backbox::build_from`, the
+            // The Feature Lab build (`pin_tablegen::backbox::build_from_hd`, the
             // implementation `tables/feature_lab/build.sh` runs as
             // `pin_tablegen build`).
-            pin_tablegen::backbox::build_from(&t.src(), out)
+            pin_tablegen::backbox::build_from_hd(&t.src(), out)
                 .unwrap_or_else(|e| panic!("feature_lab build: {e}"));
         }
     }
@@ -986,5 +987,5 @@ pub fn run_parity(t: Table, seed: u64, game: &Game) -> ParityReport {
     }
 }
 
-/// The sim seeds every parity game runs with (≥ 3, PLAN 6.3 brief item 3).
+/// The sim seeds every parity game runs with (≥ 3, brief item 3).
 pub const SEEDS: [u64; 3] = [pin_sim::DEFAULT_SEED, 1, 0x5eed_63c0_ffee];

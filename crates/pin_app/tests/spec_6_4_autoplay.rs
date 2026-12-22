@@ -68,6 +68,10 @@ fn play(info: &TableInfo, skill: SkillLevel, game: u32) -> Game {
     let mut idle = 0u64;
     let mut ball = pv(&sim, "ball");
     let initial_sel = pv(&sim, "mode_sel");
+    let extra = sim
+        .ids()
+        .get(pin_assets::IdKind::Scene, "scene_extra")
+        .expect("extra-ball scene");
     let mut pending: Option<(i64, u64)> = None;
     let mut ball_starts = Vec::new();
     let mut at_cap = true;
@@ -76,7 +80,14 @@ fn play(info: &TableInfo, skill: SkillLevel, game: u32) -> Game {
         sim.advance(1);
         mon.observe(&sim);
         let b = pv(&sim, "ball");
-        if b != ball {
+        // A two-orbit award serves another ball under the same ball
+        // number. The extra-ball scene is independent of mode_sel.
+        let extra_serve = sim.display_scenes().iter().any(|id| id.0 == extra);
+        if extra_serve {
+            assert_eq!(ball, b, "extra ball must not consume the next ball");
+            assert_ne!(b, 0);
+        }
+        if b != ball || extra_serve {
             if b != 0 {
                 pending = Some((b, sim.tick()));
             }

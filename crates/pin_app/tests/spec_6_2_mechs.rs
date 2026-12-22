@@ -131,7 +131,7 @@ fn c4_drop_bank_completes() {
 // ---------------------------------------------------------------------------
 
 /// A ball rolled into each sling's band closes its switch and is kicked
-/// out along the kick direction (>= 1.5 m/s, the Appendix C sling window
+/// out along the kick direction (>= 1.5 m/s, the sling window
 /// minimum).
 #[test]
 fn c4_slings_by_contact() {

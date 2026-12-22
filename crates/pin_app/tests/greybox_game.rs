@@ -11,7 +11,7 @@
 //! * The rules' display scenes (attract, score, Powerball, game over), read
 //!   from the script's command queue (the sim does not expose them).
 //! * A recorded input replay of a game reaches the same `state_hash` 10 out
-//!   of 10 times (D9), and the scripted game is reproducible.
+//!   of 10 times, and the scripted game is reproducible.
 
 mod support;
 
@@ -486,7 +486,7 @@ fn scripted_three_ball_game() {
     eprintln!("game score {score}, state hash {hash:016x}");
     assert!(score > 0);
     assert_eq!(score, expected, "score = rules' points for the switch hits");
-    // Reproducible (D9): the same injected game, the same result.
+    // Reproducible: the same injected game, the same result.
     let again = on_big_stack(scripted_game);
     assert_eq!(again, (score, expected, hash));
 }
@@ -569,7 +569,7 @@ fn rules_show_attract_score_powerball_and_game_over_scenes() {
     assert!(!b.is_faulted());
 }
 
-// --- Recorded input replay (D9) -----------------------------------------------
+// --- Recorded input replay -----------------------------------------------
 
 /// The inputs of tick `t` of a played game: start, launches, flippers.
 fn played_inputs(t: u64, out: &mut Vec<InputEvent>) {
