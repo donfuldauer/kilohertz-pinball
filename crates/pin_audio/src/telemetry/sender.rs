@@ -165,11 +165,16 @@ impl TelemetrySender {
     /// failed send (e.g. no listener on loopback) is counted in
     /// [`send_errors`](Self::send_errors) and skipped.
     pub fn pump(&mut self) -> usize {
+        self.pump_with(|_, _| {})
+    }
+
+    fn pump_with(&mut self, mut before_send: impl FnMut(&Datagram, &TelemetryReceiver)) -> usize {
         let limit = self.rx.rx.capacity();
         let mut n = 0;
         while n < limit
             && let Some(d) = self.rx.pop()
         {
+            before_send(&d, &self.rx);
             match self.socket.send_to(d.as_bytes(), self.dest) {
                 Ok(_) => self.sent += 1,
                 Err(_) => self.errors += 1,
@@ -210,17 +215,52 @@ impl TelemetrySender {
     /// pushing cannot delay shutdown. A datagram can
     /// therefore leave up to `poll` after the sim pushed it: use
     /// `poll ≤ 1 ms` (one tick) in the app.
-    pub fn spawn(mut self, poll: Duration) -> io::Result<TelemetrySenderHandle> {
+    pub fn spawn(self, poll: Duration) -> io::Result<TelemetrySenderHandle> {
+        self.spawn_pumping(poll, |sender, _| sender.pump())
+    }
+
+    /// Like [`Self::spawn`], also observe each datagram on the sender thread
+    /// before its UDP send attempt, regardless of network success. An empty
+    /// pass reports `None`. Each observation includes the cumulative number
+    /// dropped by the producer, so even loss followed by silence is visible.
+    ///
+    /// The tap must be nonblocking. Hand off work to a bounded queue and
+    /// keep device I/O and joins elsewhere. The sender drops the tap before
+    /// its final UDP-only drain.
+    pub fn spawn_with_tap(
+        self,
+        poll: Duration,
+        mut tap: impl FnMut(Option<&Datagram>, u64) + Send + 'static,
+    ) -> io::Result<TelemetrySenderHandle> {
+        self.spawn_pumping(poll, move |sender, stop| {
+            let count = sender.pump_with(|packet, rx| {
+                if !stop.load(Ordering::Acquire) {
+                    tap(Some(packet), rx.dropped());
+                }
+            });
+            if count == 0 && !stop.load(Ordering::Acquire) {
+                tap(None, sender.dropped());
+            }
+            count
+        })
+    }
+
+    fn spawn_pumping(
+        mut self,
+        poll: Duration,
+        mut pump: impl FnMut(&mut Self, &AtomicBool) -> usize + Send + 'static,
+    ) -> io::Result<TelemetrySenderHandle> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("pin-telemetry".into())
             .spawn(move || {
                 while !flag.load(Ordering::Acquire) {
-                    if self.pump() == 0 {
+                    if pump(&mut self, &flag) == 0 {
                         std::thread::park_timeout(poll);
                     }
                 }
+                drop(pump);
                 self.pump();
                 self
             })?;
@@ -262,6 +302,68 @@ impl Drop for TelemetrySenderHandle {
 mod tests {
     use super::super::{TelemetryEncoder, TelemetryState, decode_datagram};
     use super::*;
+
+    /// #542 W1. The tap releases its captures *before* the bounded UDP-only
+    /// drain. Only that drain can send a packet queued by the tap's Drop.
+    #[test]
+    fn tap_closes_before_final_udp_drain() {
+        struct OnClose(TelemetryTx, Datagram);
+        impl Drop for OnClose {
+            fn drop(&mut self) {
+                assert!(self.0.push(&self.1));
+            }
+        }
+
+        let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+        listener
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (tx, rx) = telemetry_channel_unclamped(1);
+        let mut batch = DatagramBatch::new();
+        TelemetryEncoder::new().encode_tick(1, &TelemetryState::new(), &[], &mut batch);
+        let close = OnClose(tx, batch.datagrams()[0]);
+        let sender = TelemetrySender::new(rx, listener.local_addr().unwrap()).unwrap();
+        let handle = sender
+            .spawn_with_tap(Duration::from_millis(1), move |packet, lost| {
+                assert!(packet.is_none(), "observed the final UDP drain");
+                assert_eq!(lost, close.0.dropped());
+            })
+            .unwrap();
+        let sender = handle.stop().unwrap();
+        assert_eq!(
+            (sender.sent(), sender.send_errors(), sender.dropped()),
+            (1, 0, 0)
+        );
+        let mut buf = [0; 2048];
+        let n = listener.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], batch.datagrams()[0].as_bytes());
+    }
+
+    /// #542 W1. An incompatible address family fails each UDP send.
+    /// The tap still sees both the dequeued packet and subsequent idle loss.
+    #[test]
+    fn tap_observes_loss_on_failed_send_and_idle() {
+        let (mut tx, rx) = telemetry_channel_unclamped(1);
+        let mut batch = DatagramBatch::new();
+        TelemetryEncoder::new().encode_tick(1, &TelemetryState::new(), &[], &mut batch);
+        assert!(!tx.push_batch(&batch));
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sender = TelemetrySender::with_socket(rx, socket, "[::1]:9".parse().unwrap());
+        let (events, seen) = std::sync::mpsc::channel();
+        let handle = sender
+            .spawn_with_tap(Duration::from_millis(1), move |packet, lost| {
+                events.send((packet.is_some(), lost)).unwrap();
+            })
+            .unwrap();
+        let guard = Duration::from_secs(5);
+        assert_eq!(seen.recv_timeout(guard).unwrap(), (true, 4));
+        assert_eq!(seen.recv_timeout(guard).unwrap(), (false, 4));
+        let sender = handle.stop().unwrap();
+        assert_eq!(
+            (sender.sent(), sender.send_errors(), sender.dropped()),
+            (0, 1, 4)
+        );
+    }
 
     #[test]
     fn ring_drops_and_sender_sends() {
