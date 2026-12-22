@@ -187,13 +187,16 @@ impl Parser<'_> {
         }
         let id = id.ok_or_else(|| self.err("id", None, "missing required key"))?;
         let name = name.ok_or_else(|| self.err("name", None, "missing required key"))?;
-        // A raw axis drives either an analog binding or a button, not both.
-        for (raw, input) in &buttons {
+        // A raw axis drives either an analog binding or a button (cabinet or nudge),
+        // not both.
+        let bound = buttons.iter().map(|(r, i)| (r, "buttons", i.name()));
+        let nudged = nudge_buttons.iter().map(|(r, d)| (r, "nudge", d.name()));
+        for (raw, section, name) in bound.chain(nudged) {
             if let RawInput::Axis(a) = raw
                 && axes.iter().any(|b: &AxisBinding| b.raw == *a)
             {
                 return Err(self.err(
-                    &format!("buttons.{}", input.name()),
+                    &format!("{section}.{name}"),
                     None,
                     format!("raw axis {raw} is also bound in [[axes]]"),
                 ));
