@@ -1,5 +1,5 @@
 //! Independent spec test: `SimLoop::run_ticks` never allocates (Subphase 1.4 criterion 4,
-//! gate step 6, D5). A counting global allocator with a thread-local counter wraps the
+//! gate step 6). A counting global allocator with a thread-local counter wraps the
 //! system allocator; only allocations made on the calling thread during `run_ticks` count.
 
 use pin_app::orchestrator::{IdleSim, SimLoop};

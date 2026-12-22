@@ -1,5 +1,5 @@
 //! KP-006 (#86) spec tests (Independent Tester): the `[telemetry]` and `[dof]`
-//! keys of `config.toml` (SPEC §4 3.4 UDP telemetry, SPEC §4 3.5 DOF bridge).
+//! keys of `config.toml` (UDP telemetry, DOF bridge).
 
 use pin_app::ui::{AppConfig, ConfigWarning};
 use proptest::prelude::*;

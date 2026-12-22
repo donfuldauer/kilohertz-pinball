@@ -1,4 +1,4 @@
-//! KP-004 (#84) black-box tests, REQ-VIEW-006 (SPEC section 7.1), acceptance 2:
+//! KP-004 (#84) black-box tests, acceptance 2:
 //! "Opening the menu releases a held flipper in the same tick (through
 //! HeldInputs)": the release carries the Esc event's own timestamp. While open
 //! no cabinet input reaches the sim and presses navigate the menu.
@@ -15,10 +15,10 @@ use sdl3::joystick::JoystickId;
 use sdl3::keyboard::Scancode;
 use support::{Rig, key};
 
-/// REQ-VIEW-006 acceptance 2: left flipper held, Esc at B: the ring holds the
+/// Left flipper held, Esc at B: the ring holds the
 /// press (A) then `button(B, LeftFlipper, false)`, same timestamp as Esc.
 #[test]
-fn req_view_006_acc2_left_flipper_released_with_esc_timestamp() {
+fn acc2_left_flipper_released_with_esc_timestamp() {
     let mut r = Rig::new("heldleft", true);
     r.send(key(true, Scancode::LShift, 1_000, false));
     r.esc(2_000);
@@ -32,9 +32,9 @@ fn req_view_006_acc2_left_flipper_released_with_esc_timestamp() {
     assert!(r.is_open());
 }
 
-/// REQ-VIEW-006 acceptance 2: same for the right flipper.
+/// Same for the right flipper.
 #[test]
-fn req_view_006_acc2_right_flipper_released_with_esc_timestamp() {
+fn acc2_right_flipper_released_with_esc_timestamp() {
     let mut r = Rig::new("heldright", true);
     r.send(key(true, Scancode::RShift, 10, false));
     r.esc(99);
@@ -47,10 +47,10 @@ fn req_view_006_acc2_right_flipper_released_with_esc_timestamp() {
     );
 }
 
-/// REQ-VIEW-006 acceptance 2: several buttons held together are released in
+/// Several buttons held together are released in
 /// `CabinetInput::ALL` order, all stamped with the Esc timestamp.
 #[test]
-fn req_view_006_acc2_several_buttons_released_in_all_order() {
+fn acc2_several_buttons_released_in_all_order() {
     let mut r = Rig::new("heldmany", true);
     // Pressed in reverse of ALL order.
     r.send(key(true, Scancode::Space, 100, false));
@@ -77,10 +77,10 @@ fn req_view_006_acc2_several_buttons_released_in_all_order() {
     );
 }
 
-/// REQ-VIEW-006 acceptance 2: nothing held, opening emits nothing; a
+/// Nothing held, opening emits nothing; a
 /// button released before Esc is not released again.
 #[test]
-fn req_view_006_acc2_nothing_held_emits_nothing() {
+fn acc2_nothing_held_emits_nothing() {
     let mut r = Rig::new("heldnone", true);
     r.esc(10);
     assert!(r.drain().is_empty());
@@ -95,9 +95,9 @@ fn req_view_006_acc2_nothing_held_emits_nothing() {
     );
 }
 
-/// REQ-VIEW-006 acceptance 2: the same holds on the unrouted keymap path.
+/// The same holds on the unrouted keymap path.
 #[test]
-fn req_view_006_acc2_unrouted_release_with_esc_timestamp() {
+fn acc2_unrouted_release_with_esc_timestamp() {
     let mut r = Rig::new("heldunrouted", false);
     r.send(key(true, Scancode::LShift, 1_000, false));
     r.esc(2_000);
@@ -110,10 +110,10 @@ fn req_view_006_acc2_unrouted_release_with_esc_timestamp() {
     );
 }
 
-/// REQ-VIEW-006 acceptance 2: a non-neutral axis is released after the
+/// A non-neutral axis is released after the
 /// buttons with `axis(B, axis, 0.0)` (unrouted path: trigger -> flipper axis).
 #[test]
-fn req_view_006_acc2_axis_released_after_buttons() {
+fn acc2_axis_released_after_buttons() {
     let mut r = Rig::new("heldaxis", false);
     let which = JoystickId::new(7);
     r.send(key(true, Scancode::LShift, 100, false));
@@ -141,11 +141,11 @@ fn req_view_006_acc2_axis_released_after_buttons() {
     );
 }
 
-/// REQ-VIEW-006 acceptance 2: an axis returned to 0.0 before Esc is not
+/// An axis returned to 0.0 before Esc is not
 /// released again, and an axis sim-visible as non-zero via a gamepad
 /// profile is neutralised (routed path).
 #[test]
-fn req_view_006_acc2_routed_axis_neutralised() {
+fn acc2_routed_axis_neutralised() {
     let profile = pin_input::parse_profile(
         r#"
 id = "kp004_trigger"
@@ -215,10 +215,10 @@ axis = "left_flipper"
     assert!(r.drain().is_empty());
 }
 
-/// REQ-VIEW-006 acceptance 2: the Esc timestamp is the event's own, not a
+/// The Esc timestamp is the event's own, not a
 /// clock read: two different Esc stamps give two different release stamps.
 #[test]
-fn req_view_006_acc2_release_uses_event_timestamp() {
+fn acc2_release_uses_event_timestamp() {
     for esc_ts in [1_001u64, 123_456_789, u64::MAX / 4] {
         let mut r = Rig::new("heldts", true);
         r.send(key(true, Scancode::LShift, 1, false));
@@ -228,11 +228,11 @@ fn req_view_006_acc2_release_uses_event_timestamp() {
     }
 }
 
-/// REQ-VIEW-006: while the menu is open a flipper press produces nothing in
+/// While the menu is open a flipper press produces nothing in
 /// the input ring and navigates (RightUpper -> next panel, RightFlipper ->
 /// focus row 1).
 #[test]
-fn req_view_006_open_consumes_input_and_navigates() {
+fn open_consumes_input_and_navigates() {
     let mut r = Rig::new("nav", true);
     r.esc(10);
     assert_eq!(r.fwd.menu().unwrap().menu().panel(), Panel::Tables);
@@ -248,10 +248,10 @@ fn req_view_006_open_consumes_input_and_navigates() {
     assert!(r.is_open());
 }
 
-/// REQ-VIEW-006: Action = Back (focus the tab bar), Start/Launch = Select,
+/// Action = Back (focus the tab bar), Start/Launch = Select,
 /// Tilt = nothing.
 #[test]
-fn req_view_006_open_select_back_tilt_mapping() {
+fn open_select_back_tilt_mapping() {
     let mut r = Rig::new("navsel", true);
     r.esc(10);
     // Tab bar, Start = Select: next panel.
@@ -275,11 +275,11 @@ fn req_view_006_open_select_back_tilt_mapping() {
     assert!(r.drain().is_empty());
 }
 
-/// REQ-VIEW-006: a physical release of a button held when the menu opened
+/// A physical release of a button held when the menu opened
 /// goes nowhere; a button still held at close is not re-pressed; a fresh
 /// press forwards again.
 #[test]
-fn req_view_006_release_while_open_and_no_repress_on_close() {
+fn release_while_open_and_no_repress_on_close() {
     let mut r = Rig::new("reopen", true);
     r.send(key(true, Scancode::LShift, 100, false));
     r.esc(200);
@@ -306,10 +306,10 @@ fn req_view_006_release_while_open_and_no_repress_on_close() {
     assert!(!r.is_open());
 }
 
-/// REQ-VIEW-006: the release stream lands in a ring the sim can read: a
+/// The release stream lands in a ring the sim can read: a
 /// consumer-side check with its own ring and the unrouted path at capacity.
 #[test]
-fn req_view_006_release_goes_through_the_input_ring() {
+fn release_goes_through_the_input_ring() {
     let (itx, mut irx) = channel::<InputEvent>(8);
     let (wtx, _wrx) = channel::<pin_render::topology::WindowEvent>(8);
     let mut f = pin_app::platform::EventForwarder::new(itx, wtx);
