@@ -6,6 +6,11 @@
 //! [`ReloadWatcher::poll`]. The sim thread then calls
 //! `TableScriptBackend::apply_reload` at a tick boundary. File I/O happens
 //! only here, never on the sim thread.
+//!
+//! An editor that saves in place truncates the file and then writes it, so a
+//! read can fall in between. An empty file is therefore never returned (to
+//! blank a script, leave a comment in it). A partly written file is
+//! returned if that part happens to compile; the full text follows.
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use pin_core::ScriptError;
@@ -102,9 +107,9 @@ impl ReloadWatcher {
     }
 
     /// Non-blocking: drains pending file events and, if the file changed to
-    /// new contents that compile, returns them. Unchanged contents, an
-    /// unreadable file (retried on the next poll) and syntax errors (kept in
-    /// [`Self::last_error`]) return `None`.
+    /// new contents that compile, returns them. Unchanged contents, an empty
+    /// file (see the module docs), an unreadable file (retried on the next
+    /// poll) and syntax errors (kept in [`Self::last_error`]) return `None`.
     pub fn poll(&mut self) -> Option<Vec<u8>> {
         while let Ok(ev) = self.rx.try_recv() {
             self.absorb(ev);
@@ -147,6 +152,10 @@ impl ReloadWatcher {
         }
         let src = std::fs::read(&self.path).ok()?;
         self.dirty = false;
+        if src.is_empty() {
+            // Truncated by a save in progress: the write brings a new event.
+            return None;
+        }
         if self.last.as_deref() == Some(src.as_slice()) {
             return None;
         }
