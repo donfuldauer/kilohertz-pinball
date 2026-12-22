@@ -106,3 +106,34 @@ fn mesh_tags_copied_to_nodes_are_budgeted_without_triangles() {
     );
     assert!(allocated < 2 * GltfLimits::default().max_json_bytes);
 }
+
+/// Security (memory amplification): primitives without vertices or names
+/// still cost one `MeshData` each, charged before it is allocated.
+#[test]
+fn empty_primitives_are_budgeted() {
+    let n = 200;
+    let mesh = json!({"primitives": vec![json!({"attributes": {"POSITION": 0}}); n]});
+    let file = instanced(n, &json!({"mesh": 0, "name": ""}), &mesh, 0);
+    let limits = GltfLimits {
+        max_vertices: 0,
+        max_indices: 0,
+        max_json_bytes: file.len() as u64,
+        ..GltfLimits::default()
+    };
+    let (scene, _) = load(&file, &limits);
+    assert!(
+        matches!(&scene, Err(AssetError::Gltf(m)) if m.contains("budget")),
+        "{:?}",
+        scene.map(|s| s.meshes.len())
+    );
+}
+
+/// The entry charge leaves room for far more placed primitives than a table
+/// needs: 30 000 load under the default budgets.
+#[test]
+fn many_placed_primitives_fit_the_default_budgets() {
+    let mesh = json!({"primitives": vec![json!({"attributes": {"POSITION": 0}}); 100]});
+    let file = instanced(300, &json!({"mesh": 0, "name": "post"}), &mesh, 0);
+    let (scene, _) = load(&file, &GltfLimits::default());
+    assert_eq!(scene.unwrap().meshes.len(), 30_000);
+}

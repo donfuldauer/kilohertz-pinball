@@ -58,8 +58,9 @@ pub struct GltfLimits {
     /// parsed strings and one decoded `data:` URI are held at once, so this
     /// bounds that peak to about 2.75 × the cap. Large payloads belong in a
     /// GLB `BIN` chunk or in separate bundle files. The same cap bounds the
-    /// sum of the name and extras string bytes copied into every
-    /// [`MeshData`] (one mesh placed by many nodes is charged once per
+    /// sum of the [`MeshData`] entries themselves (about 0.5 kB each, so the
+    /// default allows about 33 000) and the name and extras string bytes
+    /// copied into each (one mesh placed by many nodes is charged once per
     /// placed primitive) and, separately, the sum of the mesh extras string
     /// bytes copied for every node that places a mesh.
     pub max_json_bytes: u64,
@@ -889,10 +890,14 @@ fn load_bytes(
                 // Name and extras are copied into every placed primitive:
                 // charge them before cloning, so one long string on a mesh
                 // that many nodes place cannot multiply past the JSON size.
-                let copied = extras_bytes(&extras).saturating_add(name.len() as u64);
+                // The entry itself is charged too: a primitive without
+                // vertices or a name still costs one.
+                let copied = (size_of::<MeshData>() as u64)
+                    .saturating_add(extras_bytes(&extras))
+                    .saturating_add(name.len() as u64);
                 meta_bytes = meta_bytes.saturating_add(copied);
                 budget(
-                    "mesh name and extras bytes",
+                    "mesh entry, mesh name and extras bytes",
                     meta_bytes,
                     limits.max_json_bytes,
                 )?;
