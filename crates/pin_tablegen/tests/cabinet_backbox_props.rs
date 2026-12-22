@@ -1,4 +1,4 @@
-//! KP-030 (#111) property tests (R3, R11, REQ-CAB-001, REQ-CAB-003):
+//! KP-030 (#111) property tests (R3, R11):
 //! random `[backbox]` values (sane and hostile, every profile, 0 to 9
 //! grilles) never panic the generator; an `Ok` model is deterministic,
 //! loads, has finite floats, UVs in [0, 1] and the stable node and
@@ -187,7 +187,7 @@ fn valid() -> impl Strategy<Value = CabinetGeometry> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
-    /// R11 + REQ-CAB-001: random backbox values never panic; `Ok` gives a
+    /// R11 +: random backbox values never panic; `Ok` gives a
     /// loadable, finite, deterministic model with the stable lists and the
     /// bounds set inside the backbox; `Err` names a contract key.
     #[test]
@@ -221,7 +221,7 @@ proptest! {
                         "cabinet.backbox.translite_frame",
                     ],
                 );
-                let zb = g.floor_height_mm(f64::from(bb.front_y), f64::from(bb.bottom_z));
+                let zb = g.floor_height_mm(0.0, f64::from(bb.front_y), f64::from(bb.bottom_z));
                 close(lo[2], zb / 1000.0, MM, "bottom");
                 close(hi[2], g.backbox_top_height_mm() / 1000.0, MM, "apex");
                 close(hi[0] - lo[0], f64::from(bb.width) / 1000.0, MM, "width");
@@ -232,7 +232,7 @@ proptest! {
         }
     }
 
-    /// REQ-CAB-003: small valid changes on the classic presets with every
+    /// Small valid changes on the classic presets with every
     /// profile always generate, with the apex at `backbox_top_height_mm`.
     #[test]
     fn valid_backboxes_generate(g in valid()) {

@@ -1,12 +1,14 @@
 //! #136 (KP-055): the `pin_tablegen` command line builds the backbox
-//! (`--backbox`, SPEC §4 Subphases 4.3 and 5.5) and the whole Feature Lab
-//! bundle (`pin_tablegen build`, SPEC §4 Subphase 6.4), byte-identical to
+//! (`--backbox`) and the whole Feature Lab
+//! bundle (`pin_tablegen build`), byte-identical to
 //! the retired pin_app example's output at the parent commit (e87b2c7).
 //!
 //! `tests/fixtures/feature_lab_bundle.digests` holds, for every file of the
 //! bundle that example (plus `build.sh`'s `rules.wasm` copy) wrote, its
-//! relative path, length and FNV-1a-64 hash. It was produced from the
-//! unmodified example, never from this crate's code.
+//! relative path, length and FNV-1a-64 hash. They came from the unmodified
+//! example, never from this crate's code, and since KP-028 (#109) they are
+//! the `pin_tablegen build` output (the art `playfield.glb` and the layout
+//! `art/playfield.png`).
 
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::backbox::{
@@ -92,7 +94,8 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
 /// The golden digests: relative path -> (length, FNV-1a-64).
 fn golden() -> BTreeMap<String, (usize, u64)> {
     let text = include_str!("fixtures/feature_lab_bundle.digests");
-    text.lines()
+    let out: BTreeMap<String, (usize, u64)> = text
+        .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let f: Vec<&str> = l.split(' ').collect();
@@ -105,7 +108,8 @@ fn golden() -> BTreeMap<String, (usize, u64)> {
                 ),
             )
         })
-        .collect()
+        .collect();
+    out
 }
 
 /// `pin_tablegen build <feature_lab> --out <dir>`, then build.sh's
@@ -124,7 +128,7 @@ fn build_lab_with_cli(dir: &Path) {
     }
 }
 
-/// SPEC §4 Subphase 6.4, #136 acceptance 1: the CLI's Feature Lab bundle is
+/// #136 acceptance 1: the CLI's Feature Lab bundle is
 /// byte-identical, file by file, to the example's at the parent commit, and
 /// the build is deterministic.
 #[test]
@@ -181,16 +185,21 @@ fn with_backbox(out: &Path, backbox: &Path) -> Output {
     let mut args = layout_args(out);
     args.push("--backbox".into());
     args.push(backbox.into());
+    args.push("--playfield-art".into());
     run(args)
 }
 
-/// SPEC §4 Subphase 5.5 (and 4.3): `--backbox` writes `backbox.glb` and
+/// And 4.3: `--backbox` writes `backbox.glb` and
 /// `backbox_colliders.glb`, the merged table.toml carries the aimed VUK, and
-/// the playfield output is the plain run's.
+/// the playfield preserves all plain nodes and adds the entrance cup and rim.
 #[test]
 fn backbox_option_writes_backbox_files() {
+    // `pin_tablegen build` writes the art glb (`--playfield-art`), so the
+    // shared golden `playfield.glb` is compared against the same output.
     let plain = scratch("plain");
-    let o = run(layout_args(&plain));
+    let mut plain_args = layout_args(&plain);
+    plain_args.push("--playfield-art".into());
+    let o = run(plain_args);
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(!plain.join("backbox.glb").exists());
     assert!(!plain.join("backbox_colliders.glb").exists());
@@ -204,10 +213,41 @@ fn backbox_option_writes_backbox_files() {
         let bytes = std::fs::read(bb.join(f)).unwrap();
         assert!(bytes.starts_with(b"glTF"), "{f} is a glb");
     }
+    // The only extra geometry is the entrance VUK. Supply the same
+    // placeholder texture for both raw CLI runs, which emit no art kit.
+    let read = |dir: &Path| {
+        use pin_assetgen::art::{ColorType, Image};
+        std::fs::create_dir_all(dir.join("art")).unwrap();
+        std::fs::write(
+            dir.join("art/playfield.png"),
+            Image::new(2, 2, ColorType::Rgb).to_png().unwrap(),
+        )
+        .unwrap();
+        let vfs = pin_assets::Vfs::open(dir).unwrap();
+        pin_assets::load_gltf(&vfs, "playfield.glb").unwrap()
+    };
+    let plain_scene = read(&plain);
+    let mut combined = read(&bb);
+    let mut extra = Vec::new();
+    combined.meshes.retain(|m| {
+        if m.name.starts_with("visual:mech:tablegen:backbox.vuk#") {
+            extra.push(m.name.clone());
+            false
+        } else {
+            true
+        }
+    });
+    extra.sort();
     assert_eq!(
-        std::fs::read(bb.join("playfield.glb")).unwrap(),
-        std::fs::read(plain.join("playfield.glb")).unwrap(),
-        "playfield.glb is unchanged by --backbox"
+        extra,
+        [
+            "visual:mech:tablegen:backbox.vuk#cup",
+            "visual:mech:tablegen:backbox.vuk#rim"
+        ]
+    );
+    assert!(
+        combined == plain_scene,
+        "the entrance changed other playfield data"
     );
     let text = std::fs::read_to_string(bb.join("table.toml")).unwrap();
     assert!(text.starts_with(pin_tablegen::layout::GENERATED_HEADER));
@@ -278,8 +318,7 @@ fn up_of(pitch_deg: f32) -> [f32; 3] {
 }
 
 proptest! {
-    /// DECISIONS "6.4 — backbox VUK aimed through the entry transition":
-    /// the VUK velocity is VUK_RISE_M_S up the backbox plus VUK_LATERAL_M_S
+    /// The VUK velocity is VUK_RISE_M_S up the backbox plus VUK_LATERAL_M_S
     /// across it, and lies in the backbox plane.
     #[test]
     fn vuk_eject_aims_up_the_backbox_plane(
@@ -493,11 +532,11 @@ fn build_source_reads_are_bounded() {
     // A bad palette colour is named.
     let t = std::fs::read_to_string(feature_lab_src().join("table.toml"))
         .unwrap()
-        .replacen("\"#1b263b\"", "\"#1b263\"", 1);
+        .replacen("\"#0b1635\"", "\"#0b163\"", 1);
     copy_tree(&feature_lab_src(), &src);
     std::fs::write(src.join("table.toml"), t).unwrap();
     let e = build_from(&src, &scratch("palette_out")).unwrap_err();
-    assert!(e.contains("#1b263"), "{e}");
+    assert!(e.contains("#0b163"), "{e}");
 }
 
 /// R11 / unit gate 5: random bytes as the `--backbox` file never panic the
@@ -597,4 +636,64 @@ fn aim_backbox_vuk_sets_the_generated_vuk() {
     none.mechs.retain(|m| m.id != "tablegen:backbox.vuk");
     let e = aim_backbox_vuk(&mut none, &g.frame).unwrap_err();
     assert!(e.contains("tablegen:backbox.vuk"), "{e}");
+}
+
+/// #442. The manifest's layer-0 entrance is the one the runtime captures
+/// on. Check the finished kit through the runtime GLB decoder.
+#[test]
+fn playfield_mechs_include_the_backbox_entrance() {
+    let dir = scratch("all_mechs");
+    build_from(&feature_lab_src(), &dir).unwrap();
+    let text = std::fs::read_to_string(dir.join("table.toml")).unwrap();
+    let table = TableManifest::from_toml_str(&text).unwrap();
+    let scene =
+        pin_assets::load_gltf(&pin_assets::Vfs::open(&dir).unwrap(), "playfield.glb").unwrap();
+    for mech in &table.mechs {
+        let moving = format!("mech:{}.", mech.id);
+        let fixed = format!("visual:mech:{}", mech.id);
+        let detail = format!("{fixed}#");
+        assert!(
+            scene.meshes.iter().any(|m| m.name.starts_with(&moving)
+                || m.name == fixed
+                || m.name.starts_with(&detail)),
+            "undrawn {}",
+            mech.id
+        );
+    }
+    let def = table
+        .mechs
+        .iter()
+        .find(|m| m.id == "tablegen:backbox.vuk")
+        .unwrap();
+    assert_eq!(def.layer, Some(0));
+    let [cx, cy, z] = def.position.unwrap().map(f64::from);
+    let radius = def
+        .radius
+        .map(f64::from)
+        .unwrap_or_else(|| f64::from(pin_core::schema::MechDefaults::default().vuk.radius) * 1000.);
+    let mesh = |name: &str| {
+        scene
+            .meshes
+            .iter()
+            .find(|m| m.name == format!("visual:mech:tablegen:backbox.vuk#{name}"))
+            .unwrap()
+    };
+    // Every vertex of the top edge must be on the capture circle.
+    let rim = mesh("rim");
+    let cup = mesh("cup");
+    let mut lip = Vec::new();
+    for p in &cup.positions {
+        let [x, y, h] = p.map(|v| f64::from(v) * 1000.);
+        if (h - z).abs() <= 0.5 {
+            assert!((libm::hypot(x - cx, y - cy) - radius).abs() <= 0.5);
+            lip.push((x, y));
+        }
+    }
+    assert!(lip.len() >= 8);
+    for (x, y) in lip {
+        assert!(rim.positions.iter().any(|v| {
+            let [rx, ry, rz] = v.map(|a| f64::from(a) * 1000.);
+            libm::hypot(rx - x, ry - y) <= 0.5 && (rz - z).abs() <= 0.5
+        }));
+    }
 }

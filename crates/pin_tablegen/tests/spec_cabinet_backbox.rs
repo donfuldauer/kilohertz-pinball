@@ -1,13 +1,13 @@
 //! Black-box spec tests for the cabinet generator's backbox and art-blade nodes (issue #111,
-//! KP-030): REQ-CAB-001 (backbox with hinge, translite frame, speaker panel with two grilles and
-//! the score-display window; inside art blades), REQ-CAB-003 (backbox sizes, profiles, openings,
-//! panel height, grilles and display window are data), SPEC §7.3, Appendix A.4 / E, and the
+//! KP-030): the backbox with hinge, translite frame, speaker panel with two grilles and
+//! the score-display window; inside art blades; backbox sizes, profiles, openings,
+//! panel height, grilles and display window are data; and the
 //! #111 backbox model contract sections A to G.
 //!
-//! Frame: the file is metres in the SPEC A.4 cabinet frame (x across, player's right positive;
+//! Frame: the file is metres in the cabinet frame (x across, player's right positive;
 //! y from the body front toward the rear; z = height above the floor). All assertions below are
 //! made in millimetres. Expected values are derived from the geometry fields and
-//! `floor_height_mm`, never from preset numbers (REQ-CAB-003).
+//! `floor_height_mm`, never from preset numbers.
 #![allow(dead_code)]
 
 use pin_assets::{GltfScene, MeshData, Vfs, load_gltf};
@@ -299,7 +299,7 @@ impl Face {
             h: f64::from(bb.height),
             d: f64::from(bb.depth),
             y0: f64::from(bb.front_y),
-            zb: g.floor_height_mm(f64::from(bb.front_y), f64::from(bb.bottom_z)),
+            zb: g.floor_height_mm(0.0, f64::from(bb.front_y), f64::from(bb.bottom_z)),
             t: f64::from(g.body.wall_thickness),
             s,
             c,
@@ -724,8 +724,7 @@ fn check_grilles(s: &GltfScene, g: &CabinetGeometry, f: &Face, label: &str) {
                 <= f64::from(gr.diameter) / 2.0 + TOL
         });
         assert!(ok, "{label}: grille vertex {p:?} is not on any grille disc");
-        // The disc protrudes from the face: nothing behind the face, nothing beyond 2 mm proud
-        // (DECISIONS "#111 KP-030 (tester) — Grille discs 2 mm proud").
+        // The disc protrudes from the face: nothing behind the face, nothing beyond 2 mm proud.
         assert!(
             p[2] <= TOL && p[2] >= -GRILLE_PROUD - TOL,
             "{label}: grille vertex depth {} outside [-2 mm, 0] (1 mm tol)",
@@ -801,7 +800,7 @@ fn check_hinge(s: &GltfScene, g: &CabinetGeometry, f: &Face, label: &str) {
         hi[1]
     );
     let b = &g.body;
-    let rear_top = g.floor_height_mm(f64::from(b.length), f64::from(b.rear_height));
+    let rear_top = g.floor_height_mm(0.0, f64::from(b.length), f64::from(b.rear_height));
     let z_lo = min_f64(f.zb, rear_top);
     assert!(
         lo[2] >= z_lo - TOL && hi[2] <= f.zb + 100.0 + TOL,
@@ -817,6 +816,7 @@ fn blade_z(g: &CabinetGeometry, y: f64) -> (f64, f64) {
     let m = &g.mount;
     let b = &g.body;
     let z_bot = g.floor_height_mm(
+        0.0,
         y,
         f64::from(m.height) + (y - f64::from(m.inset)) * libm::tan(deg(f64::from(m.pitch_deg))),
     );
@@ -826,7 +826,7 @@ fn blade_z(g: &CabinetGeometry, y: f64) -> (f64, f64) {
         f64::from(b.length),
     );
     let w_top = fh + (rh - fh) * y / l;
-    let z_top = g.floor_height_mm(y, w_top - 2.0 * f64::from(b.glass_channel.width));
+    let z_top = g.floor_height_mm(0.0, y, w_top - 2.0 * f64::from(b.glass_channel.width));
     (z_bot, z_top)
 }
 
@@ -1121,11 +1121,11 @@ fn json_names(j: &Json, key: &str) -> Vec<String> {
 // Tests.
 // ---------------------------------------------------------------------------
 
-/// REQ-CAB-001 / REQ-CAB-003, acceptance "backbox size and opening positions match the preset
+/// Acceptance "backbox size and opening positions match the preset
 /// within 1 mm; the display window aspect matches the score display mode within 2 %"
 /// (contract A, C, D, E): every preset passes checks (a) to (g).
 #[test]
-fn req_cab_001_backbox_matches_every_preset() {
+fn backbox_matches_every_preset() {
     for id in PRESETS {
         let g = preset(id);
         assert_eq!(g.backbox.front_profile, BackboxFrontProfile::Flat);
@@ -1133,11 +1133,11 @@ fn req_cab_001_backbox_matches_every_preset() {
     }
 }
 
-/// REQ-CAB-001 (SPEC §7.3 "speaker panel with two speaker grilles"; Appendix E): sanity of the
+/// "speaker panel with two speaker grilles": sanity of the
 /// preset numbers this suite derives its expectations from, and the absolute backbox top
 /// (1930 mm classic, 1911 mm modern) and the DMD / LCD display aspects.
 #[test]
-fn req_cab_001_preset_sanity_absolute_numbers() {
+fn preset_sanity_absolute_numbers() {
     for (id, top, kind, px) in [
         ("classic_standard", 1930.0, ScoreDisplayKind::Dmd, [128, 32]),
         ("classic_widebody", 1930.0, ScoreDisplayKind::Dmd, [128, 32]),
@@ -1163,10 +1163,10 @@ fn req_cab_001_preset_sanity_absolute_numbers() {
     }
 }
 
-/// REQ-CAB-001 / REQ-CAB-003 (contract C, item 33): overrides with 1, 3 and 8 grilles give that
+/// Contract C, item 33: overrides with 1, 3 and 8 grilles give that
 /// many discs, each at its data position and diameter.
 #[test]
-fn req_cab_003_grille_count_is_data() {
+fn grille_count_is_data() {
     let one = "[backbox]\ngrilles = [{ u = 0.0, v = 30.0, diameter = 40.0 }]\n".to_owned();
     let three = "[backbox]\ngrilles = [{ u = -290.0, v = 100.0, diameter = 100.0 }, \
                  { u = 290.0, v = 100.0, diameter = 100.0 }, \
@@ -1192,10 +1192,10 @@ fn req_cab_003_grille_count_is_data() {
     }
 }
 
-/// REQ-CAB-001 (contract G, zero grilles): either Ok with the JSON `nodes` array still listing
+/// Contract G, zero grilles: either Ok with the JSON `nodes` array still listing
 /// all 37 names (and the file loads), or `GenError` naming `backbox.grilles`; never a panic.
 #[test]
-fn req_cab_001_zero_grilles_ok_with_37_names_or_named_error() {
+fn zero_grilles_ok_with_37_names_or_named_error() {
     for id in PRESETS {
         let mut g = preset(id);
         g.backbox.grilles.clear();
@@ -1211,12 +1211,12 @@ fn req_cab_001_zero_grilles_ok_with_37_names_or_named_error() {
     }
 }
 
-/// Contract A and B profiles (REQ-CAB-003 "front profile (flat or angled), top profile (flat,
+/// Contract A and B profiles ("front profile (flat or angled), top profile (flat,
 /// angled or arched)"), section (h): every profile combination generates, the bounds set still
 /// reaches zb + H and spans [Y0, Y0 + D], a non-flat top dips below the apex by the contract's
 /// amount, and the display quad keeps its data size; the angled-front display tilts up 10 deg.
 #[test]
-fn req_cab_003_front_and_top_profiles() {
+fn front_and_top_profiles() {
     let fronts = [BackboxFrontProfile::Flat, BackboxFrontProfile::Angled];
     let tops = [
         BackboxTopProfile::Flat,
@@ -1326,9 +1326,9 @@ fn lower_opening_for_arch(g: &mut CabinetGeometry) {
 
 /// Contract B error rule exercised on the preset data: modern_standard's opening top edge is
 /// above the arched crown at +-opening width/2, so arched there is `backbox.top_profile`.
-/// (Recorded in DECISIONS: "#111 KP-030 (tester) — Arched top on modern_standard".)
+/// (Recorded.)
 #[test]
-fn req_cab_003_modern_standard_arched_is_top_profile_error() {
+fn modern_standard_arched_is_top_profile_error() {
     let mut g = preset("modern_standard");
     let bb = &g.backbox;
     let w = f64::from(bb.width);
@@ -1353,12 +1353,12 @@ fn same_mesh(a: &MeshData, b: &MeshData) -> bool {
         && a.transform == b.transform
 }
 
-/// REQ-CAB-003 "nothing about the cabinet is hard-coded" (contract A to E, section (i)): each
+/// "nothing about the cabinet is hard-coded" (contract A to E, section (i)): each
 /// `[backbox]` key overridden through `cabinet.toml` text moves the matching geometry (checks
 /// (a) to (g) hold against the new data, and the file changes) and leaves the first 28 nodes'
 /// meshes identical.
 #[test]
-fn req_cab_003_backbox_overrides_are_data() {
+fn backbox_overrides_are_data() {
     let overrides: [(&str, &str); 19] = [
         ("width +", "[backbox]\nwidth = 760.0\n"),
         ("width -", "[backbox]\nwidth = 700.0\n"),
@@ -1432,10 +1432,10 @@ fn req_cab_003_backbox_overrides_are_data() {
     }
 }
 
-/// Contract E / REQ-CAB-002 surface list (via REQ-CAB-001's brief): the blades follow the mount
+/// Contract E / surface list: the blades follow the mount
 /// data (inset, height, pitch) and the body.
 #[test]
-fn req_cab_003_blades_follow_mount_and_body() {
+fn blades_follow_mount_and_body() {
     for id in PRESETS {
         for text in [
             "[mount]\ninset = 60.0\n",
@@ -1459,7 +1459,7 @@ fn expect_err(g: &CabinetGeometry, key: &str, label: &str) {
     }
 }
 
-/// Contract G.1 value checks (REQ-CAB-003, R11): NaN, infinities, 0, negative and above
+/// Contract G.1 value checks (R11): NaN, infinities, 0, negative and above
 /// MAX_DIMENSION_MM for each key name exactly that key.
 #[test]
 fn contract_g1_value_checks_name_the_key() {
@@ -1600,7 +1600,7 @@ fn contract_g1_value_checks_name_the_key() {
     }
 }
 
-/// Contract G.2 fit checks and G.3 profile checks (REQ-CAB-003): each case breaks exactly one
+/// Contract G.2 fit checks and G.3 profile checks: each case breaks exactly one
 /// rule and names exactly its key.
 #[test]
 fn contract_g2_g3_fit_and_profile_checks_name_the_key() {
