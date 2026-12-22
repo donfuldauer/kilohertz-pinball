@@ -91,18 +91,24 @@ impl ReloadWatcher {
         self.last_error.as_ref()
     }
 
+    /// Marks the file for a re-read if `ev` names it, or if events may have
+    /// been lost (a rescan notice or a watcher error).
     fn absorb(&mut self, ev: notify::Result<Event>) {
         match ev {
             Ok(ev) => {
-                if ev
-                    .paths
-                    .iter()
-                    .any(|p| p.file_name() == Some(self.file_name.as_os_str()))
+                if ev.need_rescan()
+                    || ev
+                        .paths
+                        .iter()
+                        .any(|p| p.file_name() == Some(self.file_name.as_os_str()))
                 {
                     self.dirty = true;
                 }
             }
-            Err(e) => self.last_error = Some(io_err(&self.path, e)),
+            Err(e) => {
+                self.last_error = Some(io_err(&self.path, e));
+                self.dirty = true;
+            }
         }
     }
 
@@ -172,5 +178,49 @@ impl ReloadWatcher {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use notify::event::{EventKind, Flag};
+
+    /// A watcher fed only `ev`, after its file changed from `x = 1` to
+    /// `x = 2` without an event naming the file.
+    fn poll_after(name: &str, ev: notify::Result<Event>) -> Option<Vec<u8>> {
+        let dir =
+            std::env::temp_dir().join(format!("pin_script_reload_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rules.lua");
+        std::fs::write(&path, b"x = 1").unwrap();
+        let mut w = ReloadWatcher::new(&path).unwrap();
+        let (tx, rx) = channel();
+        w.rx = rx;
+        std::fs::write(&path, b"x = 2").unwrap();
+        tx.send(ev).unwrap();
+        let got = w.poll();
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+        got
+    }
+
+    #[test]
+    fn rescan_notice_rereads_the_file() {
+        let ev = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert_eq!(poll_after("rescan", Ok(ev)).as_deref(), Some(&b"x = 2"[..]));
+    }
+
+    #[test]
+    fn watcher_error_rereads_the_file() {
+        let e = notify::Error::generic("event lost");
+        assert_eq!(poll_after("error", Err(e)).as_deref(), Some(&b"x = 2"[..]));
+    }
+
+    #[test]
+    fn event_for_another_file_is_ignored() {
+        let ev = Event::new(EventKind::Any).add_path(PathBuf::from("other.lua"));
+        assert_eq!(poll_after("other", Ok(ev)), None);
     }
 }
