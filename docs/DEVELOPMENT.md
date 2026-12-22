@@ -539,15 +539,20 @@ The full web build's host requirements are unchanged.
 Workflows live in `.github/workflows/`. The single required status check on `main` is
 **`pr-checks`** (PROCESS.md P6 routine step 3); changing that set is a repository setting (P8).
 
-**Pull requests.** Every PR, including a documentation change, runs Rust formatting,
-ShellCheck and the citation guard. `pr-checks` requires both lint jobs to succeed.
-A newer commit cancels the previous PR run. Automatic author assignment is unchanged.
+**Pull requests.** Every `pull_request`, including a documentation change, runs `fmt` (Rust
+formatting and ShellCheck), `citation-guard` and `pr-checks`. Both lint jobs and the aggregator
+must succeed on the current PR head along with any other required checks and applicable PR
+workflows. A newer commit cancels the previous PR run. Automatic author assignment is unchanged.
+The full matrix is skipped on PRs. Use the event, ref and PR association to distinguish other
+runs on the same SHA (PROCESS.md P6). Keep the issue's local checks and exact-head verifier pass.
 
 **Nightly runs.** GitHub Actions runs schedules on the default branch (`main`). Full CI
 starts at 02:17 UTC. Packaging dry-run, web, Gate A3, rules-wasm, soak, spikes and windowed
 checks start between 03:23 and 05:13 UTC. Branch pushes no longer trigger these suites.
-To check a fix before the next nightly run, use `gh workflow run ci.yml --ref main`.
-A red `main` stops unrelated merges (PROCESS.md P6).
+Scheduled and manual full runs are advisory. Their status never blocks, reorders or starts
+work, from issue selection through merge, gate or missed-gate close-out and phase confirmation.
+No full run is needed for a gate record. For separate troubleshooting before the next nightly,
+`gh workflow run ci.yml --ref main` is optional. The `gate-a1` job runs only on manual dispatch.
 
 **Test runner and slow tier** (as amended by
 "CI — nextest and main-only slow-test tier (amends D40)"). The Linux `core-tests` and `gpu-tests` jobs and the Windows/macOS `gpu-tests-cross` job run their tests with
@@ -977,9 +982,10 @@ Pause key, the window keeps its focus).
 
 ### Presentation coverage (P5)
 
-Manually dispatch `windowed.yml` with the boolean input
-`presentation_coverage=true` for one Linux coverage run. The default
-dispatch, push and PR paths still run the latency and validation jobs.
+For a targeted Linux coverage run, manually dispatch `windowed.yml` with the boolean input
+`presentation_coverage=true`. The scheduled run and default manual dispatch run latency and
+validation. Pushes and PRs do not trigger this workflow. Keep local P5 and R12 evidence for
+the issue.
 The coverage run uses Xvfb, lavapipe and nextest's full default profile
 with the GPU tests enabled. It reports `src/` line totals by crate and
 module in the job summary and uploads `presentation-lines` for seven

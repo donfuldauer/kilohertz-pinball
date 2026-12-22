@@ -44,18 +44,23 @@ by a polling `/automation` job. The `run-plan` skill loops over every ready issu
 - **No self-review (R9) and review rhythm (P6).** Do not review code yourself or with a sibling
   agent. CodeRabbit reviews **only at the completion of a phase or milestone**, never on every
   unit of work. Routine PRs (against `main`, body from `.github/pull_request_template.md`,
-  starting `Closes #<N>`, no `review:*` label) merge on `pr-checks`, green `main` CI and
-  `work-verifier` (`pass`) with no CodeRabbit review. When an issue is the last open `work-unit`
-  issue of its `phase:*` label or of its tracking issue (or is labelled `review:gate`, such as
-  `#153` / KP-064 after Gate A3), it is a gate issue: open a review-only gate review PR (gate
-  branch → `review-base/<gate>`, cumulative since the reviewed head named in the closing comment
-  of the previous gate review PR),
+  starting `Closes #<N>`, no `review:*` label) merge without CodeRabbit when P5/P6 hold.
+  Require successful `pr-checks` (`fmt` and `citation-guard`), other required checks and
+  applicable PR workflows, and a `work-verifier` pass on the exact current head. Nightly and
+  manual full runs on `main` are advisory throughout selection, work, merge, gate review,
+  missed-gate close-out and phase confirmation. They never block, reorder or trigger work.
+  Keep each requested PR intact regardless of size, file count or reviewer limits.
+  When an issue is the last open `work-unit` issue of its `phase:*` label or tracking issue
+  (or is labelled `review:gate`, such as `#153` / KP-064 after Gate A3), apply P6's gate test
+  and exceptions. Open one cumulative review-only PR (gate branch → `review-base/<gate>`,
+  covering everything since the last reviewed head),
   request `@coderabbitai full review`, give every finding a disposition reply, resolve every
   thread yourself when justified (never leave one for a person; never resolve an unfixed security
-  issue or a verified unfixed correctness defect), and merge the gate issue's PR once CodeRabbit
-  approves and the P6 gate merge conditions hold (if CodeRabbit is rate-limited or otherwise
-  unavailable, ask at most once, never wait on its quota, and merge as an `unreviewed` gate on the
-  other P6 conditions; the next gate's review covers it); then close the review PR unmerged. Watch
+  issue or a verified unfixed correctness defect), and merge only the issue PR under P6.
+  A whole-diff size refusal without a subsequent review of that head counts as CodeRabbit
+  unavailability (P6 step 5). Record `unreviewed` with the reason and no reviewed SHA, retaining
+  the previous base and all other checks. Close the review PR unmerged, including when it is
+  the sole missed-gate backstop. Watch
   every PR (Claude Code: `subscribe_pr_activity` or `send_later`; Gemini / Antigravity: `pr-watch`
   in `.agents/skills/pr-watch/SKILL.md`; never sleep-poll) and merge without waiting for a person.
 - **GitHub (P1).** In Claude Code (and Gemini/Antigravity sessions with a GitHub MCP server), use

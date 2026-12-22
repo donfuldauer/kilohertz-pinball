@@ -7,8 +7,8 @@ description: "Turns the owner's request (a tracking issue, an issue comment or a
 
 The plan turns the owner's request into units of work the agents in `.claude/agents/` (forwarded
 by `.agents/agents/` for Gemini / Antigravity) can execute under `docs/PROCESS.md`. **The plan is
-GitHub issues, never a repository file**: each `work-unit` issue is one unit, sized as one
-reviewable PR, and its body is the unit's whole specification. No repository document holds
+GitHub issues, never a repository file**: each `work-unit` issue is one coherent change with one
+PR, and its body is the unit's whole specification. No repository document holds
 requirements and nothing tracks them separately, so every issue states its own requirements,
 deliverables and acceptance criteria in full. Every later brief is built from an issue, so issues
 must be concrete: owned paths, deliverables, acceptance criteria.
@@ -42,9 +42,10 @@ entry.
 Before creating anything, write the breakdown out (in the session's scratch space, not the
 repository) and check it.
 
-**Sizing.** One unit is one PR a person would review in one sitting: one coherent change in one
-area, usually under about 800 changed lines excluding generated files and fixtures. Split
-anything larger.
+**Scope.** Plan one coherent outcome per work unit, with its own acceptance criteria. Keep
+each requested implementation and cumulative review PR intact regardless of line count, file
+count, change size or reviewer limits. Plan genuinely independent work and real prerequisites
+as distinct issues.
 
 **Dependencies.** Only real prerequisites (code the unit calls, a contract it implements against,
 a tool it runs), so independent units can run in parallel. The graph must be acyclic, and units
@@ -82,8 +83,8 @@ release, process, web; `phase:NN-name`; `tier:T1` / `tier:T2` (expected; T3 is n
 `review:gate` only on an issue that should carry a gate review although it may not be the last of
 its phase (for example a cohesive end-of-milestone review such as `#153` KP-064). Units get no
 per-PR review label: CodeRabbit reviews only at the completion of each phase and milestone
-(`docs/PROCESS.md` P6 "Gate reviews"), so keep phases small enough that one phase's cumulative
-diff is reviewable in one pass.
+(`docs/PROCESS.md` P6 "Gate reviews") on one cumulative review-only PR. Choose phase boundaries
+by their exit criteria.
 
 **Milestones** are tracking issues (label `tracking`): #79 M1 — Play experience, #80 M2 — Backlog,
 or a new one whose body states the goal and scope (no Plan ID line) and which closes with its
