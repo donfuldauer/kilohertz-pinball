@@ -34,7 +34,8 @@
 #   <out>/webgl/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
 #   <out>/tables/<name>.pinbundle
 #   <out>/SHA256SUMS            "<sha256>  <path relative to out>", sorted by path
-# Log: <out>.log; intermediate files: <out>.work/.
+# Log: <out>.log; intermediate files: <out>.work/, emptied first like <out>, so it must be new, empty
+# or left by an earlier build_web.sh run.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 . "$here/lib.sh"
@@ -193,6 +194,31 @@ if [ -n "$(ls -A "$out")" ] && [ ! -f "$out/.khz-web-dist" ]; then
 fi
 log=$out.log
 work=$out.work
+# own_work: whether $work may be deleted: absent, empty, marked by this script, or with exactly the
+# layout of earlier versions, which wrote no marker. Those always started with an artifact's
+# pin_web.cargo.wasm, so tables/ alone is not recognised.
+own_work() {
+  [ -e "$work" ] || [ -L "$work" ] || return 0
+  [ -d "$work" ] || return 1
+  [ ! -f "$work/.khz-web-work" ] || return 0
+  for w_path in "$work"/* "$work"/.[!.]* "$work"/..?*; do
+    [ -e "$w_path" ] || [ -L "$w_path" ] || continue # a pattern without a match
+    case ${w_path##*/} in
+      webgpu | webgl | tables | table-builders | check_webgpu.txt | check_webgl.txt | files.txt | SHA256SUMS) ;;
+      *) return 1 ;;
+    esac
+  done
+  for w_path in "$work"/webgpu/* "$work"/webgpu/.[!.]* "$work"/webgl/* "$work"/webgl/.[!.]*; do
+    [ -e "$w_path" ] || [ -L "$w_path" ] || continue
+    case ${w_path##*/} in
+      pin_web.* | pin_web_bg.*) ;;
+      *) return 1 ;;
+    esac
+  done
+  [ -f "$work/webgpu/pin_web.cargo.wasm" ] || [ -f "$work/webgl/pin_web.cargo.wasm" ] ||
+    [ -z "$(find "$work/." ! -type d)" ]
+}
+own_work || khz_die "$work is not a directory of build_web.sh's intermediate files: move it away or choose another --out"
 
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(khz_ncpu)}"
 tdir=${CARGO_TARGET_DIR:-$KHZ_WEB_REPO/target}
@@ -271,9 +297,14 @@ if [ "$dry" = 1 ]; then
 fi
 
 # Fresh output: everything in <out> comes from this run.
-rm -rf "$out" "$work"
+# The marker of <out>.work goes last, so an interrupted cleanup is still recognised.
+mkdir -p "$work"
+: > "$work/.khz-web-work"
+rm -rf "$out" "${work:?}"/*
+rm -rf "$work"
 mkdir -p "$out" "$work"
 : > "$out/.khz-web-dist"
+: > "$work/.khz-web-work"
 mv "$log.head" "$log"
 
 for a in $artifacts; do
