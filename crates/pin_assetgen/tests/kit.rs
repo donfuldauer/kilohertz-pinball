@@ -1,5 +1,5 @@
 //! Implementer tests for 4.6: the generated kit loads through 4.1 / 3.3, is
-//! byte-stable, and resolves the Appendix A example's sounds.
+//! byte-stable, and resolves the example's sounds.
 
 use pin_core::fmath::max_f64;
 use std::path::{Path, PathBuf};
@@ -141,7 +141,7 @@ fn every_file_decodes_through_the_engine_loaders() {
     assert!(images >= 6);
 }
 
-/// Copies the Appendix A example bundle next to the kit, pointing its sounds
+/// Copies the example bundle next to the kit, pointing its sounds
 /// at kit files.
 fn apex_bundle_with_kit(tag: &str, all_sounds: bool) -> (TempDir, KitManifest) {
     let dir = temp_dir(tag);
