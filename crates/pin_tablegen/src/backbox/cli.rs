@@ -199,6 +199,15 @@ pub fn write_bundle_with_backbox(
     table_toml: &str,
     dir: &Path,
 ) -> std::io::Result<()> {
+    // The file guard releases the lock on return.
+    let _lock = lock_bundle(dir)?;
+    let files = generated_files(playfield, backbox, table_toml);
+    write_staged(&files, playfield.tuning.as_deref(), dir)
+}
+
+/// Creates `dir` if needed and takes the exclusive lock on its [`LOCK_FILE`],
+/// held until the returned file is dropped.
+fn lock_bundle(dir: &Path) -> std::io::Result<std::fs::File> {
     std::fs::create_dir_all(dir)?;
     let lock = std::fs::File::options()
         .read(true)
@@ -207,18 +216,27 @@ pub fn write_bundle_with_backbox(
         .truncate(false)
         .open(dir.join(LOCK_FILE))?;
     lock.lock()?;
-    let files = [
+    Ok(lock)
+}
+
+/// The generated files of a playfield-and-backbox bundle.
+fn generated_files<'a>(
+    playfield: &'a GeneratedTable,
+    backbox: &'a GeneratedBackbox,
+    table_toml: &'a str,
+) -> [(&'static str, &'a [u8]); 4] {
+    [
         (PLAYFIELD_FILE, playfield.glb.as_slice()),
         (BACKBOX_SCENE_FILE, backbox.scene_glb.as_slice()),
         (BACKBOX_COLLIDERS_FILE, backbox.colliders_glb.as_slice()),
         (TABLE_FILE, table_toml.as_bytes()),
-    ];
-    // The file guard releases the lock on return.
-    write_staged(&files, playfield.tuning.as_deref(), dir)
+    ]
 }
 
 /// The caller holds the directory lock. Commit settings together with
-/// geometry so a failed update never leaves stale contact bindings.
+/// geometry so a failed update never leaves stale contact bindings. Names
+/// may hold `/`; missing parent folders are created before any output is
+/// replaced. Errors name the file.
 pub(crate) fn write_staged(
     files: &[(&str, &[u8])],
     tuning: Option<&[u8]>,
@@ -234,19 +252,34 @@ pub(crate) fn write_staged(
         ));
     }
     let files = entries.as_slice();
-    let tmp = |name: &str| dir.join(format!(".{name}.tablegen-tmp"));
-    let bak = |name: &str| dir.join(format!(".{name}.tablegen-bak"));
+    // Beside the output, so that every replacement is a plain rename.
+    let beside = |name: &str, suffix: &str| match name.rsplit_once('/') {
+        Some((parent, file)) => dir.join(parent).join(format!(".{file}.{suffix}")),
+        None => dir.join(format!(".{name}.{suffix}")),
+    };
+    let tmp = |name: &str| beside(name, "tablegen-tmp");
+    let bak = |name: &str| beside(name, "tablegen-bak");
+    let named =
+        |name: &str, e: std::io::Error| std::io::Error::new(e.kind(), format!("{name}: {e}"));
     let cleanup = |n| {
         for (name, _) in &files[..n] {
             let _ = std::fs::remove_file(tmp(name));
         }
     };
     for (i, (name, bytes)) in files.iter().enumerate() {
-        let mut f = std::fs::File::create_new(tmp(name)).inspect_err(|_| cleanup(i))?;
+        let staged = tmp(name);
+        let mut f = staged
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::File::create_new(&staged))
+            .map_err(|e| {
+                cleanup(i);
+                named(name, e)
+            })?;
         if let Err(e) = f.write_all(bytes) {
             drop(f);
             cleanup(i + 1);
-            return Err(e);
+            return Err(named(name, e));
         }
     }
     let mut committed: Vec<(&str, bool)> = Vec::new();
@@ -255,14 +288,14 @@ pub(crate) fn write_staged(
         let dest = dir.join(name);
         let had_old = std::fs::symlink_metadata(&dest).is_ok_and(|m| !m.is_dir());
         if had_old && let Err(e) = std::fs::rename(&dest, bak(name)) {
-            result = Err(e);
+            result = Err(named(name, e));
             break;
         }
         if let Err(e) = std::fs::rename(tmp(name), &dest) {
             if had_old {
                 let _ = std::fs::rename(bak(name), &dest);
             }
-            result = Err(e);
+            result = Err(named(name, e));
             break;
         }
         committed.push((name, had_old));
@@ -306,6 +339,67 @@ fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
 }
 
+/// Reads the source file `src/name` to copy. Only regular files are taken (a
+/// symlink could point out of `src`).
+fn read_copied(src: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let from = src.join(name);
+    let regular = std::fs::symlink_metadata(&from)
+        .map_err(|e| format!("copy {name}: {e}"))?
+        .is_file();
+    if !regular {
+        return Err(format!("copy {name}: not a regular file"));
+    }
+    std::fs::read(&from).map_err(|e| format!("copy {name}: {e}"))
+}
+
+/// Refuses an output folder holding a `cabinet.toml` or display scene that
+/// is not among the `copied` sources: the new bundle would keep using it.
+fn reject_stale(copied: &[String], out_dir: &Path) -> Result<(), String> {
+    let mut present = Vec::new();
+    let cabinet = out_dir.join("cabinet.toml");
+    if cabinet
+        .try_exists()
+        .map_err(|e| format!("cabinet.toml: {e}"))?
+    {
+        present.push("cabinet.toml".to_owned());
+    }
+    if out_dir
+        .join("display")
+        .try_exists()
+        .map_err(|e| format!("display: {e}"))?
+    {
+        present.extend(scene_files(out_dir)?);
+    }
+    match present.iter().find(|f| !copied.contains(f)) {
+        Some(f) => Err(format!(
+            "output contains {f} absent from source, use a clean output directory"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Folder inside the output the asset kit is rendered into before the
+/// bundle is replaced; removed again by the same build.
+const KIT_STAGE: &str = ".tablegen-kit";
+
+/// Every file below `dir` as (`/`-separated name relative to `dir`, bytes).
+fn read_tree(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let name = e.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| std::io::Error::other("file name is not UTF-8"))?;
+        let name = format!("{prefix}{name}");
+        if e.file_type()?.is_dir() {
+            read_tree(&e.path(), &format!("{name}/"), files)?;
+        } else {
+            files.push((name, std::fs::read(e.path())?));
+        }
+    }
+    Ok(())
+}
+
 /// Builds the bundle from the sources in `src` (`layout.toml`,
 /// `table.toml`, `backbox_layout.toml`, [`COPIED`], `display/*.toml`) into
 /// `out_dir` (created if needed). Returns the generator's non-fatal
@@ -316,8 +410,14 @@ fn is_plain_name(name: &str) -> bool {
 /// the playfield art ([`crate::layout::generate_with_art`]) and the kit draws
 /// that art from the layout (`pin_assetgen::generate_kit_for_layout`).
 ///
+/// Every file is generated or read, then staged, before the first output is
+/// replaced, and a failed replacement restores the previous files. Only a
+/// process killed during the final renames can leave a mix.
+///
 /// # Errors
-/// A message naming the step and the file or element that failed; also
+/// A message naming the step and the file or element that failed; the
+/// previous bundle is then left in place. A `cabinet.toml`, `tuning.toml` or
+/// display scene in `out_dir` that `src` no longer has is an error. Also
 /// when `out_dir` is `src` itself (compared canonically, so a symlink alias
 /// or an unnormalised path is caught), checked before anything is written.
 pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
@@ -382,22 +482,9 @@ fn build_with_density(src: &Path, out_dir: &Path, high: bool) -> Result<Vec<Stri
     }
     copied.extend(scene_files(src)?);
 
-    write_bundle_with_backbox(&playfield, &backbox, &text, out_dir)
-        .map_err(|e| format!("write bundle: {e}"))?;
+    let mut extra = Vec::with_capacity(copied.len());
     for f in &copied {
-        let from = src.join(f);
-        // Only regular files are copied (a symlink could point out of src).
-        let regular = std::fs::symlink_metadata(&from)
-            .map_err(|e| format!("copy {f}: {e}"))?
-            .is_file();
-        if !regular {
-            return Err(format!("copy {f}: not a regular file"));
-        }
-        let to = out_dir.join(f);
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::copy(&from, &to).map_err(|e| format!("copy {f}: {e}"))?;
+        extra.push((f.clone(), read_copied(src, f)?));
     }
 
     let meta = TableMeta {
@@ -410,7 +497,27 @@ fn build_with_density(src: &Path, out_dir: &Path, high: bool) -> Result<Vec<Stri
     } else {
         generate_kit_for_layout
     };
-    write(&meta, &layout, &base, out_dir).map_err(|e| format!("pin_assetgen: {e}"))?;
+    // Held until the bundle is replaced; it also guards the kit folder.
+    let _lock = lock_bundle(out_dir).map_err(|e| format!("write bundle: {e}"))?;
+    reject_stale(&copied, out_dir)?;
+    let stage = out_dir.join(KIT_STAGE);
+    // Left by a killed build.
+    if stage
+        .try_exists()
+        .map_err(|e| format!("{KIT_STAGE}: {e}"))?
+    {
+        std::fs::remove_dir_all(&stage).map_err(|e| format!("{KIT_STAGE}: {e}"))?;
+    }
+    let kit = write(&meta, &layout, &base, &stage)
+        .and_then(|_| read_tree(&stage, "", &mut extra))
+        .map_err(|e| format!("pin_assetgen: {e}"));
+    let removed = std::fs::remove_dir_all(&stage).map_err(|e| format!("{KIT_STAGE}: {e}"));
+    kit?;
+    removed?;
+    let mut files = generated_files(&playfield, &backbox, &text).to_vec();
+    files.extend(extra.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+    write_staged(&files, playfield.tuning.as_deref(), out_dir)
+        .map_err(|e| format!("write bundle: {e}"))?;
     warnings.sort();
     Ok(warnings)
 }
