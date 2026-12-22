@@ -45,6 +45,11 @@
 //! `on_save_state` result is copied over as plain data and passed to the new
 //! `on_restore_state`. `on_init` is not called again.
 //!
+//! `on_save_state` must only read the script's state, never change it: it runs
+//! in the old script, and when the reload is then rejected (the new
+//! `on_restore_state` fails) that script keeps running with whatever the hook
+//! changed. Nothing is rolled back.
+//!
 //! # Allocation
 //!
 //! In steady state `on_tick`/`on_switch_edge` perform no heap allocation for a
