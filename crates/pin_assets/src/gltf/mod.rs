@@ -725,7 +725,8 @@ fn load_bytes(
     limits: &GltfLimits,
 ) -> Result<GltfScene, AssetError> {
     let (document, bin) = parse_document(bytes, limits)?;
-    let base = path.rsplit_once(['/', '\\']).map_or("", |(dir, _)| dir);
+    let path = crate::zip::normalize_path(path)?;
+    let base = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let buffers = Buffers::load(&document, bin, vfs, base, limits.max_buffer_bytes)?;
 
     // Images: only those a material's texture uses are decoded; images with
