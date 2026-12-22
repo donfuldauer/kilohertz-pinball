@@ -19,8 +19,8 @@ pub trait RayCapability {
     /// `wgpu::Device::set_device_lost_callback` (there is no query); every
     /// [`GpuContext`] registers that callback when it is created, and its
     /// implementation reports the real flag ([`GpuContext::device_lost`]),
-    /// so [`select_reflection_source`] picks the probes on a lost device
-    /// (SPEC §4 Subphase 5.4 item 4). A [`RayQueryReflections`] built on
+    /// so [`select_reflection_source`] picks the probes on a lost device. A
+    /// [`RayQueryReflections`] built on
     /// the context shares the same flag: after a loss its
     /// [`prepare`](crate::reflections::ReflectionSource::prepare) falls
     /// back for good and returns the loss to the caller
@@ -63,7 +63,7 @@ impl RayCapability for RayCaps {
 /// Why the probe path is used.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FallbackReason {
-    /// [`ReflectionQuality::Off`] (the default, D33).
+    /// [`ReflectionQuality::Off`] (the default).
     QualityOff,
     /// The device lacks [`RAY_QUERY_FEATURE`].
     FeatureAbsent,
@@ -126,7 +126,7 @@ pub(crate) fn log_fallback_once(what: &str) -> bool {
 /// The reflection source for `quality` with automatic fallback (never
 /// panics):
 ///
-/// * [`ReflectionQuality::Off`] → [`OctahedralProbes`] (D33 default).
+/// * [`ReflectionQuality::Off`] → [`OctahedralProbes`] (default).
 /// * Feature absent or device lost → [`OctahedralProbes`] (logged once).
 /// * Otherwise [`RayQueryReflections`] over the static `meshes` (one BLAS
 ///   each); if its setup fails → [`OctahedralProbes`] (logged once). At

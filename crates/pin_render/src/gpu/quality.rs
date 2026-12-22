@@ -1,5 +1,4 @@
-//! Frame latency and software-adapter lean start (SPEC §7.5 REQ-LAT-006,
-//! §2.2, D19).
+//! Frame latency and software-adapter lean start (§2.2).
 //!
 //! The playfield surface queues at most one frame ahead of the display; the
 //! secondary surfaces keep the default of two. On a CPU (software) adapter the
@@ -13,7 +12,7 @@ use crate::post::{AaMode, PostConfig};
 use crate::topology::SurfaceRole;
 use wgpu::DeviceType;
 
-/// `desired_maximum_frame_latency` of the playfield surface (REQ-LAT-006).
+/// `desired_maximum_frame_latency` of the playfield surface.
 pub const PLAYFIELD_FRAME_LATENCY: u32 = 1;
 
 /// `desired_maximum_frame_latency` of the backglass and score surfaces.
@@ -128,9 +127,9 @@ mod tests {
         DeviceType::Cpu,
     ];
 
-    /// REQ-LAT-006: playfield latency 1, secondary 2.
+    /// Playfield latency 1, secondary 2.
     #[test]
-    fn req_lat_006_frame_latency_per_role() {
+    fn frame_latency_per_role() {
         assert_eq!(frame_latency_for(SurfaceRole::Playfield), 1);
         assert_eq!(frame_latency_for(SurfaceRole::Backglass), 2);
         assert_eq!(frame_latency_for(SurfaceRole::Score), 2);
@@ -138,29 +137,29 @@ mod tests {
         assert_eq!(SECONDARY_FRAME_LATENCY, 2);
     }
 
-    /// REQ-LAT-006: only `DeviceType::Cpu` is a software adapter.
+    /// Only `DeviceType::Cpu` is a software adapter.
     #[test]
-    fn req_lat_006_is_cpu_adapter() {
+    fn only_cpu_device_type_is_a_software_adapter() {
         for t in TYPES {
             assert_eq!(is_cpu_adapter(&info(t)), t == DeviceType::Cpu, "{t:?}");
         }
     }
 
-    /// REQ-LAT-006: the lean values.
+    /// The lean values.
     #[test]
-    fn req_lat_006_lean_values() {
+    fn lean_values() {
         let q = LeanQuality::lean();
         assert_eq!(q.msaa_samples, 1);
         assert!(!q.bloom && !q.motion_blur && !q.probe_captures);
         assert_eq!(q.render_scale, 0.5);
     }
 
-    /// REQ-LAT-006: a CPU adapter warns exactly once and gets lean
+    /// A CPU adapter warns exactly once and gets lean
     /// settings; the warning names the reductions applied at startup (MSAA,
     /// bloom and motion blur off) and claims neither a render scale nor
     /// probe captures, which nothing applies yet (gate 30, M13).
     #[test]
-    fn req_lat_006_cpu_adapter_warns_once() {
+    fn cpu_adapter_warns_once() {
         let mut msgs: Vec<String> = Vec::new();
         let q = lean_quality_for(&info(DeviceType::Cpu), &mut |m| msgs.push(m.to_string()));
         assert_eq!(q, Some(LeanQuality::lean()));
@@ -176,10 +175,10 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-006: other adapters get no lean settings and no warning; and
+    /// Other adapters get no lean settings and no warning; and
     /// repeated calls accumulate no state.
     #[test]
-    fn req_lat_006_other_adapters_silent_and_stateless() {
+    fn other_adapters_silent_and_stateless() {
         for t in TYPES.into_iter().filter(|t| *t != DeviceType::Cpu) {
             let mut n = 0;
             assert_eq!(lean_quality_for(&info(t), &mut |_| n += 1), None);
@@ -192,10 +191,10 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-006: lean post turns AA, bloom and motion blur off and keeps
+    /// Lean post turns AA, bloom and motion blur off and keeps
     /// everything else.
     #[test]
-    fn req_lat_006_apply_to_post() {
+    fn lean_post_turns_off_aa_bloom_and_motion_blur() {
         let mut post = PostConfig {
             exposure: 1.7,
             ..PostConfig::default()

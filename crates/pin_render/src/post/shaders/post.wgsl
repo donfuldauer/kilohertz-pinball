@@ -8,9 +8,9 @@
 const MAX_BLUR_BALLS: u32 = 16u;
 
 struct BlurBall {
-    // Centre (px), radius (px), unused.
+    // Centre (px), radius (px), view depth (m).
     center_radius: vec4<f32>,
-    // Displacement over the shutter (px), unused.
+    // Displacement over the shutter (px), visibility tag (0 for unmasked input), unused.
     disp: vec4<f32>,
 };
 
@@ -21,7 +21,7 @@ struct Post {
     bloom: vec4<f32>,
     // bloom radius, encode sRGB (0/1), output HDR (0/1), bloom on (0/1).
     flags: vec4<f32>,
-    // image width, height (px), unused, unused.
+    // scene width and height, inverse output size when upscaling.
     image: vec4<f32>,
     balls: array<BlurBall, 16>,
 };
@@ -62,26 +62,50 @@ fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(p - (a + ab * t));
 }
 
+// HDR alpha stores a positive depth or an exact per-ball tag. Untagged
+// mixed samples and tags without a valid projection block the trail.
+fn receiver_depth(alpha: f32) -> f32 {
+    let index = -128.0 - alpha;
+    if (index >= 0.0 && index < f32(MAX_BLUR_BALLS)) {
+        let b = post.balls[u32(index)];
+        if (b.disp.z == alpha) { return b.center_radius.w; }
+    }
+    return alpha;
+}
+
 // Background behind a ball disc at `p`: the image where the line through
 // `p` along `dir` leaves the disc, averaged over both exits.
-fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>) -> vec3<f32> {
+fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) -> vec3<f32> {
     let pc = p - c;
     let d2 = dot(pc, pc);
     if (d2 >= r * r) {
         return load_a(vec2<i32>(floor(p)));
     }
-    let b = dot(pc, dir);
-    let s = sqrt(max(b * b - (d2 - r * r), 0.0));
-    let e1 = p + dir * (-b + s + 1.5);
-    let e2 = p + dir * (-b - s - 1.5);
-    return 0.5 * (load_a(vec2<i32>(floor(e1))) + load_a(vec2<i32>(floor(e2))));
+    let projection = dot(pc, dir);
+    let s = sqrt(max(projection * projection - (d2 - r * r), 0.0));
+    let e1 = p + dir * (-projection + s + 1.5);
+    let e2 = p + dir * (-projection - s - 1.5);
+    let hi = vec2<i32>(textureDimensions(tex_a)) - vec2<i32>(1);
+    let a = textureLoad(tex_a, clamp(vec2<i32>(floor(e1)), vec2<i32>(0), hi), 0);
+    let b = textureLoad(tex_a, clamp(vec2<i32>(floor(e2)), vec2<i32>(0), hi), 0);
+    if (depth > 0.0) {
+        // Never spread an occluder's colour onto the visible half of a
+        // ball. With both exits blocked keep this fragment sharp.
+        let a_blocked = receiver_depth(a.a) <= depth;
+        let b_blocked = receiver_depth(b.a) <= depth;
+        if (a_blocked && b_blocked) { return load_a(vec2<i32>(floor(p))); }
+        if (a_blocked) { return b.rgb; }
+        if (b_blocked) { return a.rgb; }
+    }
+    return 0.5 * (a.rgb + b.rgb);
 }
 
 @fragment
 fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = frag.xy;
     let exposure = post.params.x;
-    var color = load_a(vec2<i32>(floor(p)));
+    let scene = textureLoad(tex_a, vec2<i32>(floor(p)), 0);
+    var color = scene.rgb;
     let count = min(u32(post.params.y), MAX_BLUR_BALLS);
     let samples = max(u32(post.params.z), 1u);
     // Every ball whose swept capsule covers `p` contributes (in any order:
@@ -106,13 +130,22 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if (segment_distance(p, c - 0.5 * d, c + 0.5 * d) > r + 1.0) {
             continue;
         }
+        // Never smear the scene under a projected disc. A destination
+        // inside the disc must belong to the actual ball. Outside it, a
+        // trail may land on more distant geometry but never on the front
+        // rail, a closer ball, or a mixed silhouette sample.
+        let tag = ball.disp.z;
+        if (tag != 0.0 && scene.a != tag &&
+            (receiver_depth(scene.a) <= ball.center_radius.w || distance(p, c) <= r)) {
+            continue;
+        }
         hits[n] = k;
         n = n + 1u;
         let pc = p - c;
         let rank = dot(pc, pc) / (r * r);
         if (rank < bg_rank) {
             bg_rank = rank;
-            bg = background(p, c, r, d / len);
+            bg = background(p, c, r, d / len, select(0.0, ball.center_radius.w, tag != 0.0));
         }
     }
     if (n > 0u) {
@@ -139,6 +172,12 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 // in wins (there is no depth here), whatever their order.
                 let rank = d2 / (r * r);
                 if (d2 < r * r && rank < best) {
+                    // The shutter may sample only visible fragments of
+                    // this ball. Fully hidden draws have no such samples.
+                    if (ball.disp.z != 0.0 &&
+                        textureLoad(tex_a, vec2<i32>(qp), 0).a != ball.disp.z) {
+                        continue;
+                    }
                     on_ball = true;
                     best = rank;
                     src = qp;
@@ -193,7 +232,7 @@ fn fs_prefilter(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // edge while the size stays even through the levels; where a level's size
 // turns odd the deeper edges fall a quarter texel off the grid, and a
 // pixel next to that edge has an energy error of up to ~±30 % of its
-// scattered part (see DECISIONS "5.2 — fix round 1").
+// scattered part.
 
 fn b6(k: i32) -> f32 {
     switch k {
@@ -242,12 +281,41 @@ fn mirror(m0: i32, n: i32, edge: f32) -> i32 {
     return clamp(m, 0, n - 1);
 }
 
+// On Metal keep the common interior free of mirror arithmetic. With
+// n = ceil(edge), round(2 * edge) >= 2*n - 2. Both reflection rules
+// therefore leave [0, n-2] unchanged. Keep the original fractional-edge
+// handling for the last texel, even when all taps are in range.
+fn interior(center: vec2<i32>, size: vec2<i32>, lo: i32, hi: i32) -> bool {
+    return all(center >= vec2<i32>(lo)) && all(center + vec2<i32>(hi) < size - vec2<i32>(1));
+}
+
+// Preserve each multiply-add in row-major order, including across rows.
+fn down_row(acc: vec3<f32>, p: vec2<i32>, wy: f32) -> vec3<f32> {
+    let w = vec3<f32>(1.0, 5.0, 10.0) * (wy / 32.0);
+    var a = acc + w.x * textureLoad(tex_a, p + vec2<i32>(-2, 0), 0).rgb;
+    a = a + w.y * textureLoad(tex_a, p + vec2<i32>(-1, 0), 0).rgb;
+    a = a + w.z * textureLoad(tex_a, p, 0).rgb;
+    a = a + w.z * textureLoad(tex_a, p + vec2<i32>(1, 0), 0).rgb;
+    a = a + w.y * textureLoad(tex_a, p + vec2<i32>(2, 0), 0).rgb;
+    return a + w.x * textureLoad(tex_a, p + vec2<i32>(3, 0), 0).rgb;
+}
+
 // Downsample of tex_a into a ceil(size / 2) target.
 @fragment
 fn fs_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let src = vec2<i32>(textureDimensions(tex_a));
-    let edge = vec2<f32>(level_edge(src.x, post.image.x), level_edge(src.y, post.image.y));
     let i = vec2<i32>(floor(frag.xy));
+    let c = 2 * i;
+    if (METAL_BLOOM && interior(c, src, 2, 3)) {
+        var a = down_row(vec3<f32>(0.0), c + vec2<i32>(0, -2), 1.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, -1), 5.0 / 32.0);
+        a = down_row(a, c, 10.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, 1), 10.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, 2), 5.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, 3), 1.0 / 32.0);
+        return vec4<f32>(a, 1.0);
+    }
+    let edge = vec2<f32>(level_edge(src.x, post.image.x), level_edge(src.y, post.image.y));
     var acc = vec3<f32>(0.0);
     for (var ky = -2; ky <= 3; ky = ky + 1) {
         let sy = mirror(2 * i.y + ky, src.y, edge.y);
@@ -260,11 +328,31 @@ fn fs_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(acc, 1.0);
 }
 
+// 2*b6(parity - 2*offset) for offsets -1, 0 and 1.
+fn up_weights(p: i32) -> vec3<f32> {
+    let even = vec3<f32>(5.0, 10.0, 1.0) / 16.0;
+    return select(even, even.zyx, (p & 1) != 0);
+}
+
+fn up_row(acc: vec3<f32>, p: vec2<i32>, w: vec3<f32>) -> vec3<f32> {
+    var a = acc + w.x * textureLoad(tex_b, p + vec2<i32>(-1, 0), 0).rgb;
+    a = a + w.y * textureLoad(tex_b, p, 0).rgb;
+    return a + w.z * textureLoad(tex_b, p + vec2<i32>(1, 0), 0).rgb;
+}
+
 // Upsample of tex_b (the coarser level) at fine texel `p`: per axis, the
 // three coarse texels whose kernel reaches `p`, weight 2·b6 (a coarse
 // texel covers two fine ones).
 fn upsample_b(p: vec2<i32>) -> vec3<f32> {
     let coarse = vec2<i32>(textureDimensions(tex_b));
+    let c = p >> vec2<u32>(1u);
+    if (METAL_BLOOM && interior(c, coarse, 1, 1)) {
+        let x = up_weights(p.x);
+        let y = up_weights(p.y);
+        var a = up_row(vec3<f32>(0.0), c + vec2<i32>(0, -1), x * y.x);
+        a = up_row(a, c, x * y.y);
+        return up_row(a, c + vec2<i32>(0, 1), x * y.z);
+    }
     let fine = vec2<i32>(textureDimensions(tex_a));
     let edge = 0.5 * vec2<f32>(level_edge(fine.x, post.image.x), level_edge(fine.y, post.image.y));
     var acc = vec3<f32>(0.0);
@@ -306,17 +394,14 @@ fn srgb_encode(x: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
-// tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
-@fragment
-fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let p = vec2<i32>(floor(frag.xy));
-    let scene = load_a(p);
-    var c = scene;
-    if (post.flags.w > 0.5) {
-        let k = clamp(post.bloom.w, 0.0, 1.0);
-        let bloom = upsample_b(p);
-        c = clean(scene - k * bloom_bright(scene) + k * bloom);
-    }
+// When the output size changes, combine bloom and scene in the same
+// grid before filtering. Otherwise the halo stays at the input position.
+fn scattered(p: vec2<i32>, scene: vec3<f32>) -> vec3<f32> {
+    let k = clamp(post.bloom.w, 0.0, 1.0);
+    return clean(scene - k * bloom_bright(scene) + k * upsample_b(p));
+}
+
+fn composite_output(c: vec3<f32>) -> vec4<f32> {
     if (post.flags.z > 0.5) {
         return vec4<f32>(c, 1.0);
     }
@@ -330,4 +415,144 @@ fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         mapped = srgb_encode(mapped);
     }
     return vec4<f32>(mapped, 1.0);
+}
+
+// ---- supersampling (scene larger than the output, KP-233) -----------------
+// Each output pixel is the box mean, over its footprint on the scene, of the
+// display-encoded (tone-mapped, sRGB-curve) values: at most three scene
+// texels per axis, each weighted by its covered length; the weights are
+// normalised, so a constant image stays constant.
+
+fn srgb_decode(x: vec3<f32>) -> vec3<f32> {
+    let c = clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+// Whether the output is smaller than the scene on an axis.
+fn downscaling() -> bool {
+    return post.image.z > 0.0 && (post.image.x * post.image.z > 1.0 || post.image.y * post.image.w > 1.0);
+}
+
+// Tone-mapped, sRGB-encoded value of linear `c`.
+fn display_value(c: vec3<f32>) -> vec3<f32> {
+    var mapped: vec3<f32>;
+    if (post.params.w > 0.5) {
+        mapped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        mapped = aces_film(c);
+    }
+    return srgb_encode(mapped);
+}
+
+fn box_overlap(lo: f32, hi: f32, k: f32) -> f32 {
+    return max(min(hi, k + 1.0) - max(lo, k), 0.0);
+}
+
+struct Footprint {
+    start: vec2<i32>,
+    wx: vec3<f32>,
+    wy: vec3<f32>,
+};
+
+fn footprint(frag: vec2<f32>) -> Footprint {
+    let ratio = post.image.xy * post.image.zw;
+    let pixel = floor(frag);
+    let lo = pixel * ratio;
+    let hi = min((pixel + vec2<f32>(1.0)) * ratio, post.image.xy);
+    let s = floor(lo);
+    return Footprint(
+        vec2<i32>(s),
+        vec3<f32>(box_overlap(lo.x, hi.x, s.x), box_overlap(lo.x, hi.x, s.x + 1.0), box_overlap(lo.x, hi.x, s.x + 2.0)),
+        vec3<f32>(box_overlap(lo.y, hi.y, s.y), box_overlap(lo.y, hi.y, s.y + 1.0), box_overlap(lo.y, hi.y, s.y + 2.0)),
+    );
+}
+
+// The box mean `sum` / weights, written for the output format (an sRGB
+// format encodes on write, so it gets the linear value).
+fn downscaled_output(sum: vec3<f32>, f: Footprint) -> vec4<f32> {
+    let d = sum / max((f.wx.x + f.wx.y + f.wx.z) * (f.wy.x + f.wy.y + f.wy.z), 1e-6);
+    if (post.flags.y > 0.5) {
+        return vec4<f32>(d, 1.0);
+    }
+    return vec4<f32>(srgb_decode(d), 1.0);
+}
+
+fn scene_texel(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2<i32>(0), vec2<i32>(post.image.xy) - vec2<i32>(1));
+}
+
+fn plain_row(y: i32, x0: i32, wx: vec3<f32>) -> vec3<f32> {
+    return wx.x * display_value(load_a(scene_texel(vec2<i32>(x0, y))))
+        + wx.y * display_value(load_a(scene_texel(vec2<i32>(x0 + 1, y))))
+        + wx.z * display_value(load_a(scene_texel(vec2<i32>(x0 + 2, y))));
+}
+
+fn bloom_tap(p: vec2<i32>) -> vec3<f32> {
+    let q = scene_texel(p);
+    return display_value(scattered(q, load_a(q)));
+}
+
+fn bloom_row(y: i32, x0: i32, wx: vec3<f32>) -> vec3<f32> {
+    return wx.x * bloom_tap(vec2<i32>(x0, y)) + wx.y * bloom_tap(vec2<i32>(x0 + 1, y))
+        + wx.z * bloom_tap(vec2<i32>(x0 + 2, y));
+}
+
+fn downscale_plain(frag: vec2<f32>) -> vec4<f32> {
+    let f = footprint(frag);
+    var sum = f.wy.x * plain_row(f.start.y, f.start.x, f.wx);
+    sum = sum + f.wy.y * plain_row(f.start.y + 1, f.start.x, f.wx);
+    sum = sum + f.wy.z * plain_row(f.start.y + 2, f.start.x, f.wx);
+    return downscaled_output(sum, f);
+}
+
+fn downscale_bloom(frag: vec2<f32>) -> vec4<f32> {
+    let f = footprint(frag);
+    var sum = f.wy.x * bloom_row(f.start.y, f.start.x, f.wx);
+    sum = sum + f.wy.y * bloom_row(f.start.y + 1, f.start.x, f.wx);
+    sum = sum + f.wy.z * bloom_row(f.start.y + 2, f.start.x, f.wx);
+    return downscaled_output(sum, f);
+}
+
+// The Metal no-bloom pipeline has no reachable bloom sampling code.
+@fragment
+fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (downscaling()) {
+        return downscale_plain(frag.xy);
+    }
+    if (post.image.z > 0.0) {
+        return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb);
+    }
+    return composite_output(load_a(vec2<i32>(floor(frag.xy))));
+}
+
+// tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
+@fragment
+fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (downscaling()) {
+        if (post.flags.w > 0.5) {
+            return downscale_bloom(frag.xy);
+        }
+        return downscale_plain(frag.xy);
+    }
+    let p = vec2<i32>(floor(frag.xy));
+    var c = load_a(p);
+    if (post.image.z > 0.0) {
+        let uv = frag.xy * post.image.zw;
+        if (post.flags.w > 0.5) {
+            let q = clamp(uv * post.image.xy - vec2<f32>(0.5), vec2<f32>(0.0), post.image.xy - vec2<f32>(1.0));
+            let lo = vec2<i32>(floor(q));
+            let hi = vec2<i32>(ceil(q));
+            let f = fract(q);
+            let a = mix(scattered(lo, load_a(lo)), scattered(vec2<i32>(hi.x, lo.y), load_a(vec2<i32>(hi.x, lo.y))), f.x);
+            let b = mix(scattered(vec2<i32>(lo.x, hi.y), load_a(vec2<i32>(lo.x, hi.y))), scattered(hi, load_a(hi)), f.x);
+            c = mix(a, b, f.y);
+        } else {
+            c = textureSampleLevel(tex_a, lin, uv, 0.0).rgb;
+        }
+    } else if (post.flags.w > 0.5) {
+        c = scattered(p, c);
+    }
+    return composite_output(c);
 }

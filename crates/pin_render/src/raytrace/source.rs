@@ -8,9 +8,10 @@ use super::plan::{
 use super::select::FallbackReason;
 use super::{RAY_QUERY_FEATURE, RayQueryConfig, ReflectionQuality, TRACE_SOURCE, validate_config};
 use crate::gpu::{GpuContext, GpuError, LossFlag};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pbr::HdrImage;
 use crate::pbr::{
-    FrameDesc, HDR_FORMAT, HdrImage, MAX_LIGHTS, MeshGeometry, MeshId, PbrRenderer,
-    ReflectionBinding,
+    FrameDesc, HDR_FORMAT, MAX_LIGHTS, MeshGeometry, MeshId, PbrRenderer, ReflectionBinding,
 };
 use crate::reflections::{
     MAX_PROBES, OctahedralProbes, ProbeStats, ReflectionSource, ReflectiveBall,
@@ -210,7 +211,7 @@ struct StaticMesh {
 /// is merely dropped, so normal teardown raises no false alarm),
 /// [`device_lost`](Self::device_lost) is true with no polling by the
 /// caller, and [`ReflectionSource::prepare`],
-/// [`add_mesh`](Self::add_mesh) and [`read_layer`](Self::read_layer)
+/// [`add_mesh`](Self::add_mesh) and native `read_layer`
 /// check the loss before any other work and return
 /// `Err(GpuError::DeviceLost(reason))` (the reason only, e.g.
 /// `"Destroyed"`) without touching a GPU object. `prepare` also records
@@ -218,14 +219,14 @@ struct StaticMesh {
 /// with `"device lost"`) and never runs the inner probes on the dead
 /// device. An application that learns of a loss another way can forward
 /// it to one source with [`mark_device_lost`](Self::mark_device_lost).
-/// Rebuilding the context and the renderers is the application's job
-/// (SPEC §4 Subphase 5.4 item 4).
+/// Rebuilding the context and the renderers is the application's job.
 ///
 /// [`fallback_reason`]: Self::fallback_reason
 pub struct RayQueryReflections {
     config: RayQueryConfig,
     quality: ReflectionQuality,
     probes: OctahedralProbes,
+    #[cfg(not(target_arch = "wasm32"))]
     atlas: wgpu::Texture,
     atlas_bind: wgpu::BindGroup,
     storage_view: wgpu::TextureView,
@@ -319,7 +320,7 @@ impl Scopes {
         let [v, o, i] = self.0.take().expect("scopes popped once");
         let mut first = None;
         for g in [i, o, v] {
-            if let Some(e) = pollster::block_on(g.pop()) {
+            if let Some(e) = crate::gpu::pop_scope(g, "raytrace") {
                 first.get_or_insert_with(|| e.to_string());
             }
         }
@@ -363,6 +364,7 @@ impl RayQueryReflections {
         let probes = OctahedralProbes::new(ctx, pbr, config.probes).map_err(RayQueryError::Gpu)?;
         let scopes = Scopes::push(device);
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("raytrace atlas"),
             size: wgpu::Extent3d {
                 width: config.map_resolution,
@@ -494,6 +496,7 @@ impl RayQueryReflections {
             config: *config,
             quality,
             probes,
+            #[cfg(not(target_arch = "wasm32"))]
             atlas,
             atlas_bind,
             storage_view,
@@ -683,7 +686,7 @@ impl RayQueryReflections {
     /// that learns of the loss another way; the context's own loss is seen
     /// without it). From then on [`device_lost`](Self::device_lost) is
     /// true, and [`prepare`](ReflectionSource::prepare),
-    /// [`add_mesh`](Self::add_mesh) and [`read_layer`](Self::read_layer)
+    /// [`add_mesh`](Self::add_mesh) and native `read_layer`
     /// return the loss without touching the GPU (`prepare` also falls back
     /// for good). The first reason is kept.
     pub fn mark_device_lost(&mut self, reason: &str) {
@@ -734,6 +737,7 @@ impl RayQueryReflections {
     /// octahedral layout of [`oct_decode`](crate::reflections::oct_decode)).
     /// On a lost device it returns [`GpuError::DeviceLost`] first, before
     /// any other check, without touching a GPU object.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_layer(&self, ctx: &GpuContext, layer: u32) -> Result<HdrImage, GpuError> {
         if let Some(e) = self.loss_error() {
             return Err(e);
@@ -861,6 +865,8 @@ impl RayQueryReflections {
                     tlas_transform(&d.model),
                     k as u32,
                     mask,
+                    0, // inline ray queries use no shader binding table
+                    wgpu::AccelerationStructureInstanceFlags::empty(),
                 ));
                 k += 1;
             }

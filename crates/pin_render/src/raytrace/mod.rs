@@ -1,25 +1,23 @@
-//! Hardware ray-query reflections (optional, runtime-detected; PLAN §4
-//! Subphase 5.4).
+//! Hardware ray-query reflections (optional, runtime-detected).
 //!
 //! With [`RAY_QUERY_FEATURE`] on the device, chrome balls reflect each
 //! other and the table geometry exactly, and (optionally) so does the
 //! playfield clear coat; without it, or after any runtime error, rendering
 //! uses the 5.2 reflection probes with identical output. The baseline
-//! renderer never depends on this module (PLAN §6), and it ships off by
-//! default ([`ReflectionQuality::Off`], D33). The code compiles on every
+//! renderer never depends on this module, and it ships off by
+//! default ([`ReflectionQuality::Off`]). The code compiles on every
 //! platform; only the runtime decides.
 //!
 //! # Backend survey (wgpu 30.0.1)
 //!
-//! Which adapters report `Features::EXPERIMENTAL_RAY_QUERY` on the pinned
+//! Current pin: wgpu 31.0.0. The original `Features::EXPERIMENTAL_RAY_QUERY` survey used
 //! wgpu 30.0.1 (`tests/raytrace_survey.rs` enumerates the adapters of every
-//! backend and prints the bit; DECISIONS "5.4 — ray-query support on wgpu
-//! 30.0.1"):
+//! backend and prints the bit):
 //!
 //! | backend | adapter seen | `EXPERIMENTAL_RAY_QUERY` |
 //! |---|---|---|
 //! | Vulkan | `llvmpipe (LLVM 20.1.2, 256 bits)` — lavapipe, Mesa 25.2.8 (Ubuntu 24.04 `mesa-vulkan-drivers`), CPU | **yes** |
-//! | Vulkan | lavapipe of the CI image (Mesa 26.0.8; DECISIONS "Q3" spike) | yes |
+//! | Vulkan | lavapipe of the CI image (Mesa 26.0.8; spike) | yes |
 //! | GL | `llvmpipe (LLVM 20.1.2, 256 bits)` — OpenGL 4.5 core, Mesa 25.2.8 | no |
 //! | DX12 | none on Linux; WARP on the hosted Windows runner (Q3 spike) | no |
 //! | Metal | none on Linux; the hosted macOS runner (Q3 spike) | no |
@@ -48,8 +46,7 @@
 //!   [`DEFAULT_MAP_RESOLUTION`], 4× the probes' 128 per side), and each ray
 //!   cell averages [`RayQueryConfig::supersample`] rays (default 4, a
 //!   rotated grid), so reflected hard edges land at their sub-pixel place
-//!   on screen instead of in texel-sized steps (DECISIONS "5.4 — ray atlas
-//!   map resolution (visual-checklist fix)").
+//!   on screen instead of in texel-sized steps.
 //! * **Balls.** Every texel direction `R` of a ball's map is
 //!   traced from the sphere point whose mirror reflection of the eye ray is
 //!   `R`, so a neighbouring ball appears at its true size and place (a
@@ -119,8 +116,8 @@ use crate::reflections::ProbeConfig;
 /// The device feature the ray path needs.
 pub const RAY_QUERY_FEATURE: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
 
-/// The wgpu version the backend survey was taken on.
-pub const WGPU_VERSION: &str = "30.0.1";
+/// The wgpu version used when running the current backend survey.
+pub const WGPU_VERSION: &str = "31.0.0";
 
 /// `true` when `adapter` reports [`RAY_QUERY_FEATURE`].
 pub fn adapter_supports_ray_query(adapter: &wgpu::Adapter) -> bool {
@@ -177,8 +174,7 @@ impl Default for RayQueryConfig {
     }
 }
 
-/// Default [`RayQueryConfig::map_resolution`] (DECISIONS "5.4 — ray atlas
-/// map resolution (visual-checklist fix)").
+/// Default [`RayQueryConfig::map_resolution`].
 pub const DEFAULT_MAP_RESOLUTION: u32 = 512;
 
 /// Default [`RayQueryConfig::clearcoat_block`].

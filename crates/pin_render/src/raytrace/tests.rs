@@ -596,7 +596,7 @@ fn wgsl_layouts_match_rust() {
 
 #[test]
 fn survey_constants() {
-    assert_eq!(WGPU_VERSION, "30.0.1");
+    assert_eq!(WGPU_VERSION, "31.0.0");
     assert_eq!(RAY_QUERY_FEATURE, wgpu::Features::EXPERIMENTAL_RAY_QUERY);
     let c = RayQueryConfig::default();
     assert_eq!(c.probes, crate::reflections::ProbeConfig::default());
@@ -804,7 +804,7 @@ proptest! {
 use super::source::{FrameOutcome, frame_outcome};
 use crate::gpu::{LossFlag, device_lost_reason};
 
-/// SPEC §4 Subphase 5.4 item 4: the loss state keeps the first reason, and
+/// The loss state keeps the first reason, and
 /// a reader that sees the flag sees a reason.
 #[test]
 fn loss_flag_starts_clear_and_keeps_the_first_reason() {
@@ -880,7 +880,7 @@ proptest! {
 
 use crate::gpu::{GpuError, device_features, device_request};
 
-/// SPEC §4 Subphase 5.4 item 4: the loss variant carries the reason only.
+/// The loss variant carries the reason only.
 #[test]
 fn device_lost_error_display() {
     let e = GpuError::DeviceLost("Destroyed".into());
@@ -892,7 +892,7 @@ fn device_lost_error_display() {
 const TS: wgpu::Features =
     wgpu::Features::TIMESTAMP_QUERY.union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
 
-/// SPEC §4 Subphase 5.4 item 4, §4 Subphase 1.4: the requested features are
+/// §4 Subphase 1.4: the requested features are
 /// `(wanted | timestamps) & adapter`; ray queries only when wanted and
 /// offered, timestamps only when offered.
 #[test]
@@ -919,8 +919,8 @@ fn device_features_spot_checks() {
     );
 }
 
-/// SPEC §4 Subphase 5.4 item 4 (unit test "headless and windowed contexts
-/// request features through the same path"): `with_instance` and
+/// Unit test "headless and windowed contexts
+/// request features through the same path": `with_instance` and
 /// `new_headless_with_features` both build through [`device_request`],
 /// whose result depends only on the adapter and `wanted`: no ray query →
 /// no experimental opt-in and plain limits; ray query wanted and offered →
@@ -965,7 +965,7 @@ fn device_request_is_shared_and_depends_only_on_adapter_and_wanted() {
     assert_eq!(absent.limits, plain);
 }
 
-/// SPEC §4 Subphase 5.4 item 4: the loss reason text of a device-lost
+/// The loss reason text of a device-lost
 /// callback, and the loss state set from another thread (the callback runs
 /// on a wgpu thread) is seen with its reason.
 #[test]
@@ -1040,7 +1040,7 @@ fn features_of(mask: u32) -> wgpu::Features {
 
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
-    /// SPEC §4 Subphase 5.4 item 4: for arbitrary feature bit sets the
+    /// For arbitrary feature bit sets the
     /// request never exceeds the adapter, keeps every wanted feature the
     /// adapter has, adds only timestamp queries beyond `wanted`, and is
     /// idempotent.
@@ -1059,8 +1059,8 @@ proptest::proptest! {
 }
 
 /// gpu-tests, non-destructive on the shared lib context: a live context is
-/// not lost, and its device enabled exactly [`device_features`] of its
-/// adapter for `wanted = empty` (the `with_instance` path).
+/// not lost, and its device enabled exactly [`device_features`] plus
+/// wgpu 31's implicit core level if offered (the `with_instance` path).
 #[cfg(feature = "gpu-tests")]
 #[test]
 fn live_context_is_not_lost_and_enables_the_requested_features() {
@@ -1070,8 +1070,12 @@ fn live_context_is_not_lost_and_enables_the_requested_features() {
     assert!(!ctx.device_lost());
     assert_eq!(ctx.device_lost_reason(), None);
     assert!(!crate::raytrace::RayCapability::device_lost(ctx));
+    let adapter = ctx.adapter().features();
     assert_eq!(
         ctx.device().features(),
-        device_features(ctx.adapter().features(), wgpu::Features::empty())
+        device_features(
+            adapter,
+            wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+        ) | (adapter & wgpu::Features::CORE_FEATURES_AND_LIMITS)
     );
 }

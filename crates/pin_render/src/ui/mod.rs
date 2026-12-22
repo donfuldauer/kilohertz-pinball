@@ -16,11 +16,12 @@
 //!   frame ([`OverlayFrame`]) onto a given texture view, loading (not
 //!   clearing) what is already there, so it composites over the rendered
 //!   playfield;
-//! * [`paint_offscreen`]: paints a frame over a solid background into an
+//! * Native `paint_offscreen`: paints a frame over a solid background into an
 //!   offscreen texture and reads it back (tests).
 //!
-//! The painter runs on the render thread (it owns wgpu, PLAN §2.2).
+//! The painter runs on the render thread (it owns wgpu).
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gpu::{GpuContext, GpuError};
 pub use egui;
 pub use egui_wgpu;
@@ -345,6 +346,7 @@ impl Drop for OverlayPainter {
 /// Uses a fresh [`OverlayPainter`], so it only suits the *first* frame of
 /// an `egui::Context` (later frames do not resend the font atlas); paint a
 /// sequence of frames with [`paint_offscreen_with`] and one painter.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn paint_offscreen(
     ctx: &GpuContext,
     width: u32,
@@ -356,7 +358,7 @@ pub fn paint_offscreen(
     paint_offscreen_with(ctx, &mut painter, width, height, background, frame)
 }
 
-/// [`paint_offscreen`] with a caller-kept `painter` (of format
+/// `paint_offscreen` with a caller-kept `painter` (of format
 /// `Rgba8Unorm`), which holds the textures of earlier frames: use the same
 /// painter for every frame of one `egui::Context`.
 ///
@@ -366,6 +368,7 @@ pub fn paint_offscreen(
 /// paint of the same context still has e.g. the font atlas. After a refusal
 /// for the painter's format, move them to an `Rgba8Unorm` painter with
 /// [`OverlayPainter::take_deferred`] and [`OverlayPainter::defer`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn paint_offscreen_with(
     ctx: &GpuContext,
     painter: &mut OverlayPainter,
@@ -391,6 +394,7 @@ pub fn paint_offscreen_with(
         )));
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("menu overlay offscreen"),
         size: wgpu::Extent3d {
             width,
@@ -443,6 +447,7 @@ pub fn paint_offscreen_with(
 
 /// Submits `encoder` after copying the RGBA8 `texture` into a buffer, and
 /// returns its pixels tightly packed.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_rgba8(
     ctx: &GpuContext,
     mut encoder: wgpu::CommandEncoder,
@@ -482,7 +487,7 @@ fn read_rgba8(
     readback.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
     });
-    crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+    crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
     let mut out = Vec::with_capacity(row * height as usize);
     {
         let mapped = readback
@@ -533,7 +538,7 @@ mod tests {
         assert_eq!(sanitize_pixels_per_point(1.5), 1.5);
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): the menu scale multiplies the display
+    /// #131: the menu scale multiplies the display
     /// scale; a bad scale counts as 1; the result is clamped like any ppp.
     #[test]
     fn spec_4_4_effective_pixels_per_point() {
@@ -549,7 +554,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// SPEC §4 Subphase 4.4 (#131): any inputs give a finite ppp inside
+        /// #131: any inputs give a finite ppp inside
         /// the accepted range, monotonic in `ui_scale` for a sane base.
         #[test]
         fn spec_4_4_effective_ppp_is_sane(
@@ -571,7 +576,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#131), analytic layout check: at a 2× menu
+    /// (#131), analytic layout check: at a 2× menu
     /// scale the same label is twice as tall in pixels, and the panel in
     /// pixels is the one `menu_panel_rect_px` gives for the effective ppp.
     #[test]
@@ -625,7 +630,7 @@ mod tests {
         assert_eq!((w1, w2), (960.0, 1920.0));
     }
 
-    /// SPEC §4 Subphase 4.4 (#131), GPU analytic check (D30 step a): the
+    /// (#131), GPU analytic check (step a): the
     /// painted menu's pixel footprint at `ui_scale` 2 is twice as wide and
     /// twice as tall as at 1, on a target big enough that the panel cap (in
     /// points) does not clamp either, and never leaves

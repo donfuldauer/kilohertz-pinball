@@ -28,15 +28,15 @@ fn scissor_clips_to_target() {
     assert_eq!(scissor(Rect::new(0, 0, 0, 5), (16, 12)), None);
 }
 
-// ---- KP-017 render-to-texture helpers (REQ-VIEW-002) ----
+// ---- KP-017 render-to-texture helpers ----
 
 use super::texture::{check_texture_size, mip_shader_source};
 use crate::gpu::GpuError;
 use proptest::prelude::*;
 
-/// REQ-VIEW-002: full mip chain length, `1 + floor(log2(max side))`.
+/// Full mip chain length, `1 + floor(log2(max side))`.
 #[test]
-fn req_view_002_mip_level_count_known_sizes() {
+fn mip_level_count_known_sizes() {
     assert_eq!(mip_level_count(1, 1), 1);
     assert_eq!(mip_level_count(2, 1), 2);
     assert_eq!(mip_level_count(1, 2), 2);
@@ -50,9 +50,9 @@ fn req_view_002_mip_level_count_known_sizes() {
     assert_eq!(mip_level_count(u32::MAX, 1), 32);
 }
 
-/// REQ-VIEW-002: no mip chain for a zero side.
+/// No mip chain for a zero side.
 #[test]
-fn req_view_002_mip_level_count_zero_side() {
+fn mip_level_count_zero_side() {
     assert_eq!(mip_level_count(0, 0), 0);
     assert_eq!(mip_level_count(0, 512), 0);
     assert_eq!(mip_level_count(512, 0), 0);
@@ -70,21 +70,21 @@ fn levels_by_halving(width: u32, height: u32) -> u32 {
 }
 
 proptest! {
-    /// REQ-VIEW-002: equals the number of halvings to 1×1 plus one.
+    /// Equals the number of halvings to 1×1 plus one.
     #[test]
-    fn req_view_002_mip_level_count_is_halvings_plus_one(w in 1u32.., h in 1u32..) {
+    fn mip_level_count_is_halvings_plus_one(w in 1u32.., h in 1u32..) {
         prop_assert_eq!(mip_level_count(w, h), levels_by_halving(w, h));
     }
 
-    /// REQ-VIEW-002: symmetric in width and height.
+    /// Symmetric in width and height.
     #[test]
-    fn req_view_002_mip_level_count_symmetric(w in any::<u32>(), h in any::<u32>()) {
+    fn mip_level_count_symmetric(w in any::<u32>(), h in any::<u32>()) {
         prop_assert_eq!(mip_level_count(w, h), mip_level_count(h, w));
     }
 
-    /// REQ-VIEW-002: monotonic in the larger side and a function of it only.
+    /// Monotonic in the larger side and a function of it only.
     #[test]
-    fn req_view_002_mip_level_count_monotonic(a in 1u32.., b in 1u32.., s in 1u32..) {
+    fn mip_level_count_monotonic(a in 1u32.., b in 1u32.., s in 1u32..) {
         let (lo, hi) = (a.min(b), a.max(b));
         prop_assert!(mip_level_count(lo, 1) <= mip_level_count(hi, 1));
         let m = a.max(b);
@@ -92,21 +92,21 @@ proptest! {
         prop_assert_eq!(mip_level_count(m, small), mip_level_count(m, 1));
     }
 
-    /// REQ-VIEW-002: 0 whenever a side is 0.
+    /// 0 whenever a side is 0.
     #[test]
-    fn req_view_002_mip_level_count_zero(n in any::<u32>()) {
+    fn mip_level_count_zero(n in any::<u32>()) {
         prop_assert_eq!(mip_level_count(0, n), 0);
         prop_assert_eq!(mip_level_count(n, 0), 0);
     }
 
-    /// REQ-VIEW-002 / R11 (#163 round 12, finding 24): `max` first, then one
+    /// R11 (#163 round 12, finding 24): `max` first, then one
     /// of three size classes, so both branches are exercised on both axes:
     /// both sides in `1..=max` (accepted), exactly one side `0` or `max + 1`
     /// with the other in `1..=max` (refused with `InvalidArgument`), and
     /// arbitrary `u32` pairs (accepted iff both sides are in `1..=max`, never
     /// a panic).
     #[test]
-    fn req_view_002_texture_size_check(
+    fn texture_size_check(
         (w, h, max, class) in (1u32..=16384).prop_flat_map(texture_size_case)
     ) {
         let ok = w >= 1 && h >= 1 && w <= max && h <= max;
@@ -148,11 +148,11 @@ fn texture_size_case(max: u32) -> impl Strategy<Value = (u32, u32, u32, SizeClas
     ]
 }
 
-/// REQ-VIEW-002 (#163 round 12, finding 24): the size-check strategy really
+/// #163 round 12, finding 24: the size-check strategy really
 /// draws every class, and the valid class is accepted (a fixed-seed run of
 /// the strategy, not a sample of the property above).
 #[test]
-fn req_view_002_texture_size_strategy_covers_every_class() {
+fn texture_size_strategy_covers_every_class() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
     let mut runner = TestRunner::new_with_rng(
@@ -188,9 +188,9 @@ fn req_view_002_texture_size_strategy_covers_every_class() {
     );
 }
 
-/// REQ-VIEW-002: size validation edges.
+/// Size validation edges.
 #[test]
-fn req_view_002_texture_size_check_edges() {
+fn texture_size_check_edges() {
     assert!(check_texture_size(1, 1, 8192).is_ok());
     assert!(check_texture_size(8192, 8192, 8192).is_ok());
     for (w, h) in [(0, 1), (1, 0), (0, 0), (8193, 1), (1, 8193)] {
@@ -201,16 +201,16 @@ fn req_view_002_texture_size_check_edges() {
     }
 }
 
-/// REQ-VIEW-002: the format stores display-encoded bytes unchanged.
+/// The format stores display-encoded bytes unchanged.
 #[test]
-fn req_view_002_display_texture_format_is_non_srgb_rgba8() {
+fn display_texture_format_is_non_srgb_rgba8() {
     assert_eq!(DISPLAY_TEXTURE_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
-    assert!(!DISPLAY_TEXTURE_FORMAT.is_srgb());
+    assert!(!DISPLAY_TEXTURE_FORMAT.has_srgb_suffix());
 }
 
-/// REQ-VIEW-002: the mip generator WGSL validates and translates.
+/// The mip generator WGSL validates and translates.
 #[test]
-fn req_view_002_mip_shader_validates() {
+fn mip_shader_validates() {
     let module = naga::front::wgsl::parse_str(mip_shader_source()).expect("mip WGSL parses");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -251,21 +251,21 @@ fn four_texel_average(src: &[[u8; 4]], w: u32, x: u32, y: u32, c: usize) -> u8 {
     ((sum + 2) / 4) as u8
 }
 
-/// REQ-VIEW-002 (review 6070807835): a 3 × 1 red `[0, 0, 255]` image has
+/// Review 6070807835: a 3 × 1 red `[0, 0, 255]` image has
 /// the whole-image average 85 as its 1 × 1 mip (the old taps gave 0).
 #[test]
-fn req_view_002_mip_reference_3x1_is_whole_average() {
+fn mip_reference_3x1_is_whole_average() {
     let src = [[0, 0, 0, 255], [0, 0, 0, 255], [255, 0, 0, 255]];
     let (out, w, h) = mip_reference(&src, 3, 1);
     assert_eq!((w, h), (1, 1));
     assert_eq!(out, vec![[85, 0, 0, 255]]);
 }
 
-/// REQ-VIEW-002 (review 6070807835): an edge-only 5 × 3 image (255 only in
+/// Review 6070807835: an edge-only 5 × 3 image (255 only in
 /// the last column and the last row) has a non-zero 1 × 1 mip equal to the
 /// whole-image average 7 × 255 / 15 = 119.
 #[test]
-fn req_view_002_mip_reference_edge_only_npot() {
+fn mip_reference_edge_only_npot() {
     let src: Vec<[u8; 4]> = (0..15u32)
         .map(|i| {
             let v = if i % 5 == 4 || i / 5 == 2 { 255 } else { 0 };
@@ -279,19 +279,19 @@ fn req_view_002_mip_reference_edge_only_npot() {
     assert_eq!(chain[2].0, vec![[119, 119, 119, 255]]);
 }
 
-/// REQ-VIEW-002: sides of 1, 2 and 3 each reduce to one texel covering the
+/// Sides of 1, 2 and 3 each reduce to one texel covering the
 /// whole axis.
 #[test]
-fn req_view_002_mip_axis_weights_cover_small_sides() {
+fn mip_axis_weights_cover_small_sides() {
     assert_eq!(mip_axis_weights(1, 0), [1, 0, 0, 1]);
     assert_eq!(mip_axis_weights(2, 0), [1, 1, 0, 2]);
     assert_eq!(mip_axis_weights(3, 0), [1, 1, 1, 3]);
 }
 
-/// REQ-VIEW-002: the 32-bit split division of the shader is exact at the
+/// The 32-bit split division of the shader is exact at the
 /// largest odd sides it supports.
 #[test]
-fn req_view_002_mip_split_divide_extremes() {
+fn mip_split_divide_extremes() {
     for s in [32_767u32, 16_383, 3] {
         let t = s / 2;
         let w = mip_axis_weights(s, t - 1);
@@ -303,11 +303,11 @@ fn req_view_002_mip_split_divide_extremes() {
 }
 
 proptest! {
-    /// REQ-VIEW-002: per axis the weights sum to the divisor, and every
+    /// Per axis the weights sum to the divisor, and every
     /// source texel carries the same total weight over the destination
     /// texels (no texel of an odd side is dropped).
     #[test]
-    fn req_view_002_mip_axis_weights_cover_every_texel(s in 1u32..=4097) {
+    fn mip_axis_weights_cover_every_texel(s in 1u32..=4097) {
         let t = (s / 2).max(1);
         let mut total = vec![0u64; s as usize];
         let mut den = 0;
@@ -329,10 +329,10 @@ proptest! {
         }
     }
 
-    /// REQ-VIEW-002: exact 2:1 reductions keep the four-texel average
+    /// Exact 2:1 reductions keep the four-texel average
     /// `(sum + 2) / 4` byte for byte.
     #[test]
-    fn req_view_002_mip_reference_exact_2to1_is_four_texel_average(
+    fn mip_reference_exact_2to1_is_four_texel_average(
         hw in 1u32..=8,
         hh in 1u32..=8,
         bytes in proptest::collection::vec(any::<u8>(), 4 * 16 * 16),
@@ -354,7 +354,7 @@ proptest! {
         }
     }
 
-    /// REQ-VIEW-002: for a random image of any size up to 65 × 65, every
+    /// For a random image of any size up to 65 × 65, every
     /// step keeps the mean of the level above within the 0.5 of one
     /// round-to-nearest (the weights preserve the mean exactly before
     /// rounding, so no texel is dropped), and the 1 × 1 mip is within
@@ -362,7 +362,7 @@ proptest! {
     /// rounding allows; exact 2:1 chains such as 16 × 1 already reach 1.44,
     /// so "within 1" holds only up to two reductions).
     #[test]
-    fn req_view_002_mip_reference_last_level_is_whole_average(
+    fn mip_reference_last_level_is_whole_average(
         w in 1u32..=65,
         h in 1u32..=65,
         bytes in proptest::collection::vec(any::<u8>(), 4 * 65 * 65),
@@ -397,10 +397,10 @@ proptest! {
         }
     }
 
-    /// REQ-VIEW-002: the shader's 32-bit split division equals the exact
+    /// The shader's 32-bit split division equals the exact
     /// 64-bit `(S + D / 2) / D` for odd sides up to 32 767 and any bytes.
     #[test]
-    fn req_view_002_mip_split_divide_is_exact(
+    fn mip_split_divide_is_exact(
         sx in 1u32..=32_767,
         sy in 1u32..=32_767,
         fx in 0.0f64..1.0,
@@ -420,5 +420,31 @@ proptest! {
         let den = u64::from(wx[3]) * u64::from(wy[3]);
         let want = (exact + den / 2) / den;
         prop_assert_eq!(mip_split_divide(&rows, wx[3], wy[3]).map(u64::from), Some(want));
+    }
+}
+
+#[test]
+fn dmd_minimum_glyph_stays_inside_anchored_width() {
+    for (align, lo) in [("left", 64), ("center", 63), ("right", 62)] {
+        for width in [0., 2. / 128.] {
+            let scene = Scene::from_toml_str(&format!(
+                "schema_version=1\n[[layers]]\nkind='text'\ntext='H'\nsize=0.2\nx=0.5\ny=0.5\nalign='{align}'\nw={width}\n"
+            )).unwrap();
+            let frame = DmdFrame::compose(
+                &DMD_128X32,
+                &scene,
+                0,
+                &ScoreState::default(),
+                &ImageSet::new(),
+            );
+            assert_eq!(frame.lit_count() == 0, width == 0.);
+            for y in 0..32 {
+                for x in 0..128 {
+                    if !(lo..lo + 2).contains(&x) {
+                        assert_eq!(frame.get(x, y), [0; 3]);
+                    }
+                }
+            }
+        }
     }
 }

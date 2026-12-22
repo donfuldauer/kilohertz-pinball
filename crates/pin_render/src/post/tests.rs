@@ -164,6 +164,12 @@ fn configs_and_ldr_helpers() {
     assert_eq!(n.aa.samples(), 1);
     assert_eq!(AaMode::Msaa4.samples(), 4);
     assert_eq!(AaMode::default(), AaMode::Msaa4);
+    // KP-234: the five modes and their PBR sample counts.
+    assert_eq!(
+        AaMode::ALL.map(AaMode::samples),
+        [1, 1, 2, 4, 8],
+        "Off, PostAa, Msaa2, Msaa4, Msaa8"
+    );
     assert_eq!(ToneMap::default(), ToneMap::AcesFilm);
     let img = LdrImage {
         width: 2,
@@ -190,9 +196,9 @@ fn cam_at(eye: [f32; 3], target: [f32; 3]) -> PbrCamera {
 }
 
 proptest! {
-    /// REQ-CAM-005 / SPEC §5.2: identical cameras give exactly `screen_motion`.
+    /// Identical cameras give exactly `screen_motion`.
     #[test]
-    fn req_cam_005_between_same_camera_is_screen_motion(
+    fn between_same_camera_is_screen_motion(
         x in -2.0f32..2.0, y in -2.0f32..2.0, z in -2.0f32..2.0,
         vx in -50.0f32..50.0, vy in -50.0f32..50.0, vz in -50.0f32..50.0,
         r in 0.0f32..0.1, shutter in -1.0f32..1.0,
@@ -215,9 +221,9 @@ proptest! {
         }
     }
 
-    /// REQ-CAM-005: a camera moving with the ball by velocity·shutter gives no blur.
+    /// A camera moving with the ball by velocity·shutter gives no blur.
     #[test]
-    fn req_cam_005_following_camera_has_no_blur(
+    fn following_camera_has_no_blur(
         x in -0.5f32..0.5, z in -0.5f32..0.5,
         vx in -10.0f32..10.0, vz in -10.0f32..10.0,
     ) {
@@ -231,10 +237,10 @@ proptest! {
     }
 }
 
-/// REQ-CAM-005: still-camera blur is unchanged; a ball moving with the
+/// Still-camera blur is unchanged; a ball moving with the
 /// camera has none.
 #[test]
-fn req_cam_005_following_vs_still_camera() {
+fn following_vs_still_camera() {
     let shutter = 1.0 / 60.0;
     let prev = cam();
     let ball = MotionBall {
@@ -253,10 +259,10 @@ fn req_cam_005_following_vs_still_camera() {
     assert!(still.displacement_px[0] > 1.0);
 }
 
-/// REQ-CAM-005: a camera-only move shifts a resting ball by the difference of
+/// A camera-only move shifts a resting ball by the difference of
 /// its two projections.
 #[test]
-fn req_cam_005_camera_only_move() {
+fn camera_only_move() {
     let prev = cam();
     let cur = cam_at([0.2, -3.0, 0.0], [0.2, 0.0, 0.0]);
     let ball = MotionBall {
@@ -272,9 +278,9 @@ fn req_cam_005_camera_only_move() {
     assert_eq!(m.center_px, b);
 }
 
-/// REQ-CAM-005: `None` behind either camera's near plane or on bad input.
+/// `None` behind either camera's near plane or on bad input.
 #[test]
-fn req_cam_005_between_none_rules() {
+fn between_none_rules() {
     let prev = cam();
     let cur = cam_at([0.0, -8.0, 0.0], [0.0; 3]);
     // y = -4 is in front of `cur` (eye y = -8) but behind `prev` (eye y = -3).
@@ -303,17 +309,78 @@ fn req_cam_005_between_none_rules() {
     assert!(screen_motion_between(&prev, &cur, &inf, 0.01, 64, 64).is_none());
 }
 
-/// REQ-CAM-005 chain level: history is used by `encode`, cleared by
+/// Motion tags in the HDR attachment are private to a frame.
+/// Reusing draw zero in a standalone scene must preserve ordinary RGBA.
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn motion_tags_do_not_escape_the_frame() {
+    use crate::pbr::math::IDENTITY;
+    use crate::pbr::{DrawItem, Environment, FrameDesc, MaterialKind, MeshGeometry};
+
+    let Some(ctx) = crate::gpu::shared_context_for_tests("motion_tags_do_not_escape_the_frame")
+    else {
+        return;
+    };
+    let mut cfg = PostConfig::neutral();
+    cfg.motion_blur = MotionBlurConfig {
+        enabled: true,
+        shutter_s: 1.0 / 60.0,
+        samples: 24,
+        max_length_px: 64.0,
+    };
+    let mut renderer = FrameRenderer::new(ctx, 128, 128, cfg).unwrap();
+    let camera = cam();
+    let sphere = renderer
+        .pbr_mut()
+        .upload_mesh(&MeshGeometry::uv_sphere(0.12, 48, 24))
+        .unwrap();
+    let mut ball = DrawItem::new(sphere, IDENTITY, MaterialKind::Rubber);
+    ball.material.emissive = [0.9, 0.0, 0.0];
+    let draws = [ball];
+    let mut frame = FrameDesc::new(&camera, &[], &draws);
+    frame.environment = Environment::BLACK;
+    frame.clear = [0.0; 4];
+    let moving = [SceneBall {
+        draw: 0,
+        position: [0.0; 3],
+        velocity: [18.0, 0.0, 0.0],
+        radius: 0.12,
+    }];
+    let mut other = ball;
+    other.material.emissive = [0.0, 0.6, 0.0];
+    let unrelated = [other];
+    let mut plain = FrameDesc::new(&camera, &[], &unrelated);
+    plain.environment = Environment::BLACK;
+    plain.clear = [0.0, 0.0, 0.0, 0.25];
+
+    renderer.step(ctx, &frame, &moving).unwrap();
+    let standalone = renderer.pbr_mut().render_to_image(ctx, &plain).unwrap();
+    assert!(standalone.at(64, 64)[1] > 0.5);
+    assert_eq!(standalone.at(64, 64)[3], 1.0);
+    assert_eq!(standalone.at(0, 0)[3], 0.25);
+
+    let tagged = renderer.render(ctx, &frame, &moving).unwrap();
+    assert!(tagged.hdr.pixels.iter().all(|p| p[3] == 1.0));
+    assert!(tagged.hdr.at(78, 64)[0] < 0.01);
+    assert!(tagged.ldr.at(78, 64)[0] > 20, "missing blur beyond ball");
+    let again = renderer.pbr_mut().render_to_image(ctx, &plain).unwrap();
+    assert_eq!(again.pixels, standalone.pixels);
+    let untagged = renderer.render(ctx, &plain, &[]).unwrap();
+    assert_eq!(untagged.hdr.pixels, standalone.pixels);
+}
+
+/// Chain level: history is used by `encode`, cleared by
 /// `reset_camera_history` and `resize`, and not advanced by readbacks.
 #[cfg(feature = "gpu-tests")]
 #[test]
-fn req_cam_005_chain_camera_history() {
-    let Some(ctx) = crate::gpu::shared_context_for_tests("req_cam_005_chain_camera_history") else {
+fn chain_camera_history() {
+    let Some(ctx) = crate::gpu::shared_context_for_tests("chain_camera_history") else {
         return;
     };
     let (w, h) = (64u32, 64u32);
     let mut chain = PostChain::new(ctx, w, h, wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let input = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("test hdr"),
         size: wgpu::Extent3d {
             width: w,
@@ -379,3 +446,8 @@ fn req_cam_005_chain_camera_history() {
     chain.resize(w, h).unwrap();
     assert_eq!(run(&mut chain, &cur).blurred_balls, 1);
 }
+
+#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod coverage;
+
+mod spec_kp233_upscale;

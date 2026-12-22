@@ -3,7 +3,7 @@
 use core::fmt;
 use core::str::FromStr;
 
-/// Which surfaces get ray-traced reflections (D33: [`Off`](Self::Off) by
+/// Which surfaces get ray-traced reflections ([`Off`](Self::Off) by
 /// default).
 ///
 /// Text form (settings files, command line). [`FromStr`] is exact-match,

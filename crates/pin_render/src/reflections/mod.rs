@@ -1,4 +1,4 @@
-//! Ball reflection probes (PLAN §4 Subphase 5.2).
+//! Ball reflection probes.
 //!
 //! Chrome balls reflect their surroundings through **octahedral probes**: a
 //! probe is a [`PROBE_RESOLUTION`]² map of the radiance arriving at a ball

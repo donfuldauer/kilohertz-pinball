@@ -1,21 +1,37 @@
-//! wgpu multi-surface context (PLAN §2.2, §4 Subphase 1.4).
+//! wgpu multi-surface context (§4 Subphase 1.4).
 //!
 //! * [`GpuContext`]: the engine's single wgpu instance, adapter, device and
 //!   queue. It lives on the render thread.
-//! * [`choose_present_mode`]: the §2.2 / D19 present-mode policy per
+//! * [`choose_present_mode`]: the §2.2 / present-mode policy per
 //!   [`SurfaceRole`].
 //! * [`SurfaceSet`] (in `surfaces`): one to three configured surfaces created on
 //!   the main thread from SDL windows and presented from the render thread; a
 //!   secondary surface that is only offered `Fifo` gets its own presenter
 //!   thread so it cannot stall the playfield.
 //!
-//! Adapter selection follows the 0.1 spike (DECISIONS "0.1 — Dependency spike
-//! results", Q5): [`GpuOptions::from_env`] honours `WGPU_BACKEND` and forces
+//! Native image helpers wait for completion on the calling thread. Browser
+//! callers encode and submit their copy to a staging buffer, then await
+//! `gpu::read_buffer_async` so the browser can complete the mapping.
+//!
+//! Adapter selection follows the 0.1 spike (Q5): [`GpuOptions::from_env`] honours `WGPU_BACKEND`
+//! and forces
 //! the fallback (software) adapter in CI, so Linux CI gets lavapipe and
 //! Windows CI gets WARP; macOS uses Metal.
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+pub use browser::{CanvasSurface, check_shaders, read_buffer_async};
+mod layers;
+pub use layers::{LayerCompositor, LayerTarget};
+mod scope;
+pub(crate) use scope::pop_scope;
+pub use scope::take_deferred_scope_errors;
+
+#[cfg(not(target_arch = "wasm32"))]
 mod blit;
 mod quality;
+#[cfg(not(target_arch = "wasm32"))]
 mod surfaces;
 
 pub use quality::{
@@ -23,19 +39,23 @@ pub use quality::{
     is_cpu_adapter, lean_quality_for,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use surfaces::{
     SurfaceOptions, SurfaceSet, SurfaceSource, SurfaceStatus, create_surface, paced_by,
     role_clear_color,
 };
 // 6.0 (issue #9a): window lifetime guard for surfaces and presenter threads.
+#[cfg(not(target_arch = "wasm32"))]
 pub use surfaces::{PRESENTER_JOIN_TIMEOUT, WindowGuard, spawn_guarded};
 // #239 (KP-112): a device-loss rebuild on DX12 / Vulkan recreates surfaces.
+#[cfg(not(target_arch = "wasm32"))]
 pub use surfaces::recreate_surface;
-// Issue #10: display layers composite in display-encoded space on `*Srgb`
-// (fallback) surfaces too.
-pub use surfaces::{LayerCompositor, LayerTarget};
+// #313 (KP-142): what a dissolved debug view hands back after a device loss.
+#[cfg(not(target_arch = "wasm32"))]
+pub use surfaces::{DissolvedSet, LostSurface, PresenterFrames, ViewportPlan};
 // w8g-d: per-frame hooks (GPU timing, overlay) into `SurfaceSet::render_with`
 // and the debug-view frame recorder they wrap.
+#[cfg(not(target_arch = "wasm32"))]
 pub use surfaces::{DebugFrame, NoFrameHooks, SurfaceFrameHooks, encode_debug_frame};
 
 /// The wgpu crate as used by `pin_render` (so dependants need no own pin).
@@ -63,7 +83,7 @@ pub enum PresentChoice {
     /// Presented from the render thread with this mode.
     Direct(PresentMode),
     /// Presented from a dedicated presenter thread with this mode, so its
-    /// blocking acquire cannot stall the playfield (D19).
+    /// blocking acquire cannot stall the playfield.
     PresenterThread(PresentMode),
 }
 
@@ -84,7 +104,7 @@ impl PresentChoice {
 /// The §2.2 present-mode policy.
 ///
 /// * Playfield: `Direct(FifoRelaxed)` if `vrr` and `offered` contains it, else
-///   `Direct(Fifo)` (the playfield paces the frame, D19).
+///   `Direct(Fifo)` (the playfield paces the frame).
 /// * Backglass / Score (redraw only on change): `Direct(Mailbox)` if offered,
 ///   else `Direct(Immediate)` if offered, else `PresenterThread(Fifo)`.
 ///
@@ -235,7 +255,7 @@ pub enum GpuError {
     /// payload is the loss reason only ([`GpuContext::device_lost_reason`],
     /// e.g. `"Destroyed"` or `"Unknown: <message>"`). Nothing created on the
     /// device can be used again; the application rebuilds the context and
-    /// its renderers (SPEC §4 Subphase 5.4 item 4).
+    /// its renderers.
     DeviceLost(String),
 }
 
@@ -257,7 +277,7 @@ impl std::error::Error for GpuError {}
 /// The engine's single wgpu instance, adapter, device and queue.
 ///
 /// Creating and destroying contexts is serialised process-wide (see
-/// [`lifecycle_lock`]); using them is not.
+/// `lifecycle_lock`); using them is not.
 ///
 /// # Device loss
 ///
@@ -281,7 +301,7 @@ pub struct GpuContext {
 
 /// Device-loss state shared between a [`GpuContext`], the wgpu device-lost
 /// callback its constructor registers (called from wgpu threads) and the
-/// objects built on the context (SPEC §4 Subphase 5.4 item 4).
+/// objects built on the context.
 #[derive(Debug, Default)]
 pub(crate) struct LossFlag {
     lost: std::sync::atomic::AtomicBool,
@@ -337,7 +357,7 @@ struct Inner {
 /// parallel threads, each making and dropping its own context. Software
 /// drivers are not reliably safe under concurrent instance/device creation
 /// and destruction: lavapipe crashed with SIGSEGV in CI under exactly that
-/// load (DECISIONS "1.4 — CI fix: lavapipe SIGSEGV and macOS occlusion").
+/// load.
 /// Rendering on several live contexts at once stays concurrent.
 fn lifecycle_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -355,6 +375,7 @@ impl Drop for GpuContext {
         // handle) and the instance are destroyed. The wait is bounded: a hung
         // device must not hold the process-wide lock (and so every other
         // context's setup and teardown) forever (1.4 gate-fix N5).
+        #[cfg(not(target_arch = "wasm32"))]
         if let Err(e) = wait_for_device(&inner.device, TEARDOWN_WAIT_TIMEOUT) {
             eprintln!("pin_render: device did not go idle before teardown: {e}");
         }
@@ -368,11 +389,13 @@ pub const TEARDOWN_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from
 
 /// Longest wait for submitted work in a readback (offscreen renders on a
 /// software adapter under load can take seconds).
+#[cfg(not(target_arch = "wasm32"))]
 pub const READBACK_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Waits until the device finished its submitted work, at most `timeout`
 /// (`wgpu::PollError::Timeout` after that). Every device wait in
 /// `pin_render` is bounded; none waits indefinitely.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wait_for_device(
     device: &wgpu::Device,
     timeout: std::time::Duration,
@@ -390,6 +413,7 @@ pub fn wait_for_device(
 /// `max_buffer_size` (a texture the device accepts can still be too large
 /// to read back in one buffer; creating that buffer would be a validation
 /// error).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn readback_buffer_size(
     device: &wgpu::Device,
     padded_row: usize,
@@ -399,6 +423,7 @@ pub(crate) fn readback_buffer_size(
 }
 
 /// [`readback_buffer_size`] for a given `max_buffer_size`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn checked_readback_size(
     max_buffer_size: u64,
     padded_row: usize,
@@ -415,14 +440,39 @@ pub(crate) fn checked_readback_size(
         })
 }
 
+/// Dropping a browser readback future releases its mapping even during a
+/// timer wait. Unmap cancels pending requests as well as completed maps.
+#[cfg(any(target_arch = "wasm32", all(test, feature = "gpu-tests")))]
+struct ReadMapping<'a>(&'a wgpu::Buffer);
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "gpu-tests")))]
+impl Drop for ReadMapping<'_> {
+    fn drop(&mut self) {
+        self.0.unmap();
+    }
+}
+
 /// Result channel of a `Buffer::map_async` callback.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type MapReceiver = std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>;
 
 /// Waits (bounded by `timeout` in total) for the device to finish and for
-/// the `map_async` callback to report on `rx` (5.1 review N6: a poll that
-/// returns without the callback having run must not block forever).
+/// the `map_async` callback of `buffer` to report on `rx` (5.1 review N6: a
+/// poll that returns without the callback having run must not block
+/// forever). `buffer` is the buffer whose whole range (`..`) the caller
+/// mapped; on `Ok(())` it is mapped and `get_mapped_range(..)` succeeds.
+///
+/// A callback dropped without a result (#319) is resolved from the
+/// buffer's real map state, checked after the device wait
+/// ([`buffer_is_mapped`], see [`recv_map`]). A failed surface configure
+/// could drop collected callbacks in wgpu-core 30.0.1. Version 31.0.1 fires
+/// them on both success and failure. The defensive recovery still depends
+/// on the mapping becoming active before its callback is queued. Recheck
+/// this ordering on every wgpu update (#319 and #265).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn finish_map(
     device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
     rx: &MapReceiver,
     timeout: std::time::Duration,
 ) -> Result<(), GpuError> {
@@ -433,11 +483,41 @@ pub(crate) fn finish_map(
     let left = timeout
         .saturating_sub(start.elapsed())
         .max(std::time::Duration::from_millis(100));
-    recv_map(rx, left)
+    recv_map(rx, left, || buffer_is_mapped(buffer))
+}
+
+/// Whether `buffer`'s whole range is currently mapped:
+/// `get_mapped_range(..)` succeeds (the view is dropped at once) only when
+/// the mapping completed and no conflicting view is alive. An unmapped or
+/// still-pending buffer gives `false` (wgpu returns an error, it does not
+/// raise a validation error). Used to resolve a `map_async` callback that
+/// was dropped without a result (#319, see `finish_map`); the
+/// mapped state it reads relies on wgpu-core 31's ordering and must be
+/// re-checked on every wgpu update.
+#[must_use]
+pub fn buffer_is_mapped(buffer: &wgpu::Buffer) -> bool {
+    buffer.get_mapped_range(..).is_ok()
 }
 
 /// The `map_async` result from `rx`, waiting at most `timeout`.
-pub(crate) fn recv_map(rx: &MapReceiver, timeout: std::time::Duration) -> Result<(), GpuError> {
+///
+/// * `Ok(Ok(()))`: `Ok(())`.
+/// * `Ok(Err(e))`: [`GpuError::Readback`] naming the map error.
+/// * nothing within `timeout`: [`GpuError::Readback`] "map_async callback
+///   did not run within ...".
+/// * the sender was dropped without a result (#319): `mapped()` decides,
+///   called only on this path and only once: `true` (the buffer is in fact
+///   mapped) gives `Ok(())`; `false` gives [`GpuError::Readback`] saying the
+///   callback was dropped and the buffer is not mapped. Nothing is retried.
+///
+/// Recovery depends on the map-state ordering documented in [`finish_map`].
+/// Recheck it on every wgpu update.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn recv_map(
+    rx: &MapReceiver,
+    timeout: std::time::Duration,
+    mapped: impl FnOnce() -> bool,
+) -> Result<(), GpuError> {
     use std::sync::mpsc::RecvTimeoutError;
     match rx.recv_timeout(timeout) {
         Ok(Ok(())) => Ok(()),
@@ -445,8 +525,9 @@ pub(crate) fn recv_map(rx: &MapReceiver, timeout: std::time::Duration) -> Result
         Err(RecvTimeoutError::Timeout) => Err(GpuError::Readback(format!(
             "map_async callback did not run within {timeout:?}"
         ))),
+        Err(RecvTimeoutError::Disconnected) if mapped() => Ok(()),
         Err(RecvTimeoutError::Disconnected) => Err(GpuError::Readback(
-            "map_async callback dropped without a result".into(),
+            "map_async callback dropped without a result and the buffer is not mapped".into(),
         )),
     }
 }
@@ -467,13 +548,29 @@ fn optional_timestamp_features() -> wgpu::Features {
     wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
 }
 
+/// Format-specific adapter features requested whenever offered: native
+/// only, so `AaCapabilities::query` sees the adapter's real MSAA counts
+/// (not just the WebGPU-guaranteed 1 and 4). Empty on wasm32 (the browser
+/// build is unchanged); never required.
+#[cfg(not(target_arch = "wasm32"))]
+fn adapter_specific_format_features() -> wgpu::Features {
+    wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+}
+
+/// See the native variant: empty on wasm32.
+#[cfg(target_arch = "wasm32")]
+fn adapter_specific_format_features() -> wgpu::Features {
+    wgpu::Features::empty()
+}
+
 /// The features a context's device requests on an adapter offering
 /// `adapter`, when the caller wants `wanted`: `(wanted | timestamp
 /// queries) & adapter`. Features the adapter lacks are silently left out
 /// (check [`wgpu::Device::features`]); the timestamp queries
 /// (`TIMESTAMP_QUERY`, `TIMESTAMP_QUERY_INSIDE_ENCODERS`) are always added
-/// when offered. Pure; every [`GpuContext`] constructor requests exactly
-/// this (SPEC §4 Subphase 5.4 item 4, §4 Subphase 1.4).
+/// when offered. Pure. Every [`GpuContext`] constructor requests this
+/// for `wanted | TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` on native (see
+/// `device_request`; §4 Subphase 1.4).
 pub fn device_features(adapter: wgpu::Features, wanted: wgpu::Features) -> wgpu::Features {
     (wanted | optional_timestamp_features()) & adapter
 }
@@ -484,8 +581,8 @@ pub fn device_features(adapter: wgpu::Features, wanted: wgpu::Features) -> wgpu:
 pub(crate) struct DeviceRequest {
     /// [`device_features`] of the adapter's features and `wanted`.
     pub(crate) features: wgpu::Features,
-    /// Downlevel defaults at the adapter's resolution limits, plus the
-    /// adapter's acceleration-structure limits with ray queries.
+    /// Downlevel defaults at the adapter's resolution, with storage buffer
+    /// counts capped by the adapter and its acceleration limits for ray queries.
     pub(crate) limits: wgpu::Limits,
     /// The experimental-features opt-in is needed (an experimental feature
     /// such as [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`] is requested).
@@ -494,14 +591,36 @@ pub(crate) struct DeviceRequest {
 
 /// The device request for an adapter with `adapter_features` and
 /// `adapter_limits` when `wanted` is asked for (the one request path of
-/// every [`GpuContext`] constructor).
+/// every [`GpuContext`] constructor). On native it also asks for
+/// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when the adapter offers it
+/// (so `AaCapabilities::query` reports the adapter's real MSAA counts);
+/// on wasm32 the request is unchanged.
 pub(crate) fn device_request(
     adapter_features: wgpu::Features,
     adapter_limits: &wgpu::Limits,
     wanted: wgpu::Features,
 ) -> DeviceRequest {
-    let features = device_features(adapter_features, wanted);
-    let mut limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter_limits.clone());
+    let features = device_features(
+        adapter_features,
+        wanted | adapter_specific_format_features(),
+    );
+    // Cluster ranges and indices need two fragment storage buffers. Some
+    // adapters support both but fewer than the four downlevel defaults.
+    let storage = adapter_limits
+        .max_storage_buffers_per_shader_stage
+        .min(adapter_limits.max_storage_buffers_in_fragment_stage);
+    let base = if storage < 2 {
+        wgpu::Limits::downlevel_webgl2_defaults()
+    } else {
+        wgpu::Limits::downlevel_defaults()
+    };
+    let mut limits = base.using_resolution(adapter_limits.clone());
+    let requested = limits.max_storage_buffers_per_shader_stage.min(storage);
+    limits.max_storage_buffers_per_shader_stage = requested;
+    limits.max_storage_buffers_in_fragment_stage = requested;
+    // The vertex stage does not read either cluster buffer.
+    limits.max_storage_buffers_in_vertex_stage =
+        requested.min(adapter_limits.max_storage_buffers_in_vertex_stage);
     if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
         limits = limits.using_acceleration_structure_values(adapter_limits.clone());
     }
@@ -512,6 +631,7 @@ pub(crate) fn device_request(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl GpuContext {
     /// A context with no surface (offscreen rendering, tests, CI).
     pub fn new_headless(opts: &GpuOptions) -> Result<GpuContext, GpuError> {
@@ -521,8 +641,10 @@ impl GpuContext {
     /// A context on an existing instance whose adapter can present to
     /// `compatible_surface` (created from the same instance). The device
     /// enables `TIMESTAMP_QUERY` and `TIMESTAMP_QUERY_INSIDE_ENCODERS` when
-    /// the adapter offers them (check [`wgpu::Device::features`]); nothing
-    /// else beyond the defaults. Same as
+    /// the adapter offers them, and
+    /// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when offered (so the
+    /// device reports the adapter's real MSAA counts); nothing else beyond
+    /// the defaults (check [`wgpu::Device::features`]). Same as
     /// [`with_instance_features`](Self::with_instance_features) with
     /// `wgpu::Features::empty()`.
     pub fn with_instance(
@@ -536,8 +658,10 @@ impl GpuContext {
     /// [`with_instance`](Self::with_instance) whose device additionally
     /// enables every feature of `wanted` the adapter reports
     /// ([`device_features`]; features the adapter lacks are silently left
-    /// out: check [`wgpu::Device::features`]). Experimental features (e.g.
-    /// [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`], SPEC §4 Subphase 5.4)
+    /// out: check [`wgpu::Device::features`]).
+    /// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` is also requested when
+    /// offered, as for every context. Experimental features (e.g.
+    /// [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`])
     /// are opted into only when requested and supported; with ray queries
     /// the adapter's acceleration-structure limits are requested as well.
     /// The windowed counterpart of
@@ -558,7 +682,8 @@ impl GpuContext {
     /// [`with_instance_features`](Self::with_instance_features) without a
     /// surface. Features the adapter lacks are silently left out: check
     /// [`wgpu::Device::features`] on the result. Timestamp queries are
-    /// enabled when offered, as for every context.
+    /// enabled when offered, as for every context, and so are the
+    /// adapter-specific texture format features.
     pub fn new_headless_with_features(
         opts: &GpuOptions,
         wanted: wgpu::Features,
@@ -569,7 +694,7 @@ impl GpuContext {
     /// The one adapter / device request path of every constructor: the
     /// adapter for `compatible_surface`, then a device with
     /// [`device_request`], then the device-lost callback that records a
-    /// loss in the context's flag. Runs under the [`lifecycle_lock`].
+    /// loss in the context's flag. Runs under the `lifecycle_lock`.
     fn build(
         instance: wgpu::Instance,
         opts: &GpuOptions,
@@ -577,22 +702,52 @@ impl GpuContext {
         wanted: wgpu::Features,
     ) -> Result<GpuContext, GpuError> {
         let _g = lifecycle_lock();
-        let adapter =
-            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        pollster::block_on(Self::request_inner(
+            instance,
+            opts,
+            compatible_surface,
+            wanted,
+        ))
+    }
+}
+
+impl GpuContext {
+    /// Request an adapter and a device without blocking the browser event loop.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn request_async(
+        instance: wgpu::Instance,
+        opts: &GpuOptions,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+        wanted: wgpu::Features,
+    ) -> Result<GpuContext, GpuError> {
+        Self::request_inner(instance, opts, compatible_surface, wanted).await
+    }
+
+    // Native entry is exclusively through build, under lifecycle_lock.
+    async fn request_inner(
+        instance: wgpu::Instance,
+        opts: &GpuOptions,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+        wanted: wgpu::Features,
+    ) -> Result<GpuContext, GpuError> {
+        let adapter = match instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 force_fallback_adapter: opts.force_fallback_adapter,
                 compatible_surface,
                 apply_limit_buckets: false,
-            })) {
-                Ok(a) => a,
-                Err(e) => {
-                    drop(instance); // under the lock
-                    return Err(GpuError::NoAdapter(format!(
-                        "{e} (backends {:?}, force_fallback_adapter {})",
-                        opts.backends, opts.force_fallback_adapter
-                    )));
-                }
-            };
+            })
+            .await
+        {
+            Ok(a) => a,
+            Err(e) => {
+                drop(instance); // under the lock
+                return Err(GpuError::NoAdapter(format!(
+                    "{e} (backends {:?}, force_fallback_adapter {})",
+                    opts.backends, opts.force_fallback_adapter
+                )));
+            }
+        };
         let request = device_request(adapter.features(), &adapter.limits(), wanted);
         let experimental = if request.experimental {
             // SAFETY: the experimental features are requested explicitly by
@@ -603,8 +758,8 @@ impl GpuContext {
         } else {
             wgpu::ExperimentalFeatures::disabled()
         };
-        let (device, queue) =
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = match adapter
+            .request_device(&wgpu::DeviceDescriptor {
                 label: Some("pin_render"),
                 // GPU timestamp queries (the app's GPU frame-time profiler)
                 // only where the adapter offers them, plus what the caller
@@ -613,14 +768,16 @@ impl GpuContext {
                 required_limits: request.limits,
                 experimental_features: experimental,
                 ..Default::default()
-            })) {
-                Ok(dq) => dq,
-                Err(e) => {
-                    drop(adapter); // under the lock
-                    drop(instance);
-                    return Err(GpuError::RequestDevice(e.to_string()));
-                }
-            };
+            })
+            .await
+        {
+            Ok(dq) => dq,
+            Err(e) => {
+                drop(adapter); // under the lock
+                drop(instance);
+                return Err(GpuError::RequestDevice(e.to_string()));
+            }
+        };
         let loss = std::sync::Arc::new(LossFlag::default());
         let cb_loss = std::sync::Arc::clone(&loss);
         device.set_device_lost_callback(move |reason, message| {
@@ -689,6 +846,7 @@ impl GpuContext {
 /// Test helper (not part of the engine API): a headless context for GPU tests, or `None` (with a printed note) when no
 /// adapter is available. Panics instead when [`require_gpu`] is set.
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn context_for_tests(test: &str) -> Option<GpuContext> {
     match GpuContext::new_headless(&GpuOptions::from_env()) {
         Ok(ctx) => {
@@ -709,14 +867,58 @@ pub fn context_for_tests(test: &str) -> Option<GpuContext> {
 
 /// Test helper for the `pin_render --lib` unit tests: one process-wide headless context, created on first use and never
 /// dropped. Two lavapipe devices alive at once (one being created or destroyed while the other renders) crash the
-/// driver, so the lib tests must not each build their own; see DECISIONS "Wave 5 gate fix", round 3. `None` when no
+/// driver, so the lib tests must not each build their own; round 3. `None` when no
 /// adapter is available (the PIN_REQUIRE_GPU panic and SKIP note come from [`context_for_tests`]).
+///
+/// No lib test may configure a surface (`SurfaceSet::try_new`, `Surface::configure`, `into_sources`, presenter
+/// threads) on this shared context (#318): wgpu-core's `Device::configure_surface` runs `maintain(wait_indefinitely)`,
+/// which collects finished buffer-mapping callbacks of every thread on the device and drops them uncalled if the
+/// configure then fails (`GpuWaitTimeout`, `PreviousOutputExists`, `Outdated`, ...). Since #319 such a dropped
+/// callback is recovered by [`finish_map`] (the buffer is already mapped, so the readback still succeeds), but a
+/// configure on the shared device still serialises with and stalls every other test's work, and its own failures
+/// would be shared by every lib test; tests that configure surfaces live in the `harness = false` window targets
+/// (`tests/gpu_window.rs`), which own their process and device.
 #[cfg(all(test, feature = "gpu-tests"))]
 pub(crate) fn shared_context_for_tests(test: &str) -> Option<&'static GpuContext> {
     use std::sync::OnceLock;
     static CTX: OnceLock<Option<GpuContext>> = OnceLock::new();
     println!("[{test}] using the shared lib-test context");
     CTX.get_or_init(|| context_for_tests("lib-shared")).as_ref()
+}
+
+/// All shader modules on the browser path for the chosen device class.
+/// Ray queries and native presenter blits are intentionally separate.
+pub fn app_shaders(webgl: bool) -> Vec<(&'static str, std::borrow::Cow<'static, str>)> {
+    let mut sources: Vec<_> = crate::pbr::shader_sources()
+        .iter()
+        .copied()
+        // The offline inventory validates both variants. Each live device
+        // gets just its own variant under the canonical pbr_forward name.
+        .filter(|(name, _)| *name != "pbr_forward_gl")
+        .chain(crate::post::shader_sources().iter().copied())
+        .chain(crate::backbox::shader_sources())
+        .chain([
+            ("mip", crate::displays::MIP_WGSL),
+            ("mip_linear", crate::displays::MIP_LINEAR_WGSL),
+        ])
+        .map(|(name, source)| {
+            (
+                name,
+                std::borrow::Cow::Borrowed(if webgl && name == "pbr_forward" {
+                    crate::pbr::FORWARD_GL_SOURCE
+                } else {
+                    source
+                }),
+            )
+        })
+        .collect();
+    sources.extend(
+        crate::displays::shader_sources()
+            .into_iter()
+            .chain([("debug", crate::debug::shader_source())])
+            .map(|(name, source)| (name, std::borrow::Cow::Owned(source))),
+    );
+    sources
 }
 
 #[cfg(test)]
