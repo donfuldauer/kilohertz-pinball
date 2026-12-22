@@ -48,7 +48,8 @@ export function sideGuide(id,hasBats,profile) {
   }
 }
 
-// Release a switch only when the last physical source lets go.
+// Release a switch only when the last physical source lets go. A press that
+// deliver refuses (returns false) keeps its source down without holding a switch.
 export function switches(deliver) {
   const held = new Map();
   const active = name => [...held.values()].includes(name);
@@ -57,11 +58,11 @@ export function switches(deliver) {
       if (!name || held.has(id)) return;
       const previous = active(name);
       held.set(id,name);
-      if (!previous) deliver(name,true,time);
+      if (!previous && deliver(name,true,time)===false) held.set(id,null);
     } else if (held.has(id)) {
       const old = held.get(id);
       held.delete(id);
-      if (!active(old)) deliver(old,false,time);
+      if (old && !active(old)) deliver(old,false,time);
     }
   }
   const clear = (time,prefix='') => {
@@ -76,7 +77,7 @@ export function inputs(options) {
     if (name === 'menu') return down && menu();
     if (name === 'next' || name === 'previous') return down && camera(name==='next' ? 1 : -1);
     if (name === 'start' && down) start();
-    if (!playing() && down) return;
+    if (!playing() && down) return false;
     const button = document.querySelector('[data-pad="'+name+'"]');
     button?.classList.toggle('down',down);
     send(name,down,time);

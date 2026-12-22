@@ -155,3 +155,37 @@ test('Ctrl shortcuts stay with the browser when Ctrl is not a held game key',t=>
   refocused.blur();
   assert.equal(refocused.key('keydown','KeyA',true),false);
 });
+
+test('a press dropped before play does not hold its control',t=>{
+  let active=false;
+  const {sent,key}=keyboard(t,{playing:()=>active,start:()=>{active=true;}});
+  key('keydown','Space');
+  key('keydown','Digit1');
+  key('keydown','Enter');
+  key('keyup','Space');
+  key('keyup','Enter');
+  key('keydown','Space');
+  assert.deepEqual(sent,[['start',true],['launch',true],['launch',false],['launch',true]]);
+});
+
+test('the release of a press dropped before play is not sent',t=>{
+  let active=false;
+  const {sent,key}=keyboard(t,{playing:()=>active});
+  key('keydown','Space');
+  active=true;
+  key('keyup','Space');
+  assert.deepEqual(sent,[]);
+});
+
+test('a refused source stays down until it is released',()=>{
+  const out=[];
+  let accept=false;
+  const {edge}=switches((name,down)=>{out.push([name,down]);return accept;});
+  edge('gamepad0:launch','launch',true,1);
+  accept=true;
+  edge('gamepad0:launch','launch',true,2);
+  assert.deepEqual(out,[['launch',true]]);
+  edge('gamepad0:launch','launch',false,3);
+  edge('gamepad0:launch','launch',true,4);
+  assert.deepEqual(out,[['launch',true],['launch',true]]);
+});
