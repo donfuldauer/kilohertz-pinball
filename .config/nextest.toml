@@ -1,8 +1,8 @@
 # cargo-nextest configuration.
 #
 # Profiles:
-#   default  every test (local runs, agents, and CI on pushes to main and workflow_dispatch).
-#   pr       inherits default and leaves out the slow tier below (CI core-tests on pull requests).
+#   default  every test (local runs, agents, and CI nightly and on manual dispatch).
+#   pr       inherits default and leaves out the slow tier below (quick local runs).
 #   slow     inherits default and runs only the slow tier (local runs).
 #
 # Doctests are not run by nextest: CI runs `cargo test --doc` for the same crate set.
@@ -60,24 +60,24 @@ test-group = 'pin-web-bundle-cache'
 
 [profile.pr]
 inherits = "default"
-# The slow tier: left out on pull requests, run on pushes to main and workflow_dispatch (the
+# The slow tier: left out on pull requests, run nightly and on manual dispatch (the
 # default profile) and locally with `--profile slow`. Rule: a single test over about 30 s on CI
 # hardware that is neither a replay-hash / determinism / golden-digest guard (R3), a sandbox or
-# parser guard (R11), nor the only PR coverage of its requirement. Times: CI = the binary's
+# parser guard (R11), nor the only quick coverage of its requirement. Times: CI = the binary's
 # `cargo test` time in PR run 48336859886 (4 vCPU); local = the single test under nextest, full
 # set on 4 shared cores (slower than CI). Each entry below, in filter order:
 #
 # drop_reset_escape (pin_sim), all 4 tests: CI 119 s for the binary; local 42 s to 48 s per
 #   test (124 s to 192 s when the grey-box build tools are cold). Gate A1 "a1-glass" regression (balls over the rising drop target stay under the glass).
-#   Not tied to a requirement; not a determinism guard. glass_lid and glass_height (pin_sim) keep the glass on PRs.
+#   Not tied to a requirement; not a determinism guard. glass_lid and glass_height (pin_sim) keep the glass in the quick profile.
 # spec_2_8_kp054_fine_index_matches_legacy_on_random_scenes (pin_tablegen clearance_props):
 #   CI 60 s for the binary (this test is nearly all of it); local 52 s to 72 s. Property test
-#   KP-054 (fine index = legacy grid on random scenes). PRs keep KP-054 through clearance_index
+#   KP-054 (fine index = legacy grid on random scenes). The quick profile keeps KP-054 through clearance_index
 #   (spec_2_8_kp054_generated_tables_have_identical_verdicts, ..._shipped_tables_...) and the
 #   other four clearance_props tests.
 # spec_fix_2_9_bot_timing (pin_sim), its 1 test: CI 42 s; local 43 s to 46 s (4 worker threads). Bot
 #   skill-ordering regression of fix-2.9-bot-timing; not tied to a requirement, not a determinism guard.
-#   spec_2_9_bot (expert_outplays_novice_over_fixed_seeds) keeps skill ordering on PRs.
+#   spec_2_9_bot (expert_outplays_novice_over_fixed_seeds) keeps skill ordering in the quick profile.
 default-filter = '''
 not (
     binary_id(=pin_sim::drop_reset_escape)

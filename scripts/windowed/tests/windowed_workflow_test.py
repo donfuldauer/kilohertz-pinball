@@ -3,7 +3,7 @@
 Run: python3 -I -m unittest discover -s scripts/windowed/tests -p '*_test.py'
 
 The workflow is read as text (no YAML module: standard library only). The
-checks: the triggers and their paths, read-only permissions, the exact Rust
+checks: the nightly and manual triggers, read-only permissions, the exact Rust
 version check, the LP_NUM_THREADS cap, the forced fallback adapter, the
 artifact upload on every outcome, and that ci.yml's pr-checks job does not
 depend on it. RunShPathsTest runs scripts/windowed/run.sh --print-paths
@@ -58,29 +58,12 @@ class WindowedWorkflowTest(unittest.TestCase):
     def test_name(self):
         self.assertRegex(self.text, r"(?m)^name: windowed$")
 
-    def test_triggers_and_paths(self):
-        on = block(self.text, "on", 0)
-        joined = "\n".join(on)
-        self.assertIn("  pull_request:", joined)
-        self.assertIn("  workflow_dispatch:", joined)
-        paths = [
-            m.group(1)
-            for m in re.finditer(r'^\s+- "([^"]+)"$', "\n".join(block(joined, "pull_request", 2)), re.M)
-        ]
-        self.assertEqual(
-            paths,
-            [
-                "crates/**",
-                "Cargo.toml",
-                "Cargo.lock",
-                "tables/**",
-                "scripts/windowed/**",
-                ".github/workflows/windowed.yml",
-            ],
-        )
-        push = "\n".join(block(joined, "push", 2))
-        self.assertIn("branches: [main]", push)
-        self.assertNotIn("paths", push, "push to main has no path filter")
+    def test_nightly_and_manual_triggers(self):
+        on = "\n".join(block(self.text, "on", 0))
+        self.assertIn("  schedule:", on)
+        self.assertIn("  workflow_dispatch:", on)
+        self.assertNotIn("  pull_request:", on)
+        self.assertNotIn("  push:", on)
 
     def test_permissions_read_only(self):
         self.assertEqual(
@@ -88,10 +71,10 @@ class WindowedWorkflowTest(unittest.TestCase):
             ["contents: read"],
         )
 
-    def test_concurrency_cancels_only_pull_requests(self):
+    def test_concurrency_keeps_running_jobs(self):
         conc = "\n".join(block(self.text, "concurrency", 0))
         self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}", conc)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", conc)
+        self.assertIn("cancel-in-progress: false", conc)
 
     def test_exact_rust_version_check(self):
         self.assertIn('RUST_VERSION: "1.97.0"', self.text)

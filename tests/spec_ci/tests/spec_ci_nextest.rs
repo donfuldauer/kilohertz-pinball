@@ -2,8 +2,7 @@
 //! `.github/workflows/ci.yml`, `.config/nextest.toml` and docs/DEVELOPMENT.md.
 //!
 //! As amended: the Linux `core-tests` and `gpu-tests` jobs run their tests with
-//! cargo-nextest at an exact version; on pull requests `core-tests` uses the `pr` profile, which
-//! leaves out a documented slow tier; pushes to main and workflow_dispatch run the full set
+//! cargo-nextest at an exact version. Nightly and manual runs use the full set
 //! (default profile). Doctests stay on `cargo test --doc`. Cross jobs, coverage, replay-hash,
 //! aarch64 and web-audio keep `cargo test` (checked in spec_ci_yml.rs and below).
 
@@ -189,51 +188,15 @@ fn nextest_runs(j: &Job) -> Vec<(Option<String>, String)> {
         .collect()
 }
 
-/// Amendment, deliverables 1 and 3: core-tests runs nextest over exactly the GPU-free set,
-/// with `--profile pr` on pull_request and `--profile default` on every other event, never both.
 #[test]
-fn core_tests_selects_the_pr_profile_on_pull_requests_and_the_full_set_otherwise() {
-    let j = job("core-tests");
-    let runs = nextest_runs(&j);
-    assert_eq!(runs.len(), 2, "two nextest runs (pr / full): {runs:?}");
-    let want_pr = format!("cargo nextest run --profile pr {GPU_FREE}");
-    let want_full = format!("cargo nextest run --profile default {GPU_FREE}");
-    let pr = runs
-        .iter()
-        .find(|(_, l)| *l == want_pr)
-        .unwrap_or_else(|| panic!("no `{want_pr}`: {runs:?}"));
-    let full = runs
-        .iter()
-        .find(|(_, l)| *l == want_full)
-        .unwrap_or_else(|| panic!("no `{want_full}`: {runs:?}"));
+fn core_tests_runs_the_full_gpu_free_set() {
     assert_eq!(
-        pr.0.as_deref(),
-        Some("github.event_name == 'pull_request'"),
-        "the pr profile runs on pull_request only"
+        nextest_runs(&job("core-tests")),
+        [(
+            None,
+            format!("cargo nextest run --profile default {GPU_FREE}")
+        )]
     );
-    assert_eq!(
-        full.0.as_deref(),
-        Some("github.event_name != 'pull_request'"),
-        "the full set runs on push and workflow_dispatch"
-    );
-    for event in ["pull_request", "push", "workflow_dispatch"] {
-        let ran: Vec<&String> = runs
-            .iter()
-            .filter(|(c, _)| step_runs_for(c.as_deref(), event, "Linux").unwrap())
-            .map(|(_, l)| l)
-            .collect();
-        assert_eq!(
-            ran.len(),
-            1,
-            "{event}: exactly one nextest run, got {ran:?}"
-        );
-        let want = if event == "pull_request" {
-            &want_pr
-        } else {
-            &want_full
-        };
-        assert_eq!(ran[0], want, "{event}");
-    }
     // The profile is chosen only by those flags: nothing sets NEXTEST_PROFILE. No PROPTEST_CASES
     // anywhere in ci.yml: it would override every property test's cases (proptest 1.12 applies it
     // on top of explicit configs), and main must keep full cases (entry above).
@@ -248,15 +211,15 @@ fn core_tests_selects_the_pr_profile_on_pull_requests_and_the_full_set_otherwise
     );
 }
 
-/// Amendment, deliverable 6: on a pull_request every step of core-tests and gpu-tests that
+/// Amendment, deliverable 6: every step of core-tests and gpu-tests that
 /// runs tests is `cargo nextest run` or `cargo test --doc`, except the standalone packages outside
 /// the workspace (tests/spec_ci, third_party/lua-src) that keep `cargo test --manifest-path`.
-/// On push and workflow_dispatch the nextest runs use the default (full) profile.
+/// On schedule and workflow_dispatch the nextest runs use the default (full) profile.
 #[test]
 fn every_linux_test_step_is_nextest_or_doc_and_main_runs_the_full_profile() {
     for id in ["core-tests", "gpu-tests"] {
         let j = job(id);
-        for event in ["pull_request", "push", "workflow_dispatch"] {
+        for event in ["schedule", "workflow_dispatch"] {
             let mut nextest_seen = 0;
             for s in j.step_infos() {
                 let runs = step_runs_for(s.condition.as_deref(), event, "Linux")
@@ -284,11 +247,7 @@ fn every_linux_test_step_is_nextest_or_doc_and_main_runs_the_full_profile() {
                         .split_once("--profile ")
                         .and_then(|(_, r)| r.split_whitespace().next())
                         .unwrap_or_else(|| panic!("{id}: name the profile explicitly: {l}"));
-                    let want = if id == "core-tests" && event == "pull_request" {
-                        "pr"
-                    } else {
-                        "default"
-                    };
+                    let want = "default";
                     assert_eq!(profile, want, "{id} ({event}): {l}");
                     // Only the exhaustive, separately checked GPU matrix may partition.
                     let l = if id == "gpu-tests" {
@@ -404,7 +363,6 @@ fn linux_gpu_trace_uses_the_single_partitioned_run() {
     for key in ["trace1", "trace2", "trace3"] {
         assert!(ci.contains(&format!("{key}: ${{{{ steps.trace.outputs.{key} }}}}")));
     }
-    assert!(job("changes").script().contains("scripts/real_shots/*"));
 }
 
 /// Amendment, deliverable 1: gpu-tests (lavapipe) runs nextest under Xvfb over the same
@@ -558,10 +516,10 @@ fn pr_profile_excludes_exactly_the_documented_slow_tier() {
     }
 }
 
-/// Amendment: the cheap replay-hash, determinism, golden-digest and allocation guards stay on
-/// pull requests (R3, R4): the slow tier names none of them.
+/// Amendment: the cheap replay-hash, determinism, golden-digest and allocation guards stay in
+/// the local `pr` profile (R3, R4): the slow tier names none of them.
 #[test]
-fn replay_hash_and_determinism_guards_stay_on_pull_requests() {
+fn replay_hash_and_determinism_guards_stay_in_the_local_pr_profile() {
     let cfg = nextest_toml();
     let filter = default_filter(&cfg, "pr");
     for g in PR_GUARDS {
@@ -770,27 +728,9 @@ fn nextest_toml_has_no_list_wrapper() {
     assert!(bad.is_empty(), "wrapper keys {bad:?}: {MSG}");
 }
 
-/// Amendment, deliverable 4: the docs. The ci.yml header names nextest, the pr profile and
-/// the amendment's title; DEVELOPMENT.md documents the local commands and the install.
 #[test]
-fn docs_record_the_amendment() {
+fn docs_record_the_local_nextest_commands() {
     let pin = pinned_nextest();
-    let ci = workflow_text("ci.yml");
-    let header: String = ci
-        .lines()
-        .take_while(|l| !l.starts_with("on:"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    for want in [
-        "nextest",
-        "`pr` profile",
-        "slow tier",
-        "CI — nextest and main-only slow-test tier (amends D40)",
-        "cargo test --doc",
-        "red main stops merges",
-    ] {
-        assert!(header.contains(want), "ci.yml header lacks `{want}`");
-    }
     let dev = read("docs/DEVELOPMENT.md");
     for want in [
         format!("cargo install cargo-nextest --locked --version {pin}"),

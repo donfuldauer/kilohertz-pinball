@@ -907,13 +907,20 @@ impl Default for TableRenderOptions {
     }
 }
 
-/// Scene (PBR and post) size for a `width`×`height` output: the preset's
-/// render scale through [`pin_render::post::scene_size`] (Low is
-/// `ceil(w / 2)`×`ceil(h / 2)`, the others the output); without a preset
-/// the scene has the output size.
-fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
+/// Lower supersampling in scale steps when the scene would exceed the
+/// device's texture limit. Leave manually configured offscreen sizes alone.
+fn scene_size(
+    quality: Option<RenderQuality>,
+    width: u32,
+    height: u32,
+    max_side: u32,
+) -> (u32, u32) {
     match quality {
-        Some(q) => pin_render::post::scene_size((width, height), q.settings().render_scale),
+        Some(q) => pin_render::post::scene_size_within(
+            (width, height),
+            q.settings().render_scale,
+            max_side,
+        ),
         None => (width, height),
     }
 }
@@ -1204,6 +1211,7 @@ pub struct TableRenderer {
     layer_format: wgpu::TextureFormat,
     size: (u32, u32),
     pbr: PbrRenderer,
+    max_texture_side: u32,
     quality: Option<RenderQuality>,
     post: PostChain,
     /// The camera as set (room frame).
@@ -1422,7 +1430,23 @@ impl TableRenderer {
             )));
         }
         let mut opts = opts;
-        let quality = opts.quality.map(RenderQuality::settings);
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut quality = opts.quality.map(RenderQuality::settings);
+        let max_texture_side = ctx.device().limits().max_texture_dimension_2d;
+        let (rw, rh) = scene_size(opts.quality, width, height, max_texture_side);
+        let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
+        // #532 KP-235: an anti-aliasing mode the adapter lacks (MSAA 8x on
+        // a device with 1 and 4 only) falls back to the next lower one, with
+        // one log line giving the reason. The browser presets fit the WebGL2
+        // capabilities, so its build leaves this out (download size budget).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Some(q), Some(preset)) = (&mut quality, opts.quality) {
+            let resolved = q.resolved(pbr.aa_capabilities());
+            if let Some(reason) = &resolved.aa.reason {
+                eprintln!("pin_app: {} render quality: {reason}", preset.label());
+            }
+            *q = resolved.settings;
+        }
         if let Some(q) = quality {
             opts.post = PostConfig {
                 exposure: opts.post.exposure,
@@ -1433,12 +1457,19 @@ impl TableRenderer {
                 opts.shadows = q.shadows;
             }
         }
-        let (rw, rh) = scene_size(opts.quality, width, height);
-        let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
         pbr.set_msaa_samples(opts.post.aa.samples())?;
         let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
-        let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
+        // The preset's upscaler and anisotropic filtering (both apply live).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(q) = quality {
+            post.set_upscale(q.upscale);
+            pbr.set_anisotropy(q.anisotropy);
+        }
+        let images = capped_images(
+            &visuals.images,
+            quality.map_or(u32::MAX, |q| q.texture_cap.min(max_texture_side)),
+        );
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
         let has_cabinet =
@@ -1747,6 +1778,7 @@ impl TableRenderer {
             camera_set: false,
             room_from_table,
             pbr,
+            max_texture_side,
             quality: opts.quality,
             post,
             plan,
@@ -1796,8 +1828,14 @@ impl TableRenderer {
 
     /// Sets the ball trail settings (#534 KP-237; applied from the next
     /// frame). Turning trails off forgets their history.
+    /// A quality preset caps the length at its
+    /// [`trail_max_length_ms`](pin_render::post::QualitySettings::trail_max_length_ms)
+    /// (#532 KP-235).
     pub fn set_trails(&mut self, params: TrailParams) {
-        let params = params.sanitized();
+        let mut params = params.sanitized();
+        if let Some(q) = self.quality {
+            params.length_ms = params.length_ms.min(q.settings().trail_max_length_ms);
+        }
         if !params.enabled {
             self.trails.history.clear();
             self.trails.last_tick = None;
@@ -1984,7 +2022,7 @@ impl TableRenderer {
         if (width, height) == self.size {
             return Ok(());
         }
-        let (rw, rh) = scene_size(self.quality, width, height);
+        let (rw, rh) = scene_size(self.quality, width, height, self.max_texture_side);
         self.pbr.resize(rw, rh)?;
         self.post.resize(rw, rh)?;
         self.size = (width, height);
@@ -3271,13 +3309,28 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
-            let (a,b)=scene_size(Some(RenderQuality::Low),w,h);
-            proptest::prop_assert_eq!(a,w/2+w%2);
-            proptest::prop_assert_eq!(b,h/2+h%2);
-            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h),(w,h));
-            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::Medium),w,h),(w,h));
-            proptest::prop_assert_eq!(scene_size(None,w,h),(w,h));
+        fn preset_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
+            // #532 KP-235: every preset shades `ceil(side · percent / 100)`.
+            for (q, percent) in [
+                (RenderQuality::Minimum, 70u64),
+                (RenderQuality::Low, 85),
+                (RenderQuality::Ultra, 125),
+            ] {
+                let side = |s: u32| (u64::from(s) * percent).div_ceil(100).min(u64::from(u32::MAX)) as u32;
+                proptest::prop_assert_eq!(scene_size(Some(q),w,h,u32::MAX),(side(w),side(h)));
+            }
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h,u32::MAX),(w,h));
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::Medium),w,h,u32::MAX),(w,h));
+            proptest::prop_assert_eq!(scene_size(None,w,h,u32::MAX),(w,h));
+        }
+    }
+
+    #[test]
+    fn supersampling_fits_the_device_on_an_8k_display() {
+        let mut custom = RenderQuality::Ultra.settings();
+        custom.render_scale = 2.0;
+        for preset in [RenderQuality::Ultra, RenderQuality::Custom(custom)] {
+            assert_eq!(scene_size(Some(preset), 7680, 4320, 8192), (8064, 4536));
         }
     }
 
@@ -3880,7 +3933,8 @@ mod tests {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             for quality in RenderQuality::ALL {
-                let settings = quality.settings();
+                let caps = pin_render::post::AaCapabilities::query(ctx);
+                let settings = quality.resolved(&caps).settings;
                 let mut r = TableRenderer::new(
                     ctx,
                     wgpu::TextureFormat::Rgba8Unorm,
@@ -3896,9 +3950,12 @@ mod tests {
                 assert_eq!(r.post.config(), &settings.post);
                 assert_eq!(r.pbr.shadow_settings(), settings.shadows);
                 assert_eq!(r.probes.is_some(), settings.probe_captures);
+                assert_eq!(r.pbr.msaa_samples(), settings.post.aa.samples());
+                assert_eq!(r.post.upscale(), &settings.upscale);
+                assert_eq!(u32::from(r.pbr.anisotropy()), settings.anisotropy);
                 for (w, h) in [(W, H), (H + 1, W + 1)] {
                     r.resize(w, h).unwrap();
-                    let size = scene_size(Some(quality), w, h);
+                    let size = scene_size(Some(quality), w, h, r.max_texture_side);
                     assert_eq!(r.post.size(), size);
                     assert_eq!(r.pbr.size(), size);
                     let img = render(&mut r, ctx);
@@ -3908,7 +3965,7 @@ mod tests {
                             assert!(luma(pixel(&img, x, y)) >= 16.);
                         }
                     }
-                    if quality == RenderQuality::Low {
+                    if settings.render_scale < 1.0 {
                         // Sampling the small source with full-size pixel
                         // coordinates would clamp the lower right quarter.
                         let mut values = std::collections::BTreeSet::new();
@@ -3921,6 +3978,97 @@ mod tests {
                     }
                 }
             }
+        }
+
+        /// #532 KP-235 item 4: Ultra (MSAA 8x) builds on the test adapter and
+        /// runs the resolved mode: 8x where the adapter has it, otherwise the
+        /// next lower supported count (4x on a 1-and-4 adapter), never
+        /// failing; Custom settings apply their upscaler and anisotropy.
+        #[test]
+        fn ultra_builds_on_the_resolved_msaa() {
+            use pin_render::post::{AaCapabilities, AaMode, Upscaler};
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let caps = AaCapabilities::query(ctx);
+            let resolved = RenderQuality::Ultra.resolved(&caps);
+            let want = if caps.supports_samples(8) {
+                assert!(resolved.aa.reason.is_none());
+                AaMode::Msaa8
+            } else {
+                let reason = resolved.aa.reason.clone().expect("a reason");
+                assert!(reason.contains("MSAA 8x"), "{reason}");
+                resolved.aa.mode
+            };
+            assert_ne!(want, AaMode::PostAa);
+            let mut custom = RenderQuality::Minimum.settings();
+            custom.upscale.upscaler = Upscaler::Bilinear;
+            custom.anisotropy = 8;
+            for (quality, aa) in [
+                (RenderQuality::Ultra, want),
+                (RenderQuality::Custom(custom), AaMode::Off),
+            ] {
+                let mut r = TableRenderer::new(
+                    ctx,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    (W, H),
+                    &v,
+                    TableRenderOptions {
+                        quality: Some(quality),
+                        shadows: quality.settings().shadows,
+                        ..TableRenderOptions::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(r.post.config().aa, aa, "{quality:?}");
+                assert_eq!(r.pbr.msaa_samples(), aa.samples());
+                assert_eq!(r.post.upscale(), &quality.settings().upscale);
+                assert_eq!(u32::from(r.pbr.anisotropy()), quality.settings().anisotropy);
+                assert_eq!(
+                    r.post.size(),
+                    scene_size(Some(quality), W, H, r.max_texture_side)
+                );
+                let img = render(&mut r, ctx);
+                assert_eq!((img.width, img.height), (W, H));
+            }
+        }
+
+        /// #532 KP-235 item 2: a preset caps the player's trail length at
+        /// its `trail_max_length_ms`; no preset, no cap.
+        #[test]
+        fn trail_length_is_capped_by_the_preset() {
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let long = TrailParams {
+                enabled: true,
+                length_ms: 1000,
+                ..TrailParams::default()
+            };
+            for quality in RenderQuality::ALL.map(Some).into_iter().chain([None]) {
+                let mut r = TableRenderer::new(
+                    ctx,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    (W, H),
+                    &v,
+                    TableRenderOptions {
+                        quality,
+                        ..TableRenderOptions::default()
+                    },
+                )
+                .unwrap();
+                let cap = quality.map_or(1000, |q| q.settings().trail_max_length_ms);
+                r.set_trails(long);
+                assert_eq!(r.trails().length_ms, cap.min(1000), "{quality:?}");
+                r.set_trails(TrailParams {
+                    length_ms: 100,
+                    ..long
+                });
+                assert_eq!(r.trails().length_ms, 100, "{quality:?}");
+            }
+            assert_eq!(
+                RenderQuality::Minimum.settings().trail_max_length_ms,
+                250,
+                "Minimum caps trails below the maximum"
+            );
         }
 
         /// With nothing but the room in view (an oblique

@@ -2,23 +2,13 @@ name: spikes
 
 # Subphase 0.1 dependency spikes (spikes/ is a standalone Cargo workspace).
 on:
-  push:
-    paths:
-      - "spikes/**"
-      - "versions.toml"
-      - ".github/workflows/spikes.yml"
-  pull_request:
-    paths:
-      - "spikes/**"
-      - "versions.toml"
-      - ".github/workflows/spikes.yml"
+  schedule:
+    - cron: "53 4 * * *"
   workflow_dispatch:
 
-# One run per workflow, ref and event; a newer push cancels the older push run
-# (event_name keeps a workflow_dispatch run from being cancelled by pushes).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

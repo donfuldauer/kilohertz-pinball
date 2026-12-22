@@ -194,7 +194,7 @@ or verification. You are **done** when all applicable conditions hold on the can
    A failed verifier always blocks and goes to §3.A.
 
 Before **any merge or close-out**, re-read the PR states, bases, branches and head SHAs (§1).
-Pin the candidate and require all applicable P6 conditions, including `main` push CI, branch
+Pin the candidate and require all applicable P6 conditions, including `main`'s latest completed full CI, branch
 freshness, candidate CI, verification, automated gates, milestone criteria and no open blocker.
 Reject stale area provenance and repeat the checks after any change. For a reviewed gate
 capture item 2's approvals before action and record the candidate as reviewed (the common
@@ -211,7 +211,7 @@ When all applicable conditions hold, follow the original action:
 - If invoked standalone, `<P>`'s base is `main`, and the user explicitly asked to merge, confirm
   every `docs/PROCESS.md` P6 merge condition holds on `headRefOid` — including a passing `work-verifier` result for
   `headRefOid` (test or conformance suites alone are not a substitute), dispositions for every
-  CodeRabbit review-body finding without an inline thread (if reviewed), `main`'s last push CI
+  CodeRabbit review-body finding without an inline thread (if reviewed), `main`'s latest completed full CI
   green, and the branch up to date with `main` where required — and run
   `gh pr merge <P> --merge --match-head-commit <headRefOid>` (do not delete the
   branch; the repository deletes merged branches automatically). For a gate then close the

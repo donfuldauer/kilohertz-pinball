@@ -58,8 +58,8 @@ it is open) and carry on; never retry it another way.
      counts, §1 step 2). If no such issue and PR can be identified (for example the last open
      entry was a "None" condition), change the status without a comment and say so in this
      session's PR description (or its final message if it opens none).
-   - **Red `main` comes first.** Read `main`'s last push CI run (`gh run list --workflow ci --branch main
-     --event push --limit 1`). If it is red, apply §1 step 5's check; when it says to take the
+   - **Red `main` comes first.** Read `main`'s latest completed full CI run (`gh run list --workflow ci --branch main
+     --status completed --limit 1`). If it is red, apply §1 step 5's check; when it says to take the
      fix, the fix issue is this session's candidate before any other (claim it with step 4).
    - **Resume abandoned work next.** Candidates are open issues with status In progress, open
      issues with status In review that no open PR closes, and your open PRs (a closed issue is
@@ -213,11 +213,11 @@ it is open) and carry on; never retry it another way.
       selectable (Todo) or resumable (In progress with no live claim), and the person who reopens
       a closed issue for more work sets its status to Todo when reopening it.
 5. **Red `main` (PROCESS.md P6 "Merge conditions", red-`main` ownership).** After the claim
-   holds, and again whenever §7 finds `main`'s last push CI red, read `main`'s last push CI run.
+   holds, and again whenever §7 finds `main`'s latest completed full CI red, read `main`'s latest completed full CI run.
    If its only non-green jobs were cancelled before any step ran because no hosted runner was
    acquired, it is a **runner hold**, not red (PROCESS.md P6). Do not file a fix issue and do not
    wait. Re-run the failed jobs (at most once an hour, through `send_later`, never a sleep-poll)
-   and carry on, judging each held job by its last `main` push run that actually ran it.
+   and carry on, judging each held job by its last `main` full CI run that actually ran it.
    If it is red, check for (i) an open PR that fixes or reverts the failing run, and (ii) a fix
    issue for the failure with a governing claim (step 4's rules). If either exists, continue; your
    PR waits at §7 until `main` is green. If neither exists, take the fix first: claim the existing
@@ -455,13 +455,13 @@ brief summary, verifier or investigator result), and stop.
 ## 7. Merge
 
 Require every P6 merge condition on the candidate head. This includes `pr-checks` and all other
-PR checks green, the branch up to date with `main` where required, `main`'s last push CI green
-and the last work-verifier result `pass` for that SHA. For a gate, also require the phase's
+PR checks green, the branch up to date with `main` where required, `main`'s latest completed full CI
+green and the last work-verifier result `pass` for that SHA. For a gate, also require the phase's
 automated gates and any milestone exit criteria on that SHA, every finding dispositioned, all
 threads replied to and resolved where possible, and no open blocker (P6 "Review PR" step 6).
 Confirm the P5 phase gate on `main` after merge.
 
-If `main`'s last push CI is red, only a PR that fixes or reverts the failing run may merge
+If `main`'s latest completed full CI is red, only a PR that fixes or reverts the failing run may merge
 (PROCESS.md P6). When this PR is not that fix, run §1 step 5 now: unless an open fix or revert PR
 or a fix issue with a governing claim exists, take the fix issue first and come back to this PR
 once `main` is green. When this PR is that fix (a red-`main` fix PR), it skips step 0's ordering
@@ -502,7 +502,8 @@ wait; step 0's gate test still applies.
    backstop head, or the common built-from SHA for split areas, matching the `main` commit
    last brought into the backstop. Apply step 0's candidate and review checks before close-out.
    Require green candidate CI, the last work-verifier `pass`, automated gates and milestone
-   criteria on that SHA, green `main` push CI and all dispositions (P6 step 6 "Missed gate").
+   criteria on that SHA, `main`'s latest completed full CI green and all dispositions
+   (P6 step 6 "Missed gate").
    Close every review PR **unmerged** with step 4's applicable first line and records, listing
    review fix PRs in place of a merge commit. Keep the review branches and confirm the phase
    on `main` after close-out. Nothing is committed for it.

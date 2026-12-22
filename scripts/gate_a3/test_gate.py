@@ -251,8 +251,9 @@ class Evidence(unittest.TestCase):
 
     def test_workflow(self):
         workflow = (ROOT / ".github/workflows/gate-a3.yml").read_text()
-        for needle in ("push:\n    branches: [main]", "workflow_dispatch:", "run: scripts/gate_a3.sh --from-matrix",
-                       "types: [ready_for_review, labeled]", "github.event.label.name == 'gate-a3'",
+        self.assertNotIn("pull_request:", workflow)
+        self.assertNotIn("push:", workflow)
+        for needle in ("schedule:", "workflow_dispatch:", "run: scripts/gate_a3.sh --from-matrix",
                        "table: [apex_circuit, feature_lab, sky_deck]", "needs: [soak, play]",
                        "if: always()", "target/gate_a3/verdict.json", "target/gate_a3/screenshots",
                        "if-no-files-found: error"):

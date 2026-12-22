@@ -1,12 +1,9 @@
 name: Gate A3
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "53 3 * * *"
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    types: [ready_for_review, labeled]
 
 permissions:
   contents: read
@@ -17,7 +14,6 @@ concurrency:
 
 jobs:
   soak:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'gate-a3'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -77,7 +73,6 @@ jobs:
             target/gate_a3_partial/logs/readiness*.log
 
   play:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'gate-a3'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:

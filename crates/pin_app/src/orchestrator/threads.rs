@@ -1363,6 +1363,18 @@ impl Presenter {
         }
     }
 
+    fn report_quality_adapter(&self, menu: Option<&crate::ui::MenuShare>) {
+        if let Some(menu) = menu {
+            let ctx = self.ctx();
+            let automatic = if pin_render::gpu::is_cpu_adapter(&ctx.adapter_info()) {
+                super::present::CPU_QUALITY
+            } else {
+                pin_render::post::RenderQuality::default()
+            };
+            menu.publish_quality_adapter(automatic, pin_render::post::AaCapabilities::query(ctx));
+        }
+    }
+
     /// Frames its presenter threads presented so far, per window role
     /// (#313); atomic loads only, no allocation.
     fn presenter_presented(&self) -> [u64; 3] {
@@ -2312,6 +2324,7 @@ fn render_thread(
                                 render_debug_hooks(ctx, set, &mut present_profiler, hud.is_some());
                         }
                     }
+                    p.report_quality_adapter(menu.as_ref());
                     let info = p.ctx().adapter_info();
                     match &p {
                         Presenter::Debug(_, set) => eprintln!(
@@ -2461,6 +2474,7 @@ fn render_thread(
             eprintln!("{}", rebuild_attempt_line(n, &result));
             match (rebuild.record(made.is_ok()), made) {
                 (AttemptOutcome::Rebuilt, Ok(mut np)) => {
+                    np.report_quality_adapter(menu.as_ref());
                     pending = None;
                     match &mut np {
                         Presenter::Table(ctx, s) => {

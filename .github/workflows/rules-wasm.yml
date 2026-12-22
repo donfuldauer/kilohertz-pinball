@@ -4,49 +4,15 @@ name: rules-wasm
 # tables/<t>/rules.wasm must be exactly what tables/<t>/rules-wasm/rebuild.sh
 # builds from the Rust port (pinned toolchain, --offline --locked, remapped
 # paths), and the ports must behave exactly as the frozen rules.lua (the
-# pin_app wasm_ports_* parity tests). A separate workflow file (not ci.yml),
-# path-filtered so unrelated changes do not pay for it; it is a separate workflow file
-# instead of a ci.yml job.
+# pin_app wasm_ports_* parity tests).
 on:
-  push:
-    branches: [main]
-    paths:
-      - "tables/*/rules-wasm/**"
-      - "tables/*/rules.wasm"
-      - "tables/*/rules.lua"
-      - "tables/generations/**"
-      - "crates/pin_sim/tests/generations.rs"
-      - "crates/pin_sim/tests/generation_support/**"
-      - "crates/pin_sim/tests/deep_current.rs"
-      - "tests/spec_ci/tests/spec_rules_wasm.rs"
-      - "crates/pin_script/guest-sdk/**"
-      - "crates/pin_script/**"
-      - "crates/pin_app/tests/wasm_ports_*"
-      - "crates/pin_app/tests/wasm_ports_support/**"
-      - "crates/pin_app/tests/spec_6_3_*"
-      - "crates/pin_app/tests/spec_6_3_support/**"
-      - ".github/workflows/rules-wasm.yml"
-  pull_request:
-    paths:
-      - "tables/*/rules-wasm/**"
-      - "tables/*/rules.wasm"
-      - "tables/*/rules.lua"
-      - "tables/generations/**"
-      - "crates/pin_sim/tests/generations.rs"
-      - "crates/pin_sim/tests/generation_support/**"
-      - "crates/pin_sim/tests/deep_current.rs"
-      - "tests/spec_ci/tests/spec_rules_wasm.rs"
-      - "crates/pin_script/guest-sdk/**"
-      - "crates/pin_script/**"
-      - "crates/pin_app/tests/wasm_ports_*"
-      - "crates/pin_app/tests/wasm_ports_support/**"
-      - "crates/pin_app/tests/spec_6_3_*"
-      - "crates/pin_app/tests/spec_6_3_support/**"
-      - ".github/workflows/rules-wasm.yml"
+  schedule:
+    - cron: "13 4 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

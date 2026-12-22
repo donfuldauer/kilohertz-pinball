@@ -2,8 +2,8 @@
 //!
 //! The playfield surface queues at most one frame ahead of the display; the
 //! secondary surfaces keep the default of two. On a CPU (software) adapter the
-//! app warns once and starts with [`LeanQuality::lean`] settings, which the
-//! Low quality preset takes over later. Only MSAA, bloom and motion blur are
+//! app warns once and starts on the Minimum quality preset with the
+//! [`LeanQuality::lean`] overrides. Only MSAA, bloom and motion blur are
 //! applied at startup ([`LeanQuality::apply_to_post`]); the probe-capture and
 //! render-scale fields are carried as data with no consumer yet, so the
 //! warning does not claim them.

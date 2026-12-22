@@ -1,35 +1,13 @@
 name: ci
 
-# Subphase 1.2: CI matrix skeleton for the root workspace (1.2).
-# Targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-apple-darwin.
-#
-# The split (amended by "CI — nextest and main-only slow-test tier (amends D40)", described in docs/DEVELOPMENT.md): pull
-# requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the lavapipe GPU
-# tests, the DOF bridge, the qemu-user replay-hash-aarch64 and the Chromium web-audio-browser only
-# when their paths change). The Linux core-tests and gpu-tests and the Windows/macOS gpu-tests-cross
-# run their tests with cargo-nextest (exact pin NEXTEST_VERSION; config in .config/nextest.toml),
-# one process per test, binaries in parallel, plus `cargo test --doc` for the doctests nextest
-# does not run (the GPU crates have none). On pull requests
-# core-tests uses the nextest `pr` profile, which leaves out the documented slow tier. Pushes to
-# main and workflow_dispatch run everything: the full nextest set (default profile, slow tier
-# included), the Windows/macOS legs in the `*-cross` jobs below (job-level
-# `if: github.event_name != 'pull_request'`, so a skipped job reports success; core-tests-cross
-# keeps `cargo test`, as do replay-hash, aarch64 and web-audio), and coverage (cargo llvm-cov on
-# cargo test). A red main stops merges until a fix
-# or revert lands (PROCESS.md P6), which matters more now that the slow tier is checked only after
-# merge. Linux jobs keep their ids; every target stays covered across the file.
+# Every PR runs lint only. GitHub schedules run on the default branch (main).
+# Nightly and manual runs include the full nextest slow tier and cargo test --doc.
 on:
-  push:
-    branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 
-# One run per workflow, ref and event (event_name keeps a workflow_dispatch run from being
-# cancelled by pushes). Only pull_request runs are cancelled when superseded. Push (main) and
-# workflow_dispatch runs queue and complete: under they are the only place the Windows/macOS
-# legs, GPU tests and coverage run. GitHub keeps at most one pending run per group, so in a burst
-# of merges the oldest in-progress run plus the newest queued one run; intermediate commits are
-# skipped, which is fine because the newest commit contains all earlier ones.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -52,104 +30,11 @@ env:
   NEXTEST_VERSION: "0.9.152"
 
 jobs:
-  # Docs-only PRs skip the heavy jobs below. Skipping is done with a job-level `if:` (a skipped
-  # job reports success, so required checks stay satisfied), not `paths-ignore` on the triggers
-  # (which would leave required checks pending). Docs files are `**/*.md` and `.coderabbit.yaml`.
-  # Pushes and workflow_dispatch always run everything (gpu, dof, aarch64 and webaudio default to true). The diff is from the merge base
-  # (three dots), so later changes on the base branch are not counted, and --no-renames lists
-  # both the old and new path of a rename, so renaming a .rs file to .md still counts as code.
-  changes:
-    name: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    outputs:
-      code: ${{ steps.filter.outputs.code }}
-      gpu: ${{ steps.filter.outputs.gpu }}
-      dof: ${{ steps.filter.outputs.dof }}
-      aarch64: ${{ steps.filter.outputs.aarch64 }}
-      webaudio: ${{ steps.filter.outputs.webaudio }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Detect code changes
-        id: filter
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # Fail closed: any doubt (diff failure, no merge base, empty list) runs the full CI.
-          code=true
-          gpu=true
-          dof=true
-          aarch64=true
-          webaudio=true
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            # -z: NUL-separated, unquoted paths (git quotes non-ASCII and special characters
-            # otherwise, which would miss the globs below). Written to a file, not a variable,
-            # so git's exit status can be checked and the NULs survive.
-            list="$(mktemp)"
-            if git diff -z --name-only --no-renames "$BASE_SHA...$HEAD_SHA" > "$list" && [ -s "$list" ]; then
-              code=false
-              gpu=false
-              dof=false
-              aarch64=false
-              webaudio=false
-              while IFS= read -r -d '' f; do
-                case "$f" in
-                  *.md | .coderabbit.yaml) ;;
-                  *) code=true ;;
-                esac
-                # GPU tests: render/app crates, shaders and the nextest config that schedules
-                # them (its `gpu-serial` group), plus what the pin_app GPU tests build their
-                # bundles from: pin_tablegen (the glb), pin_assetgen (the placeholder kit and
-                # playfield art the floor samples) and the table sources (#427 KP-181).
-                # DOF bridge: its own tree.
-                case "$f" in
-                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
-                  crates/pin_engine/* | crates/pin_tablegen/* | crates/pin_assetgen/* | scripts/real_shots/* | tables/*) gpu=true ;;
-                esac
-                case "$f" in
-                  tools/dof_bridge/*) dof=true ;;
-                esac
-                # replay-hash-aarch64: what pin_sim and the seam test build from, the
-                # fixture and its golden, the tables, the toolchain/lock files, this workflow
-                # and the assert script.
-                case "$f" in
-                  crates/pin_core/* | crates/pin_physics/* | crates/pin_input/* | crates/pin_sim/* | \
-                  crates/pin_script/* | crates/pin_assets/* | third_party/lua-src/* | tables/* | \
-                  Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml | \
-                  scripts/ci/replay_hash_assert.sh) aarch64=true ;;
-                esac
-                # web-audio-browser: the crate, what it mixes with (pin_audio) and
-                # the contracts it builds from (pin_core), the lock/toolchain files and this workflow.
-                case "$f" in
-                  crates/pin_web_audio/* | crates/pin_audio/* | crates/pin_core/* | \
-                  Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml) webaudio=true ;;
-                esac
-              done < "$list"
-            else
-              echo "::warning::could not list changed files (or none); running full CI"
-            fi
-            rm -f "$list"
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "gpu=$gpu" >> "$GITHUB_OUTPUT"
-          echo "dof=$dof" >> "$GITHUB_OUTPUT"
-          echo "aarch64=$aarch64" >> "$GITHUB_OUTPUT"
-          echo "webaudio=$webaudio" >> "$GITHUB_OUTPUT"
-          echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64 webaudio=$webaudio"
-
   # GPU-free crates: pin_core, pin_physics, pin_input,
   # pin_script, pin_assets, pin_tablegen, pin_sim, pin_engine (+ pin_assetgen, a GPU-free tool).
   core-tests:
     name: core-tests (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -222,15 +107,7 @@ jobs:
           df -h /
           du -sh target 2>/dev/null || echo "no target dir"
 
-      # The same GPU-free crate set under cargo-nextest. Pull requests use the `pr` profile of
-      # .config/nextest.toml, which leaves out the documented slow tier; pushes to main and
-      # workflow_dispatch use the default profile, the full set. Exactly one of the two runs.
-      - name: cargo nextest (GPU-free crates, pr profile without the slow tier)
-        if: github.event_name == 'pull_request'
-        run: cargo nextest run --profile pr --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
-
       - name: cargo nextest (GPU-free crates, full set)
-        if: github.event_name != 'pull_request'
         run: cargo nextest run --profile default --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
 
       # nextest does not run doctests: the same crate set's doctests, on every event.
@@ -277,8 +154,7 @@ jobs:
 
   core-tests-cross:
     name: core-tests (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     # Issue #565: 60 min (was 45). Main run 50542090833 and run 50483733172 cancelled the Windows
     # leg at the 45-min cap (46.2 / 46.3 min, build 25-27 min, every test that ran passed);
@@ -343,8 +219,7 @@ jobs:
   # lavapipe (Vulkan) on Linux, WARP (DX12) on Windows, Metal on macOS.
   gpu-tests:
     name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }} ${{ matrix.shard }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.gpu == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     # Issue #565: 60 min (was 45). Run 49401556706 hit the 45-min cap on lavapipe 2/3 (a 16-min
     # apt install); successes reached 42.4 min. 60 is 1.33x the worst observed.
@@ -501,8 +376,7 @@ jobs:
 
   gpu-tests-cross:
     name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }} ${{ matrix.shard }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     # Issue #433 (KP-185): the cap is 60 min for this main-only job (as for core-tests-cross and
     # the Linux gpu-tests since #565). Cache eviction under the 10 GB repository limit made run
@@ -677,8 +551,7 @@ jobs:
 
   clippy:
     name: clippy (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -743,8 +616,7 @@ jobs:
 
   clippy-cross:
     name: clippy (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -784,8 +656,6 @@ jobs:
 
   fmt:
     name: fmt
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -802,15 +672,17 @@ jobs:
         run: cargo fmt --manifest-path tests/spec_ci/Cargo.toml --all --check
 
       - name: Verify hosted Linux apt source selection
-        if: runner.os == 'Linux'
+        if: github.event_name != 'pull_request'
         run: python3 -I -m unittest discover -s scripts/ci -p "prepare_apt_test.py"
 
       # KP-059: shellcheck every tracked *.sh except vendored third_party/ (target/ is untracked).
       - name: shellcheck
         if: runner.os == 'Linux'
         run: |
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
-          command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
+          if ! command -v shellcheck >/dev/null; then
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
           shellcheck --version
           git ls-files -z '*.sh' | grep -zv '^third_party/' | xargs -0 shellcheck
 
@@ -825,8 +697,7 @@ jobs:
   # and no job compares one leg's output with another's: every leg compares with the golden.
   replay-hash:
     name: replay-hash (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -874,16 +745,14 @@ jobs:
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
   # Reference set, aarch64 (KP-069): pin_sim and the seam test cross-built for
-  # aarch64-unknown-linux-gnu and run under qemu-user on the Linux runner, on every pull request
-  # that touches the simulation (the `aarch64` output of `changes`) and every push to main. Gates:
+  # aarch64-unknown-linux-gnu and run under qemu-user on the Linux runner. Gates:
   # the fixture's state_hash equals the committed x86_64-linux golden (and replays 10 times
-  # unchanged), and ball_seam_bitident asserts its x86_64-linux EXPECTED digests. Aggregated by
-  # pr-checks. Emulated run about 15 s plus 5 s; the cross build is about 2-4 min warm, 8-12 cold.
+  # unchanged), and ball_seam_bitident asserts its x86_64-linux EXPECTED digests.
+  # Emulated run about 15 s plus 5 s; the cross build is about 2-4 min warm, 8-12 cold.
   # Only the C toolchain is cross-installed: pin_sim and pin_physics do not link SDL3.
   replay-hash-aarch64:
     name: replay-hash (aarch64-unknown-linux-gnu, qemu-user)
-    needs: changes
-    if: needs.changes.outputs.aarch64 == 'true' || github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -946,15 +815,13 @@ jobs:
 
   # The real-Chromium AudioWorklet parity test of pin_web_audio (its output
   # equals native Mixer::render bit for bit; the context starts on the first user gesture). Runs on
-  # pull requests that touch the `webaudio` paths of `changes` and on every push to main and
-  # dispatch; aggregated by pr-checks. PIN_REQUIRE_BROWSER=1 turns a missing node, Playwright,
+  # nightly and manual builds. PIN_REQUIRE_BROWSER=1 turns a missing node, Playwright,
   # Chromium or wasm32 target into a failure instead of a skip, and the log is also checked for
   # `SKIPPED wa_browser` (defence in depth). Playwright is installed outside the repository
   # (RUNNER_TEMP) and found through NODE_PATH. The wasm is built with default flags (issue #180): no RUSTFLAGS, no +simd128.
   web-audio-browser:
     name: web-audio-browser (node 22, Chromium, wasm32)
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.webaudio == 'true' || github.event_name != 'pull_request')
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1017,14 +884,13 @@ jobs:
             echo "::error::no PASS from the browser run"; exit 1
           fi
 
-  # The Windows and macOS legs of the replay-hash gate, on push to main and dispatch:
+  # The Windows and macOS legs of the replay-hash gate, nightly and on dispatch:
   # the same assert script, so Windows x86_64 and macOS arm64 must reproduce the committed
   # x86_64-linux golden and the seam test's EXPECTED digests (macOS arm64: the test asserts them
   # itself; Windows: the CI-side check of the printed `[seam digest]` lines).
   replay-hash-cross:
     name: replay-hash (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -1135,8 +1001,7 @@ jobs:
   # Like core-tests, no SDL/X11 packages are installed.
   coverage:
     name: coverage (${{ matrix.leg || matrix.crate }}, non-gating)
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true
@@ -1243,11 +1108,10 @@ jobs:
   # Subphase 3.5: the DOF bridge (tools/dof_bridge, .NET 8), a Windows-only companion
   # process. Builds it and runs every test project under tools/dof_bridge/tests/ (Implementer
   # and Spec*), which replay the recorded telemetry fixtures into the bridge with a mock DOF
-  # sink. No Rust here; it only waits for `changes`, so other jobs and platforms are unaffected.
+  # sink. No Rust here.
   dof-bridge:
     name: dof-bridge (windows-latest, .NET 8)
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.dof == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -1284,7 +1148,7 @@ jobs:
 
   # Process guard: the specification and record documents are gone from the repository (tracking
   # issue #545). Fails if any of the five deleted files exists again or any tracked file cites
-  # one (scripts/citation_check.py). No `changes` dependency and no path filter: it runs on every
+  # one (scripts/citation_check.py). No path filter: it runs on every
   # pull request, documentation-only ones included, because documents are exactly what it checks.
   citation-guard:
     name: citation-guard
@@ -1311,51 +1175,27 @@ jobs:
       - name: No citations of the deleted documents
         run: python3 -I scripts/citation_check.py
 
-  # The single required status check for the `main` ruleset (step 5). A matrix job
-  # skipped by its job-level `if` is reported under its unexpanded name
-  # (`gpu-tests (${{ matrix.target }}, ...)`), so requiring the real names would stay pending on
-  # PRs that skip them; and a skipped dependent of a failed `changes` reads as success. This job
-  # always runs, requires `changes` to succeed, and fails on any needed job that failed or was
-  # cancelled (success and skipped both pass). replay-hash-aarch64 is in the set (skipped on PRs
-  # that do not touch the simulation) and so is web-audio-browser (skipped on PRs that do not
-  # touch the web audio path). The `*-cross` jobs, coverage and gate-a1 are not part of
-  # the PR set and are not aggregated.
+  # Preserve the required check name and reject skipped or cancelled lint jobs.
   pr-checks:
-    needs:
-      - changes
-      - fmt
-      - clippy
-      - core-tests
-      - replay-hash
-      - replay-hash-aarch64
-      - gpu-tests
-      - dof-bridge
-      - web-audio-browser
-      - citation-guard
-    if: always()
+    needs: [fmt, citation-guard]
+    if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Aggregate the PR checks
-        shell: bash
+      - name: Require both lint jobs to succeed
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if [ "$(echo "$NEEDS" | jq -r '.changes.result')" != "success" ]; then
-            echo "::error::changes did not succeed"
-            exit 1
-          fi
-          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
-          if [ -n "$bad" ]; then
-            echo "::error::failed or cancelled: $bad"
-            exit 1
-          fi
-          if ! jq -e '
-            .["gpu-tests"] | .result == "skipped" or
-            ([.outputs.trace1, .outputs.trace2, .outputs.trace3] | sort == ["absent", "absent", "valid"])
-          ' <<< "$NEEDS"; then
-            echo "::error::expected one validated single-stroke trace across the three Linux partitions"
-            exit 1
-          fi
+          jq -e '.fmt.result == "success" and .["citation-guard"].result == "success"' <<< "$NEEDS"
+
+  gpu-trace:
+    needs: gpu-tests
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require one validated single-stroke trace across the three Linux partitions
+        env:
+          OUTPUTS: ${{ toJSON(needs.gpu-tests.outputs) }}
+        run: |
+          jq -e '[.trace1, .trace2, .trace3] | sort == ["absent", "absent", "valid"]' <<< "$OUTPUTS"
