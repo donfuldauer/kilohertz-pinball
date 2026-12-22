@@ -108,3 +108,50 @@ test('flipper guidance follows the cabinet and keyboard profile',()=>{
     assert.match(sideGuide('penny_fair',false,profile),/nudge/);
   }
 });
+
+// Runs inputs() on stub DOM globals and records what reaches the engine.
+function keyboard(t,{profile=0,playing=()=>true,start=()=>{}}={}) {
+  const listeners={},sent=[];
+  globalThis.window={addEventListener:(type,fn)=>{listeners[type]=fn;}};
+  globalThis.document={getElementById:()=>({addEventListener(){}}),querySelector:()=>null};
+  globalThis.HTMLButtonElement=class {};
+  t.after(()=>{
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.HTMLButtonElement;
+  });
+  inputs({config:{profile},playing,start,ui:()=>false,menu(){},camera(){},
+    send:(name,down)=>sent.push([name,down])});
+  // Returns whether the page claimed the key from the browser.
+  function key(type,code,ctrlKey=false) {
+    let prevented=false;
+    listeners[type]({type,code,ctrlKey,timeStamp:1,target:{},preventDefault:()=>{prevented=true;}});
+    return prevented;
+  }
+  return {sent,key,blur:()=>listeners.blur({type:'blur',timeStamp:1})};
+}
+
+test('game keys work while a mapped Ctrl holds the upper flipper',t=>{
+  const {sent,key}=keyboard(t);
+  assert.equal(key('keydown','ControlLeft',true),true);
+  for(const code of ['ShiftRight','Space','Digit1'])assert.equal(key('keydown',code,true),true);
+  assert.equal(key('keydown','KeyR',true),false);
+  assert.deepEqual(sent,[['left_upper',true],['right_flipper',true],['launch',true],['start',true]]);
+});
+
+test('Ctrl shortcuts stay with the browser when Ctrl is not a held game key',t=>{
+  // The second profile leaves Right Ctrl unmapped.
+  const unmapped=keyboard(t,{profile:1});
+  assert.equal(unmapped.key('keydown','ControlRight',true),false);
+  assert.equal(unmapped.key('keydown','KeyC',true),false);
+  assert.deepEqual(unmapped.sent,[]);
+
+  const stopped=keyboard(t,{playing:()=>false});
+  stopped.key('keydown','ControlLeft',true);
+  assert.equal(stopped.key('keydown','KeyA',true),false);
+
+  const refocused=keyboard(t);
+  refocused.key('keydown','ControlLeft',true);
+  refocused.blur();
+  assert.equal(refocused.key('keydown','KeyA',true),false);
+});
