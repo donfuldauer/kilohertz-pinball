@@ -14,7 +14,9 @@
 //! panels (`Panel::ALL`, the tab order); this trait is what each of them does.
 
 use crate::ui::config::AppConfig;
-use crate::ui::menu::{MenuInput, MenuState, Panel as MenuPanel, SettingChange, SettingRow};
+use crate::ui::menu::{
+    MenuInput, MenuState, Panel as MenuPanel, QualityRow, SettingChange, SettingRow,
+};
 use crate::ui::view::{FOCUS_FILL, MenuView};
 use pin_render::ui::egui;
 
@@ -149,6 +151,11 @@ pub(super) fn settings(
                 .show(ui, |ui| {
                     for (k, row) in rows.iter().enumerate() {
                         let r = k + 1;
+                        if *row == SettingRow::RenderQuality && state.panel() == MenuPanel::Graphics
+                        {
+                            ui.label(egui::RichText::new("Quality").strong());
+                            ui.end_row();
+                        }
                         if *row == SettingRow::DecodedAudioBudget {
                             ui.label(egui::RichText::new("Advanced · audio").strong().weak());
                             ui.end_row();
@@ -173,7 +180,15 @@ pub(super) fn settings(
                         if scroll && focus == r {
                             resp.scroll_to_me(None);
                         }
-                        setting_control(ui, *row, r, cfg, &state.setting_text(*row), out);
+                        match row {
+                            SettingRow::Quality(QualityRow::Aa) => {
+                                graphics::anti_aliasing(ui, state, r, out)
+                            }
+                            SettingRow::Quality(QualityRow::Reflections) => {
+                                graphics::reflections(ui, state, r, out)
+                            }
+                            _ => setting_control(ui, *row, r, cfg, &state.setting_text(*row), out),
+                        }
                         ui.end_row();
                     }
                 });
