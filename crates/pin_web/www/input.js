@@ -48,7 +48,8 @@ export function sideGuide(id,hasBats,profile) {
   }
 }
 
-// Release a switch only when the last physical source lets go.
+// Release a switch only when the last physical source lets go. A press that
+// deliver refuses (returns false) keeps its source down without holding a switch.
 export function switches(deliver) {
   const held = new Map();
   const active = name => [...held.values()].includes(name);
@@ -57,11 +58,11 @@ export function switches(deliver) {
       if (!name || held.has(id)) return;
       const previous = active(name);
       held.set(id,name);
-      if (!previous) deliver(name,true,time);
+      if (!previous && deliver(name,true,time)===false) held.set(id,null);
     } else if (held.has(id)) {
       const old = held.get(id);
       held.delete(id);
-      if (!active(old)) deliver(old,false,time);
+      if (old && !active(old)) deliver(old,false,time);
     }
   }
   const clear = (time,prefix='') => {
@@ -76,20 +77,24 @@ export function inputs(options) {
     if (name === 'menu') return down && menu();
     if (name === 'next' || name === 'previous') return down && camera(name==='next' ? 1 : -1);
     if (name === 'start' && down) start();
-    if (!playing() && down) return;
+    if (!playing() && down) return false;
     const button = document.querySelector('[data-pad="'+name+'"]');
     button?.classList.toggle('down',down);
     send(name,down,time);
   });
+  const ctrls=new Set();
+  // A Ctrl held as a flipper is a game switch, not a shortcut modifier.
+  const ctrlPlays=()=>playing()&&[...ctrls].some(code=>profiles[config.profile][HID[code]]);
   function key(e) {
     const down=e.type==='keydown';
+    if (e.code.startsWith('Control')) ctrls[down?'add':'delete'](e.code);
     if (!down) {
       edge('key'+e.code,null,false,e.timeStamp);
       edge('pad:'+e.code,null,false,e.timeStamp);
     }
     if (e.isComposing || document.querySelector('dialog[open]')) return;
     if (ui('key',e,down)) return;
-    if (e.metaKey || (e.ctrlKey && !e.code.startsWith('Control'))) return;
+    if (e.metaKey || (e.ctrlKey && !e.code.startsWith('Control') && !ctrlPlays())) return;
     // Cabinet pads are momentary switches. Ordinary UI buttons still
     // receive their native keyboard click, including on the numeric keypad.
     if (e.target instanceof HTMLButtonElement && ['Enter','NumpadEnter','Space'].includes(e.code)) {
@@ -106,7 +111,7 @@ export function inputs(options) {
   }
   window.addEventListener('keydown',key);
   window.addEventListener('keyup',key);
-  window.addEventListener('blur',e=>{ clear(e.timeStamp); ui('focus',e,false); });
+  window.addEventListener('blur',e=>{ ctrls.clear(); clear(e.timeStamp); ui('focus',e,false); });
   window.addEventListener('focus',e=>ui('focus',e,true));
   const stage=document.getElementById('stage');
   stage.addEventListener('focusout',e=>{

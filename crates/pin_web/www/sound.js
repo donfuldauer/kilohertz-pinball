@@ -19,6 +19,10 @@ export function audio(report) {
       wasm ??= fetch('./audio/pin_web_audio.wasm').then(r=>{
         if(!r.ok) throw Error('Audio module unavailable');
         return r.arrayBuffer();
+      }).catch(e=>{
+        // Let the next load try the download again.
+        wasm=undefined;
+        throw e;
       });
       const bytes=await wasm;
       if(ticket!==request) return;

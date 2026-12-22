@@ -74,6 +74,9 @@ def parse(argv: list[str]) -> tuple[str, str, list[str], list[str], list[str]]:
             repo = next(it, "")
         elif arg == "--skip-if":
             mode = "skip"
+        elif arg.startswith("--"):
+            sys.stderr.write(f"unknown option {arg!r}\n{__doc__}")
+            raise SystemExit(2)
         elif mode == "skip":
             skip_if.append(arg)
         elif not issue and arg.isdigit():

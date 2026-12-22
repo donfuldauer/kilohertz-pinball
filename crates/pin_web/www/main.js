@@ -76,9 +76,19 @@ observer.observe($('stage'));
 
 async function keepAwake(){
   if(!navigator.wakeLock) return;
-  if(!active||paused()){await wake?.release().catch(()=>{});wake=null;return;}
+  if(!active||paused()){
+    const held=wake;
+    wake=null;
+    await held?.release().catch(()=>{});
+    return;
+  }
   if(!wake || wake.released){
-    try {wake=await navigator.wakeLock.request('screen');} catch { /* Optional on low battery. */ }
+    try {
+      const lock=await navigator.wakeLock.request('screen');
+      // Play may have stopped, or another call may have stored its lock.
+      if(!active||paused()||(wake&&!wake.released)) await lock.release();
+      else wake=lock;
+    } catch { /* Optional on low battery. */ }
   }
 }
 function sync(){
@@ -279,8 +289,10 @@ function fatal(e){
   loading=false;
   recovering=false;
   game=null;
+  active=false;
   message(String(e));
   update();
+  keepAwake();
 }
 let recoveredAt=-Infinity;
 async function recover(e){
@@ -294,6 +306,7 @@ async function recover(e){
   overlay=false;
   sound.load(null);
   controls.clear(performance.now());
+  keepAwake();
   message('The engine stopped. Restoring the table…');
   $('loading').hidden=false;
   const replacement=canvas.cloneNode(false);
