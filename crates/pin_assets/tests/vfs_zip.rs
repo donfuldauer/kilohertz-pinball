@@ -276,6 +276,26 @@ fn windows_metadata_in_any_case_does_not_hide_the_wrapping_folder() {
     }
 }
 
+/// A path that continues below a regular file names nothing, in a folder
+/// bundle as in an archive.
+#[test]
+fn path_below_a_file_is_not_found() {
+    let dir = temp_dir("below_file");
+    write_dir(&dir, &[("table.toml".into(), b"t".to_vec())]);
+    let folder = Vfs::open(&dir).unwrap();
+    let zip = open(stored_zip(&[("table.toml", b"t")])).unwrap();
+    let want = AssetError::NotFound("table.toml/x".into());
+    for vfs in [folder, zip] {
+        assert_eq!(vfs.read("table.toml/x").err().as_ref(), Some(&want));
+        assert_eq!(vfs.file_size("table.toml/x").err().as_ref(), Some(&want));
+        assert_eq!(
+            vfs.read_prefix("table.toml/x", 1).err().as_ref(),
+            Some(&want)
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn open_paths() {
     let dir = temp_dir("open");

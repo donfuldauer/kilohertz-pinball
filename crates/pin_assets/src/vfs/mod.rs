@@ -162,7 +162,13 @@ impl Vfs {
         full.extend(path.split('/'));
         let canonical = match std::fs::canonicalize(&full) {
             Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // `NotADirectory`: the path continues below a regular file.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
                 return Err(AssetError::NotFound(original.to_owned()));
             }
             Err(e) => return Err(e.into()),
