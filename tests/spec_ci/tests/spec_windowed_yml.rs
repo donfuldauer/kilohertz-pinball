@@ -258,6 +258,66 @@ fn kp237_trails_step_runs_between_the_bundle_and_the_verdict_tests() {
     );
 }
 
+/// #535 KP-238: the default windowed job runs pacing on lavapipe after
+/// building the release app and grey-box bundle, then always uploads its frames.
+#[test]
+fn kp238_runs_pacing_after_the_builds_and_uploads_the_captures() {
+    let all = steps();
+    let info = job().step_infos();
+    let runs = |step: &StepInfo, command: &str| step.run.lines().any(|line| line == command);
+    for event in ["pull_request", "push", "workflow_dispatch"] {
+        let active = |step: &StepInfo| match step.condition.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            condition => step_runs_for(condition, event, "Linux").unwrap(),
+        };
+        let pacing: Vec<_> = info
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                runs(s, "scripts/windowed/kp238_pacing.sh target/windowed") && active(s)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(pacing.len(), 1, "one active pacing step on {event}");
+        let i = pacing[0];
+        assert_eq!(
+            all[i]["env"]["PIN_FORCE_FALLBACK_ADAPTER"].as_str(),
+            Some("1")
+        );
+        assert!(
+            info[..i].iter().any(|s| {
+                cargo_lines(&s.run, "build").iter().any(|line| {
+                    line.split_whitespace().any(|flag| flag == "--release")
+                        && selected_packages(line).iter().any(|p| p == "pin_app")
+                }) && active(s)
+            }),
+            "pacing needs a prior release build of pin_app on {event}"
+        );
+        assert!(
+            info[..i]
+                .iter()
+                .any(|s| runs(s, "tables/greybox/build.sh target/greybox") && active(s)),
+            "pacing needs a prior grey-box bundle build on {event}"
+        );
+        assert!(
+            all[i + 1..].iter().any(|s| {
+                s["uses"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
+                    && s["if"].as_str() == Some("always()")
+                    && s["with"]["name"].as_str() == Some("windowed-latency")
+                    && s["with"]["path"].as_str().is_some_and(|paths| {
+                        paths
+                            .lines()
+                            .any(|p| p.trim() == "target/windowed/frame_*.png")
+                    })
+            }),
+            "pacing frames must always upload to windowed-latency on {event}"
+        );
+    }
+}
+
 #[test]
 fn artifact_windowed_latency_is_uploaded_on_every_outcome() {
     let ups: Vec<Yaml> = steps()
