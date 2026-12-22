@@ -184,7 +184,7 @@ impl fmt::Display for ReplayError {
             }
             ReplayError::TableMismatch { recorded, bundle } => write!(
                 f,
-                "recording is for table {recorded:016x}, bundle is {bundle:016x}"
+                "recording is for table {recorded:016x}, bundle is {bundle:016x} (table hash mismatch)"
             ),
             ReplayError::Sim(e) => write!(f, "{e}"),
             ReplayError::Io(m) => write!(f, "I/O error: {m}"),
