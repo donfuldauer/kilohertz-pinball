@@ -471,7 +471,7 @@ All must hold:
 A phase is the set of issues with one `phase:NN-name` label. When every issue of the phase is
 complete under the merged-PR rule (P6 routine step 3), or optional and blocked under P7, the
 Orchestrator runs the phase gate on `main`: the full workspace tests on all three operating systems (the full
-matrix runs on every push to `main`, D40, and the gate reads it there); replay hashes stable;
+matrix must cover the gate commit, so dispatch `ci.yml` on `main` if the nightly run predates it); replay hashes stable;
 every earlier phase's tests still pass; the tick-time benchmark has not regressed by more than
 10 % against the previous phase gate's commit (method in `docs/DEVELOPMENT.md`); every
 automated gate the phase owns passes; and the phase's gate review (P6), run on the phase's last
@@ -533,35 +533,31 @@ explicitly on a gate review PR.)
    it to), its findings are accounted for under "Findings" below before merging.
 3. **Merge conditions.** The Orchestrator merges, without waiting for a person, when all of these
    hold on the current head commit:
-   - every PR check is green (D40: the Linux set), i.e. the single required status check
-     `pr-checks`, which aggregates the Linux set (`changes`, `fmt`, `clippy`, `core-tests`,
-     `replay-hash`, `gpu-tests`, `dof-bridge`) and fails if any of them failed or was cancelled,
-     or if `changes` did not succeed; a workflow outside `ci.yml` that ran on the PR (for example
-     `rules-wasm`, `spikes`, `windowed`, or the `release` dry run) is a PR check too and must be
-     green;
+   - the required `pr-checks` status is green. Both `fmt` and `citation-guard` must succeed
+     on every PR, including documentation changes.
    - the branch is up to date with `main` whenever merging `main` in would touch a file the PR
      also changes or conflicts; a clean merge that touches none of the PR's files does not require
      a re-sync;
-   - `main`'s last push CI is green; if it is red, only a PR that fixes or reverts the failing
+   - `main`'s latest completed full CI is green; if it is red, only a PR that fixes or reverts the failing
      `main` run may merge (it must still meet every other condition here), and all other merges
-     stay blocked until `main` is green. **Runner hold (not red):** a job of `main`'s push run
+     stay blocked until `main` is green. **Runner hold (not red):** a job of `main`'s full CI run
      that ended `cancelled` with no step run because GitHub never assigned it a hosted runner
      (annotation "The job was not acquired by Runner ...") has not run, so it has not failed. If
      every non-green job of the run is such a job, `main` is not red: no fix issue is filed and
      merges are not blocked. Instead, each such job is judged by its latest attempt on an earlier
-     `main` push run in which it did run, and it must have passed there. Any session that sees a
+     `main` full CI run in which it did run, and it must have passed there. Any session that sees a
      runner hold re-runs the run's failed jobs (`gh api -X POST
      repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`) at most once an hour, using
-     `send_later` or the next §7 check and never a sleep-poll. The next `main` push run re-runs
+     `send_later` or the next §7 check and never a sleep-poll. The next `main` full CI run re-runs
      the job anyway. A held job that then runs and fails makes `main` red as usual.
      **Red-`main` ownership:** a session that finds `main`'s
-     last push CI red checks for (i) an open PR that fixes or reverts the failing run, and (ii) a
+     latest completed full CI red checks for (i) an open PR that fixes or reverts the failing run, and (ii) a
      fix issue for the failure with a live governing claim (P1 claim rules). If neither exists,
      it takes the fix first: it claims the existing fix issue, or creates a `work-unit` fix issue
      for the failure under P7 and claims it, and works that issue to merge with priority over its
      own PR (its own PR waits, and its own claim stays live), then resumes its own work. A session
      started with no issue number that finds `main` red chooses that fix issue before any other
-     candidate. A **red-`main` fix PR** is an open PR that fixes or reverts the failing `main` push
+     candidate. A **red-`main` fix PR** is an open PR that fixes or reverts the failing `main` full
      CI run (the PR of the fix issue found or created under red-`main` ownership). It is exempt
      from "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even
      a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to
@@ -813,7 +809,7 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    conditions above on every review PR; CI green, read from that commit's check runs and
    statuses (if no completed `ci` run exists on it, point `review/<gate>-missed` at it and
    dispatch one with `gh workflow run ci.yml --ref review/<gate>-missed`), with `main`'s last
-   push CI green as well; the work-verifier's last result `pass`; and the phase's automated
+   completed full CI green as well; the work-verifier's last result `pass`; and the phase's automated
    gates (and, for a milestone, its exit criteria). Close-out, in place of step 7's merge: close
    every review PR of the gate (the `review/<gate>-missed` PR or every area PR) **without
    merging**, with the closing comment (first line `Gate <gate> closed: reviewed <reviewed head
