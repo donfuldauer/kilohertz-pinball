@@ -1,4 +1,4 @@
-//! C² interpolating cubic splines stored as cubic Bézier segments (D13).
+//! C² interpolating cubic splines stored as cubic Bézier segments.
 //!
 //! A spline is authored as through-points `P_0 … P_n`. The global parameter
 //! `t ∈ [0, n]` puts `P_i` at `t = i`; segment `i` covers `[i, i + 1]`.
@@ -25,8 +25,7 @@ const NEWTON_EPS: f32 = 1.0e-6;
 /// bracket a root, and only one root is refined if they do. What is missed
 /// there is bounded by `|g'_min| w²` in squared distance (see
 /// `CubicSpline::search_interval`), which on the spline sizes the solver
-/// meets is below f32 rounding (docs/DECISIONS.md, "closest_point
-/// depth-limit bound").
+/// meets is below f32 rounding.
 const MULTI_ROOT_DEPTH: u32 = 5;
 
 /// Errors from spline, wireform and guide construction.
@@ -451,8 +450,7 @@ impl CubicSpline {
     /// its ends do not bracket a root, or only one bracketed root is refined.
     /// The analytic bound on what is missed is `|gp_min| w²` in squared
     /// distance, where `gp_min` is the minimum of `g'` over the piece; on the
-    /// spline sizes the solver meets it is below f32 rounding (docs/DECISIONS.md,
-    /// "closest_point depth-limit bound"). The 1 µm tolerance of the sweeps in
+    /// spline sizes the solver meets it is below f32 rounding. The 1 µm tolerance of the sweeps in
     /// tests/spline_closest_point_depth_sweep.rs is empirical, not a per-query
     /// guarantee: they found a worst error of 0.46 µm (unseeded vs brute
     /// force) and 0.48 µm (seeded vs unseeded).

@@ -1,4 +1,4 @@
-//! `backglass.toml` (PLAN.md Appendix A.2).
+//! `backglass.toml`.
 
 use super::{Manifest, manifest_io};
 use serde::{Deserialize, Serialize};

@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::flipper` (PLAN.md §3.3).
+//! Black-box spec tests for `pin_core::flipper`.
 //!
 //! Every struct literal below names every field of the contract, so a renamed,
 //! missing or extra field is a compile error.

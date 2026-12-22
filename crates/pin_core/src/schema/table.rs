@@ -1,7 +1,7 @@
-//! `table.toml` (PLAN.md Appendix A.1). Lengths mm, masses g, angles degrees;
+//! `table.toml`. Lengths mm, masses g, angles degrees;
 //! elements referenced by name.
 
-use super::parts::{MaterialDef, PartDef, PartStyleDef, ThemeDef};
+use super::parts::{MaterialDef, PartAdjustDef, PartDef, PartStyleDef, ThemeDef};
 use super::physics::{PhysicsOverrides, PhysicsParams};
 use super::{Manifest, SchemaError, manifest_io};
 use crate::flipper::{FlipperConfig, FlipperShape, FlipperStagingMode};
@@ -9,7 +9,7 @@ use crate::ids::{CoilId, FlipperId, SwitchId};
 use crate::input::{CabinetAxis, CabinetInput};
 use serde::{Deserialize, Serialize};
 
-/// Default playfield pitch, degrees (§3.2).
+/// Default playfield pitch, degrees.
 pub const DEFAULT_PITCH_DEG: f32 = 6.5;
 
 fn default_pitch() -> f32 {
@@ -29,6 +29,9 @@ pub struct TableManifest {
     /// Optional `[physics]` overrides of `physics_defaults.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<PhysicsOverrides>,
+    /// Unordered ball/contact material overrides, independent of visual materials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub material_pairs: Vec<crate::MaterialPair>,
     /// `[cabinet_switches]`: switch numbers of the reserved cabinet inputs.
     pub cabinet_switches: CabinetSwitches,
     /// `[[switches]]`.
@@ -76,19 +79,27 @@ pub struct TableManifest {
     /// Optional `[dof]` (Subphase 3.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dof: Option<DofSection>,
-    /// Optional `[theme]`: what the art generators draw (SPEC A.5; see
+    /// Optional `[theme]`: what the art generators draw (see
     /// [`TableManifest::effective_theme`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeDef>,
-    /// `[[materials]]`: entries added to (or replacing) the built-in material library (SPEC A.5).
+    /// `[[materials]]`: entries added to (or replacing) the built-in material library.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<MaterialDef>,
-    /// `[[part_styles]]`: table part styles (SPEC A.5).
+    /// `[[part_styles]]`: table part styles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part_styles: Vec<PartStyleDef>,
-    /// `[[parts]]`: placed or bound styled parts (SPEC A.5).
+    /// `[[parts]]`: placed or bound styled parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartDef>,
+    /// Optional `[game]` (CR-029): the table opts into engine-owned game flow. `None`
+    /// keeps the table's script-driven game flow unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameSection>,
+    /// `[[part_adjust]]` (CR-029): Easy and Hard placements of adjustable parts (Normal is
+    /// the base placement). See [`PartAdjustDef`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_adjust: Vec<PartAdjustDef>,
 }
 
 impl Manifest for TableManifest {
@@ -102,11 +113,284 @@ impl Manifest for TableManifest {
                 m.validate()?;
             }
         }
-        self.validate_parts()
+        self.validate_contact_settings()?;
+        self.validate_parts()?;
+        if let Some(g) = &self.game {
+            g.validate(self)?;
+        }
+        self.validate_part_adjust()
     }
 }
 
 manifest_io!(TableManifest);
+
+// ---------------------------------------------------------------------------
+// `[game]` (CR-029).
+// ---------------------------------------------------------------------------
+
+/// Default `[game].balls_per_game`.
+pub const DEFAULT_BALLS_PER_GAME: u32 = 3;
+/// Largest `[game].balls_per_game` (the smallest is 1).
+pub const MAX_BALLS_PER_GAME: u32 = 10;
+/// Default and largest `[game].max_players`; equals [`crate::script::MAX_PLAYERS`].
+pub const DEFAULT_GAME_MAX_PLAYERS: u32 = 4;
+/// Largest `[game].ball_save_default_ms`.
+pub const MAX_BALL_SAVE_DEFAULT_MS: u32 = 60_000;
+/// Largest `[game].extra_ball_value`, points.
+pub const MAX_EXTRA_BALL_VALUE: u32 = 1_000_000_000;
+/// Default `[game].extra_ball_value`, points.
+pub const DEFAULT_EXTRA_BALL_VALUE: u32 = 100_000;
+/// Most entries in one `[game]` switch list (`trough_switches`, `outlane_switches`).
+pub const MAX_GAME_SWITCHES: usize = 8;
+
+// The default player count is the engine's player limit (CR-028).
+const _: () = assert!(DEFAULT_GAME_MAX_PLAYERS as usize == crate::script::MAX_PLAYERS);
+
+fn default_balls_per_game() -> u32 {
+    DEFAULT_BALLS_PER_GAME
+}
+
+fn default_game_max_players() -> u32 {
+    DEFAULT_GAME_MAX_PLAYERS
+}
+
+fn default_extra_ball_value() -> u32 {
+    DEFAULT_EXTRA_BALL_VALUE
+}
+
+/// `table.toml` `[game]` (CR-029): the table opts into engine-owned game flow.
+///
+/// The engine's game-flow service then owns game start, players, the ball in play and the
+/// ball count, end of ball, extra balls, ball save, tilt end of ball and game over; the
+/// table's rules keep scoring, features and modes. The switches and coils named here are
+/// `[[switches]]` and `[[coils]]` ids of the same table. A table without `[game]` keeps its
+/// script-driven game flow, and the game modes that need engine flow are unavailable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameSection {
+    /// Balls per game, 1..=[`MAX_BALLS_PER_GAME`] (default [`DEFAULT_BALLS_PER_GAME`]).
+    #[serde(default = "default_balls_per_game")]
+    pub balls_per_game: u32,
+    /// Trough switches, 1..=[`MAX_GAME_SWITCHES`] `[[switches]]` ids.
+    pub trough_switches: Vec<String>,
+    /// Shooter-lane switch (`[[switches]]` id).
+    pub shooter_switch: String,
+    /// Outlane switches, 0..=[`MAX_GAME_SWITCHES`] `[[switches]]` ids (default none). They
+    /// also trigger the armed Arcade Super Slow-Motion power-up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outlane_switches: Vec<String>,
+    /// Drain switch (`[[switches]]` id): the drain zone between the flippers. It also
+    /// triggers the armed Arcade Super Slow-Motion power-up for a ball moving down-table.
+    pub drain_switch: String,
+    /// Coil that serves a ball from the trough to the shooter lane (`[[coils]]` id).
+    pub serve_coil: String,
+    /// Coil that launches the ball from the shooter lane (`[[coils]]` id): the engine
+    /// auto-launches with it. `None` (the default): the player launches (launch input or
+    /// plunger).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<String>,
+    /// Players, 1..=[`DEFAULT_GAME_MAX_PLAYERS`] (default 4). Every table, the older reel and
+    /// tally tables included, shows each player's score.
+    #[serde(default = "default_game_max_players")]
+    pub max_players: u32,
+    /// Default ball save, ms, 0..=[`MAX_BALL_SAVE_DEFAULT_MS`] (default 0: none).
+    #[serde(default)]
+    pub ball_save_default_ms: u32,
+    /// Points awarded when an extra ball is converted, 0..=[`MAX_EXTRA_BALL_VALUE`]
+    /// (default [`DEFAULT_EXTRA_BALL_VALUE`]).
+    #[serde(default = "default_extra_ball_value")]
+    pub extra_ball_value: u32,
+    /// The game modes the table supports, no duplicates; empty (the default) means every
+    /// mode ([`Self::supported_modes`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<GameModeDef>,
+}
+
+/// One `[game].modes` entry: the on-disk name of a [`GameMode`](crate::script::GameMode).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameModeDef {
+    /// `"standard"`.
+    Standard,
+    /// `"practice"`.
+    Practice,
+    /// `"arcade"`.
+    Arcade,
+    /// `"one_ball"`.
+    OneBall,
+    /// `"time"`.
+    Time,
+    /// `"flips"`.
+    Flips,
+    /// `"distance"`.
+    Distance,
+    /// `"tournament"`.
+    Tournament,
+}
+
+impl GameModeDef {
+    /// The runtime game mode.
+    #[must_use]
+    pub fn mode(self) -> crate::script::GameMode {
+        use crate::script::GameMode as M;
+        match self {
+            GameModeDef::Standard => M::Standard,
+            GameModeDef::Practice => M::Practice,
+            GameModeDef::Arcade => M::Arcade,
+            GameModeDef::OneBall => M::OneBall,
+            GameModeDef::Time => M::Time,
+            GameModeDef::Flips => M::Flips,
+            GameModeDef::Distance => M::Distance,
+            GameModeDef::Tournament => M::Tournament,
+        }
+    }
+
+    /// The TOML name (`"one_ball"`, ...).
+    fn name(self) -> &'static str {
+        match self {
+            GameModeDef::Standard => "standard",
+            GameModeDef::Practice => "practice",
+            GameModeDef::Arcade => "arcade",
+            GameModeDef::OneBall => "one_ball",
+            GameModeDef::Time => "time",
+            GameModeDef::Flips => "flips",
+            GameModeDef::Distance => "distance",
+            GameModeDef::Tournament => "tournament",
+        }
+    }
+}
+
+impl From<crate::script::GameMode> for GameModeDef {
+    fn from(m: crate::script::GameMode) -> Self {
+        use crate::script::GameMode as M;
+        match m {
+            M::Standard => GameModeDef::Standard,
+            M::Practice => GameModeDef::Practice,
+            M::Arcade => GameModeDef::Arcade,
+            M::OneBall => GameModeDef::OneBall,
+            M::Time => GameModeDef::Time,
+            M::Flips => GameModeDef::Flips,
+            M::Distance => GameModeDef::Distance,
+            M::Tournament => GameModeDef::Tournament,
+        }
+    }
+}
+
+/// Shortens untrusted text quoted in an error message.
+fn quote(s: &str) -> String {
+    s.chars().take(super::parts::MAX_ID_LEN).collect()
+}
+
+impl GameSection {
+    /// The game modes this table supports, in [`GameMode::index`](crate::script::GameMode::index)
+    /// order without duplicates: every mode when `modes` is empty, else exactly the listed
+    /// ones.
+    #[must_use]
+    pub fn supported_modes(&self) -> Vec<crate::script::GameMode> {
+        crate::script::GameMode::ALL
+            .into_iter()
+            .filter(|&m| self.supports(m))
+            .collect()
+    }
+
+    /// True when the table supports `mode` (always, when `modes` is empty).
+    #[must_use]
+    pub fn supports(&self, mode: crate::script::GameMode) -> bool {
+        self.modes.is_empty() || self.modes.contains(&GameModeDef::from(mode))
+    }
+
+    /// The parse-time checks of `[game]` against `table` (run by
+    /// [`TableManifest::from_toml_str`] and [`TableManifest::to_toml_string`]): ranges of
+    /// `balls_per_game`, `max_players`, `ball_save_default_ms` and `extra_ball_value`;
+    /// switch-list lengths; every switch a `[[switches]]` id and every coil a `[[coils]]`
+    /// id; the switches pairwise distinct across all roles; `modes` without duplicates.
+    /// Every error names the full key path (`game.trough_switches[1]`, ...).
+    pub fn validate(&self, table: &TableManifest) -> Result<(), SchemaError> {
+        let bad = |m: String| Err(SchemaError::Invalid(m));
+        let range = |key: &str, v: u32, lo: u32, hi: u32| {
+            if (lo..=hi).contains(&v) {
+                Ok(())
+            } else {
+                bad(format!("`game.{key}` = {v} is outside {lo}..={hi}"))
+            }
+        };
+        range("balls_per_game", self.balls_per_game, 1, MAX_BALLS_PER_GAME)?;
+        range("max_players", self.max_players, 1, DEFAULT_GAME_MAX_PLAYERS)?;
+        range(
+            "ball_save_default_ms",
+            self.ball_save_default_ms,
+            0,
+            MAX_BALL_SAVE_DEFAULT_MS,
+        )?;
+        range(
+            "extra_ball_value",
+            self.extra_ball_value,
+            0,
+            MAX_EXTRA_BALL_VALUE,
+        )?;
+        if self.trough_switches.is_empty() || self.trough_switches.len() > MAX_GAME_SWITCHES {
+            return bad(format!(
+                "`game.trough_switches` has {} entries (1..={MAX_GAME_SWITCHES})",
+                self.trough_switches.len()
+            ));
+        }
+        if self.outlane_switches.len() > MAX_GAME_SWITCHES {
+            return bad(format!(
+                "`game.outlane_switches` has {} entries (at most {MAX_GAME_SWITCHES})",
+                self.outlane_switches.len()
+            ));
+        }
+        // Every switch role, in a fixed order: (key path, name).
+        let mut roles: Vec<(String, &str)> = Vec::new();
+        for (i, s) in self.trough_switches.iter().enumerate() {
+            roles.push((format!("game.trough_switches[{i}]"), s));
+        }
+        roles.push(("game.shooter_switch".to_owned(), &self.shooter_switch));
+        for (i, s) in self.outlane_switches.iter().enumerate() {
+            roles.push((format!("game.outlane_switches[{i}]"), s));
+        }
+        roles.push(("game.drain_switch".to_owned(), &self.drain_switch));
+        let mut seen: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+        for (key, name) in &roles {
+            if !table.switches.iter().any(|s| s.id == *name) {
+                return bad(format!("`{key}`: unknown switch `{}`", quote(name)));
+            }
+            if let Some(first) = seen.insert(name, key) {
+                return bad(format!(
+                    "`{key}`: switch `{}` is also `{first}` (each game switch has one role)",
+                    quote(name)
+                ));
+            }
+        }
+        let coil = |key: &str, name: &str| {
+            if table.coils.iter().any(|c| c.id == name) {
+                Ok(())
+            } else {
+                bad(format!("`game.{key}`: unknown coil `{}`", quote(name)))
+            }
+        };
+        coil("serve_coil", &self.serve_coil)?;
+        if let Some(l) = &self.launch {
+            coil("launch", l)?;
+        }
+        if self.modes.len() > crate::script::GameMode::ALL.len() {
+            return bad(format!(
+                "`game.modes` has {} entries (at most {})",
+                self.modes.len(),
+                crate::script::GameMode::ALL.len()
+            ));
+        }
+        for (i, m) in self.modes.iter().enumerate() {
+            if let Some(j) = self.modes[..i].iter().position(|o| o == m) {
+                return bad(format!(
+                    "`game.modes[{i}]`: duplicate mode `{}` (also `game.modes[{j}]`)",
+                    m.name()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// `[meta]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -134,7 +418,7 @@ pub struct TableMeta {
     pub palette: Vec<String>,
 }
 
-/// Script backend chosen by the extension of `script_entry` (§3.4).
+/// Script backend chosen by the extension of `script_entry`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ScriptBackendKind {
     /// `.lua`
@@ -183,7 +467,7 @@ pub struct BallRestriction {
     pub area: Vec<[f32; 2]>,
 }
 
-/// `[cabinet_switches]`: switch numbers of the eight reserved inputs (§3.4).
+/// `[cabinet_switches]`: switch numbers of the eight reserved inputs.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CabinetSwitches {
@@ -234,7 +518,7 @@ pub enum SwitchKind {
     Opto,
     /// Rollover: closes for every ball.
     Rollover,
-    /// Eddy sensor: closes only for conductive balls (D12).
+    /// Eddy sensor: closes only for conductive balls.
     Eddy,
     /// Leaf switch.
     Leaf,
@@ -350,10 +634,10 @@ pub struct LampDef {
     pub response: LampResponse,
     /// Scene position, mm, playfield coordinates (the frame of `MagnetDef::position` and
     /// `MechDef::position`). Omit when the lamp is bound through glTF extras or has no scene
-    /// position. Lets GI bulbs, inserts and flashers light the 3D scene (REQ-VIS-004).
+    /// position. Lets GI bulbs, inserts and flashers light the 3D scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f32; 3]>,
-    /// Light and bloom reach, mm. Flashers only; ignored for other kinds (REQ-VIS-004).
+    /// Light and bloom reach, mm. Flashers only; ignored for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f32>,
 }
@@ -470,8 +754,12 @@ pub enum FlipperStagingDef {
     },
     /// Fires together with the others linked to the same button.
     ParallelLinked {
-        /// Cabinet input name.
+        /// Shared cabinet input.
         input: CabinetInput,
+        /// Mark this linked bat as upper even on the main collision layer.
+        /// Does not create a second binding or change the physical layer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        upper: bool,
     },
     /// Analog two-stage button.
     DualStageThreshold {
@@ -494,7 +782,7 @@ pub enum FlipperStagingDef {
 }
 
 /// `[[flippers]]`: the fields of [`FlipperConfig`] in on-disk units. Lengths are
-/// mm without a suffix (as in Appendix A); torque/inertia keep their SI suffixes.
+/// mm without a suffix; torque/inertia keep their SI suffixes.
 /// Omitted physical parameters default from `physics_defaults.toml`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -586,7 +874,7 @@ impl FlipperDef {
             FlipperStagingDef::DedicatedButton { input } => {
                 FlipperStagingMode::DedicatedButton(*input)
             }
-            FlipperStagingDef::ParallelLinked { input } => {
+            FlipperStagingDef::ParallelLinked { input, .. } => {
                 FlipperStagingMode::ParallelLinked(*input)
             }
             FlipperStagingDef::DualStageThreshold {
@@ -643,13 +931,13 @@ impl FlipperDef {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplineKind {
-    /// Wire ramp, modelled as two rails (D13).
+    /// Wire ramp, modelled as two rails.
     Wireform,
     /// Guide rail.
     Guide,
 }
 
-/// `[[splines]]`: C² interpolating spline through `points` (D13).
+/// `[[splines]]`: C² interpolating spline through `points`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplineDef {
@@ -735,6 +1023,12 @@ pub enum MechKind {
     NewtonBall,
     /// One-way gate.
     Gate,
+    /// Stand-up target (CR-017): a static plastic face the ball bounces
+    /// off, whose `switch` closes while a ball touches it. Its size
+    /// (`length`, `height`, `thickness`) defaults from
+    /// `[mechs.drop_target]`. A `[[switches]]` of kind `target` with no
+    /// mech is a sensor without a collider and is not this kind.
+    StandupTarget,
 }
 
 /// `[[mechs]]`. Kind-specific parameters default from `physics_defaults.toml`.
@@ -802,6 +1096,12 @@ pub struct MechDef {
     /// 1/s. Spinner spin-down rate `d` (`dω/dt = −d·ω`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damping_per_s: Option<f32>,
+    /// rad/s². Spinner bearing deceleration, independent of viscous damping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction_rad_s2: Option<f32>,
+    /// VUK scatter multiplier, 0 (fixed) through 1 (full, the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scatter_scale: Option<f32>,
     /// m/s. VUK vertical eject speed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eject_speed_m_s: Option<f32>,
@@ -836,6 +1136,8 @@ impl MechDef {
             threshold_speed_m_s: self.threshold_speed_m_s,
             inertia_kg_m2: self.inertia_kg_m2,
             damping_per_s: self.damping_per_s,
+            friction_rad_s2: self.friction_rad_s2,
+            scatter_scale: self.scatter_scale,
             eject_speed_m_s: self.eject_speed_m_s,
             exit_layer: self.exit_layer,
             exit_offset: self.exit_offset,
@@ -879,6 +1181,10 @@ pub struct MechParams {
     pub inertia_kg_m2: Option<f32>,
     /// See [`MechDef::damping_per_s`].
     pub damping_per_s: Option<f32>,
+    /// See [`MechDef::friction_rad_s2`].
+    pub friction_rad_s2: Option<f32>,
+    /// See [`MechDef::scatter_scale`].
+    pub scatter_scale: Option<f32>,
     /// See [`MechDef::eject_speed_m_s`].
     pub eject_speed_m_s: Option<f32>,
     /// See [`MechDef::exit_layer`].
@@ -1042,6 +1348,50 @@ impl NameResolver for NumberResolver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::script::GameMode;
+
+    fn game(modes: Vec<GameModeDef>) -> GameSection {
+        GameSection {
+            balls_per_game: DEFAULT_BALLS_PER_GAME,
+            trough_switches: vec!["t".into()],
+            shooter_switch: "s".into(),
+            outlane_switches: Vec::new(),
+            drain_switch: "d".into(),
+            serve_coil: "c".into(),
+            launch: None,
+            max_players: DEFAULT_GAME_MAX_PLAYERS,
+            ball_save_default_ms: 0,
+            extra_ball_value: DEFAULT_EXTRA_BALL_VALUE,
+            modes,
+        }
+    }
+
+    /// API A: `supported_modes` is in `GameMode` index order whatever the listed order.
+    #[test]
+    fn supported_modes_in_index_order() {
+        let g = game(vec![
+            GameModeDef::Tournament,
+            GameModeDef::Standard,
+            GameModeDef::Time,
+        ]);
+        assert_eq!(
+            g.supported_modes(),
+            [GameMode::Standard, GameMode::Time, GameMode::Tournament]
+        );
+        assert!(g.supports(GameMode::Time) && !g.supports(GameMode::Arcade));
+        assert_eq!(game(Vec::new()).supported_modes(), GameMode::ALL);
+    }
+
+    /// API A: every `GameModeDef` name is its serde name and maps back to its mode.
+    #[test]
+    fn game_mode_names_match_serde() {
+        for m in GameMode::ALL {
+            let d = GameModeDef::from(m);
+            assert_eq!(d.mode(), m);
+            let v = toml::Value::try_from(d).unwrap();
+            assert_eq!(v.as_str(), Some(d.name()));
+        }
+    }
 
     #[test]
     fn mech_kind_parameters_parse_and_are_optional() {

@@ -1,4 +1,4 @@
-//! Appendix A/C fixtures parse, round-trip, reject unknown keys and wrong
+//! C fixtures parse, round-trip, reject unknown keys and wrong
 //! schema versions; every parser survives random input.
 
 use pin_core::schema::physics::DEFAULT_PHYSICS_TOML;
@@ -28,11 +28,34 @@ fn parse_all(s: &str) -> [bool; 4] {
 }
 
 #[test]
-fn fixtures_are_the_appendix_examples_verbatim() {
-    let plan = include_str!("../../../docs/SPEC.md");
-    for f in [TABLE, BACKGLASS, LAYOUT] {
-        assert!(plan.contains(f), "fixture differs from SPEC.md Appendix A");
+fn parallel_link_upper_role_is_optional_and_local_to_that_binding() {
+    let linked = TABLE.replace("DedicatedButton", "ParallelLinked");
+    for upper in [false, true] {
+        let input = if upper {
+            linked.replace(
+                "input = \"left_flipper\"",
+                "input = \"left_flipper\", upper = true",
+            )
+        } else {
+            linked.clone()
+        };
+        let manifest = TableManifest::from_toml_str(&input).unwrap();
+        assert_eq!(
+            manifest.flippers[0].staging,
+            FlipperStagingDef::ParallelLinked {
+                input: CabinetInput::LeftFlipper,
+                upper,
+            }
+        );
+        let text = manifest.to_toml_string().unwrap();
+        assert_eq!(text.lines().any(|line| line.starts_with("upper = ")), upper);
+        assert_eq!(manifest, TableManifest::from_toml_str(&text).unwrap());
     }
+    let bad = TABLE.replace(
+        "input = \"left_flipper\"",
+        "input = \"left_flipper\", upper = true",
+    );
+    assert!(TableManifest::from_toml_str(&bad).is_err());
 }
 
 #[test]
@@ -379,10 +402,10 @@ fn flipper_def_converts_to_runtime_config() {
         c.staging,
         FlipperStagingMode::DedicatedButton(CabinetInput::LeftFlipper)
     );
-    assert_eq!(c.inertia_kg_m2, 1.0e-4);
-    assert_eq!(c.power_torque_nm, 1.2);
+    assert_eq!(c.inertia_kg_m2, 1.02e-4);
+    assert_eq!(c.power_torque_nm, 3.0);
     assert_eq!(c.hold_torque_nm, 0.15);
-    assert_eq!(c.return_spring_torque_nm, 0.03);
+    assert_eq!(c.return_spring_torque_nm, 0.05);
     assert_eq!(c.stop_restitution, 0.15);
     assert_eq!(c.rubber_restitution, 0.65);
     assert_eq!(c.rubber_damping, 0.35);
@@ -430,6 +453,7 @@ fn flipper_def_converts_to_runtime_config() {
         (
             FlipperStagingDef::ParallelLinked {
                 input: CabinetInput::RightFlipper,
+                upper: false,
             },
             FlipperStagingMode::ParallelLinked(CabinetInput::RightFlipper),
         ),
@@ -625,5 +649,79 @@ proptest! {
         let mut s = src.to_owned();
         s.replace_range(at..at + len, bad);
         prop_assert_eq!(parse_all(&s), [false; 4]);
+    }
+}
+
+#[test]
+fn table_contact_overrides_merge_once_in_either_order_and_roundtrip() {
+    use pin_core::Material::{Rubber, Steel, Wood};
+    let example = include_str!("../../../docs/PARTS.md")
+        .split_once("```toml\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let text = TABLE.replace("[physics]", example);
+    let table = TableManifest::from_toml_str(&text).unwrap();
+    assert_eq!(
+        TableManifest::from_toml_str(&table.to_toml_string().unwrap()).unwrap(),
+        table
+    );
+    let base = PhysicsDefaults::builtin();
+    let d = table.contact_defaults();
+    assert_eq!(d.material_pairs.len(), base.material_pairs.len());
+    assert_eq!(
+        d.material_pair(Steel, Wood),
+        base.material_pair(Steel, Wood)
+    );
+    assert_eq!(d.material_pair(Steel, Rubber).unwrap().friction, 0.41);
+    assert_eq!(
+        d.resolve(table.physics.as_ref()).flipper_rubber_restitution,
+        0.55
+    );
+    let bob = d.mechs.tilt_bob;
+    assert!((bob.gap - 0.009).abs() < 1e-7);
+    assert!((bob.length - 0.15).abs() < 1e-7);
+    assert_eq!((bob.damping, bob.restitution), (0.8, 0.25));
+    let mut o = table.physics.unwrap();
+    o.flipper_rubber_restitution = Some(0.67);
+    assert_eq!(d.resolve(Some(&o)).flipper_rubber_restitution, 0.67);
+}
+
+#[test]
+fn table_rejects_invalid_contacts_before_loading_the_solver() {
+    for bad in [
+        "tilt_bob_length_mm = 12",
+        "tilt_bob_gap_mm = 125",
+        "tilt_bob_length_mm = inf",
+        "tilt_bob_restitution = 1.1",
+        "tilt_bob_damping_per_s = -0.01",
+        "tilt_bob_gap_mm = nan",
+    ] {
+        assert!(
+            TableManifest::from_toml_str(
+                &TABLE.replace("[physics]", &format!("[physics]\n{bad}\n"))
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+    let pair = "[[material_pairs]]\nmaterials=['steel','wood']\nfriction=0.4\nrestitution=0.5";
+    for bad in [
+        pair.replace("steel", "rubber"),
+        pair.replace("0.4", "-1.0"),
+        pair.replace("0.5", "nan"),
+        pair.replace("0.5", "1.01"),
+        pair.replace("0.4", "inf"),
+        format!(
+            "{pair}\n{}",
+            pair.replace("'steel','wood'", "'wood','steel'")
+        ),
+    ] {
+        assert!(
+            TableManifest::from_toml_str(&format!("{TABLE}\n{bad}")).is_err(),
+            "{bad}"
+        );
     }
 }

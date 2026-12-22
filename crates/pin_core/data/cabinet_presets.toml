@@ -1,9 +1,9 @@
-# Cabinet presets shipped with the engine (SPEC Appendix E, REQ-CAB-004; schema SPEC Appendix A.4).
+# Cabinet presets shipped with the engine (schema: the cabinet.toml manifest).
 #
 # Each [presets.<id>] has the shape of a cabinet.toml and gives every field. Units: mm and
-# degrees. Values from the Appendix E table are marked "E"; the rest are design values
-# (docs/DECISIONS.md "#89 — Cabinet preset design values"), the same in every preset unless
-# Appendix E makes them differ. Heights "above the floor" in Appendix E are with the levelers
+# degrees. Values from the cabinet dimension table are marked "E"; the rest are design values
+# (the cabinet preset design values), the same in every preset unless
+# the dimension table makes them differ. Heights "above the floor" in that table are with the levelers
 # fully in and come out of: body bottom = leg length + leveler extension - body.leg_overlap.
 #
 #   floor to lockdown bar top = body bottom + body.front_height + body.lockdown_bar.height

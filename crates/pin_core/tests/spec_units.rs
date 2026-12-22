@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::units` (PLAN.md §3.1, Subphase 1.1 brief).
+//! Black-box spec tests for `pin_core::units` (Subphase 1.1 brief).
 
 use pin_core::fmath::max_f32;
 use pin_core::units::{deg_to_rad, g_to_kg, kg_to_g, m_to_mm, mm_to_m, rad_to_deg};

@@ -1,4 +1,4 @@
-//! On-disk TOML schemas (PLAN.md Appendix A, normative; Appendix C).
+//! On-disk TOML schemas (normative).
 //!
 //! These types mirror the files exactly: lengths in mm, masses in g, angles in
 //! degrees, and elements referenced by string name. Runtime SI / interned-ID
@@ -10,10 +10,12 @@
 //! between names (a flipper's `coil`, a shot's switches, ...) are resolved by
 //! `pin_assets` (Subphase 4.1).
 
+mod adjust;
 pub mod backglass;
 pub mod cabinet;
 pub mod glass;
 pub mod layout;
+pub mod motors;
 pub mod parts;
 pub mod physics;
 pub mod table;
@@ -25,13 +27,14 @@ pub use cabinet::{
 pub use glass::{GLASS_FILE, GlassManifest};
 pub use layout::LayoutManifest;
 pub use parts::{
-    MaterialDef, PartDef, PartKind, PartLibrary, PartStyleDef, Placement, ResolvedMaterial,
-    ResolvedPart, ResolvedStyle, RingSize, Shape, StyleField, StyleFields, Theme, ThemeDef,
-    check_physical_pairs,
+    MaterialDef, PartAdjustDef, PartDef, PartKind, PartLibrary, PartStyleDef, Placement,
+    PlacementVariant, ResolvedMaterial, ResolvedPart, ResolvedStyle, RingSize, Shape, StyleField,
+    StyleFields, Theme, ThemeDef, check_physical_pairs,
 };
 pub use physics::{MechDefaults, PhysicsDefaults, PhysicsOverrides, PhysicsParams};
 pub use table::MechParams;
 pub use table::TableManifest;
+pub use table::{GameModeDef, GameSection};
 
 use core::fmt;
 use serde::Serialize;

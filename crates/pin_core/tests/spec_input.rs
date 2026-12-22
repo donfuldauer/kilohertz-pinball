@@ -1,4 +1,4 @@
-//! Black-box spec tests for `pin_core::input` (Subphase 1.1 brief, PLAN.md §3.4).
+//! Black-box spec tests for `pin_core::input` (Subphase 1.1 brief).
 
 use pin_core::input::{CabinetAxis, CabinetInput, HapticsTelemetryEvent, InputEvent};
 

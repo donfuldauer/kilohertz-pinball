@@ -1,4 +1,4 @@
-//! The 1 kHz simulation step contract (CR-002, PLAN §2.2).
+//! The 1 kHz simulation step contract (CR-002).
 //!
 //! The thread orchestrator (`pin_app`) owns the sim thread and its timing; the
 //! simulation (`pin_sim`, Subphases 2.5/6.0) implements [`SimStep`]. Each call
@@ -7,12 +7,12 @@
 //! one snapshot per tick through a [`TripleBuffer`](crate::TripleBuffer).
 //!
 //! Implementations run on the sim thread: no heap allocation, no locks and no
-//! file I/O inside [`SimStep::step_1ms`] (D5).
+//! file I/O inside [`SimStep::step_1ms`].
 
 use crate::input::InputEvent;
 use crate::snapshot::FrameStateSnapshot;
 
-/// Length of one sim tick, nanoseconds (1 ms, PLAN §2.2).
+/// Length of one sim tick, nanoseconds (1 ms).
 pub const TICK_NS: u64 = 1_000_000;
 
 /// Most ticks the sim thread runs back-to-back to catch up after a stall.

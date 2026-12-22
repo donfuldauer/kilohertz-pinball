@@ -1,4 +1,4 @@
-//! `layout.toml`, the input to `pin_tablegen` (PLAN.md Appendix A.3). Units mm;
+//! `layout.toml`, the input to `pin_tablegen`. Units mm;
 //! 2-D points are playfield-plane `[x, y]`.
 
 use super::{Manifest, manifest_io};
@@ -115,14 +115,20 @@ pub struct Ramp {
     pub entry_width: f32,
 }
 
-/// `[[decks]]`: a raised playfield level.
+/// `[[decks]]`: a raised level or an explicitly windowed lower playfield.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deck {
     /// Collision layer.
     pub layer: u8,
-    /// Height above the playfield, mm.
+    /// Signed height at the smallest outline y, mm.
     pub z: f32,
+    /// Height change in mm per mm of y. Zero for a level deck.
+    #[serde(default, skip_serializing_if = "level")]
+    pub slope_y: f32,
+    /// Explicitly opt into a recessed rectangular deck under a transparent window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
     /// Outline polygon, mm.
     pub outline: Vec<[f32; 2]>,
     /// Surface material (e.g. `acrylic`).
@@ -155,4 +161,32 @@ pub struct Insert {
     pub shape: InsertShape,
     /// Size, mm.
     pub size: f32,
+}
+
+fn level(slope: &f32) -> bool {
+    *slope == 0.0
+}
+
+#[cfg(test)]
+mod recessed_deck {
+    use super::*;
+    #[test]
+    fn extension_keys_are_opt_in_and_preserved() {
+        let plain =
+            "layer=1\nz=50.0\noutline=[[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.0,1.0]]\nmaterial='wood'\n";
+        let deck: Deck = toml::from_str(plain).unwrap();
+        assert!(!deck.window && deck.slope_y == 0.0);
+        let encoded = toml::to_string(&deck).unwrap();
+        assert!(!encoded.contains("window") && !encoded.contains("slope_y"));
+        let lower = Deck {
+            z: -44.0,
+            slope_y: -0.17,
+            window: true,
+            ..deck
+        };
+        assert_eq!(
+            toml::from_str::<Deck>(&toml::to_string(&lower).unwrap()).unwrap(),
+            lower
+        );
+    }
 }

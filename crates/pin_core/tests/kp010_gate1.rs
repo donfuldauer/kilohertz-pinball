@@ -1,6 +1,5 @@
 //! KP-010 (#90) gate review round 1 (PR #269): regression tests for the eight CodeRabbit
-//! findings on the part resolver (SPEC Appendix A.5; REQ-BUILD-003, REQ-BUILD-004,
-//! REQ-BUILD-005). One test per finding, `r1_f<N>_…`.
+//! findings on the part resolver. One test per finding, `r1_f<N>_…`.
 //!
 //! Round 2 (PR #269, findings 4720145612 and 4720145601): the direct layout entrypoints
 //! validate bound instance fields and reject `position` on a `layout.toml` bind, as
@@ -408,10 +407,10 @@ fn r1_f8_lane_width_carried_and_wins() {
     assert_eq!(get(&parts, "sg").fields.width, Some(12.0));
 }
 
-/// Tables without the new sections resolve exactly as before (REQ-BUILD-005): the A.1 table
+/// Tables without the new sections resolve exactly as before: the A.1 table
 /// with the A.3 layout gives the generator's values.
 #[test]
-fn r1_req_build_005_plain_table_unchanged() {
+fn r1_plain_table_unchanged() {
     let t = TableManifest::from_toml_str(include_str!("../fixtures/table.toml")).unwrap();
     let parts = t.all_parts(&layout()).unwrap();
     assert_eq!(parts.len(), 6);

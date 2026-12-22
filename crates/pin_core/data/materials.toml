@@ -1,7 +1,7 @@
-# Built-in material library shipped with the engine (SPEC Appendix A.5, REQ-BUILD-004).
+# Built-in material library shipped with the engine (the [[materials]] schema).
 #
 # Each [[materials]] entry names how a part looks (render parameters, Subphase 5.1) and, for
-# a part the ball can touch, how it plays: `physical` is a material of the Appendix C
+# a part the ball can touch, how it plays: `physical` is a material of the physics_defaults.toml
 # material-pair table. Colours are sRGB "#rrggbb". A table's [[materials]] entry with the same
 # id replaces an entry here whole.
 #

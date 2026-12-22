@@ -1,0 +1,46 @@
+# The layout of `table_game.toml` (CR-029, KP-213): outer wall, outlane guides,
+# outlane posts and lanes.
+schema_version = 1
+
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 28.0
+
+# walls[0]: the outer wall.
+[[walls]]
+points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+closed = false
+material = "wood"
+
+# walls[1]: the left inlane/outlane guide.
+[[walls]]
+points = [[60.0, 150.0], [60.0, 330.0]]
+material = "wood"
+
+# walls[2]: the right inlane/outlane guide.
+[[walls]]
+points = [[454.0, 150.0], [454.0, 330.0]]
+material = "wood"
+
+# posts[0]: the left outlane post, above the guide.
+[[posts]]
+position = [60.0, 348.0]
+radius = 5.0
+rubber = true
+
+# posts[1]: the right outlane post.
+[[posts]]
+position = [454.0, 348.0]
+radius = 5.0
+rubber = true
+
+[[lanes]]
+kind = "outlane"
+points = [[30.0, 330.0], [30.0, 150.0]]
+width = 40.0
+
+[[lanes]]
+kind = "outlane"
+points = [[484.0, 330.0], [484.0, 150.0]]
+width = 40.0

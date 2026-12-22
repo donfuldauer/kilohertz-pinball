@@ -13,7 +13,7 @@ use toml::de::{DeTable, DeValue};
 type SValue<'i> = Spanned<DeValue<'i>>;
 
 /// Largest accepted profile file (bytes). Real profiles are a few hundred
-/// bytes; the cap bounds parse time on untrusted input (D25).
+/// bytes; the cap bounds parse time on untrusted input.
 pub const MAX_PROFILE_BYTES: usize = 64 * 1024;
 
 /// Parses a profile file (at most [`MAX_PROFILE_BYTES`]).

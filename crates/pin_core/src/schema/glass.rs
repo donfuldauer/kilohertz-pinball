@@ -1,4 +1,4 @@
-//! `glass.toml` (PLAN.md Appendix A.3a, CR-007).
+//! `glass.toml` (CR-007).
 
 use super::{Manifest, SchemaError, manifest_io};
 use serde::{Deserialize, Serialize};

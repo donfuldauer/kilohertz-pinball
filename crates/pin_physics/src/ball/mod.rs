@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 2.2. Stub created by Subphase 1.1.
 //!
-//! The ball dynamics core (PLAN.md §3.2), SI units and `f32` throughout:
+//! The ball dynamics core, SI units and `f32` throughout:
 //!
 //! * [`BallSolver`]: up to [`MAX_BALLS`] free balls; one
 //!   [`step`](BallSolver::step) per 1 ms tick with swept-sphere continuous
@@ -16,8 +16,8 @@
 //! * [`NewtonChain`]: captive balls on a 1D spline.
 //! * [`Dispenser`]: FIFO of ball profiles with an exit pose.
 //! * [`ExternalForce`]: the hook list Subphase 2.7 (Magnus, remanence)
-//!   plugs into, with a [`ForceContext`] (magnets, sub-step time) and ball
-//!   add/remove notifications.
+//!   plugs into, with a [`ForceContext`] (the magnets, the sub-step time and
+//!   the gravity applied in the sub-step) and ball add/remove notifications.
 //! * [`MovingBodies`] ([`body`]): rigid bodies that move during the tick
 //!   (flippers, Subphase 2.3; kickers, plunger tip, spinner flaps, Subphase
 //!   2.4), lent to [`BallSolver::step_with_bodies`]: continuous collision,

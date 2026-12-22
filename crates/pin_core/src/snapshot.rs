@@ -1,9 +1,10 @@
-//! The per-tick frame state published by the sim thread (§2.2 step 6, D7).
+//! The per-tick frame state published by the sim thread (§2.2 step 6).
 //!
 //! `FrameStateSnapshot` is `Copy` and fixed-capacity so it can travel through a
 //! [`TripleBuffer`](crate::TripleBuffer) without allocating. All quantities are SI
-//! (m, m/s, rad, rad/s). Quaternions are `[x, y, z, w]`.
+//! (m, m/s, rad, rad/s) except the integer session fields documented in [`SessionState`]. Quaternions are `[x, y, z, w]`.
 
+use crate::SessionState;
 use crate::ids::{FlipperId, ProfileId};
 
 /// Maximum balls on the table at once.
@@ -63,6 +64,17 @@ pub struct FlipperState {
     pub angular_velocity_rad_s: f32,
     /// Zipper slide offset along the slide axis, metres (0 = home).
     pub zipper_offset_m: f32,
+    /// Whether this flipper's coil is energised during the tick this snapshot ends (CR-016).
+    ///
+    /// `true` while a staging-button or script command, or a Thing Flip schedule, holds the
+    /// coil on: the simulation's flipper set reports the coil energised after that tick's
+    /// physics step. A press applied in tick N reads `true` in tick N's snapshot (no staging
+    /// delay); a release applied in tick N reads `false` in tick N's snapshot. The latency
+    /// trace takes a press's coil-energisation tick (`coil_tick`) from it.
+    ///
+    /// It is a published view only: it is not part of the replay state hash or of any seam
+    /// digest. `Default` is `false`.
+    pub coil_energised: bool,
 }
 
 /// World transform of one dynamic mesh: one slot of
@@ -108,7 +120,7 @@ pub struct FrameStateSnapshot {
     /// [`MAX_DYNAMIC_MESHES`] (64). A table with more than 64 mechs has its extra mechs (those
     /// after the 64th, in `table.toml` order) unpublished; a renderer draws them at rest.
     pub dynamic_mesh_count: u8,
-    /// Dynamic mesh transforms (normative slot convention, REQ-VIS-002).
+    /// Dynamic mesh transforms (normative slot convention).
     ///
     /// Status: the convention below is normative for publishers. The production simulation
     /// publishes the slots (work-unit #103, KP-023): one slot per `[[mechs]]` entry, in
@@ -148,6 +160,8 @@ pub struct FrameStateSnapshot {
     pub lamps: [f32; MAX_LAMPS],
     /// General-illumination tint `[r, g, b, intensity]`, each `0..=1`.
     pub gi: [f32; 4],
+    /// Session view for displays. Defaults to idle and is excluded from replay hashes.
+    pub session: SessionState,
 }
 
 impl Default for FrameStateSnapshot {
@@ -162,6 +176,7 @@ impl Default for FrameStateSnapshot {
             dynamic_meshes: [MeshTransform::default(); MAX_DYNAMIC_MESHES],
             lamps: [0.0; MAX_LAMPS],
             gi: [1.0, 1.0, 1.0, 1.0],
+            session: SessionState::default(),
         }
     }
 }
@@ -258,6 +273,78 @@ mod tests {
         }
         assert!(!s.push_dynamic_mesh(MeshTransform::default()));
         assert_eq!(s.dynamic_meshes().len(), MAX_DYNAMIC_MESHES);
+    }
+
+    /// CR-016: `coil_energised` defaults to false and survives
+    /// `push_flipper`, a copy and a triple-buffer round trip.
+    #[test]
+    fn coil_energised_default_push_copy_and_triple_buffer() {
+        assert!(!FlipperState::default().coil_energised);
+        let mut s = FrameStateSnapshot::default();
+        assert!(s.flippers.iter().all(|f| !f.coil_energised));
+        assert!(s.push_flipper(FlipperState {
+            id: FlipperId(3),
+            coil_energised: true,
+            ..FlipperState::default()
+        }));
+        assert!(s.push_flipper(FlipperState {
+            id: FlipperId(4),
+            ..FlipperState::default()
+        }));
+        assert!(s.flippers()[0].coil_energised);
+        assert!(!s.flippers()[1].coil_energised);
+        let copy = s;
+        assert_eq!(copy.flippers()[0].id, FlipperId(3));
+        assert!(copy.flippers()[0].coil_energised);
+        assert!(!copy.flippers()[1].coil_energised);
+
+        let (mut w, mut r) = crate::TripleBuffer::new(FrameStateSnapshot::default());
+        w.publish(copy);
+        let got = r.read();
+        assert_eq!(got.flippers().len(), 2);
+        assert!(got.flippers()[0].coil_energised);
+        assert!(!got.flippers()[1].coil_energised);
+        assert_eq!(got.flippers(), copy.flippers());
+    }
+
+    /// CR-030. All session fields survive a copy and the same hand-off as ball state.
+    #[test]
+    fn session_survives_triple_buffer_publication() {
+        use crate::session::{GameMode, PowerUp, SessionOptions, SessionSettings};
+        let (mut writer, mut reader) = crate::TripleBuffer::new(FrameStateSnapshot::default());
+        assert_eq!(reader.read().session, SessionState::default());
+        let session = SessionState {
+            settings: SessionSettings::new(SessionOptions {
+                mode: GameMode::Arcade,
+                players: 4,
+                ..Default::default()
+            })
+            .0,
+            game_active: true,
+            player_count: 4,
+            player_up: 3,
+            ball_number: 2,
+            scores: [i64::MIN, -8, 100, i64::MAX],
+            remaining_ticks: 88,
+            remaining_flips: 22,
+            remaining_distance_um: 5_000_000_000,
+            charges: PowerUp::ALL.map(Some),
+            selected_charge: 2,
+            multiplier: 4,
+            multiplier_ticks: 10_000,
+            ball_save_ticks: 2500,
+            slow_motion_armed: true,
+            slow_motion_active: true,
+            time_scale_permille: 250,
+            slow_motion_remaining_ms: 500,
+            paused: true,
+        };
+        let frame = FrameStateSnapshot {
+            session,
+            ..Default::default()
+        };
+        writer.publish(frame);
+        assert_eq!(reader.read().session, frame.session);
     }
 
     #[test]

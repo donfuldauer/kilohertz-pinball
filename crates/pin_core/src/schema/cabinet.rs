@@ -1,12 +1,9 @@
-//! `cabinet.toml` (SPEC Appendix A.4, CR-012): the cabinet as data.
-//!
-//! REQ-BUILD-002, REQ-BUILD-005, REQ-CAB-003, REQ-CAB-004, REQ-CAB-005, REQ-CAB-007,
-//! REQ-CAB-008.
+//! `cabinet.toml` (CR-012): the cabinet as data.
 //!
 //! A table's `cabinet.toml` describes the cabinet body, its four legs and levelers, the
 //! backbox, the playfield's mount in the body, the controls, the trim colours and art
 //! overrides. It usually starts from a named preset shipped with the engine
-//! ([`CABINET_PRESETS_TOML`], SPEC Appendix E) and states only what differs.
+//! ([`CABINET_PRESETS_TOML`]) and states only what differs.
 //!
 //! # Types
 //!
@@ -15,7 +12,7 @@
 //!   `*Override` types).
 //! * [`CabinetGeometry`] is the fully resolved cabinet: no optional field. It keeps the
 //!   file's units (mm and degrees, `f32`) because the generator and the validation work in
-//!   them; [`playfield_attitude`] returns radians (`f64`, SI per D17).
+//!   them; [`playfield_attitude`] returns radians (`f64`, SI).
 //!
 //! # Frames
 //!
@@ -25,7 +22,7 @@
 //!   door, plunger, playfield mount, backbox) store `z` as the height above the **body
 //!   bottom**; the height above the floor is that plus the body bottom's height above the
 //!   floor, which the legs set ([`CabinetGeometry::floor_height_mm`]).
-//! * **Playfield frame** (mm, Appendix A): `x` across the playfield from its left edge, `y`
+//! * **Playfield frame** (mm): `x` across the playfield from its left edge, `y`
 //!   up the table from its front edge, `z` up from the playfield surface. Its origin, the
 //!   front-left corner of the playfield surface, sits in the cabinet frame at
 //!   `(mount.offset_x - playfield_width / 2, mount.inset, mount.height)`.
@@ -48,10 +45,10 @@ use std::sync::OnceLock;
 /// File name of the optional cabinet manifest inside a table bundle.
 pub const CABINET_FILE: &str = "cabinet.toml";
 
-/// The preset a table gets without a `cabinet.toml` (REQ-CAB-004).
+/// The preset a table gets without a `cabinet.toml`.
 pub const DEFAULT_PRESET: &str = "classic_standard";
 
-/// The cabinet presets shipped with the engine (SPEC Appendix E), as TOML text.
+/// The cabinet presets shipped with the engine, as TOML text.
 ///
 /// Layout: `schema_version = 1`, then one `[presets.<id>]` table per preset whose
 /// sub-tables have the same shape as a `cabinet.toml` (every field given).
@@ -65,8 +62,7 @@ pub const MAX_ART_ENTRIES: usize = 256;
 /// Lower and upper bound of `mount.pitch_deg` and `mount.roll_deg`, degrees.
 pub const MOUNT_ANGLE_LIMIT_DEG: f32 = 45.0;
 
-/// Allowed disagreement between `meta.pitch_deg` and the derived pitch, degrees
-/// (REQ-CAB-008).
+/// Allowed disagreement between `meta.pitch_deg` and the derived pitch, degrees.
 pub const PITCH_AGREEMENT_DEG: f64 = 0.05;
 
 /// Extra allowance on [`PITCH_AGREEMENT_DEG`] for the `f32` rounding of the file value
@@ -211,7 +207,7 @@ macro_rules! file_enum {
 }
 
 file_enum! {
-    /// Leg cross-section (REQ-CAB-007).
+    /// Leg cross-section.
     pub enum CrossSectionShape {
         /// Square: `top` is the side length (`bottom` unused).
         Square,
@@ -423,7 +419,7 @@ layered! {
 }
 
 layered! {
-    /// `[body]`: the cabinet body (REQ-CAB-003). The body's side walls run in a straight
+    /// `[body]`: the cabinet body. The body's side walls run in a straight
     /// line from `front_height` at `y = 0` to `rear_height` at `y = length`.
     pub struct Body / BodyOverride {
         /// Outer width across the side walls, mm.
@@ -481,7 +477,7 @@ layered! {
 }
 
 layered! {
-    /// One leg (REQ-CAB-007).
+    /// One leg.
     pub struct Leg / LegOverride {
         /// Leg length without the leveler, mm.
         length: f32 => f32,
@@ -508,13 +504,13 @@ layered! {
 }
 
 impl Leg {
-    /// Effective length: leg length plus leveler extension, mm (REQ-CAB-008).
+    /// Effective length: leg length plus leveler extension, mm.
     pub fn effective_length_mm(&self) -> f64 {
         f64::from(self.length) + f64::from(self.leveler.extension)
     }
 }
 
-/// `[legs]`: the four legs, each set independently (REQ-CAB-007).
+/// `[legs]`: the four legs, each set independently.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Legs {
     /// Front left leg (player's left).
@@ -627,7 +623,7 @@ impl Legs {
 }
 
 layered! {
-    /// `[mount]`: the playfield's mount in the cabinet body (REQ-BUILD-002). The
+    /// `[mount]`: the playfield's mount in the cabinet body. The
     /// playfield frame's origin (front-left corner of the surface) is at cabinet
     /// `(offset_x - playfield_width / 2, inset, height)`.
     pub struct Mount / MountOverride {
@@ -647,7 +643,7 @@ layered! {
 
 layered! {
     /// `[glass_panel]`: the playfield glass sheet (its height above the playfield is
-    /// `glass.toml`'s `height`, Appendix A.3a).
+    /// `glass.toml`'s `height`).
     pub struct GlassPanel / GlassPanelOverride {
         /// Width across, mm.
         width: f32 => f32,
@@ -699,7 +695,7 @@ layered! {
 }
 
 layered! {
-    /// `[backbox]`: the backbox on top of the body's rear (REQ-CAB-003). Front-face
+    /// `[backbox]`: the backbox on top of the body's rear. Front-face
     /// coordinates: `u` across from the backbox centreline, `v` up from its bottom.
     pub struct Backbox / BackboxOverride {
         /// Width, mm.
@@ -761,7 +757,7 @@ layered! {
 }
 
 layered! {
-    /// `[trim]`: colours and trim (REQ-CAB-003). Leg colour and finish are per leg.
+    /// `[trim]`: colours and trim. Leg colour and finish are per leg.
     pub struct Trim / TrimOverride {
         /// Finish of the lockdown bar, side rails and hinges.
         metal_finish: Finish => Finish,
@@ -771,7 +767,7 @@ layered! {
 }
 
 layered! {
-    /// A fully resolved cabinet: every field present (REQ-CAB-003). Units are the file's
+    /// A fully resolved cabinet: every field present. Units are the file's
     /// (mm, degrees). See the module docs for the frames.
     pub struct CabinetGeometry / CabinetOverride {
         /// Body.
@@ -788,7 +784,7 @@ layered! {
         controls: Controls => ControlsOverride,
         /// Trim.
         trim: Trim => TrimOverride,
-        /// Art overrides: stable asset ID (D32) to a bundle-relative file path.
+        /// Art overrides: stable asset ID to a bundle-relative file path.
         art: BTreeMap<String, String> => BTreeMap<String, String>,
     }
 }
@@ -797,7 +793,7 @@ layered! {
 // The file.
 // ---------------------------------------------------------------------------
 
-/// `cabinet.toml`: a preset plus per-field overrides (REQ-CAB-003, REQ-CAB-004).
+/// `cabinet.toml`: a preset plus per-field overrides.
 ///
 /// Parsing ([`Self::from_toml_str`]) rejects unknown keys, a wrong `schema_version`,
 /// non-finite floats, an unknown `preset` and a file that does not resolve to a
@@ -927,7 +923,7 @@ pub fn preset_ids() -> &'static [&'static str] {
 // Attitude.
 // ---------------------------------------------------------------------------
 
-/// The playfield's attitude on a level floor (REQ-CAB-008), radians, `f64`.
+/// The playfield's attitude on a level floor, radians, `f64`.
 ///
 /// * `pitch_rad` > 0: the playfield's rear (far from the player, +y of the playfield
 ///   frame) is higher, so gravity along the playfield points toward the front (−y), as
@@ -994,9 +990,9 @@ fn leg_spacing(g: &CabinetGeometry) -> (f64, f64) {
     (sx, sy)
 }
 
-/// The playfield's pitch and roll on a level floor (REQ-CAB-008).
+/// The playfield's pitch and roll on a level floor.
 ///
-/// Model (SPEC Appendix A.4): the body is rigid and stands on its four legs; a leg's
+/// Model: the body is rigid and stands on its four legs; a leg's
 /// effective length is `length + leveler.extension`. With `F`, `R`, `L`, `Rt` the mean
 /// effective lengths of the front, rear, left and right leg pairs and `Sx`, `Sy` the
 /// left-right and front-rear leg spacings (mean centrelines):
@@ -1030,8 +1026,8 @@ pub fn playfield_attitude(geom: &CabinetGeometry) -> Attitude {
 // Validation.
 // ---------------------------------------------------------------------------
 
-/// What the cabinet must contain: the table's playfield, glass and tallest part
-/// (REQ-CAB-005) and its stated pitch (REQ-CAB-008).
+/// What the cabinet must contain: the table's playfield, glass and tallest part and its stated
+/// pitch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TableEnvelope {
     /// Playfield width (playfield-frame x extent), mm.
@@ -1046,10 +1042,12 @@ pub struct TableEnvelope {
     pub pitch_deg: Option<f32>,
 }
 
-/// One playfield corner in the cabinet (body) frame, for the containment checks
-/// (REQ-CAB-005).
+/// One playfield corner in the cabinet (body) frame, for the containment checks.
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct PlayfieldCorner {
+    /// Lateral offsets from the playfield origin, mm.
+    x: f64,
+    glass_x: f64,
     /// Cabinet-frame `y` of the corner, mm.
     y: f64,
     /// Cabinet-frame `y` of the glass sheet top above this corner (along the playfield
@@ -1066,7 +1064,7 @@ struct PlayfieldCorner {
 }
 
 /// The four playfield corners (front-left, front-right, rear-left, rear-right) in the
-/// cabinet frame (REQ-BUILD-002, REQ-CAB-005, REQ-CAB-008).
+/// cabinet frame.
 ///
 /// The playfield origin (front-left surface corner) is at `y = inset`, `z = height`. Pitch
 /// (rear up positive) raises the rear edge by `length * sin(pitch)` and moves it to
@@ -1099,7 +1097,10 @@ fn playfield_corners(
     let rear_y = inset + length * cp;
     let corner = |y: f64, rise: f64, edge, side| {
         let surface_z = height + rise;
+        let x = if side == "right" { width * cr } else { 0.0 };
         PlayfieldCorner {
+            x,
+            glass_x: x - glass * sr,
             y,
             glass_y: y - glass_fwd,
             surface_z,
@@ -1388,7 +1389,7 @@ impl Backbox {
 }
 
 impl CabinetGeometry {
-    /// The built-in preset `id` (SPEC Appendix E), resolved.
+    /// The built-in preset `id`, resolved.
     ///
     /// An unknown id is [`SchemaError::Invalid`] naming `preset`.
     pub fn preset(id: &str) -> Result<CabinetGeometry, SchemaError> {
@@ -1406,7 +1407,7 @@ impl CabinetGeometry {
         Self::preset(DEFAULT_PRESET)
     }
 
-    /// Self-consistency (REQ-CAB-005): dimensions finite and > 0 where physically
+    /// Self-consistency: dimensions finite and > 0 where physically
     /// required, leveler extensions within their range, legs inside the body footprint,
     /// mount angles within ±[`MOUNT_ANGLE_LIMIT_DEG`], backbox parts inside the backbox,
     /// valid colours and art paths. Each error names its field.
@@ -1451,7 +1452,7 @@ impl CabinetGeometry {
             )
         })?;
         // The sheet rests on the body: its projection along the cabinet (at the mount
-        // pitch) cannot exceed the body's outer length (REQ-CAB-005 sanity bound).
+        // pitch) cannot exceed the body's outer length (sanity bound).
         let proj = f64::from(gp.length) * libm::cos(deg_to_rad(f64::from(m.pitch_deg)));
         require(proj <= f64::from(b.length), || {
             format!(
@@ -1487,36 +1488,54 @@ impl CabinetGeometry {
         Ok(())
     }
 
-    /// Height above the floor of the body bottom at cabinet-frame `y` (mm), from the
-    /// front and rear leg pairs' mean effective lengths (linear between the leg
-    /// centrelines) less `body.leg_overlap`.
-    pub fn body_bottom_height_mm(&self, y: f64) -> f64 {
+    /// Height above the floor at cabinet-frame `(x, y)`, in mm.
+    /// The plane passes through the mean of the four leg-top centres less
+    /// the overlap, even when those centres are not coplanar. Its two
+    /// gradients are the slopes used for the body attitude.
+    pub fn body_bottom_height_mm(&self, x: f64, y: f64) -> f64 {
         let l = &self.legs;
-        let front =
-            (l.front_left.effective_length_mm() + l.front_right.effective_length_mm()) * 0.5;
-        let rear = (l.rear_left.effective_length_mm() + l.rear_right.effective_length_mm()) * 0.5;
-        let (_, sy) = leg_spacing(self);
-        let (_, fly) = leg_xy(&self.body, &l.front_left, false, false);
-        let (_, fry) = leg_xy(&self.body, &l.front_right, true, false);
+        let fl = l.front_left.effective_length_mm();
+        let fr = l.front_right.effective_length_mm();
+        let rl = l.rear_left.effective_length_mm();
+        let rr = l.rear_right.effective_length_mm();
+        let front = (fl + fr) * 0.5;
+        let rear = (rl + rr) * 0.5;
+        let left = (fl + rl) * 0.5;
+        let right = (fr + rr) * 0.5;
+        let (sx, sy) = leg_spacing(self);
+        let (flx, fly) = leg_xy(&self.body, &l.front_left, false, false);
+        let (frx, fry) = leg_xy(&self.body, &l.front_right, true, false);
         let y_front = (fly + fry) * 0.5;
+        // Interpolate from the front pair as before, preserving every
+        // unrolled preset bit for bit. At the y centroid this gives
+        // (front + rear) / 2, the mean of all four effective lengths.
         let at = if sy > 0.0 {
             front + (rear - front) * (y - y_front) / sy
         } else {
             front
         };
-        at - f64::from(self.body.leg_overlap)
+        let base = at - f64::from(self.body.leg_overlap);
+        if sx > 0.0 && right != left {
+            let (rlx, _) = leg_xy(&self.body, &l.rear_left, false, true);
+            let (rrx, _) = leg_xy(&self.body, &l.rear_right, true, true);
+            let x_mean = (flx + frx + rlx + rrx) * 0.25;
+            base + (right - left) * (x - x_mean) / sx
+        } else {
+            base
+        }
     }
 
-    /// Height above the floor (mm) of a body-fixed point at cabinet-frame `y` with `z`
-    /// above the body bottom.
-    pub fn floor_height_mm(&self, y: f64, z: f64) -> f64 {
-        self.body_bottom_height_mm(y) + z
+    /// Height above the floor (mm) of a body-fixed point at cabinet
+    /// `(x, y)` with `z` above the local body bottom.
+    pub fn floor_height_mm(&self, x: f64, y: f64, z: f64) -> f64 {
+        self.body_bottom_height_mm(x, y) + z
     }
 
     /// Floor to the top of the lockdown bar, mm.
     pub fn lockdown_bar_top_height_mm(&self) -> f64 {
         let b = &self.body;
         self.floor_height_mm(
+            0.0,
             0.0,
             f64::from(b.front_height) + f64::from(b.lockdown_bar.height),
         )
@@ -1526,6 +1545,7 @@ impl CabinetGeometry {
     pub fn backbox_top_height_mm(&self) -> f64 {
         let bb = &self.backbox;
         self.floor_height_mm(
+            0.0,
             f64::from(bb.front_y),
             f64::from(bb.bottom_z) + f64::from(bb.height),
         )
@@ -1538,8 +1558,8 @@ impl CabinetGeometry {
         f + (f64::from(b.rear_height) - f) * y / f64::from(b.length)
     }
 
-    /// Checks that the cabinet contains the table (REQ-CAB-005) and agrees with its
-    /// `meta.pitch_deg` (REQ-CAB-008), after [`Self::check_consistency`]. In order:
+    /// Checks that the cabinet contains the table and agrees with its
+    /// `meta.pitch_deg`, after [`Self::check_consistency`]. In order:
     ///
     /// 1. the envelope's values are finite (> 0 for sizes);
     /// 2. playfield outline: interior width (`body.width` − 2 × wall) ≥ playfield width
@@ -1642,30 +1662,47 @@ impl CabinetGeometry {
         for c in &corners {
             let (z, edge, side) = (c.glass_z, c.edge, c.side);
             let low = c.surface_z;
-            require(low >= 0.0 && z >= 0.0, || {
-                let bad = if low < 0.0 { low } else { z };
-                format!(
-                    "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
+            let x = ox - pw * 0.5 + c.x;
+            let glass_x = ox - pw * 0.5 + c.glass_x;
+            let bottom = self.body_bottom_height_mm(x, c.y);
+            let glass_bottom = self.body_bottom_height_mm(glass_x, c.glass_y);
+            // Compare at each point's own base. Keep the local checks as
+            // well so cancellation cannot hide a tiny negative clearance.
+            let surface = bottom + low;
+            let glass_top = glass_bottom + z;
+            require(
+                low >= 0.0 && z >= 0.0 && surface >= bottom && glass_top >= glass_bottom,
+                || {
+                    let bad = if low < 0.0 { low } else { z };
+                    format!(
+                        "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
                      ({bad:.1} mm above the body bottom) is below the body bottom"
-                )
-            })?;
+                    )
+                },
+            )?;
             let surface_wall = self.wall_top(c.y);
-            require(low <= surface_wall, || {
-                format!(
-                    "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
+            require(
+                low <= surface_wall && surface <= bottom + surface_wall,
+                || {
+                    format!(
+                        "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
                      ({low:.1} mm above the body bottom) is above the side wall top \
                      ({surface_wall:.1} mm)"
-                )
-            })?;
+                    )
+                },
+            )?;
             // The glass top at its own y, clamped to the body's extent (nearest wall end).
             let glass_wall = self.wall_top(min_f64(max_f64(c.glass_y, 0.0), body_len));
-            require(z <= glass_wall, || {
-                format!(
-                    "`mount.height` {h}: the glass top at the playfield's {edge} edge, {side} \
+            require(
+                z <= glass_wall && glass_top <= glass_bottom + glass_wall,
+                || {
+                    format!(
+                        "`mount.height` {h}: the glass top at the playfield's {edge} edge, {side} \
                      corner ({z:.1} mm above the body bottom) is above the side wall top \
                      ({glass_wall:.1} mm)"
-                )
-            })?;
+                    )
+                },
+            )?;
         }
 
         // 4. Backbox clear of the playfield.
@@ -1715,11 +1752,11 @@ mod tests {
         CabinetGeometry::default_preset().unwrap()
     }
 
-    /// REQ-CAB-005, REQ-BUILD-002: corner heights from the front-left origin. Roll raises
+    /// Corner heights from the front-left origin. Roll raises
     /// only the right corners by `width * sin(roll)`; at roll 0 the corners equal the
     /// pitch-only edge heights bit for bit.
     #[test]
-    fn playfield_corners_from_origin_req_cab_005() {
+    fn playfield_corners_from_origin() {
         let (w, l, g) = (514.0, 1070.0, 116.8);
         let c = playfield_corners(30.0, 80.0, w, l, 0.0, deg_to_rad(45.0), g);
         let s45 = libm::sin(deg_to_rad(45.0));
@@ -1768,12 +1805,12 @@ mod tests {
         }
     }
 
-    /// REQ-CAB-005: the glass sheet's top is never below the surface corner it sits on
+    /// The glass sheet's top is never below the surface corner it sits on
     /// (the glass offset `glass * cos(pitch) * cos(roll)` is >= 0 for a non-negative glass
     /// height), so for the rolled and pitched cases the surface-below-bottom check
     /// subsumes a glass-below-bottom one; `validate` still tests both.
     #[test]
-    fn glass_never_below_surface_req_cab_005() {
+    fn glass_never_below_surface() {
         for (pitch, roll) in [
             (0.0, -45.0),
             (0.0, -8.0),
@@ -1805,10 +1842,10 @@ mod tests {
         assert_eq!(CABINET_FILE, "cabinet.toml");
     }
 
-    /// REQ-CAB-008: same input, same bits, input not mutated; signature by reference
+    /// Same input, same bits, input not mutated; signature by reference
     /// in, value out.
     #[test]
-    fn attitude_is_a_pure_function_req_cab_008() {
+    fn attitude_is_a_pure_function() {
         let f: fn(&CabinetGeometry) -> Attitude = playfield_attitude;
         let g = std_geom();
         let before = g.clone();
@@ -1842,10 +1879,10 @@ mod tests {
         assert!(e.to_string().contains("body.length"), "{e}");
     }
 
-    /// REQ-BUILD-003: partial over partial keeps the upper value and the lower's rest,
+    /// Partial over partial keeps the upper value and the lower's rest,
     /// and an upper `[legs.default]` beats a lower per-leg value.
     #[test]
-    fn overlay_of_partials_req_build_003() {
+    fn overlay_of_partials() {
         let lower = CabinetOverride {
             body: Some(BodyOverride {
                 width: Some(1.0),
@@ -1899,9 +1936,9 @@ mod tests {
         assert_eq!(<BTreeMap<String, String>>::overlay(None, None), None);
     }
 
-    /// REQ-CAB-005: each self-consistency rule names its field.
+    /// Each self-consistency rule names its field.
     #[test]
-    fn consistency_errors_name_the_field_req_cab_005() {
+    fn consistency_errors_name_the_field() {
         type Edit = fn(&mut CabinetGeometry);
         let cases: &[(&str, Edit)] = &[
             ("body.width", |g| g.body.width = 0.0),
@@ -2011,7 +2048,7 @@ mod tests {
         g.legs.front_right.corner_inset[1] = g.body.length;
         g.legs.rear_left.corner_inset[1] = 0.0;
         g.legs.rear_right.corner_inset[1] = 0.0;
-        assert!(g.body_bottom_height_mm(100.0).is_finite());
+        assert!(g.body_bottom_height_mm(0.0, 100.0).is_finite());
         let a = playfield_attitude(&g);
         assert!(a.pitch_rad.is_finite() && a.roll_rad.is_finite());
     }

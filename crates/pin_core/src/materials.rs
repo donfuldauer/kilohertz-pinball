@@ -1,4 +1,4 @@
-//! Surface materials and the material-pair table (PLAN.md §3.2, Appendix C).
+//! Surface materials and the material-pair table.
 //!
 //! Restitution and sliding friction for a contact come from the unordered pair
 //! of materials involved; the pair table lives in `physics_defaults.toml` and is
@@ -39,8 +39,8 @@ impl Material {
         Material::Acrylic,
     ];
 
-    /// The ball materials (Appendix C), in declaration order. A material a ball can touch
-    /// needs a pair with at least one of them (REQ-BUILD-004).
+    /// The ball materials, in declaration order. A material a ball can touch
+    /// needs a pair with at least one of them.
     pub const BALL: [Material; 4] = [
         Material::Steel,
         Material::Ceramic,

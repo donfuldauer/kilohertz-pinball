@@ -28,12 +28,12 @@
 use arrayvec::ArrayVec;
 use glam::Vec3;
 use pin_core::fmath::{max_f32, min_f32};
-use pin_core::ids::{MagnetId, ProfileId};
+use pin_core::ids::{MagnetId, ProfileId, SwitchId};
 use pin_core::{BallProfile, Material};
 
 use super::body::{
-    BODY_REST_SPEED, BODY_SKIN, BodyCast, BodyContactState, MAX_BODY_SOLVES_PER_BALL,
-    MAX_BODY_SOLVES_PER_TICK, MovingBodies, solve_body_contact,
+    AssemblyContact, BODY_REST_SPEED, BODY_SKIN, BodyCast, BodyContactState,
+    MAX_BODY_SOLVES_PER_BALL, MAX_BODY_SOLVES_PER_TICK, MovingBodies, solve_body_contact,
 };
 use super::contact::{
     ContactCoefficients, ContactImpulse, SphereBody, apply_ball_impulse, apply_surface_impulse,
@@ -280,12 +280,10 @@ struct Scratch {
     /// reached with nothing to apply: the captive moves away from it at
     /// least as fast as it follows. The casts skip them until the ball's
     /// next sub-step boundary, or until the captive's speed changes, so the
-    /// ball keeps moving instead of waiting (docs/DECISIONS.md
-    /// "a1fix-A-resolved"). A record only matches the speed it was made at,
+    /// ball keeps moving instead of waiting. A record only matches the speed it was made at,
     /// but a cached cast does not look at it again: when a chain impulse
     /// changes a captive's speed, `chain_speed_changed` makes the event loop
-    /// bring every ball holding records to that instant and cast it again
-    /// (docs/DECISIONS.md "a1fix-A3-resolved"). The first `n_passed`
+    /// bring every ball holding records to that instant and cast it again. The first `n_passed`
     /// entries are valid.
     passed: [(usize, usize, u32); MAX_PASSED_CAPTIVES],
     n_passed: u8,
@@ -350,7 +348,7 @@ impl Scratch {
 
     /// Forgets the captive balls this ball passed: an impulse changed its
     /// velocity, so it may now close in on them faster than they recede and
-    /// the casts must test them again (docs/DECISIONS.md "a1fix-A2-resolved").
+    /// the casts must test them again.
     /// Never called for the pass itself, which applies no impulse.
     fn clear_passes(&mut self) {
         self.n_passed = 0;
@@ -419,11 +417,16 @@ struct WarmContact {
 
 type WarmList = ArrayVec<WarmContact, MAX_CONTACTS>;
 
+// Separate from the per-ball budget. This bound also applies to closed
+// contact loops and to ticks with no balls, e.g. after a cabinet nudge.
+const MAX_ASSEMBLY_EVENTS: u32 = 128;
+
 enum Next {
     End,
     Boundary,
     Static(usize),
     Pair(usize, usize),
+    Assembly(usize, AssemblyContact),
 }
 
 /// The ball dynamics core. See the [module documentation](crate::ball).
@@ -434,6 +437,8 @@ pub struct BallSolver {
     /// (restitution, friction) per material pair, if the table has it.
     pair_table: [[Option<(f32, f32)>; MATERIALS]; MATERIALS],
     slots: [Option<Ball>; MAX_BALLS],
+    /// Handles moved by guides for the coming step, still present for sensors.
+    guided: [bool; MAX_BALLS],
     /// Directions in which each ball is currently supported.
     touch: [TouchSet; MAX_BALLS],
     /// Contact impulses of each ball's last boundary solve.
@@ -445,6 +450,10 @@ pub struct BallSolver {
     /// (teleport) drops its compensation term.
     last_position: [Vec3; MAX_BALLS],
     collider_materials: Vec<Material>,
+    collider_response: Vec<(Option<SwitchId>, Option<f32>)>,
+    guide_response: Vec<(Option<SwitchId>, Option<f32>)>,
+    wireform_response: Vec<(Option<SwitchId>, Option<f32>)>,
+    impact_switches: [u64; 4],
     guide_materials: Vec<Material>,
     guide_layers: Vec<u8>,
     wireform_materials: Vec<Material>,
@@ -459,6 +468,7 @@ pub struct BallSolver {
     tick_dt: f32,
     /// Body-contact solve steps per ball in the last step.
     body_solves: [u32; MAX_BALLS],
+    assembly_events: u32,
     hooks: Vec<Box<dyn ExternalForce>>,
     surface_velocity: Option<Box<dyn SurfaceVelocity>>,
     chains: Vec<NewtonChain>,
@@ -468,8 +478,7 @@ pub struct BallSolver {
     /// an impact changed since has not moved on yet.
     chain_tick_speeds: Vec<[f32; MAX_CHAIN_BALLS]>,
     /// A chain impulse changed a captive's speed since the event loop last
-    /// looked: casts that skipped a passed captive may be stale
-    /// (docs/DECISIONS.md "a1fix-A3-resolved").
+    /// looked: casts that skipped a passed captive may be stale.
     chain_speed_changed: bool,
 }
 
@@ -518,11 +527,16 @@ impl BallSolver {
             pdata,
             pair_table,
             slots: [None; MAX_BALLS],
+            guided: [false; MAX_BALLS],
             touch: std::array::from_fn(|_| ArrayVec::new()),
             warm: std::array::from_fn(|_| ArrayVec::new()),
             carry: [Vec3::ZERO; MAX_BALLS],
             last_position: [Vec3::ZERO; MAX_BALLS],
             collider_materials: Vec::new(),
+            collider_response: Vec::new(),
+            guide_response: Vec::new(),
+            wireform_response: Vec::new(),
+            impact_switches: [0; 4],
             guide_materials: Vec::new(),
             guide_layers: Vec::new(),
             wireform_materials: Vec::new(),
@@ -533,6 +547,7 @@ impl BallSolver {
             elapsed: 0.0,
             tick_dt: 0.0,
             body_solves: [0; MAX_BALLS],
+            assembly_events: 0,
             hooks: Vec::new(),
             surface_velocity: None,
             chains: Vec::new(),
@@ -569,6 +584,7 @@ impl BallSolver {
         self.profile_data(ball.profile)?;
         let i = self.slots.iter().position(Option::is_none)?;
         self.slots[i] = Some(ball);
+        self.guided[i] = false;
         self.touch[i].clear();
         self.warm[i].clear();
         self.carry[i] = Vec3::ZERO;
@@ -578,6 +594,19 @@ impl BallSolver {
             hook.ball_added(h, &ball);
         }
         Some(h)
+    }
+
+    /// A physical guide owns this handle until the next step completes.
+    pub(crate) fn guide_for_step(&mut self, h: BallHandle) {
+        let i = usize::from(h.0);
+        self.guided[i] = true;
+        self.touch[i].clear();
+        self.warm[i].clear();
+        self.carry[i] = Vec3::ZERO;
+    }
+
+    pub(crate) fn guided(&self, h: BallHandle) -> bool {
+        self.guided[usize::from(h.0)]
     }
 
     /// Removes a ball and returns its last state. Every force hook is told
@@ -633,10 +662,56 @@ impl BallSolver {
         }
     }
 
+    /// True for established upward support at the last boundary solve.
+    /// Exclude separating impacts and stale contacts after a teleport.
+    #[must_use]
+    pub fn supported(&self, h: BallHandle) -> bool {
+        let Some(b) = self.ball(h) else { return false };
+        let i = usize::from(h.0);
+        self.last_position[i] == b.position
+            && self.touch[i].iter().any(|(normal, established)| {
+                *established && normal.z > 0.5 && b.velocity.dot(*normal).abs() < 0.05
+            })
+    }
+
     /// Sets the surface material of a static collider (default: wood).
     /// Setup-time only (may allocate).
     pub fn set_collider_material(&mut self, c: ColliderHandle, m: Material) {
         set_at(&mut self.collider_materials, c.index(), m, Material::Wood);
+    }
+
+    /// Bind a static surface to a momentary switch and/or override its
+    /// material-pair restitution. Set spline layers before binding guides
+    /// or wireforms. Setup only. Rejects invalid values or moving bodies.
+    #[must_use]
+    pub fn set_surface_response(
+        &mut self,
+        target: ImpactTarget,
+        switch: Option<SwitchId>,
+        restitution: Option<f32>,
+    ) -> bool {
+        if switch.is_some_and(|s| s.index() >= 256)
+            || restitution.is_some_and(|e| !(0.0..=1.0).contains(&e))
+        {
+            return false;
+        }
+        let (list, index) = match target {
+            ImpactTarget::Collider(c) => (&mut self.collider_response, c.index()),
+            ImpactTarget::Guide(i) if i < self.guide_layers.len() => (&mut self.guide_response, i),
+            ImpactTarget::Wireform(i) if i < self.wireform_layers.len() => {
+                (&mut self.wireform_response, i)
+            }
+            _ => return false,
+        };
+        set_at(list, index, (switch, restitution), (None, None));
+        true
+    }
+
+    /// Switches hit by fresh impacts in the most recent physics tick.
+    /// Multiple facets or balls hitting one switch share a single pulse.
+    #[must_use]
+    pub fn impact_switches(&self) -> [u64; 4] {
+        self.impact_switches
     }
 
     /// Sets the material of guide `index` (default: steel). Setup-time only.
@@ -716,6 +791,17 @@ impl BallSolver {
     #[must_use]
     pub fn body_solves_last_step(&self) -> [u32; MAX_BALLS] {
         self.body_solves
+    }
+
+    /// Assembly impact events processed in the most recent valid step and
+    /// whether the safety budget was fully used. A saturated step may miss
+    /// additional contacts and indicates the layout needs inspection.
+    #[must_use]
+    pub fn assembly_events_last_step(&self) -> (u32, bool) {
+        (
+            self.assembly_events,
+            self.assembly_events == MAX_ASSEMBLY_EVENTS,
+        )
     }
 
     /// Simulated time of all completed steps, seconds.
@@ -825,21 +911,27 @@ impl BallSolver {
         }
     }
 
-    fn collider_material(&self, c: ColliderHandle) -> Material {
+    /// Effective collider impact material, including the solver default.
+    #[must_use]
+    pub fn collider_material(&self, c: ColliderHandle) -> Material {
         self.collider_materials
             .get(c.index())
             .copied()
             .unwrap_or(Material::Wood)
     }
 
-    fn guide_material(&self, i: usize) -> Material {
+    /// Effective guide impact material, including the solver default.
+    #[must_use]
+    pub fn guide_material(&self, i: usize) -> Material {
         self.guide_materials
             .get(i)
             .copied()
             .unwrap_or(Material::Steel)
     }
 
-    fn wireform_material(&self, i: usize) -> Material {
+    /// Effective wireform impact material, including the solver default.
+    #[must_use]
+    pub fn wireform_material(&self, i: usize) -> Material {
         self.wireform_materials
             .get(i)
             .copied()
@@ -1051,6 +1143,18 @@ impl BallSolver {
             }
             return true;
         }
+        let (switch, restitution) = match target {
+            ImpactTarget::Collider(c) => self.collider_response.get(c.index()),
+            ImpactTarget::Guide(i) => self.guide_response.get(i),
+            ImpactTarget::Wireform(i) => self.wireform_response.get(i),
+            _ => None,
+        }
+        .copied()
+        .unwrap_or_default();
+        let mut k = k;
+        if let Some(e) = restitution {
+            k.restitution = e;
+        }
         let vs = self.surface_velocity_at(target, point);
         let out =
             resolve_surface_contact(&mut ball, sc.body, normal, vs, k, persistent, min_approach);
@@ -1059,6 +1163,10 @@ impl BallSolver {
         }
         self.slots[i] = Some(ball);
         if !persistent && out.approach_speed >= IMPACT_REPORT_SPEED {
+            // Record independently of the bounded diagnostics queue.
+            if let Some(s) = switch {
+                self.impact_switches[s.index() / 64] |= 1 << (s.index() % 64);
+            }
             events.push(BallEvent::Impact {
                 ball: BallHandle(i as u8),
                 other: target,
@@ -1472,7 +1580,10 @@ impl BallSolver {
         // not act on this ball are skipped entirely, so they cannot perturb
         // it even by rounding.
         let h = me.h;
-        ball.velocity += self.cfg.gravity * h;
+        // Read once, so the gravity added here and the one the hooks see in
+        // `ForceContext::gravity` cannot diverge.
+        let gravity = self.cfg.gravity;
+        ball.velocity += gravity * h;
         let pd = self.pdata[me.pidx];
         let mask = layers::layer_bit(ball.layer);
         let mut force = Vec3::ZERO;
@@ -1502,6 +1613,7 @@ impl BallSolver {
             sim_time: self.elapsed + f64::from(me.t),
             substep: me.k,
             substeps: me.n_sub,
+            gravity,
         };
         for hook in &mut self.hooks {
             force += hook.force_in(&ctx, BallHandle(i as u8), &ball, &self.profiles[me.pidx], h);
@@ -2176,7 +2288,7 @@ impl BallSolver {
                         // has not moved on yet: the ball waits for its next
                         // sub-step without the gravity of the time it waits,
                         // which it would otherwise gain as energy without
-                        // moving (docs/DECISIONS.md "a1fix-A-resolved").
+                        // moving.
                         if !applied {
                             let speed = self.chains[ci].ball_speed(bi);
                             if speed.to_bits() == self.chain_tick_speeds[ci][bi].to_bits() {
@@ -2275,6 +2387,8 @@ impl BallSolver {
             return;
         }
         self.tick_dt = dt;
+        self.assembly_events = 0;
+        self.impact_switches = [0; 4];
         for set in bodies.iter_mut() {
             set.begin_tick(dt);
         }
@@ -2296,6 +2410,9 @@ impl BallSolver {
             let Some(ball) = slot else {
                 continue;
             };
+            if std::mem::take(&mut self.guided[i]) {
+                continue;
+            }
             if ball.position != self.last_position[i] {
                 self.carry[i] = Vec3::ZERO;
             }
@@ -2314,7 +2431,7 @@ impl BallSolver {
             any_ball = true;
         }
 
-        if any_ball {
+        if any_ball || bodies.iter().any(|s| s.has_assembly_pairs()) {
             let bounds = Bounds::compute(geo);
             let max_substeps = self.cfg.max_substeps.max(1);
             for i in 0..MAX_BALLS {
@@ -2408,7 +2525,17 @@ impl BallSolver {
         // limited per ball and sub-step, so this bound is never reached. It
         // only protects the tick's time budget against a logic error.
         let total_substeps: u32 = sc.iter().map(|s| s.n_sub).sum();
-        let mut budget = (total_substeps + 1) * (2 * u32::from(MAX_EVENTS_PER_SUBSTEP) + 4);
+        let mut pair_budget = if bodies.sets.iter().any(|s| s.has_assembly_pairs()) {
+            MAX_ASSEMBLY_EVENTS
+        } else {
+            0
+        };
+        // A cast depends only on assembly trajectories. Ball boundaries
+        // that leave those trajectories unchanged can reuse even a miss.
+        let mut pair_dirty = pair_budget != 0;
+        let mut upcoming: Option<(usize, AssemblyContact)> = None;
+        let mut budget =
+            pair_budget + (total_substeps + 1) * (2 * u32::from(MAX_EVENTS_PER_SUBSTEP) + 4);
         loop {
             let mut best_time = dt;
             let mut best = Next::End;
@@ -2464,6 +2591,31 @@ impl BallSolver {
                 }
             }
 
+            if pair_dirty {
+                pair_dirty = false;
+                upcoming = None;
+                let mut until = dt;
+                for (index, set) in bodies.sets.iter().enumerate() {
+                    if set.has_assembly_pairs()
+                        && let Some(hit) = set.assembly_contact(now, until)
+                        && (now..=until).contains(&hit.time)
+                        && (upcoming.is_none() || hit.time < until)
+                        && hit.a < set.body_count()
+                        && hit.b < set.body_count()
+                        && hit.a != hit.b
+                    {
+                        until = hit.time;
+                        upcoming = Some((index, hit));
+                    }
+                }
+            }
+            if let Some((index, hit)) = upcoming
+                && (hit.time < best_time || matches!(best, Next::End))
+            {
+                best_time = hit.time;
+                best = Next::Assembly(index, hit);
+            }
+
             // Only the balls that take part in the event move to it.
             now = max_f32(now, best_time);
             match best {
@@ -2477,6 +2629,16 @@ impl BallSolver {
                     if let Cache::Event(_, ev) = sc[i].cache {
                         self.static_event(i, ev, sc, lists, bodies, events);
                     }
+                }
+                Next::Assembly(index, hit) => {
+                    let set = &mut bodies.sets[index];
+                    let a = set.material(hit.a) as usize;
+                    let b = set.material(hit.b) as usize;
+                    let (e, mu) = self.pair_table[a][b].unwrap_or((0.3, FALLBACK_FRICTION));
+                    set.resolve_assembly(hit, e, mu);
+                    pair_budget -= 1;
+                    self.assembly_events += 1;
+                    bodies.moved = true;
                 }
                 Next::Pair(i, j) => {
                     self.advance_ball(i, now, sc);
@@ -2503,6 +2665,8 @@ impl BallSolver {
                 // to this instant and cast it again (no body query is ever
                 // made for a time before its last impulse).
                 bodies.moved = false;
+                upcoming = None;
+                pair_dirty = pair_budget != 0;
                 for j in 0..MAX_BALLS {
                     if sc[j].active {
                         self.advance_ball(j, now, sc);

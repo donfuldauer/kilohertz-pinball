@@ -1,7 +1,7 @@
 # X-Arcade in gamepad (DirectInput) mode, matched by SDL GUID vendor/product.
 # Vendor/product ids and SDL's standard-button mapping are the agent's best
 # knowledge of the published X-Arcade defaults, UNVERIFIED ON HARDWARE
-# (docs/DECISIONS.md "3.2 — X-Arcade presets"). In XInput mode the X-Arcade
+# (Subphase 3.2, X-Arcade presets). In XInput mode the X-Arcade
 # reports as an Xbox 360 pad (045e:028e) and gets the generic gamepad preset.
 id = "xarcade_gamepad"
 name = "X-Arcade (gamepad mode)"
@@ -20,8 +20,9 @@ action = [ "button:east" ]
 start = [ "button:start" ]
 tilt = [ "button:back" ]
 
-# The digital stick (d-pad) nudges.
+# The digital stick (d-pad) up nudges forward. D-pad left/right are the
+# camera's (no shipped profile binds a camera input; #101 KP-021: D-pad
+# left/right belong to the camera,
+# not to the X-Arcade nudge).
 [nudge]
-left = [ "button:dpad_left" ]
-right = [ "button:dpad_right" ]
 forward = [ "button:dpad_up" ]

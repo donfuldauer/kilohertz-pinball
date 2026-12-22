@@ -1,4 +1,4 @@
-//! REQ-CAB-008 (R4): `playfield_attitude` never allocates, so it can run at load and from
+//! R4: `playfield_attitude` never allocates, so it can run at load and from
 //! sim setup.
 
 use pin_core::schema::cabinet::{CabinetGeometry, playfield_attitude};
@@ -49,9 +49,9 @@ fn counter_detects_allocation() {
     drop(v);
 }
 
-/// REQ-CAB-008: no allocation in `playfield_attitude` on any preset.
+/// No allocation in `playfield_attitude` on any preset.
 #[test]
-fn req_cab_008_playfield_attitude_does_not_allocate() {
+fn playfield_attitude_does_not_allocate() {
     let geoms = [
         CabinetGeometry::preset("classic_standard").unwrap(),
         CabinetGeometry::preset("classic_widebody").unwrap(),
