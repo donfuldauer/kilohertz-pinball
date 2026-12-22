@@ -5,7 +5,7 @@
 //! one would hide a press on the other. The monitor keeps the set of
 //! *sources* holding each cabinet input and shows the OR, so the panel's live
 //! display is correct whatever the mapper does. It is built on
-//! [`HeldInputs`](crate::platform::HeldInputs), the same type the platform
+//! [`HeldInputs`], the same type the platform
 //! layer's input path (`pin_app::platform::InputRouter`, issue #9b) uses to
 //! forward a cabinet edge to the sim only when the first source presses or
 //! the last one releases.

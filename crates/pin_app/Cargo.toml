@@ -1,6 +1,6 @@
 [package]
 name = "pin_app"
-description = "Kilohertz Pinball application binary."
+description = "Kilohertz Pinball desktop reference player."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,7 @@ license.workspace = true
 [dependencies]
 pin_core.workspace = true
 pin_render = { path = "../pin_render" }
-pin_input = { path = "../pin_input" }
-sdl3.workspace = true
+pin_audio = { path = "../pin_audio", default-features = false }
 arrayvec.workspace = true
 # Menu UI state machine, table scan and config.toml (4.4).
 egui.workspace = true
@@ -19,15 +18,22 @@ pin_assets = { path = "../pin_assets" }
 serde.workspace = true
 toml.workspace = true
 image.workspace = true
+libm.workspace = true
 # Wave 6 additions (6.0): the real simulation, the 2.8 clearance validator in
 # the load path, and the audio thread's SSF / telemetry consumers (no SDL
 # output stream: the audio sink is a null sink until the output is wired).
 # pin_audio moved here from [dev-dependencies] (3.5 DOF fixtures still use it).
-pin_sim = { path = "../pin_sim" }
 pin_tablegen = { path = "../pin_tablegen" }
-pin_audio = { path = "../pin_audio", default-features = false }
-# Platform-independent atan2/hypot in the Feature Lab bundle builder (PR #68).
-libm.workspace = true
+pin_engine = { path = "../pin_engine", default-features = false }
+pin_sim = { path = "../pin_sim", default-features = false }
+
+# Browser builds share the validated table, camera and scene renderer.
+# Native threads, script defaults, SDL and the filesystem UI stay native.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pin_engine = { path = "../pin_engine" }
+pin_sim = { path = "../pin_sim" }
+pin_input = { path = "../pin_input" }
+sdl3.workspace = true
 
 [features]
 # Tests that need a GPU and a native window (the CI `gpu-tests` job):
@@ -90,7 +96,7 @@ name = "profiler_debug_view_window"
 harness = false
 required-features = ["gpu-tests"]
 
-# REQ-VIEW-006: AppSurfaces menu overlay on a real window (SDL main thread).
+# AppSurfaces menu overlay on a real window (SDL main thread).
 [[test]]
 name = "app_menu_surfaces"
 harness = false
@@ -98,5 +104,22 @@ required-features = ["gpu-tests"]
 
 [[test]]
 name = "device_loss_window"
+harness = false
+required-features = ["gpu-tests"]
+
+[[test]]
+name = "device_removal_present"
+harness = false
+required-features = ["gpu-tests"]
+
+# SDL creates a real playfield on the main thread.
+[[test]]
+name = "kp175_camera_gpu"
+harness = false
+required-features = ["gpu-tests"]
+
+# Opt-in native benchmark. Cocoa must initialize and pump on the process main thread.
+[[test]]
+name = "windows_gpu"
 harness = false
 required-features = ["gpu-tests"]

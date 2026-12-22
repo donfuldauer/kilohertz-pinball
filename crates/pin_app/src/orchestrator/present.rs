@@ -17,26 +17,25 @@
 //!
 //! * [`SurfacePlan::Direct`]: drawn and presented by the render thread on
 //!   every render-loop iteration. This is the playfield (always; its `Fifo`
-//!   or, with VRR, `FifoRelaxed` acquire paces the loop by design, D19) and
+//!   or, with VRR, `FifoRelaxed` acquire paces the loop by design) and
 //!   a backglass / score window whose chosen mode is non-blocking
 //!   (`Mailbox`, `Immediate`; see [`is_blocking_mode`]).
 //! * [`SurfacePlan::Presenter`]: a backglass / score window whose chosen
 //!   mode is blocking (it offers only `Fifo` / `FifoRelaxed`), or any
 //!   backglass / score window with `SurfaceOptions::force_presenter_thread`.
-//!   D19: "a separate presenter if only FIFO is available". The render
+//!   "a separate presenter if only FIFO is available". The render
 //!   thread still draws the window's frame (playfield-free: a clear, then
 //!   every display routed to it) into an offscreen texture and hands it to
 //!   a presenter thread that owns the `wgpu::Surface` through a
 //!   latest-frame mailbox (`handoff`, `presenter` modules): the render
 //!   thread never acquires or presents that surface, so a vsync-bound
 //!   secondary acquire can neither stall the playfield nor block the
-//!   render-thread join (DECISIONS "6.0 — secondary Fifo-only surfaces,
-//!   round 4").
+//!   render-thread join.
 //! * [`SurfacePlan::Unsupported`]: no 8-bit colour format. A secondary
 //!   surface planned so is skipped (one stderr note); only an unsupported
 //!   **playfield** rejects the set ([`table_set_accepted`]), and the render
-//!   thread then falls back to the `SurfaceSet` debug view (DECISIONS
-//!   "6.0 — wiring completed"), which is profiled like the table (GPU frame
+//!   thread then falls back to the `SurfaceSet` debug view, which is profiled like the table (GPU
+//!   frame
 //!   time, `--profiler-hud`) through [`DebugViewHooks`](super::DebugViewHooks)
 //!   (w8g-d).
 //!
@@ -56,42 +55,85 @@
 //! display commands reach the renderer of every retained surface, direct
 //! or presenter-thread.
 //!
-//! The in-game menu (issue #84, REQ-VIEW-006) is painted last into the
+//! The in-game menu (issue #84) is painted last into the
 //! playfield slot's frame, over the table, the displays and the HUD, before
 //! the frame is submitted and presented ([`AppSurfaces::set_menu_overlay`]);
 //! while the menu is closed no pass is recorded and frames are unchanged.
 //!
-//! After a GPU device loss (#133, SPEC §4 Subphase 1.4 / 6.0) the render
+//! After a GPU device loss (#133) the render
 //! thread dissolves its `AppSurfaces` with [`AppSurfaces::into_sources`]:
 //! every direct (and skipped) surface comes back as a [`SurfaceSource`]
 //! with its window guard, and the display state the sim sent
 //! ([`CarriedState`]) is kept, so a new `AppSurfaces` on a new device shows
 //! the same scene and scores ([`AppSurfaces::restore_state`]). A surface
-//! owned by a presenter thread cannot be taken back from that thread (its
-//! body consumes it): the thread is stopped and joined, the surface is
-//! dropped with it and the window's guard is kept in
-//! [`SurfaceRecovery::unrecovered`].
+//! owned by a presenter thread comes back too (#232): the thread is stopped
+//! and joined and its body hands the surface back as it returns. Only a
+//! thread that panicked (its surface dropped while unwinding) or did not
+//! stop in time leaves its window in [`SurfaceRecovery::unrecovered`], with
+//! the window's guard.
 
 use super::gpu_timer::GpuFrameTimer;
-use super::handoff::{HANDOFF_SLOTS, Handoff, HandoffStats, PresenterThread, TakeFree};
+use super::handoff::{
+    HANDOFF_SLOTS, Handoff, HandoffStats, JoinClock, PresenterThread, RealClock, TakeFree,
+};
 use super::presenter::{
-    CopyPath, PresenterTarget, configure_surface, lock_gpu, offscreen_frame_texture, run_presenter,
+    CopyPath, HandBack, PresenterTarget, configure_surface, lock_gpu, offscreen_frame_texture,
+    run_presenter,
 };
 use super::table::DisplayCommand;
-use super::view::{TableRenderOptions, TableRenderer, TableVisuals, routes_for_window};
+use super::view::{
+    CameraPreset, CameraRig, TableRenderOptions, TableRenderer, TableVisuals, filter_pip_routes,
+    routes_for_window,
+};
 use crate::ui::{MenuOverlay, MenuState};
 use arrayvec::ArrayVec;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::triple_buffer::TripleReader;
-use pin_render::displays::{DisplayRoute, MAX_PLAYERS};
+use pin_render::displays::{DisplayRoute, MAX_PERSIST_KEYS, MAX_PLAYERS};
 use pin_render::gpu::{
     GpuContext, LayerCompositor, LayerTarget, PRESENTER_JOIN_TIMEOUT, SurfaceOptions,
     SurfaceSource, SurfaceStatus, WindowGuard, choose_present_mode, frame_latency_for,
     lean_quality_for, wgpu,
 };
+use pin_render::post::RenderQuality;
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Spawns a presenter thread (`PresenterThread::spawn`) whose body's
+/// result (the surface [`run_presenter`] returns) is handed back through
+/// the returned [`HandBack`] when the body returns (#232). A panicking body
+/// hands nothing back; what it owns is dropped while unwinding, before the
+/// thread drops `guard`. The result is dropped by whichever side holds the
+/// last [`HandBack`] clone, so a detached thread that ends late drops it on
+/// its own thread, still before `guard`.
+fn spawn_handing_back<T: Send + 'static, S: Send + 'static>(
+    name: &str,
+    guard: WindowGuard,
+    handoff: Arc<Handoff<T>>,
+    body: impl FnOnce(&Handoff<T>) -> S + Send + 'static,
+) -> std::io::Result<(PresenterThread<T>, HandBack<S>)> {
+    let handback = HandBack::new();
+    let thread_handback = handback.clone();
+    let presenter =
+        PresenterThread::spawn(name, guard, handoff, move |h| thread_handback.put(body(h)))?;
+    Ok((presenter, handback))
+}
+
+/// Stops `presenter` (closes its hand-off, joins it within `clock`) and
+/// takes what its body handed back (#232). `None` when the body panicked
+/// or the thread did not stop in time (detached).
+fn stop_and_take<T, S>(
+    presenter: &mut PresenterThread<T>,
+    handback: &HandBack<S>,
+    clock: &mut impl JoinClock,
+) -> Option<S> {
+    presenter
+        .stop_with(clock)
+        .is_ok()
+        .then(|| handback.take())
+        .flatten()
+}
 
 /// The 8-bit colour format of a surface the table renderer can draw.
 fn pick_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
@@ -134,7 +176,7 @@ pub(crate) fn offscreen_format(format: wgpu::TextureFormat) -> wgpu::TextureForm
 /// [`LayerTarget::extra_usages`]). The surface's `view_formats` are
 /// [`LayerTarget::view_formats`].
 /// The surface configuration of one slot; the frame latency follows the
-/// role ([`frame_latency_for`], REQ-LAT-006), everything else is as given.
+/// role ([`frame_latency_for`]), everything else is as given.
 fn slot_surface_config(
     role: SurfaceRole,
     usage: wgpu::TextureUsages,
@@ -158,7 +200,7 @@ fn slot_surface_config(
 }
 
 /// `render` as the app starts it on `info`: lean on a CPU adapter (one call
-/// of `warn`), unchanged otherwise (REQ-LAT-006).
+/// of `warn`), unchanged otherwise.
 fn render_options_for_adapter(
     info: &wgpu::AdapterInfo,
     render: TableRenderOptions,
@@ -166,6 +208,7 @@ fn render_options_for_adapter(
 ) -> TableRenderOptions {
     match lean_quality_for(info, warn) {
         Some(q) => TableRenderOptions {
+            quality: Some(RenderQuality::Low),
             post: q.apply_to_post(render.post),
             ..render
         },
@@ -205,7 +248,7 @@ pub fn is_blocking_mode(mode: wgpu::PresentMode) -> bool {
     }
 }
 
-/// How one surface is presented (see the [module docs](self)).
+/// How one surface is presented (see the module docs).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SurfacePlan {
     /// Drawn and presented by the render thread every render-loop
@@ -221,7 +264,7 @@ pub enum SurfacePlan {
 }
 
 /// The plan of a `role` surface offering `formats` and `present_modes`
-/// under `opts` (pure; see the [module docs](self)).
+/// under `opts` (pure; see the module docs).
 ///
 /// The playfield is always [`SurfacePlan::Direct`] when it has an 8-bit
 /// format (it paces the loop; forcing never applies to it). A backglass /
@@ -303,6 +346,36 @@ pub fn table_set_accepted(plans: &[(SurfaceRole, SurfacePlan)]) -> bool {
             .any(|(r, p)| *r == SurfaceRole::Playfield && *p == SurfacePlan::Unsupported)
 }
 
+/// The index of `role` in a per-window array such as
+/// [`StatsSnapshot::window_presented`](super::StatsSnapshot::window_presented)
+/// (#313): Playfield 0, Backglass 1, Score 2.
+pub(crate) const fn role_index(role: SurfaceRole) -> usize {
+    match role {
+        SurfaceRole::Playfield => 0,
+        SurfaceRole::Backglass => 1,
+        SurfaceRole::Score => 2,
+    }
+}
+
+/// Presents per window role of one render-loop frame by the render thread
+/// itself (#313, pure, no allocation): `direct` gives, per slot in the
+/// order of `statuses`, `Some(role)` for a surface the render thread
+/// presents and `None` for a presenter-thread surface (whose
+/// [`SurfaceStatus::Presented`] is a hand-off, counted by its thread when
+/// it presents). Indexed by [`role_index`].
+pub(crate) fn count_direct_presents(
+    direct: impl Iterator<Item = Option<SurfaceRole>>,
+    statuses: &[SurfaceStatus],
+) -> [u64; 3] {
+    let mut out = [0u64; 3];
+    for (role, st) in direct.zip(statuses) {
+        if let (Some(role), SurfaceStatus::Presented) = (role, st) {
+            out[role_index(role)] += 1;
+        }
+    }
+    out
+}
+
 /// How a retained surface is presented ([`AppSurfaces::slots`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SlotPath {
@@ -325,7 +398,7 @@ pub struct SlotInfo {
     /// The configured present mode.
     pub mode: wgpu::PresentMode,
     /// The surface format (a presenter-thread surface's frames are drawn
-    /// in its non-sRGB twin, see the [module docs](self)).
+    /// in its non-sRGB twin, see the module docs).
     pub format: wgpu::TextureFormat,
     /// Display commands its renderer applied so far.
     pub display_commands: u64,
@@ -363,9 +436,12 @@ struct Threaded {
     /// The presenter thread ended: stop drawing (one stderr note).
     dead: bool,
     presenter: PresenterThread<wgpu::Texture>,
+    /// The surface the thread hands back when its hand-off closes (#232).
+    /// Dropped after `presenter` and before `keep_alive` (field order).
+    handback: HandBack<wgpu::Surface<'static>>,
     /// A clone of the window guard the thread holds, so the window stays
     /// guarded after the thread is stopped ([`AppSurfaces::into_sources`]).
-    /// Dropped after `presenter` (field order).
+    /// Dropped after `presenter` and `handback` (field order).
     keep_alive: Option<WindowGuard>,
 }
 
@@ -381,9 +457,33 @@ struct Slot {
     planned_size: (u32, u32),
     pixel_size: (u32, u32),
     minimized: bool,
+    /// The drawn routes: [`routes_for_window`] of `planned` at
+    /// `route_size`, then [`filter_pip_routes`] (#115 KP-034).
     routes: Vec<DisplayRoute>,
+    /// The pixel size `routes` were computed for.
+    route_size: (u32, u32),
     renderer: TableRenderer,
     kind: SlotKind,
+}
+
+/// The routes a slot draws (#115 KP-034): the routes of its
+/// planned viewports at `pixel_size` ([`routes_for_window`]), without the
+/// PiPs of displays its renderer shows on the 3D backbox unless `show_pip`
+/// ([`filter_pip_routes`]). Dedicated routes (cabinet mode)
+/// are always kept.
+fn slot_routes(
+    window: usize,
+    planned: &[(SurfaceRole, Rect)],
+    planned_size: (u32, u32),
+    pixel_size: (u32, u32),
+    show_pip: bool,
+    renderer: &TableRenderer,
+) -> Vec<DisplayRoute> {
+    filter_pip_routes(
+        routes_for_window(window, planned, planned_size, pixel_size),
+        show_pip,
+        renderer.backbox_shows_displays(),
+    )
 }
 
 impl Slot {
@@ -396,7 +496,7 @@ impl Slot {
 /// The table's surfaces: the playfield and non-blocking secondary surfaces
 /// presented directly from the render thread, blocking (or forced)
 /// backglass / score surfaces through their own presenter threads (see the
-/// [module docs](self)).
+/// module docs).
 pub struct AppSurfaces {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -408,6 +508,8 @@ pub struct AppSurfaces {
     skipped: usize,
     /// GPU frame timing (7.1 hook 3), when the device supports it.
     timer: Option<GpuFrameTimer>,
+    adapter_quality: RenderQuality,
+    quality: RenderQuality,
     /// The in-game menu, painted over the playfield (issue #84).
     menu: Option<Box<MenuOverlay>>,
     /// Sources [`slot_decision`] skipped (no 8-bit format): kept, never
@@ -416,6 +518,48 @@ pub struct AppSurfaces {
     /// The display state the sim sent, replayed after a rebuild (boxed:
     /// the presenter enum stays small).
     displays: Box<DisplayMemory>,
+    /// The playfield camera rig (issue #101): `None`
+    /// keeps the renderer's own camera (frames unchanged).
+    camera: Option<Box<PlayfieldCamera>>,
+    /// Draw the PiPs of displays shown on the 3D backbox too (`config.toml`
+    /// `show_pip`, #115 KP-034; default off).
+    show_pip: bool,
+}
+
+/// A camera rig driving the first playfield slot's renderer
+/// ([`AppSurfaces::set_camera_rig`]).
+struct PlayfieldCamera {
+    rig: CameraRig,
+    buttons: Option<super::threads::CabinetButtons>,
+    /// Consumed only when the first frame of the new view actually draws.
+    cut: bool,
+    /// The renderer size the rig's aspect was last set for.
+    size: (u32, u32),
+}
+
+impl PlayfieldCamera {
+    /// Before the playfield of `snap` is encoded: keeps the rig's aspect
+    /// equal to the renderer's (`set_aspect` only when the size changed),
+    /// advances it to the snapshot's tick with its live balls (the same
+    /// tick again for a repeated frame: `dt = 0`) and hands its camera to
+    /// the renderer. Tick time only (R6); allocates nothing.
+    fn drive(&mut self, renderer: &mut TableRenderer, snap: &FrameStateSnapshot) {
+        let size = renderer.size();
+        if size != self.size && size.0 > 0 && size.1 > 0 {
+            self.rig.set_aspect(size.0 as f32 / size.1 as f32);
+            self.size = size;
+        }
+        self.rig.update(snap.tick, renderer.camera_balls(snap));
+        if std::mem::take(&mut self.cut) {
+            renderer.set_camera(self.rig.camera());
+        } else {
+            renderer.advance_camera(self.rig.camera());
+        }
+        if let Some(buttons) = &self.buttons {
+            let (start, action) = buttons.read();
+            renderer.set_cabinet_buttons(start, action);
+        }
+    }
 }
 
 /// Why one source could not get a slot, and the source when it was not
@@ -427,15 +571,26 @@ struct SlotError {
 
 /// The display state the sim's [`DisplayCommand`]s built, in the least
 /// commands that rebuild it: the last scene shown (with its start time)
-/// and every player's latest score. Replaying it into a fresh renderer
+/// and the latest player scores and rule values. Replaying it into a fresh renderer
 /// reproduces the scene and score state of one that applied every command
-/// (a renderer keeps only the last scene and the latest score per player,
+/// (a renderer keeps the last scene, latest value per key and score per player,
 /// for players below [`MAX_PLAYERS`]). Pure; carried across a device-loss
 /// rebuild (#133).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayMemory {
     scene: Option<(DisplayCommand, u64)>,
     scores: [Option<(i64, u64)>; MAX_PLAYERS],
+    persist: [Option<(i64, u64)>; MAX_PERSIST_KEYS],
+}
+
+impl Default for DisplayMemory {
+    fn default() -> Self {
+        Self {
+            scene: None,
+            scores: [None; MAX_PLAYERS],
+            persist: [None; MAX_PERSIST_KEYS],
+        }
+    }
 }
 
 impl DisplayMemory {
@@ -443,6 +598,12 @@ impl DisplayMemory {
     pub fn record(&mut self, cmd: DisplayCommand, now_ms: u64) {
         match cmd {
             DisplayCommand::Scene(_) => self.scene = Some((cmd, now_ms)),
+            DisplayCommand::SceneAt { tick, .. } => self.scene = Some((cmd, tick)),
+            DisplayCommand::Persist { key, value } => {
+                if let Some(slot) = self.persist.get_mut(usize::from(key.0)) {
+                    *slot = Some((value, now_ms));
+                }
+            }
             DisplayCommand::Score { player, score } => {
                 if let Some(slot) = self.scores.get_mut(usize::from(player)) {
                     *slot = Some((score, now_ms));
@@ -453,11 +614,13 @@ impl DisplayMemory {
 
     /// `true` when nothing was recorded.
     pub fn is_empty(&self) -> bool {
-        self.scene.is_none() && self.scores.iter().all(Option::is_none)
+        self.scene.is_none()
+            && self.scores.iter().all(Option::is_none)
+            && self.persist.iter().all(Option::is_none)
     }
 
     /// The commands that rebuild the state, in order: every recorded
-    /// player's score (player order), then the last scene.
+    /// player's score, then rule values in key order, then the last scene.
     pub fn replay(&self) -> impl Iterator<Item = (DisplayCommand, u64)> + '_ {
         let scores = self.scores.iter().enumerate().filter_map(|(p, s)| {
             s.map(|(score, t)| {
@@ -470,7 +633,18 @@ impl DisplayMemory {
                 )
             })
         });
-        scores.chain(self.scene)
+        let persist = self.persist.iter().enumerate().filter_map(|(key, entry)| {
+            entry.map(|(value, t)| {
+                (
+                    DisplayCommand::Persist {
+                        key: pin_core::PersistKey(key as u16),
+                        value,
+                    },
+                    t,
+                )
+            })
+        });
+        scores.chain(persist).chain(self.scene)
     }
 }
 
@@ -484,9 +658,10 @@ pub struct CarriedState {
     pub minimized: Vec<usize>,
 }
 
-/// A window whose surface could not be handed back (it was owned by a
-/// presenter thread, which consumes it). The thread was stopped; the
-/// window's guard is kept here so the window stays guarded.
+/// A window whose surface could not be handed back: its presenter thread
+/// panicked (dropping the surface) or did not stop in time (#232). The
+/// thread was stopped or detached; the window's guard is kept here so the
+/// window stays guarded.
 pub struct UnrecoveredSurface {
     /// Window index.
     pub window: usize,
@@ -507,14 +682,26 @@ pub struct SurfaceRecovery {
     pub unrecovered: Vec<UnrecoveredSurface>,
     /// Display and window state to restore on the new surfaces.
     pub state: CarriedState,
+    /// Frames the dissolved presenter threads presented over their life,
+    /// per window role (Playfield 0, Backglass 1, Score 2; #313), read
+    /// after each thread was stopped. A detached presenter's count
+    /// is not final and is excluded. The render thread banks them into
+    /// its per-window present counters, so the counters keep rising across
+    /// a device-loss rebuild.
+    pub presenter_presented: [u64; 3],
 }
 
 impl SurfaceRecovery {
     /// Keeps the recovered sources current while no `AppSurfaces` exists:
-    /// a pixel-size change updates the window's source, minimise / hide
+    /// pixel and logical resizes update the window's source, minimise / hide
     /// and restore / show update [`CarriedState::minimized`].
     pub fn handle_window_event(&mut self, ev: &WindowEvent) {
         match ev.kind {
+            WindowEventKind::Resized { w, h } => {
+                if let Some(src) = self.sources.iter_mut().find(|s| s.window == ev.window) {
+                    src.resize_recovered_viewports((w, h));
+                }
+            }
             WindowEventKind::PixelSizeChanged { w, h } => {
                 if let Some(src) = self.sources.iter_mut().find(|s| s.window == ev.window) {
                     src.pixel_size = (w, h);
@@ -561,6 +748,13 @@ pub struct AppSurfacesError {
 }
 
 impl AppSurfaces {
+    /// Exclude presenter submits while the render thread destroys its own
+    /// device. The callback must not acquire the GPU lock or join a thread.
+    pub(super) fn with_gpu_lock(&self, f: impl FnOnce()) {
+        let _guard = lock_gpu(&self.gpu_lock);
+        f();
+    }
+
     /// The plan of every source, in source order ([`plan_surface`] on the
     /// surface's capabilities).
     pub fn plan(
@@ -613,11 +807,31 @@ impl AppSurfaces {
         visuals: &TableVisuals,
         render: TableRenderOptions,
     ) -> Result<AppSurfaces, Box<AppSurfacesError>> {
-        // REQ-LAT-006: one warning per call; a software adapter starts lean.
-        let render = render_options_for_adapter(&ctx.adapter_info(), render, &mut |m| {
-            eprintln!("pin_app: warning: {m}")
-        });
+        // One warning per call; a software adapter starts lean.
+        // Keep automatic selection independent of an explicit preference
+        // so switching back to Automatic restores the adapter budget.
+        let automatic = render_options_for_adapter(
+            &ctx.adapter_info(),
+            TableRenderOptions {
+                quality: None,
+                ..render
+            },
+            &mut |m| match render.quality {
+                Some(q) => eprintln!(
+                    "pin_app: warning: software graphics adapter, using configured {q:?} quality (Automatic selects Low)"
+                ),
+                None => eprintln!("pin_app: warning: {m}"),
+            },
+        );
+        let adapter_quality = automatic.quality.unwrap_or_default();
+        let quality = render.quality.unwrap_or(adapter_quality);
+        let render = TableRenderOptions {
+            quality: Some(quality),
+            ..render
+        };
         let mut out = AppSurfaces {
+            adapter_quality,
+            quality,
             device: ctx.device().clone(),
             queue: ctx.queue().clone(),
             gpu_lock: Arc::new(Mutex::new(())),
@@ -628,6 +842,8 @@ impl AppSurfaces {
             menu: None,
             parked: Vec::new(),
             displays: Box::default(),
+            camera: None,
+            show_pip: false,
         };
         let mut rest = sources.into_iter();
         while let Some(src) = rest.next() {
@@ -735,7 +951,14 @@ impl AppSurfaces {
                 }
             };
             let planned: Vec<(SurfaceRole, Rect)> = src.viewports.iter().copied().collect();
-            let routes = routes_for_window(src.window, &planned, src.logical_size, (w, h));
+            let routes = slot_routes(
+                src.window,
+                &planned,
+                src.logical_size,
+                (w, h),
+                self.show_pip,
+                &renderer,
+            );
             let (window, logical_size, pixel_size) = (src.window, src.logical_size, src.pixel_size);
             let kind = if threaded {
                 let handoff = Arc::new(Handoff::new(HANDOFF_SLOTS, (w, h)));
@@ -748,25 +971,25 @@ impl AppSurfaces {
                     path,
                     gpu_lock: Arc::clone(gpu_lock),
                 };
-                // The thread drops the surface before the guard; a thread
-                // without a guard gets a placeholder (the caller keeps the
-                // window alive, `SurfaceSource::keep_alive`). The slot keeps
-                // a clone, so the window stays guarded after the thread is
-                // stopped (#133).
+                // The thread hands its surface back when the hand-off
+                // closes (#232) or drops it while unwinding, either way
+                // before the guard; a thread without a guard gets a
+                // placeholder (the caller keeps the window alive,
+                // `SurfaceSource::keep_alive`). The slot keeps a clone, so
+                // the window stays guarded after the thread is stopped and
+                // while the handed-back surface waits (#133).
                 let keep_alive = src.keep_alive.clone();
                 let guard = src.keep_alive.unwrap_or_else(|| WindowGuard::new(()));
-                let presenter = PresenterThread::spawn(
-                    &format!("presenter-{window}"),
-                    guard,
-                    handoff,
-                    move |h| run_presenter(h, target),
-                )
-                .map_err(|e| {
-                    fail(
-                        format!("window {window} ({role:?}): presenter thread: {e}"),
-                        None,
-                    )
-                })?;
+                let (presenter, handback) =
+                    spawn_handing_back(&format!("presenter-{window}"), guard, handoff, move |h| {
+                        run_presenter(h, target)
+                    })
+                    .map_err(|e| {
+                        fail(
+                            format!("window {window} ({role:?}): presenter thread: {e}"),
+                            None,
+                        )
+                    })?;
                 SlotKind::Threaded(Threaded {
                     mode,
                     format,
@@ -775,6 +998,7 @@ impl AppSurfaces {
                     path,
                     dead: false,
                     presenter,
+                    handback,
                     keep_alive,
                 })
             } else {
@@ -794,6 +1018,7 @@ impl AppSurfaces {
                 pixel_size,
                 minimized: false,
                 routes,
+                route_size: (w, h),
                 renderer,
                 kind,
             });
@@ -805,14 +1030,16 @@ impl AppSurfaces {
     /// presenter hand-off is closed and each presenter thread stopped
     /// (joined, bounded by `PRESENTER_JOIN_TIMEOUT`); every renderer, the
     /// GPU frame timer and the menu overlay are dropped (nothing is drawn
-    /// or submitted). Returns each direct surface (slot order, then the
-    /// skipped ones) as a [`SurfaceSource`] with its window guard, its
-    /// planned viewports and its current pixel size, the windows whose
-    /// surface a presenter thread consumed (with their guards), and the
-    /// display and window state to restore
-    /// ([`restore_state`](Self::restore_state)). The surfaces stay
-    /// configured on the old device until a new `AppSurfaces` configures
-    /// them on the new one.
+    /// or submitted; take the timer first with
+    /// [`take_gpu_timer`](Self::take_gpu_timer) to keep its profiler).
+    /// Returns each surface, direct or handed back by its presenter thread
+    /// (#232), in slot order and then the skipped ones, as a
+    /// [`SurfaceSource`] with its window guard, its planned viewports and
+    /// its current pixel size; the windows whose presenter thread panicked
+    /// or did not stop in time (with their guards); and the display and
+    /// window state to restore ([`restore_state`](Self::restore_state)).
+    /// The surfaces stay configured on the old device until a new
+    /// `AppSurfaces` configures them on the new one.
     pub fn into_sources(mut self) -> SurfaceRecovery {
         for s in &self.slots {
             if let SlotKind::Threaded(t) = &s.kind {
@@ -821,6 +1048,7 @@ impl AppSurfaces {
         }
         self.timer = None;
         self.menu = None;
+        self.camera = None;
         let mut out = SurfaceRecovery {
             sources: Vec::with_capacity(self.slots.len() + self.parked.len()),
             unrecovered: Vec::new(),
@@ -828,6 +1056,7 @@ impl AppSurfaces {
                 displays: std::mem::take(&mut *self.displays),
                 minimized: Vec::new(),
             },
+            presenter_presented: [0; 3],
         };
         for slot in std::mem::take(&mut self.slots) {
             let Slot {
@@ -845,35 +1074,52 @@ impl AppSurfaces {
             if minimized {
                 out.state.minimized.push(window);
             }
-            match kind {
+            let (surface, keep_alive) = match kind {
                 SlotKind::Direct(d) => {
                     let Direct {
                         surface,
                         _keep_alive: keep_alive,
                         ..
                     } = d;
-                    out.sources.push(SurfaceSource {
-                        window,
-                        viewports: planned.iter().copied().take(3).collect::<ArrayVec<_, 3>>(),
-                        surface,
-                        logical_size: planned_size,
-                        pixel_size,
-                        keep_alive,
-                    });
+                    (Some(surface), keep_alive)
                 }
                 SlotKind::Threaded(mut t) => {
-                    // The thread owns (and on exit drops) the surface; a
-                    // thread that does not stop in time is detached and
-                    // keeps its own guard clone.
-                    let _ = t.presenter.stop(PRESENTER_JOIN_TIMEOUT);
+                    // A joined thread handed its surface back (#232); one
+                    // that panicked dropped it, and one that does not stop
+                    // in time is detached and drops it itself, before its
+                    // own guard clone. `t` (with an untaken hand-back) drops
+                    // here while `keep_alive` is still held.
+                    let surface = stop_and_take(
+                        &mut t.presenter,
+                        &t.handback,
+                        &mut RealClock::new(PRESENTER_JOIN_TIMEOUT),
+                    );
+                    // Only a successful hand-back proves the presenter
+                    // stopped. A detached thread may still present (#313).
+                    if surface.is_some() {
+                        out.presenter_presented[role_index(role)] +=
+                            t.presenter.handoff().stats().presented;
+                    }
                     let keep_alive = t.keep_alive.take();
                     drop(t);
-                    out.unrecovered.push(UnrecoveredSurface {
-                        window,
-                        role,
-                        keep_alive,
-                    });
+                    (surface, keep_alive)
                 }
+            };
+            match surface {
+                Some(surface) => out.sources.push(SurfaceSource {
+                    original_plan: None,
+                    window,
+                    viewports: planned.iter().copied().take(3).collect::<ArrayVec<_, 3>>(),
+                    surface,
+                    logical_size: planned_size,
+                    pixel_size,
+                    keep_alive,
+                }),
+                None => out.unrecovered.push(UnrecoveredSurface {
+                    window,
+                    role,
+                    keep_alive,
+                }),
             }
         }
         out.sources.append(&mut self.parked);
@@ -967,6 +1213,36 @@ impl AppSurfaces {
             .collect()
     }
 
+    /// Frames presented so far by the presenter threads, per window role
+    /// (indexed by [`role_index`]; #313): the sum of each hand-off's
+    /// [`HandoffStats::presented`]. Atomic loads only, no allocation (the
+    /// render loop reads it every iteration, unlike
+    /// [`presenter_stats`](Self::presenter_stats)).
+    pub(crate) fn presenter_presented(&self) -> [u64; 3] {
+        let mut out = [0u64; 3];
+        for s in &self.slots {
+            if let SlotKind::Threaded(t) = &s.kind {
+                out[role_index(s.role)] += t.presenter.handoff().stats().presented;
+            }
+        }
+        out
+    }
+
+    /// Presents of one frame's `statuses` (as [`render_latched`]
+    /// returned them) by the render thread itself, per window role
+    /// ([`count_direct_presents`]; #313). No allocation.
+    ///
+    /// [`render_latched`]: Self::render_latched
+    pub(crate) fn direct_presented(&self, statuses: &[SurfaceStatus]) -> [u64; 3] {
+        count_direct_presents(
+            self.slots.iter().map(|s| match s.kind {
+                SlotKind::Direct(_) => Some(s.role),
+                SlotKind::Threaded(_) => None,
+            }),
+            statuses,
+        )
+    }
+
     /// Number of retained surfaces (direct and presenter-thread).
     pub fn len(&self) -> usize {
         self.slots.len()
@@ -1027,7 +1303,15 @@ impl AppSurfaces {
                     if let Err(e) = s.renderer.resize(w, h) {
                         eprintln!("pin_app: resize window {}: {e}", s.window);
                     }
-                    s.routes = routes_for_window(s.window, &s.planned, s.planned_size, (w, h));
+                    s.routes = slot_routes(
+                        s.window,
+                        &s.planned,
+                        s.planned_size,
+                        (w, h),
+                        self.show_pip,
+                        &s.renderer,
+                    );
+                    s.route_size = (w, h);
                 }
             }
             WindowEventKind::Minimized | WindowEventKind::Hidden => s.minimized = true,
@@ -1052,8 +1336,15 @@ impl AppSurfaces {
         self.timer.as_ref()
     }
 
+    /// Removes the GPU frame timer (frames are no longer timed), so a
+    /// device-loss rebuild can take its profiler back
+    /// ([`GpuFrameTimer::into_profiler`]) and time the new device (#232).
+    pub fn take_gpu_timer(&mut self) -> Option<GpuFrameTimer> {
+        self.timer.take()
+    }
+
     /// The format the menu overlay must be built for to paint over the
-    /// playfield slot's frames ([`menu_overlay_format`]): `None` without a
+    /// playfield slot's frames (`menu_overlay_format`): `None` without a
     /// playfield slot.
     pub fn playfield_format(&self) -> Option<wgpu::TextureFormat> {
         self.slots
@@ -1076,10 +1367,176 @@ impl AppSurfaces {
         self.menu.as_deref()
     }
 
-    /// Shows `state` in the menu overlay (no effect without one).
+    /// Shows `state` in the menu overlay (no effect on the overlay without
+    /// one) and applies its `show_pip` setting
+    /// ([`set_show_pip`](Self::set_show_pip), #115 KP-034) and its ball
+    /// trail settings (`[graphics.trails]`, #534 KP-237:
+    /// [`TableRenderer::set_trails`] on every slot) live: the render thread
+    /// receives every menu change this way.
     pub fn set_menu_state(&mut self, state: MenuState) {
+        self.set_show_pip(state.config().show_pip);
+        let trails = state.config().graphics.trails.to_params();
+        for s in &mut self.slots {
+            s.renderer.set_trails(trails);
+        }
         if let Some(m) = &mut self.menu {
             m.set_state(state);
+        }
+    }
+
+    /// Rebuild only the renderers when a preset changes. Keep the windows,
+    /// presenter threads, camera rig, display commands and simulation live.
+    /// Stage all replacements before switching so a failed upload keeps
+    /// the previous quality on every monitor.
+    pub(super) fn apply_quality(
+        &mut self,
+        ctx: &GpuContext,
+        visuals: &TableVisuals,
+        options: TableRenderOptions,
+        preference: Option<RenderQuality>,
+    ) {
+        let quality = preference.unwrap_or(self.adapter_quality);
+        if quality == self.quality {
+            return;
+        }
+        let _guard = lock_gpu(&self.gpu_lock);
+        let mut replacements = Vec::with_capacity(self.slots.len());
+        for s in &self.slots {
+            let mut r = match TableRenderer::with_layer_format(
+                ctx,
+                s.renderer.format(),
+                s.renderer.layer_format(),
+                s.renderer.size(),
+                visuals,
+                TableRenderOptions {
+                    quality: Some(quality),
+                    ..options
+                },
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("pin_app: could not apply {quality:?} render quality: {e}");
+                    return;
+                }
+            };
+            for (cmd, t) in self.displays.replay() {
+                r.apply_display_command(cmd, t);
+            }
+            replacements.push(r);
+        }
+        for (s, r) in self.slots.iter_mut().zip(replacements) {
+            s.renderer = r;
+        }
+        self.quality = quality;
+    }
+
+    /// Draws the picture-in-picture rectangles of displays that are shown
+    /// on the 3D backbox (`show_pip`, #115 KP-034) or not
+    /// (the default): re-filters the routes of every window at once
+    /// ([`filter_pip_routes`]). A display not on the backbox (no cabinet,
+    /// multi-monitor mode, a quad that could not be bound) keeps its PiP
+    /// either way, and a window's own display (cabinet mode) is never
+    /// dropped. A change of nothing is a no-op.
+    pub fn set_show_pip(&mut self, show: bool) {
+        if show == self.show_pip {
+            return;
+        }
+        self.show_pip = show;
+        for s in &mut self.slots {
+            s.routes = slot_routes(
+                s.window,
+                &s.planned,
+                s.planned_size,
+                s.route_size,
+                show,
+                &s.renderer,
+            );
+        }
+    }
+
+    /// Whether PiPs of displays on the backbox are drawn
+    /// ([`set_show_pip`](Self::set_show_pip)).
+    pub fn show_pip(&self) -> bool {
+        self.show_pip
+    }
+
+    /// The display routes each retained window draws, in slot order:
+    /// `(window, routes)` (#115 KP-034: the PiP filter's result).
+    pub fn slot_routes(&self) -> Vec<(usize, Vec<DisplayRoute>)> {
+        self.slots
+            .iter()
+            .map(|s| (s.window, s.routes.clone()))
+            .collect()
+    }
+
+    /// The pixel size of the first playfield slot's renderer (`None`
+    /// without a playfield slot): the aspect a camera rig is built for.
+    pub fn playfield_size(&self) -> Option<(u32, u32)> {
+        self.slots
+            .iter()
+            .find(|s| s.role == SurfaceRole::Playfield)
+            .map(|s| s.renderer.size())
+    }
+
+    /// Access the live slot for analytic GPU readbacks after presentation.
+    #[cfg(feature = "gpu-tests")]
+    pub fn playfield_renderer(&mut self) -> Option<&mut TableRenderer> {
+        self.slots
+            .iter_mut()
+            .find(|slot| slot.role == SurfaceRole::Playfield)
+            .map(|slot| &mut slot.renderer)
+    }
+
+    /// Drives the first playfield slot's camera with `rig` from now on
+    /// (issue #101): before each
+    /// playfield frame is encoded the rig's aspect follows the playfield
+    /// renderer's size, [`CameraRig::update`] gets the drawn snapshot's tick
+    /// and live balls, and [`TableRenderer::set_camera`] its camera. The
+    /// backglass and score slots are unaffected. Without a rig (the
+    /// default) the renderer keeps its own camera.
+    pub fn set_camera_rig(&mut self, mut rig: CameraRig) {
+        let size = self.playfield_size().unwrap_or((0, 0));
+        if size.0 > 0 && size.1 > 0 {
+            rig.set_aspect(size.0 as f32 / size.1 as f32);
+        }
+        self.camera = Some(Box::new(PlayfieldCamera {
+            rig,
+            size,
+            cut: true,
+            buttons: None,
+        }));
+    }
+
+    /// Connect the event thread's held-state mask to this rig.
+    pub(super) fn attach_buttons(&mut self, buttons: super::threads::CabinetButtons) {
+        if let Some(camera) = &mut self.camera {
+            camera.buttons = Some(buttons);
+        }
+    }
+
+    /// The playfield camera rig, if one was set.
+    pub fn camera_rig(&self) -> Option<&CameraRig> {
+        self.camera.as_deref().map(|c| &c.rig)
+    }
+
+    pub(super) fn set_custom_camera(&mut self, custom: super::view::CustomCameraParams) {
+        if let Some(camera) = &mut self.camera {
+            camera.cut |=
+                camera.rig.preset() == CameraPreset::Custom && camera.rig.custom() != custom;
+            camera.rig.set_custom(custom);
+        }
+    }
+
+    /// Switches the camera rig to `preset` ([`CameraRig::set_preset`]: an
+    /// eased blend; the same preset is a no-op). `false` without a rig.
+    pub fn select_camera(&mut self, preset: CameraPreset) -> bool {
+        match &mut self.camera {
+            Some(c) => {
+                c.cut |= c.rig.preset() != preset;
+                c.rig.set_preset(preset);
+                true
+            }
+            None => false,
         }
     }
 
@@ -1105,8 +1562,8 @@ impl AppSurfaces {
         self.render_with_playfield_hook(snap, &mut |_| {})
     }
 
-    /// [`render`](Self::render) with a hook for the latency trace
-    /// (REQ-LAT-003): `on_playfield` is called exactly once per playfield
+    /// [`render`](Self::render) with a hook for the latency trace: `on_playfield` is called
+    /// exactly once per playfield
     /// slot with that slot's status, before any other slot's work. For a
     /// direct playfield surface that presents, it is called with
     /// [`SurfaceStatus::Presented`] immediately after `queue.present`
@@ -1129,20 +1586,31 @@ impl AppSurfaces {
     }
 
     /// [`render_with_playfield_hook`](Self::render_with_playfield_hook)
-    /// with a late snapshot latch (#149, REQ-LAT-001): the first playfield
-    /// slot calls [`SnapshotLatch::latch`] immediately before it encodes
+    /// with a late snapshot latch (#149): the first playfield
+    /// slot calls `SnapshotLatch::latch` immediately before it encodes
     /// (for a direct surface after `get_current_texture` returned, which
     /// can block; for a presenter-thread surface after a free frame slot
     /// was taken), first waiting out the latch's minimum lag after the
-    /// previous playfield present ([`SnapshotLatch::late_wait`]; that
+    /// previous playfield present (`SnapshotLatch::late_wait`; that
     /// present is recorded here when the slot returns
     /// [`SurfaceStatus::Presented`]), and every other slot draws
-    /// [`SnapshotLatch::drawn`]. A
+    /// `SnapshotLatch::drawn`. A
     /// playfield that is skipped, hidden, occluded or busy does not latch.
     /// After the call, `latch.drawn()` is the snapshot the presented
     /// playfield frame drew (the one a latency trace row must name).
     pub fn render_latched(
         &mut self,
+        latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
+        on_playfield: &mut dyn FnMut(SurfaceStatus),
+    ) -> Vec<SurfaceStatus> {
+        self.render_latched_with_probes(None, latch, on_playfield)
+    }
+
+    /// The live engine lends the original context for captures. Wait until
+    /// the playfield has a frame, camera and late latch before using it.
+    pub(super) fn render_latched_with_probes(
+        &mut self,
+        ctx: Option<&GpuContext>,
         latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
         on_playfield: &mut dyn FnMut(SurfaceStatus),
     ) -> Vec<SurfaceStatus> {
@@ -1154,6 +1622,7 @@ impl AppSurfaces {
         if let Some(t) = &mut self.timer {
             t.collect();
             t.begin_frame();
+            t.tag_quality(self.quality);
         }
         let mut out = Vec::with_capacity(self.slots.len());
         let mut playfield_latched = false;
@@ -1161,7 +1630,14 @@ impl AppSurfaces {
             let when = slot_latch(s.role, &mut playfield_latched);
             let status = if s.role == SurfaceRole::Playfield {
                 let mut hook = PlayfieldHook::new(&mut *on_playfield);
+                // The camera rig drives the first playfield slot only.
+                let camera = if when == SlotLatch::Late {
+                    self.camera.as_deref_mut()
+                } else {
+                    None
+                };
                 let status = Self::render_slot(
+                    ctx,
                     &self.device,
                     &self.queue,
                     &self.gpu_lock,
@@ -1170,6 +1646,7 @@ impl AppSurfaces {
                     &mut *latch,
                     when,
                     self.menu.as_deref_mut(),
+                    camera,
                     &mut || hook.presented(),
                 );
                 hook.finish(status);
@@ -1179,6 +1656,7 @@ impl AppSurfaces {
                 status
             } else {
                 Self::render_slot(
+                    None,
                     &self.device,
                     &self.queue,
                     &self.gpu_lock,
@@ -1186,6 +1664,7 @@ impl AppSurfaces {
                     s,
                     &mut *latch,
                     when,
+                    None,
                     None,
                     &mut || {},
                 )
@@ -1214,6 +1693,7 @@ impl AppSurfaces {
     /// reconfigure); it is not called on any other path.
     #[allow(clippy::too_many_arguments)]
     fn render_slot(
+        ctx: Option<&GpuContext>,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         gpu_lock: &Mutex<()>,
@@ -1222,6 +1702,7 @@ impl AppSurfaces {
         latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
         when: SlotLatch,
         menu: Option<&mut MenuOverlay>,
+        camera: Option<&mut PlayfieldCamera>,
         on_present: &mut dyn FnMut(),
     ) -> SurfaceStatus {
         if !s.live() {
@@ -1231,6 +1712,7 @@ impl AppSurfaces {
             return SurfaceStatus::Hidden;
         }
         let target = FrameTarget {
+            ctx,
             role: s.role,
             window: s.window,
             routes: &s.routes,
@@ -1247,6 +1729,7 @@ impl AppSurfaces {
                 latch,
                 when,
                 menu,
+                camera,
                 on_present,
             ),
             SlotKind::Threaded(t) => {
@@ -1261,6 +1744,7 @@ impl AppSurfaces {
                     latch,
                     when,
                     menu,
+                    camera,
                 );
                 if t.dead {
                     eprintln!(
@@ -1277,22 +1761,47 @@ impl AppSurfaces {
 
 impl Drop for AppSurfaces {
     /// Closes every presenter hand-off first, so all presenter threads stop
-    /// together; each slot's `PresenterThread` then joins its thread with
-    /// the bounded `PRESENTER_JOIN_TIMEOUT` (detaching a stuck one, which
-    /// keeps its window through its guard) when the slots drop. No lock is
-    /// held while joining.
+    /// together, then joins every presenter thread (each bounded by
+    /// `PRESENTER_JOIN_TIMEOUT`, detaching a stuck one, which keeps its
+    /// window through its guard) before any slot drops
+    /// (`retire_presenters`). So a direct surface's drop (wgpu-hal runs
+    /// `vkDeviceWaitIdle` there) never overlaps a presenter thread's submit
+    /// or present (#430), as in [`into_sources`](Self::into_sources).
+    /// No lock is held while joining. After `into_sources` the slots are
+    /// already empty and this does nothing.
     fn drop(&mut self) {
-        for s in &self.slots {
-            if let SlotKind::Threaded(t) = &s.kind {
-                t.presenter.handoff().close();
-            }
-        }
+        retire_presenters(
+            self.slots.iter_mut().filter_map(|s| match &mut s.kind {
+                SlotKind::Threaded(t) => Some(&mut t.presenter),
+                SlotKind::Direct(_) => None,
+            }),
+            || RealClock::new(PRESENTER_JOIN_TIMEOUT),
+        );
+    }
+}
+
+/// Closes the hand-off of every presenter in `presenters`, then stops
+/// (joins) each one with a fresh clock from `clock`
+/// ([`PresenterThread::stop_with`]: a thread that does not stop in time is
+/// detached and keeps its window through its guard). When this returns,
+/// every presenter thread has ended or been detached, so the caller can
+/// drop surfaces without overlapping a presenter's queue use (#430).
+/// Takes no lock.
+fn retire_presenters<'a, T: 'a, C: JoinClock>(
+    presenters: impl Iterator<Item = &'a mut PresenterThread<T>>,
+    mut clock: impl FnMut() -> C,
+) {
+    let all: Vec<&'a mut PresenterThread<T>> =
+        presenters.inspect(|p| p.handoff().close()).collect();
+    for p in all {
+        let _ = p.stop_with(&mut clock());
     }
 }
 
 /// What a frame is drawn for (disjoint from the slot's renderer and kind).
 #[derive(Copy, Clone)]
 struct FrameTarget<'a> {
+    ctx: Option<&'a GpuContext>,
     role: SurfaceRole,
     window: usize,
     routes: &'a [DisplayRoute],
@@ -1306,8 +1815,10 @@ struct FrameTarget<'a> {
 /// caller's submit).
 #[allow(clippy::too_many_arguments)]
 fn encode_frame(
+    mut timer: Option<&mut GpuFrameTimer>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    gpu_lock: &Mutex<()>,
     encoder: &mut wgpu::CommandEncoder,
     frame: &wgpu::Texture,
     view: &wgpu::TextureView,
@@ -1317,6 +1828,23 @@ fn encode_frame(
     snap: &FrameStateSnapshot,
 ) {
     let playfield = target.role == SurfaceRole::Playfield;
+    if playfield {
+        // Both paths (direct and threaded) converge here after latching.
+        // Probe faces and backbox displays submit their own work. As with
+        // the main submit, serialise them with presenter configures.
+        let _g = lock_gpu(gpu_lock);
+        if let Some(ctx) = target.ctx {
+            renderer.prepare_frame_reflections(ctx, snap, &mut |cb| {
+                if let Some(t) = timer.as_deref_mut() {
+                    t.mark_probe_submit();
+                }
+                queue.submit(frame_command_buffers(timer.as_deref_mut(), cb));
+            });
+        }
+        if renderer.backbox_shows_displays() != (false, false) {
+            renderer.update_backbox_displays(snap);
+        }
+    }
     if !playfield {
         // Backglass / score window: clear, then its displays.
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1390,6 +1918,22 @@ fn paint_menu(
     }
 }
 
+/// The command buffers of one frame: `frame` between the GPU frame timer's
+/// timestamps when one is timing the frame ([`GpuFrameTimer::bracket`]).
+fn frame_command_buffers(
+    timer: Option<&mut GpuFrameTimer>,
+    frame: wgpu::CommandBuffer,
+) -> arrayvec::ArrayVec<wgpu::CommandBuffer, 3> {
+    match timer {
+        Some(t) => t.bracket(frame),
+        None => {
+            let mut one = arrayvec::ArrayVec::<wgpu::CommandBuffer, 3>::new();
+            one.push(frame);
+            one
+        }
+    }
+}
+
 /// Submits one frame command buffer, between the GPU frame timer's
 /// timestamps when one is timing the frame ([`GpuFrameTimer::bracket`]).
 fn submit_frame(
@@ -1398,20 +1942,48 @@ fn submit_frame(
     timer: Option<&mut GpuFrameTimer>,
     frame: wgpu::CommandBuffer,
 ) {
-    let cbs = match timer {
-        Some(t) => t.bracket(frame),
-        None => {
-            let mut one = arrayvec::ArrayVec::<wgpu::CommandBuffer, 3>::new();
-            one.push(frame);
-            one
-        }
-    };
+    let cbs = frame_command_buffers(timer, frame);
     let _g = lock_gpu(gpu_lock);
     queue.submit(cbs);
 }
 
-/// Once-only bookkeeping of the playfield hook for one playfield slot
-/// (REQ-LAT-003): [`presented`](Self::presented) fires the hook with
+/// Runs `submit` and then `present` as one critical section under
+/// `gpu_lock` (#430; #312): a
+/// swap-chain present uses the queue, so it must not overlap a presenter
+/// thread's submit or present, nor a `Surface::configure` or surface drop
+/// elsewhere (wgpu-hal runs `vkDeviceWaitIdle` there, which needs every
+/// queue of the device externally synchronised). The lock is released
+/// when this returns; nothing else (the present-time hook, a reconfigure,
+/// which takes the lock itself, or a swap-chain acquire) may run under it.
+fn locked_submit_then_present(gpu_lock: &Mutex<()>, submit: impl FnOnce(), present: impl FnOnce()) {
+    let _g = lock_gpu(gpu_lock);
+    submit();
+    present();
+}
+
+/// [`submit_frame`] followed by `present` (the direct surface's
+/// `queue.present`), both under `gpu_lock` as one critical section
+/// ([`locked_submit_then_present`]). The frame's timer bracket is built
+/// before the lock is taken, as in [`submit_frame`].
+fn submit_frame_then_present(
+    queue: &wgpu::Queue,
+    gpu_lock: &Mutex<()>,
+    timer: Option<&mut GpuFrameTimer>,
+    frame: wgpu::CommandBuffer,
+    present: impl FnOnce(),
+) {
+    let cbs = frame_command_buffers(timer, frame);
+    locked_submit_then_present(
+        gpu_lock,
+        || {
+            queue.submit(cbs);
+        },
+        present,
+    );
+}
+
+/// Once-only bookkeeping of the playfield hook for one playfield slot:
+/// [`presented`](Self::presented) fires the hook with
 /// [`SurfaceStatus::Presented`] at the direct surface's present;
 /// [`finish`](Self::finish) fires it with the slot's returned status only
 /// if it has not fired yet. So the hook runs exactly once per slot.
@@ -1443,8 +2015,8 @@ impl<'h> PlayfieldHook<'h> {
     }
 }
 
-/// Where the render thread reads the latest simulation snapshot
-/// (REQ-LAT-001). The app's source is the sim's triple-buffer reader
+/// Where the render thread reads the latest simulation snapshot. The app's source is the sim's
+/// triple-buffer reader
 /// (wait-free, lock-free, allocation-free: the render thread never blocks
 /// the sim thread, R4); a fixed snapshot is a source that never changes.
 pub trait SnapshotSource {
@@ -1464,7 +2036,7 @@ impl SnapshotSource for &FrameStateSnapshot {
     }
 }
 
-/// The render thread's snapshot latch (#149, REQ-LAT-001, REQ-LAT-006).
+/// The render thread's snapshot latch (#149).
 ///
 /// The render loop latches once at the top of each iteration (for the
 /// display commands, the menu and the debug view) and the table presenter
@@ -1476,7 +2048,7 @@ impl SnapshotSource for &FrameStateSnapshot {
 /// shown by the next frame once the bat has moved, instead of the frame
 /// after it. The latch only moves the read later inside the frame; the
 /// playfield still queues at most one frame ahead
-/// (`desired_maximum_frame_latency` 1, REQ-LAT-006).
+/// (`desired_maximum_frame_latency` 1).
 ///
 /// [`drawn`](Self::drawn) is the snapshot of the last latch, which is the
 /// snapshot a presented playfield frame drew; [`last_tick`](Self::last_tick)
@@ -1505,9 +2077,9 @@ pub struct SnapshotLatch<S: ?Sized> {
 }
 
 /// The app's minimum lag of the late latch after the previous playfield
-/// present (#149, REQ-LAT-001): the longest time from a press to the first
+/// present (#149): the longest time from a press to the first
 /// snapshot that shows its bat raised 1 degree that the windowed harness's
-/// check a accepts (REQ-LAT-004's one tick plus 2 ms of forwarding and
+/// check a accepts ('s one tick plus 2 ms of forwarding and
 /// wake-up, then at most 8 ticks from the applying tick to the 1 degree
 /// raise): 11 ms. A press that lands just before a present returns is then
 /// drawn by the next frame. Only the time from the previous present to the
@@ -1635,7 +2207,7 @@ fn slot_latch(role: SurfaceRole, playfield_latched: &mut bool) -> SlotLatch {
 }
 
 /// Presents, then calls `on_present`, then (on a suboptimal surface)
-/// reconfigures: the present-time hook (REQ-LAT-003) is never delayed by a
+/// reconfigures: the present-time hook is never delayed by a
 /// reconfigure, which can block.
 fn present_then_reconfigure(
     present: impl FnOnce(),
@@ -1652,19 +2224,22 @@ fn present_then_reconfigure(
 
 /// Acquires, draws and presents a direct surface; `on_present` is called
 /// immediately after the present returned, before a suboptimal surface is
-/// reconfigured ([`present_then_reconfigure`]).
+/// reconfigured ([`present_then_reconfigure`]). The frame's submit and the
+/// present hold the gpu_lock together ([`submit_frame_then_present`], #430); the acquire, the hook
+/// and a reconfigure run outside it.
 #[allow(clippy::too_many_arguments)]
 fn render_direct(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
-    timer: Option<&mut GpuFrameTimer>,
+    mut timer: Option<&mut GpuFrameTimer>,
     d: &mut Direct,
     renderer: &mut TableRenderer,
     target: FrameTarget<'_>,
     latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
+    camera: Option<&mut PlayfieldCamera>,
     on_present: &mut dyn FnMut(),
 ) -> SurfaceStatus {
     if d.needs_configure {
@@ -1686,6 +2261,9 @@ fn render_direct(
     // The late latch (#149): the acquire has returned, so the newest
     // snapshot is read just before the frame is encoded.
     let snap = when.snapshot(latch);
+    if let Some(c) = camera {
+        c.drive(renderer, snap);
+    }
     let view = frame
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1693,8 +2271,10 @@ fn render_direct(
         label: Some("table frame"),
     });
     encode_frame(
+        timer.as_deref_mut(),
         device,
         queue,
+        gpu_lock,
         &mut encoder,
         &frame.texture,
         &view,
@@ -1711,9 +2291,12 @@ fn render_direct(
         d.layers.target(),
         menu,
     );
-    submit_frame(queue, gpu_lock, timer, encoder.finish());
+    // The submit and the present run under the gpu_lock together (#430); the hook and a
+    // reconfigure (which takes the lock itself) run
+    // after it is released.
+    let cb = encoder.finish();
     present_then_reconfigure(
-        || queue.present(frame),
+        || submit_frame_then_present(queue, gpu_lock, timer, cb, || queue.present(frame)),
         on_present,
         suboptimal,
         || d.needs_configure = !configure_surface(device, &d.surface, &d.config, gpu_lock),
@@ -1731,13 +2314,14 @@ fn render_threaded(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
-    timer: Option<&mut GpuFrameTimer>,
+    mut timer: Option<&mut GpuFrameTimer>,
     t: &mut Threaded,
     renderer: &mut TableRenderer,
     target: FrameTarget<'_>,
     latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
+    camera: Option<&mut PlayfieldCamera>,
 ) -> SurfaceStatus {
     let handoff = t.presenter.handoff();
     let mut frame = match handoff.try_take_free() {
@@ -1758,13 +2342,18 @@ fn render_threaded(
         return SurfaceStatus::Skipped;
     };
     let snap = when.snapshot(latch);
+    if let Some(c) = camera {
+        c.drive(renderer, snap);
+    }
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("presenter-thread frame"),
     });
     encode_frame(
+        timer.as_deref_mut(),
         device,
         queue,
+        gpu_lock,
         &mut encoder,
         tex,
         &view,
@@ -1832,10 +2421,27 @@ mod tests {
         })
     }
 
-    /// REQ-LAT-003: the present-time hook runs after the present and
+    /// The present-time hook runs after the present and
     /// before a suboptimal surface's reconfigure.
     #[test]
-    fn req_lat_003_hook_runs_after_present_before_reconfigure() {
+    fn display_rebuild_preserves_author_tick_after_skipped_frames() {
+        let mut memory = DisplayMemory::default();
+        let cmd = DisplayCommand::SceneAt {
+            id: pin_core::SceneId(7),
+            tick: 23,
+        };
+        memory.record(cmd, 200);
+        assert_eq!(memory.replay().collect::<Vec<_>>(), [(cmd, 23)]);
+        let restart = DisplayCommand::SceneAt {
+            id: pin_core::SceneId(7),
+            tick: 234,
+        };
+        memory.record(restart, 285);
+        assert_eq!(memory.replay().collect::<Vec<_>>(), [(restart, 234)]);
+    }
+
+    #[test]
+    fn hook_runs_after_present_before_reconfigure() {
         for (suboptimal, want) in [
             (true, &["present", "hook", "reconfigure"][..]),
             (false, &["present", "hook"][..]),
@@ -1851,11 +2457,11 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-003: the playfield hook fires exactly once per slot: at the
+    /// The playfield hook fires exactly once per slot: at the
     /// present for a presented direct slot (not again after the slot
     /// returned), otherwise once with the returned status.
     #[test]
-    fn req_lat_003_playfield_hook_fires_once_per_slot() {
+    fn playfield_hook_fires_once_per_slot() {
         let mut calls = Vec::new();
         {
             let mut rec = |st: SurfaceStatus| calls.push(st);
@@ -2155,7 +2761,7 @@ mod tests {
                     assert_eq!(lt, LayerTarget::for_target(f, d, u), "{ctx}");
                     assert_eq!(lt.target_format(), f, "{ctx}");
                     assert_eq!(usage, U::RENDER_ATTACHMENT | lt.extra_usages(), "{ctx}");
-                    if f.is_srgb() {
+                    if f.has_srgb_suffix() {
                         let want = if d.contains(D::SURFACE_VIEW_FORMATS) {
                             LayerTarget::TwinView { target: f, twin }
                         } else if u.contains(COPY) {
@@ -2166,7 +2772,7 @@ mod tests {
                         };
                         if want != LayerTarget::Direct(f) {
                             assert_eq!(lt.layer_format(), twin, "{ctx}");
-                            assert!(!lt.layer_format().is_srgb(), "{ctx}");
+                            assert!(!lt.layer_format().has_srgb_suffix(), "{ctx}");
                         }
                         assert_eq!(lt, want, "{ctx}");
                         match want {
@@ -2212,7 +2818,7 @@ mod tests {
         for formats in FORMAT_SETS {
             if let Some(f) = pick_format(formats) {
                 let o = offscreen_format(f);
-                assert!(!o.is_srgb(), "{f:?}");
+                assert!(!o.has_srgb_suffix(), "{f:?}");
                 assert_eq!(o.remove_srgb_suffix(), f.remove_srgb_suffix());
             }
         }
@@ -2235,10 +2841,10 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-006: the playfield slot config has frame latency 1, the
+    /// The playfield slot config has frame latency 1, the
     /// secondary slots 2, and nothing else depends on the role.
     #[test]
-    fn req_lat_006_slot_surface_config_frame_latency() {
+    fn slot_surface_config_frame_latency() {
         let mk = |role| {
             slot_surface_config(
                 role,
@@ -2263,9 +2869,9 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-006: a CPU adapter yields lean options and one warning.
+    /// A CPU adapter yields lean options and one warning.
     #[test]
-    fn req_lat_006_cpu_adapter_starts_lean_with_one_warning() {
+    fn cpu_adapter_starts_lean_with_one_warning() {
         let mut input = TableRenderOptions {
             debug_overlay: true,
             profiler_hud: true,
@@ -2277,15 +2883,16 @@ mod tests {
         let out =
             render_options_for_adapter(&test_info(wgpu::DeviceType::Cpu), input, &mut |_| n += 1);
         assert_eq!(n, 1);
+        assert_eq!(out.quality, Some(RenderQuality::Low));
         assert_eq!(out.post.aa, pin_render::post::AaMode::Off);
         assert!(!out.post.bloom.enabled && !out.post.motion_blur.enabled);
         assert!(out.debug_overlay && out.profiler_hud);
         assert_eq!(out.post.exposure, input.post.exposure);
     }
 
-    /// REQ-LAT-006: a non-CPU adapter leaves the options as they were.
+    /// A non-CPU adapter leaves the options as they were.
     #[test]
-    fn req_lat_006_other_adapters_keep_options() {
+    fn other_adapters_keep_options() {
         let mut input = TableRenderOptions::default();
         input.post.bloom.enabled = true;
         for t in [
@@ -2333,7 +2940,28 @@ mod tests {
 
     use pin_core::SceneId;
 
-    /// SPEC §4 Subphase 6.0 / #133: replaying the memory reproduces the
+    #[test]
+    fn kp179_display_memory_restores_latest_values_before_scene() {
+        let write = |key, value| DisplayCommand::Persist {
+            key: pin_core::PersistKey(key),
+            value,
+        };
+        let scene = DisplayCommand::Scene(pin_core::SceneId(4));
+        let mut memory = DisplayMemory::default();
+        memory.record(write(64, -1), 0);
+        assert!(memory.is_empty());
+        memory.record(write(63, 33), 1);
+        assert!(!memory.is_empty());
+        memory.record(scene, 2);
+        memory.record(write(0, 4500), 3);
+        memory.record(write(63, -32), 4);
+        assert_eq!(
+            memory.replay().collect::<Vec<_>>(),
+            [(write(0, 4500), 3), (write(63, -32), 4), (scene, 2)]
+        );
+    }
+
+    /// #133: replaying the memory reproduces the
     /// last scene (with its start time) and each player's latest score;
     /// players beyond `MAX_PLAYERS` are ignored, as a renderer ignores
     /// them.
@@ -2417,6 +3045,7 @@ mod tests {
             sources: Vec::new(),
             unrecovered: Vec::new(),
             state: CarriedState::default(),
+            presenter_presented: [0; 3],
         };
         assert_eq!(r.unrecovered_note(), None);
         r.handle_window_event(&ev(1, WindowEventKind::Minimized));
@@ -2470,12 +3099,12 @@ mod tests {
         }
     }
 
-    /// REQ-LAT-001 (#149): the sim publishes tick 16 between the early
+    /// #149: the sim publishes tick 16 between the early
     /// latch (tick 10, top of the iteration) and the playfield's late latch
     /// (after its acquire): the frame draws tick 16, and `drawn` and
     /// `last_tick` name it (the snapshot the trace row records).
     #[test]
-    fn req_lat_001_late_latch_draws_the_later_snapshot() {
+    fn late_latch_draws_the_later_snapshot() {
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[10, 16]));
         assert_eq!(latch.last_tick(), 0);
         assert_eq!(latch.drawn().tick, 0);
@@ -2488,11 +3117,11 @@ mod tests {
         assert_eq!(dynl.take_non_monotonic(), 0);
     }
 
-    /// REQ-LAT-001: a slot that draws the latched snapshot does not read
+    /// A slot that draws the latched snapshot does not read
     /// the source again, so the slots after the playfield draw the
     /// playfield's snapshot.
     #[test]
-    fn req_lat_001_latched_slot_does_not_reread() {
+    fn latched_slot_does_not_reread() {
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[3, 7, 11]));
         latch.latch();
         let dynl: &mut SnapshotLatch<dyn SnapshotSource> = &mut latch;
@@ -2502,11 +3131,11 @@ mod tests {
         assert_eq!(latch.source.reads, 2);
     }
 
-    /// REQ-LAT-001: a late latch whose tick is below the previous latch's
+    /// A late latch whose tick is below the previous latch's
     /// is still counted as non-monotonic (once; the count resets when
     /// taken), and `last_tick` follows the snapshot actually drawn.
     #[test]
-    fn req_lat_001_late_latch_counts_a_non_monotonic_read() {
+    fn late_latch_counts_a_non_monotonic_read() {
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[20, 18, 25]));
         latch.latch();
         let dynl: &mut SnapshotLatch<dyn SnapshotSource> = &mut latch;
@@ -2518,11 +3147,11 @@ mod tests {
         assert_eq!(dynl.take_non_monotonic(), 0);
     }
 
-    /// REQ-LAT-001: only the first playfield slot of a frame latches late;
+    /// Only the first playfield slot of a frame latches late;
     /// a backglass drawn before it and every slot after it draw the
     /// latched snapshot.
     #[test]
-    fn req_lat_001_only_the_first_playfield_slot_latches_late() {
+    fn only_the_first_playfield_slot_latches_late() {
         let mut latched = false;
         let kinds: Vec<SlotLatch> = [
             SurfaceRole::Backglass,
@@ -2550,13 +3179,13 @@ mod tests {
         assert!(!none);
     }
 
-    /// REQ-LAT-001, REQ-LAT-006: the app's source is the sim's triple
+    /// The app's source is the sim's triple
     /// buffer (wait-free; the render thread never blocks the sim): a value
     /// published after the early latch is what the late latch draws, with
     /// no frame of queueing added (the latch only moves the read inside
     /// the frame; the playfield keeps `desired_maximum_frame_latency` 1).
     #[test]
-    fn req_lat_006_late_latch_reads_the_triple_buffer_without_a_queued_frame() {
+    fn late_latch_reads_the_triple_buffer_without_a_queued_frame() {
         let (mut writer, reader) = pin_core::TripleBuffer::new(FrameStateSnapshot::default());
         let mut latch = SnapshotLatch::new(reader);
         let mut s = FrameStateSnapshot {
@@ -2573,11 +3202,11 @@ mod tests {
         assert_eq!(frame_latency_for(SurfaceRole::Playfield), 1);
     }
 
-    /// REQ-LAT-001: a fixed snapshot is a source (the
+    /// A fixed snapshot is a source (the
     /// [`AppSurfaces::render_with_playfield_hook`] path): latching it
     /// draws that snapshot.
     #[test]
-    fn req_lat_001_fixed_snapshot_source() {
+    fn fixed_snapshot_source() {
         let s = FrameStateSnapshot {
             tick: 42,
             ..Default::default()
@@ -2588,13 +3217,13 @@ mod tests {
         assert_eq!(dynl.last_tick(), 42);
     }
 
-    /// REQ-LAT-001 (#149): the late latch waits out the minimum lag after
+    /// #149: the late latch waits out the minimum lag after
     /// the previous playfield present and no more: the full lag right
     /// after the present, the rest part-way, nothing once it has passed,
     /// before the first present, or without a minimum lag (constructed
     /// instants; nothing sleeps).
     #[test]
-    fn req_lat_001_late_wait_tops_up_the_minimum_lag() {
+    fn late_wait_tops_up_the_minimum_lag() {
         let ms = Duration::from_millis;
         let t0 = Instant::now();
         let mut latch = SnapshotLatch::new(AdvancingSource::new(&[1])).with_min_lag(ms(11));
@@ -2609,16 +3238,525 @@ mod tests {
         assert_eq!(none.late_wait(t0), Duration::ZERO);
     }
 
-    /// REQ-LAT-001: the app's minimum lag covers check a's longest
+    /// The app's minimum lag covers check a's longest
     /// press-to-raise time (one tick + 2 ms forwarding, then 8 ticks to
     /// the 1 degree raise) and stays well inside two 60 Hz refresh
     /// intervals.
     #[test]
-    fn req_lat_001_app_minimum_lag_covers_the_press_to_raise_bound() {
+    fn app_minimum_lag_covers_the_press_to_raise_bound() {
         assert_eq!(
             LATE_LATCH_MIN_LAG,
             Duration::from_millis(1 + 2) + Duration::from_millis(8)
         );
         assert!(LATE_LATCH_MIN_LAG < Duration::from_micros(33_333));
+    }
+
+    /// Hand-back of presenter-thread surfaces (#232), GPU-free: the same
+    /// spawn / stop helpers `AppSurfaces` uses, with a probe standing in
+    /// for the `wgpu::Surface` (R5).
+    mod handback {
+        use super::super::{spawn_handing_back, stop_and_take};
+        use crate::orchestrator::handoff::{HANDOFF_SLOTS, Handoff, JoinClock, Outcome, TakeFree};
+        use crate::orchestrator::presenter::HandBack;
+        use pin_render::gpu::WindowGuard;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::mpsc::channel;
+
+        /// The window: its `Drop` (the last guard going) "destroys" it.
+        struct Window(Arc<AtomicBool>);
+
+        impl Drop for Window {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        /// The surface stand-in: counts its drops, and drops with the
+        /// window already destroyed.
+        struct Probe {
+            destroyed: Arc<AtomicBool>,
+            drops: Arc<AtomicU32>,
+            late: Arc<AtomicU32>,
+        }
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.drops.fetch_add(1, Ordering::SeqCst);
+                if self.destroyed.load(Ordering::SeqCst) {
+                    self.late.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        struct Rig {
+            destroyed: Arc<AtomicBool>,
+            drops: Arc<AtomicU32>,
+            late: Arc<AtomicU32>,
+            guard: WindowGuard,
+        }
+
+        impl Rig {
+            fn new() -> Rig {
+                let destroyed = Arc::new(AtomicBool::new(false));
+                Rig {
+                    guard: WindowGuard::new(Window(Arc::clone(&destroyed))),
+                    destroyed,
+                    drops: Arc::new(AtomicU32::new(0)),
+                    late: Arc::new(AtomicU32::new(0)),
+                }
+            }
+
+            fn probe(&self) -> Probe {
+                Probe {
+                    destroyed: Arc::clone(&self.destroyed),
+                    drops: Arc::clone(&self.drops),
+                    late: Arc::clone(&self.late),
+                }
+            }
+
+            fn handoff() -> Arc<Handoff<u32>> {
+                Arc::new(Handoff::new(HANDOFF_SLOTS, (8, 8)))
+            }
+        }
+
+        /// Posts one frame for the presenter to take.
+        fn post_one(h: &Handoff<u32>) {
+            match h.try_take_free() {
+                TakeFree::Frame(mut f) => {
+                    f.set_payload(1, (8, 8));
+                    assert!(h.post(f));
+                }
+                _ => panic!("a free slot"),
+            }
+        }
+
+        /// A clock that never expires, yielding between polls: for stops
+        /// whose body is certain to end (a normal stop, a panic), so the
+        /// join cannot time out and detach the thread however loaded the
+        /// machine is (R6: no wall clock; the body ending is the bound).
+        struct Patient;
+
+        impl JoinClock for Patient {
+            fn expired(&mut self) -> bool {
+                false
+            }
+
+            fn wait(&mut self) {
+                std::thread::yield_now();
+            }
+        }
+
+        /// A clock that expires after `0` waits, yielding between polls.
+        struct Ticks(u32);
+
+        impl JoinClock for Ticks {
+            fn expired(&mut self) -> bool {
+                self.0 == 0
+            }
+
+            fn wait(&mut self) {
+                self.0 -= 1;
+                std::thread::yield_now();
+            }
+        }
+
+        /// D.1 / (#232 deliverable 1): a presenter
+        /// thread stopped normally (hand-off closed) hands its surface
+        /// back; it is dropped exactly once, before the window guard
+        /// (paired with the slot's guard clone, as in a `SurfaceSource`),
+        /// and the guard count returns to 1.
+        #[test]
+        fn a_stopped_presenter_hands_its_surface_back_before_the_guard() {
+            let rig = Rig::new();
+            let probe = rig.probe();
+            let keep_alive = rig.guard.clone();
+            let (mut presenter, handback) = spawn_handing_back(
+                "test-handback",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |h| {
+                    while let Some(f) = h.wait_take() {
+                        h.release(f, Outcome::Presented);
+                    }
+                    probe
+                },
+            )
+            .expect("spawn");
+            post_one(presenter.handoff());
+            let back = stop_and_take(&mut presenter, &handback, &mut Patient)
+                .expect("a joined presenter hands its surface back");
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 0, "not dropped yet");
+            assert!(handback.take().is_none(), "taken once");
+            drop(presenter);
+            drop(handback);
+            // The thread's guard clone is gone; the slot's and the rig's
+            // remain.
+            assert_eq!(rig.guard.strong_count(), 2);
+            // A recovered source: the surface first, then its guard.
+            drop((back, keep_alive));
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 1);
+            assert_eq!(rig.guard.strong_count(), 1);
+            let Rig {
+                guard,
+                destroyed,
+                late,
+                ..
+            } = rig;
+            drop(guard);
+            assert!(destroyed.load(Ordering::SeqCst));
+            assert_eq!(
+                late.load(Ordering::SeqCst),
+                0,
+                "surface outlived the window"
+            );
+        }
+
+        /// #232 deliverable 1: a presenter thread that panics hands nothing
+        /// back (the window is reported unrecovered); its surface is
+        /// dropped while unwinding, with the window still guarded, and
+        /// only the slot's guard clone is left.
+        #[test]
+        fn a_panicking_presenter_hands_nothing_back_and_drops_its_surface_first() {
+            let rig = Rig::new();
+            let probe = rig.probe();
+            // Only the thread holds a guard besides the rig: the window is
+            // "destroyed" as soon as the thread drops it.
+            let (mut presenter, handback) = spawn_handing_back(
+                "test-handback-panic",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |h| {
+                    let _surface = probe;
+                    let _f = h.wait_take();
+                    panic!("presenter body panicked (expected by the test)");
+                },
+            )
+            .expect("spawn");
+            post_one(presenter.handoff());
+            let Rig {
+                guard,
+                destroyed,
+                drops,
+                late,
+            } = rig;
+            // Drop the rig's guard: the thread's clone is the last one.
+            drop(guard);
+            let back = stop_and_take(&mut presenter, &handback, &mut Patient);
+            assert!(back.is_none(), "a panicked presenter hands nothing back");
+            assert!(presenter.handoff().is_closed());
+            assert_eq!(drops.load(Ordering::SeqCst), 1, "dropped while unwinding");
+            assert_eq!(late.load(Ordering::SeqCst), 0, "dropped before the guard");
+            assert!(
+                destroyed.load(Ordering::SeqCst),
+                "the thread's guard went last"
+            );
+        }
+
+        /// #232 deliverable 1: a presenter that does not stop in time is
+        /// detached and hands nothing back; when it ends later, after the
+        /// render side dropped its slot and guard clone, it drops its
+        /// surface on its own thread before its guard.
+        #[test]
+        fn a_detached_presenter_drops_its_late_surface_before_its_guard() {
+            let rig = Rig::new();
+            let probe = rig.probe();
+            let (release_tx, release_rx) = channel::<()>();
+            let (blocked_tx, blocked_rx) = channel::<()>();
+            let (mut presenter, handback) = spawn_handing_back(
+                "test-handback-stuck",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |_| {
+                    // Stands in for a Fifo acquire that never returns.
+                    blocked_tx.send(()).unwrap();
+                    let _ = release_rx.recv();
+                    probe
+                },
+            )
+            .expect("spawn");
+            blocked_rx.recv().unwrap();
+            assert!(stop_and_take(&mut presenter, &handback, &mut Ticks(5)).is_none());
+            drop(presenter);
+            drop(handback);
+            let Rig {
+                guard,
+                destroyed,
+                drops,
+                late,
+            } = rig;
+            assert_eq!(
+                guard.strong_count(),
+                2,
+                "the detached thread keeps its guard"
+            );
+            drop(guard);
+            assert!(!destroyed.load(Ordering::SeqCst));
+            release_tx.send(()).unwrap();
+            for _ in 0..1_000_000 {
+                if destroyed.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(destroyed.load(Ordering::SeqCst), "the thread ended");
+            assert_eq!(drops.load(Ordering::SeqCst), 1);
+            assert_eq!(late.load(Ordering::SeqCst), 0, "dropped before the guard");
+        }
+
+        /// The hand-back slot: empty until put, taken once; a value never
+        /// taken is dropped with the last clone.
+        #[test]
+        fn handback_slot_takes_once_and_drops_untaken_values() {
+            let rig = Rig::new();
+            let a = HandBack::new();
+            let b = a.clone();
+            assert!(a.take().is_none());
+            b.put(rig.probe());
+            assert!(a.take().is_some());
+            assert!(a.take().is_none());
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 1);
+            b.put(rig.probe());
+            drop(b);
+            assert_eq!(
+                rig.drops.load(Ordering::SeqCst),
+                1,
+                "a clone still holds it"
+            );
+            drop(a);
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 2);
+        }
+
+        /// #430: the
+        /// `AppSurfaces` drop retires every presenter before any surface
+        /// drops. `retire_presenters` closes every hand-off before it joins
+        /// the first thread (presenter A only ends once B's hand-off is
+        /// closed, so joining A first with B still open would time out and
+        /// detach A), and when it returns every thread has ended and handed
+        /// its surface back, with the window guards back to the rig's own.
+        #[test]
+        fn retire_presenters_closes_all_then_joins_all_before_surfaces_drop() {
+            use super::super::retire_presenters;
+            let rig = Rig::new();
+            let handoff_b = Rig::handoff();
+            let b_seen = Arc::clone(&handoff_b);
+            let probe_a = rig.probe();
+            let (mut a, back_a) = spawn_handing_back(
+                "test-retire-a",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |h| {
+                    while let Some(f) = h.wait_take() {
+                        h.release(f, Outcome::Presented);
+                    }
+                    // Ends only after B's hand-off was closed too.
+                    while !b_seen.is_closed() {
+                        std::thread::yield_now();
+                    }
+                    probe_a
+                },
+            )
+            .expect("spawn a");
+            let probe_b = rig.probe();
+            let (mut b, back_b) =
+                spawn_handing_back("test-retire-b", rig.guard.clone(), handoff_b, move |h| {
+                    while let Some(f) = h.wait_take() {
+                        h.release(f, Outcome::Presented);
+                    }
+                    probe_b
+                })
+                .expect("spawn b");
+            post_one(a.handoff());
+            post_one(b.handoff());
+            // A generous tick budget per join (yields, no wall clock, R6):
+            // A's body ends as soon as B's hand-off is closed.
+            retire_presenters([&mut a, &mut b].into_iter(), || Ticks(10_000_000));
+            let (sa, sb) = (back_a.take(), back_b.take());
+            assert!(sa.is_some(), "A joined (not detached) and handed back");
+            assert!(sb.is_some(), "B joined and handed back");
+            assert_eq!(
+                rig.drops.load(Ordering::SeqCst),
+                0,
+                "no surface dropped yet"
+            );
+            // Both threads are gone: only the rig's guard is left.
+            assert_eq!(rig.guard.strong_count(), 1);
+            // The slots drop afterwards (stopping again is a no-op).
+            drop((a, b, back_a, back_b));
+            drop((sa, sb));
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 2);
+            assert_eq!(rig.late.load(Ordering::SeqCst), 0);
+        }
+
+        /// #430: the join stays
+        /// bounded: a presenter stuck in a swap-chain acquire is detached
+        /// when its clock expires, keeps its window guard and drops its
+        /// surface itself, before that guard, once it ends; the other
+        /// presenter is still joined.
+        #[test]
+        fn retire_presenters_detaches_a_stuck_thread_and_joins_the_rest() {
+            use super::super::retire_presenters;
+            let rig = Rig::new();
+            let (release_tx, release_rx) = channel::<()>();
+            let (blocked_tx, blocked_rx) = channel::<()>();
+            let probe = rig.probe();
+            let (mut stuck, back_stuck) = spawn_handing_back(
+                "test-retire-stuck",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |_| {
+                    blocked_tx.send(()).unwrap();
+                    let _ = release_rx.recv();
+                    probe
+                },
+            )
+            .expect("spawn stuck");
+            let probe = rig.probe();
+            let (mut fine, back_fine) = spawn_handing_back(
+                "test-retire-fine",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |h| {
+                    while let Some(f) = h.wait_take() {
+                        h.release(f, Outcome::Presented);
+                    }
+                    probe
+                },
+            )
+            .expect("spawn fine");
+            blocked_rx.recv().unwrap();
+            let mut budgets = [5u32, 10_000_000].into_iter();
+            retire_presenters([&mut stuck, &mut fine].into_iter(), || {
+                Ticks(budgets.next().expect("one clock per presenter"))
+            });
+            assert!(budgets.next().is_none(), "one clock per presenter");
+            assert!(stuck.handoff().is_closed() && fine.handoff().is_closed());
+            assert!(back_stuck.take().is_none(), "detached: nothing handed back");
+            let fine_surface = back_fine.take().expect("joined and handed back");
+            drop(fine_surface);
+            drop((stuck, fine, back_stuck, back_fine));
+            let Rig {
+                guard,
+                destroyed,
+                drops,
+                late,
+            } = rig;
+            assert_eq!(
+                guard.strong_count(),
+                2,
+                "the detached thread keeps its guard"
+            );
+            drop(guard);
+            assert!(!destroyed.load(Ordering::SeqCst));
+            release_tx.send(()).unwrap();
+            for _ in 0..1_000_000 {
+                if destroyed.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(destroyed.load(Ordering::SeqCst), "the thread ended");
+            assert_eq!(drops.load(Ordering::SeqCst), 2);
+            assert_eq!(late.load(Ordering::SeqCst), 0, "dropped before the guard");
+        }
+    }
+
+    /// Subphase 6.0 deliverable 1
+    /// (#313): the per-window present arrays index Playfield 0, Backglass
+    /// 1, Score 2, and only a direct surface's `Presented` counts for the
+    /// render thread; a presenter-thread hand-off (`None`) and every other
+    /// status count nothing; extra statuses or slots are ignored.
+    #[test]
+    fn direct_presents_count_per_role_and_skip_handoffs() {
+        use SurfaceStatus as S;
+        assert_eq!(role_index(SurfaceRole::Playfield), 0);
+        assert_eq!(role_index(SurfaceRole::Backglass), 1);
+        assert_eq!(role_index(SurfaceRole::Score), 2);
+        let slots = [
+            Some(SurfaceRole::Playfield),
+            None,
+            Some(SurfaceRole::Score),
+            Some(SurfaceRole::Score),
+        ];
+        assert_eq!(
+            count_direct_presents(
+                slots.iter().copied(),
+                &[S::Presented, S::Presented, S::Presented, S::Presented]
+            ),
+            [1, 0, 2]
+        );
+        assert_eq!(
+            count_direct_presents(
+                slots.iter().copied(),
+                &[S::Occluded, S::Presented, S::Hidden, S::Busy]
+            ),
+            [0, 0, 0]
+        );
+        // Fewer statuses than slots (and the reverse) never panic.
+        assert_eq!(
+            count_direct_presents(slots.iter().copied(), &[S::Presented]),
+            [1, 0, 0]
+        );
+        assert_eq!(
+            count_direct_presents(
+                [Some(SurfaceRole::Backglass)].into_iter(),
+                &[S::Presented, S::Presented]
+            ),
+            [0, 1, 0]
+        );
+    }
+
+    /// #430: the direct
+    /// surface's submit and present run as one critical section under the
+    /// gpu_lock, submit first; the lock is free afterwards. Composed with
+    /// `present_then_reconfigure` as `render_direct` does, the present-time
+    /// hook and the reconfigure (which takes the lock itself) run with the
+    /// lock released, so neither waits on nor deadlocks with it.
+    #[test]
+    fn direct_submit_and_present_hold_the_gpu_lock_together() {
+        use std::cell::RefCell;
+        let gpu_lock = Mutex::new(());
+        let order = RefCell::new(Vec::new());
+        let held = |m: &Mutex<()>| matches!(m.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+        locked_submit_then_present(
+            &gpu_lock,
+            || {
+                assert!(held(&gpu_lock), "submit under the lock");
+                order.borrow_mut().push("submit");
+            },
+            || {
+                assert!(held(&gpu_lock), "present under the lock");
+                order.borrow_mut().push("present");
+            },
+        );
+        assert_eq!(*order.borrow(), ["submit", "present"]);
+        assert!(gpu_lock.try_lock().is_ok(), "released afterwards");
+
+        order.borrow_mut().clear();
+        let mut on_present = || {
+            assert!(!held(&gpu_lock), "the hook runs unlocked");
+            order.borrow_mut().push("hook");
+        };
+        present_then_reconfigure(
+            || {
+                locked_submit_then_present(
+                    &gpu_lock,
+                    || order.borrow_mut().push("submit"),
+                    || order.borrow_mut().push("present"),
+                )
+            },
+            &mut on_present,
+            true,
+            || {
+                // As `configure_surface`: takes the lock itself.
+                let _g = lock_gpu(&gpu_lock);
+                order.borrow_mut().push("reconfigure");
+            },
+        );
+        assert_eq!(
+            *order.borrow(),
+            ["submit", "present", "hook", "reconfigure"]
+        );
+        assert!(gpu_lock.try_lock().is_ok());
     }
 }

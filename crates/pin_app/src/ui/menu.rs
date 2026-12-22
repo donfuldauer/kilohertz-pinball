@@ -25,17 +25,21 @@
 //!   on the next menu input, or when a new request starts.
 //!
 //! A second request while `LoadRequested` or `Loading` is **refused**
-//! ([`LoadRefusal::Busy`]), not queued (DECISIONS.md "4.4 — Menu UI
-//! decisions"): a queued switch would fire after the player has already seen
+//! ([`LoadRefusal::Busy`]), not queued: a queued switch would fire after the player has already
+//! seen
 //! the first table start, and a refusal is visible in the menu at once.
 
+use super::config::overrides;
 use super::config::{
-    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX,
-    MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB, MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner,
-    ScoreDisplayKind, StagingMode,
+    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
+    MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
+    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, TRAIL_LENGTH_MAX_MS,
+    TRAIL_LENGTH_MIN_MS, TrailsColor, is_override_table_id,
 };
 use super::live::InputMonitor;
+use super::panels;
 use super::scan::TableEntry;
+use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
 use std::path::{Path, PathBuf};
@@ -44,7 +48,8 @@ use std::path::{Path, PathBuf};
 pub const MENU_TOGGLE_SCANCODE: u32 = 41;
 
 /// Gamepad button that toggles the menu: the controller's Guide / home
-/// button (`Start` and `Back` are cabinet inputs in the built-in profiles).
+/// button (`Start` is a cabinet input in the built-in profiles and `Back`
+/// is the Pause host action, KP-223).
 pub const MENU_TOGGLE_BUTTON: GamepadButton = GamepadButton::Guide;
 
 /// Whether a key press with this SDL scancode toggles the menu.
@@ -57,7 +62,29 @@ pub fn is_menu_toggle_button(button: GamepadButton) -> bool {
     button == MENU_TOGGLE_BUTTON
 }
 
-/// The three menu panels.
+/// SDL scancode of `R` (`SDL_SCANCODE_R`), which asks for a table rescan
+/// ([`MenuInput::Rescan`]) while the menu is open (#246). No shipped input profile binds it
+/// and it is not a camera key.
+pub const MENU_RESCAN_SCANCODE: u32 = 21;
+
+/// Gamepad button that asks for a table rescan ([`MenuInput::Rescan`])
+/// while the menu is open: D-pad down, which is not a camera button (uses
+/// D-pad left/right). While the menu is closed it is the gamepad tilt
+/// (KP-223, `platform::keymap::TILT_BUTTON`).
+pub const MENU_RESCAN_BUTTON: GamepadButton = GamepadButton::DpadDown;
+
+/// Whether a key press with this SDL scancode asks for a rescan while the
+/// menu is open.
+pub fn is_menu_rescan_key(scancode: u32) -> bool {
+    scancode == MENU_RESCAN_SCANCODE
+}
+
+/// Whether this gamepad button asks for a rescan while the menu is open.
+pub fn is_menu_rescan_button(button: GamepadButton) -> bool {
+    button == MENU_RESCAN_BUTTON
+}
+
+/// The shown menu panels (tabs).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Panel {
     /// Table browser.
@@ -67,11 +94,24 @@ pub enum Panel {
     Display,
     /// Input setup.
     Input,
+    /// Game modes and player options (KP-223: the pause settings).
+    Game,
+    /// Graphics options (#534 KP-237: the ball trails).
+    Graphics,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 3] = [Panel::Tables, Panel::Display, Panel::Input];
+    pub const ALL: [Panel; 5] = [
+        Panel::Tables,
+        Panel::Display,
+        Panel::Input,
+        Panel::Game,
+        Panel::Graphics,
+    ];
+
+    /// Number of panels.
+    pub const COUNT: usize = Panel::ALL.len();
 
     /// Tab label.
     pub const fn label(self) -> &'static str {
@@ -79,6 +119,8 @@ impl Panel {
             Panel::Tables => "Tables",
             Panel::Display => "Display",
             Panel::Input => "Input",
+            Panel::Game => "Game",
+            Panel::Graphics => "Graphics",
         }
     }
 
@@ -87,17 +129,19 @@ impl Panel {
             Panel::Tables => 0,
             Panel::Display => 1,
             Panel::Input => 2,
+            Panel::Game => 3,
+            Panel::Graphics => 4,
         }
     }
 
     /// The next panel (wraps).
     pub const fn next(self) -> Panel {
-        Panel::ALL[(self.index() + 1) % 3]
+        Panel::ALL[(self.index() + 1) % Panel::COUNT]
     }
 
     /// The previous panel (wraps).
     pub const fn prev(self) -> Panel {
-        Panel::ALL[(self.index() + 2) % 3]
+        Panel::ALL[(self.index() + Panel::COUNT - 1) % Panel::COUNT]
     }
 }
 
@@ -112,6 +156,11 @@ pub enum SettingRow {
     BackglassDisplay,
     /// [`AppConfig::score_display_monitor`].
     ScoreDisplayMonitor,
+    /// [`AppConfig::show_pip`]: "Picture-in-picture" on/off (#115 KP-034;
+    /// applied live).
+    ShowPip,
+    /// Scene quality preset or adapter default.
+    RenderQuality,
     /// [`AppConfig::backglass_pip`] corner.
     BackglassPipCorner,
     /// [`AppConfig::backglass_pip`] width.
@@ -155,8 +204,43 @@ pub enum SettingRow {
     /// [`AppConfig::wireframe`].
     Wireframe,
     /// [`AudioConfig::decoded_budget_mib`](super::config::AudioConfig) (advanced;
-    /// last row of the display panel; applies to the next table load).
+    /// applies to the next table load).
     DecodedAudioBudget,
+    /// The current table's camera override
+    /// ([`AppConfig::camera_overrides`]): "Global"
+    /// (no override) or one of the fourteen presets. Last row of the display
+    /// panel; a no-op while no table is loaded
+    /// ([`MenuState::set_current_table`]).
+    TableCameraPreset,
+    /// Custom camera distance (m).
+    CameraDistance,
+    /// Custom camera height (m).
+    CameraHeight,
+    /// Custom camera pitch (°).
+    CameraPitch,
+    /// Custom camera field of view (°).
+    CameraFov,
+    /// Custom camera lateral offset (m).
+    CameraLateral,
+    /// Ball trails on/off (`[graphics.trails] enabled`, #534 KP-237).
+    TrailsEnabled,
+    /// Ball trail length, ms of history.
+    TrailsLength,
+    /// Ball trail opacity at the ball.
+    TrailsOpacity,
+    /// Ball trail colour: the ball's tint or a palette colour.
+    TrailsColor,
+    /// Ball trail fade towards the oldest point.
+    TrailsFade,
+    /// [`GameConfig::pause_on_menu`](super::config::GameConfig): opening the
+    /// menu pauses the game (KP-223; applied live).
+    PauseOnMenu,
+    /// [`GameConfig::pause_on_focus_loss`](super::config::GameConfig):
+    /// losing focus or minimising pauses (KP-223; applied live).
+    PauseOnFocusLoss,
+    /// [`GameConfig::resume_countdown_s`](super::config::GameConfig): the
+    /// resume countdown, 0..=3 s in whole seconds (KP-223; next resume).
+    ResumeCountdown,
 }
 
 /// Numeric range and step of a slider row.
@@ -172,19 +256,22 @@ pub struct NumericRange {
 
 impl SettingRow {
     /// Rows of the display panel, in order (menu rows `1..`).
-    pub const DISPLAY: [SettingRow; 12] = [
+    pub const DISPLAY: [SettingRow; 15] = [
         SettingRow::DisplayMode,
         SettingRow::PlayfieldDisplay,
         SettingRow::BackglassDisplay,
         SettingRow::ScoreDisplayMonitor,
+        SettingRow::ShowPip,
         SettingRow::BackglassPipCorner,
         SettingRow::BackglassPipWidth,
         SettingRow::ScorePipCorner,
         SettingRow::ScorePipWidth,
         SettingRow::CameraPreset,
+        SettingRow::RenderQuality,
         SettingRow::ScoreDisplay,
         SettingRow::UiScale,
         SettingRow::DecodedAudioBudget,
+        SettingRow::TableCameraPreset,
     ];
 
     /// Rows of the input panel, in order (menu rows `1..`).
@@ -205,6 +292,13 @@ impl SettingRow {
         SettingRow::Wireframe,
     ];
 
+    /// Rows of the game panel, in order (menu rows `1..`; KP-223).
+    pub const GAME: [SettingRow; 3] = [
+        SettingRow::PauseOnMenu,
+        SettingRow::PauseOnFocusLoss,
+        SettingRow::ResumeCountdown,
+    ];
+
     /// Row label.
     pub const fn label(self) -> &'static str {
         match self {
@@ -212,10 +306,17 @@ impl SettingRow {
             SettingRow::PlayfieldDisplay => "Playfield monitor",
             SettingRow::BackglassDisplay => "Backglass monitor",
             SettingRow::ScoreDisplayMonitor => "Score display monitor",
+            SettingRow::ShowPip => "Picture-in-picture",
+            SettingRow::RenderQuality => "Render quality",
             SettingRow::BackglassPipCorner => "Backglass PiP corner",
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
             SettingRow::ScorePipWidth => "Score PiP width",
+            SettingRow::CameraDistance => "Distance (m)",
+            SettingRow::CameraHeight => "Height (m)",
+            SettingRow::CameraPitch => "Pitch (°)",
+            SettingRow::CameraFov => "Field of view (°)",
+            SettingRow::CameraLateral => "Lateral offset (m)",
             SettingRow::CameraPreset => "Camera",
             SettingRow::ScoreDisplay => "Score display",
             SettingRow::UiScale => "UI scale",
@@ -234,6 +335,15 @@ impl SettingRow {
             SettingRow::NudgeMax => "Nudge max",
             SettingRow::Wireframe => "Debug wireframe",
             SettingRow::DecodedAudioBudget => "Audio decode budget",
+            SettingRow::TableCameraPreset => "Camera (this table)",
+            SettingRow::TrailsEnabled => "Ball trails",
+            SettingRow::TrailsLength => "Trail length (ms)",
+            SettingRow::TrailsOpacity => "Trail opacity",
+            SettingRow::TrailsColor => "Trail colour",
+            SettingRow::TrailsFade => "Trail fade",
+            SettingRow::PauseOnMenu => "Pause when the menu opens",
+            SettingRow::PauseOnFocusLoss => "Pause on focus loss",
+            SettingRow::ResumeCountdown => "Resume countdown (s)",
         }
     }
 
@@ -244,6 +354,31 @@ impl SettingRow {
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 r(MIN_PIP_WIDTH as f64, MAX_PIP_WIDTH as f64, 0.05)
             }
+            SettingRow::CameraDistance => r(
+                f64::from(Custom::MIN_DISTANCE_M),
+                f64::from(Custom::MAX_DISTANCE_M),
+                0.05,
+            ),
+            SettingRow::CameraHeight => r(
+                f64::from(Custom::MIN_HEIGHT_M),
+                f64::from(Custom::MAX_HEIGHT_M),
+                0.05,
+            ),
+            SettingRow::CameraPitch => r(
+                f64::from(Custom::MIN_PITCH_DEG),
+                f64::from(Custom::MAX_PITCH_DEG),
+                1.0,
+            ),
+            SettingRow::CameraFov => r(
+                f64::from(Custom::MIN_FOV_DEG),
+                f64::from(Custom::MAX_FOV_DEG),
+                1.0,
+            ),
+            SettingRow::CameraLateral => r(
+                f64::from(-Custom::MAX_LATERAL_M),
+                f64::from(Custom::MAX_LATERAL_M),
+                0.025,
+            ),
             SettingRow::DualStageLower | SettingRow::DualStageUpper => r(0.0, 1.0, 0.05),
             SettingRow::PlungerDeadzone => r(0.0, 0.5, 0.005),
             SettingRow::PlungerRestTracking => r(0.0, 100.0, 0.1),
@@ -260,6 +395,17 @@ impl SettingRow {
                 f64::from(MAX_DECODED_BUDGET_MIB),
                 64.0,
             ),
+            SettingRow::TrailsLength => r(
+                f64::from(TRAIL_LENGTH_MIN_MS),
+                f64::from(TRAIL_LENGTH_MAX_MS),
+                50.0,
+            ),
+            SettingRow::TrailsOpacity | SettingRow::TrailsFade => r(0.0, 1.0, 0.05),
+            SettingRow::ResumeCountdown => r(
+                0.0,
+                f64::from(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S),
+                1.0,
+            ),
             _ => None,
         }
     }
@@ -270,6 +416,11 @@ impl SettingRow {
         Some(match self {
             SettingRow::BackglassPipWidth => c.backglass_pip.width_fraction.into(),
             SettingRow::ScorePipWidth => c.score_pip.width_fraction.into(),
+            SettingRow::CameraDistance => c.camera_distance_m.into(),
+            SettingRow::CameraHeight => c.camera_height_m.into(),
+            SettingRow::CameraPitch => c.camera_pitch_deg.into(),
+            SettingRow::CameraFov => c.camera_fov_deg.into(),
+            SettingRow::CameraLateral => c.camera_lateral_offset_m.into(),
             SettingRow::DualStageLower => cal.dual_stage_lower.into(),
             SettingRow::DualStageUpper => cal.dual_stage_upper.into(),
             SettingRow::PlungerDeadzone => cal.plunger.deadzone.into(),
@@ -283,12 +434,27 @@ impl SettingRow {
             SettingRow::NudgeMax => cal.nudge.max.into(),
             SettingRow::UiScale => c.ui_scale.into(),
             SettingRow::DecodedAudioBudget => c.audio.decoded_budget_mib.into(),
+            SettingRow::TrailsLength => c.graphics.trails.length_ms.into(),
+            SettingRow::TrailsOpacity => c.graphics.trails.opacity.into(),
+            SettingRow::TrailsFade => c.graphics.trails.fade.into(),
+            SettingRow::ResumeCountdown => c.game.resume_countdown_s.into(),
             _ => return None,
         })
     }
 
-    /// The value as shown in the menu.
+    /// The value as shown in the menu. [`SettingRow::TableCameraPreset`]
+    /// has no table here and reads "Global"; the menu shows
+    /// [`value_text_for`](Self::value_text_for) with its current table
+    /// ([`MenuState::setting_text`]).
     pub fn value_text(self, c: &AppConfig) -> String {
+        self.value_text_for(c, None)
+    }
+
+    /// [`value_text`](Self::value_text) for the table `table` (its id):
+    /// [`SettingRow::TableCameraPreset`] reads that table's override label,
+    /// or "Global" when it has none (or there is no table). Every other row
+    /// ignores `table`.
+    pub fn value_text_for(self, c: &AppConfig, table: Option<&str>) -> String {
         let monitor = |m: Option<u32>| match m {
             Some(i) => format!("Monitor {}", i + 1),
             None => "PiP".to_owned(),
@@ -304,14 +470,41 @@ impl SettingRow {
             SettingRow::BackglassPipCorner => c.backglass_pip.corner.label().to_owned(),
             SettingRow::ScorePipCorner => c.score_pip.corner.label().to_owned(),
             SettingRow::CameraPreset => c.camera_preset.label().to_owned(),
+            SettingRow::TableCameraPreset => table
+                .and_then(|id| c.camera_overrides.get(id))
+                .map_or(GLOBAL_CAMERA_LABEL, |p| p.label())
+                .to_owned(),
             SettingRow::ScoreDisplay => c.score_display.label().to_owned(),
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
+            SettingRow::RenderQuality => c
+                .render_quality
+                .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
+            SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
+            SettingRow::TrailsEnabled => if c.graphics.trails.enabled {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            SettingRow::TrailsLength => format!("{} ms", c.graphics.trails.length_ms),
+            SettingRow::TrailsColor => trail_color_label(c.graphics.trails.color),
             SettingRow::PlungerReleaseWindow => {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
             SettingRow::DecodedAudioBudget => format!("{} MiB", c.audio.decoded_budget_mib),
+            SettingRow::PauseOnMenu => if c.game.pause_on_menu { "On" } else { "Off" }.to_owned(),
+            SettingRow::PauseOnFocusLoss => if c.game.pause_on_focus_loss {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            SettingRow::ResumeCountdown => match c.game.resume_countdown_s {
+                0 => "Off".to_owned(),
+                s => format!("{s} s"),
+            },
             SettingRow::UiScale => format!("{:.2}x", c.ui_scale),
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 format!("{:.0} %", self.number(c).unwrap_or(0.0) * 100.0)
@@ -320,6 +513,9 @@ impl SettingRow {
         }
     }
 }
+
+/// The value text of [`SettingRow::TableCameraPreset`] without an override.
+pub const GLOBAL_CAMERA_LABEL: &str = "Global";
 
 /// A direct edit of one setting (from a slider, combo box or checkbox).
 /// Values are clamped to the row's range when applied.
@@ -333,6 +529,10 @@ pub enum SettingChange {
     BackglassDisplay(Option<u32>),
     /// Score display monitor (`None` = PiP).
     ScoreDisplayMonitor(Option<u32>),
+    /// Picture-in-picture on/off ([`AppConfig::show_pip`]).
+    ShowPip(bool),
+    /// Apply a render preset or return to automatic selection.
+    RenderQuality(Option<pin_render::post::RenderQuality>),
     /// Backglass PiP corner.
     BackglassPipCorner(PipCorner),
     /// Backglass PiP width fraction.
@@ -341,8 +541,24 @@ pub enum SettingChange {
     ScorePipCorner(PipCorner),
     /// Score PiP width fraction.
     ScorePipWidth(f32),
-    /// Camera preset.
+    /// Global camera preset ([`AppConfig::camera_preset`]).
     CameraPreset(CameraPreset),
+    /// The current table's camera override: `Some` sets
+    /// `camera_overrides[<current table id>]`, `None` removes it. A no-op
+    /// without a current table ([`MenuState::set_current_table`]), for an
+    /// id that is not [`is_override_table_id`], and for a new entry while
+    /// [`MAX_CAMERA_OVERRIDES`] exist.
+    TableCameraPreset(Option<CameraPreset>),
+    /// Custom camera distance (m).
+    CameraDistance(f32),
+    /// Custom camera height (m).
+    CameraHeight(f32),
+    /// Custom camera pitch (°).
+    CameraPitch(f32),
+    /// Custom camera field of view (°).
+    CameraFov(f32),
+    /// Custom camera lateral offset (m).
+    CameraLateral(f32),
     /// DMD vs. LCD.
     ScoreDisplay(ScoreDisplayKind),
     /// Input profile id ([`AUTO_PROFILE`] or a known profile).
@@ -377,6 +593,55 @@ pub enum SettingChange {
     DecodedAudioBudget(u32),
     /// Menu scale factor (clamped to 0.5..=4; non-finite → the default).
     UiScale(f32),
+    /// Ball trails on/off.
+    TrailsEnabled(bool),
+    /// Ball trail length, ms (clamped to 50..=1000).
+    TrailsLength(u32),
+    /// Ball trail opacity (clamped to 0..=1; non-finite → the default).
+    TrailsOpacity(f32),
+    /// Ball trail colour.
+    TrailsColor(TrailsColor),
+    /// Ball trail fade (clamped to 0..=1; non-finite → the default).
+    TrailsFade(f32),
+    /// Pause when the menu opens on/off (KP-223).
+    PauseOnMenu(bool),
+    /// Pause on focus loss or minimise on/off (KP-223).
+    PauseOnFocusLoss(bool),
+    /// Resume countdown, whole seconds (clamped to 0..=3; KP-223).
+    ResumeCountdown(u8),
+}
+
+/// The colours the Trail colour row cycles through after the ball's own
+/// tint, with their names: `(name, #RRGGBB bytes)`.
+pub const TRAIL_PALETTE: [(&str, [u8; 3]); 8] = [
+    ("White", [0xFF, 0xFF, 0xFF]),
+    ("Red", [0xFF, 0x40, 0x40]),
+    ("Orange", [0xFF, 0x9A, 0x2E]),
+    ("Yellow", [0xFF, 0xE0, 0x40]),
+    ("Green", [0x40, 0xFF, 0x70]),
+    ("Cyan", [0x40, 0xE0, 0xFF]),
+    ("Blue", [0x40, 0x80, 0xFF]),
+    ("Magenta", [0xFF, 0x40, 0xD0]),
+];
+
+/// The choices of the Trail colour row, in cycle order: the ball's tint,
+/// then [`TRAIL_PALETTE`].
+pub fn trail_color_choices() -> [TrailsColor; 1 + TRAIL_PALETTE.len()] {
+    std::array::from_fn(|i| match i.checked_sub(1) {
+        None => TrailsColor::Ball,
+        Some(k) => TrailsColor::Custom(TRAIL_PALETTE[k].1),
+    })
+}
+
+/// The menu text of a trail colour: "Ball", a palette name, or `#RRGGBB`.
+pub fn trail_color_label(c: TrailsColor) -> String {
+    match c {
+        TrailsColor::Ball => "Ball".to_owned(),
+        TrailsColor::Custom(rgb) => TRAIL_PALETTE
+            .iter()
+            .find(|(_, p)| *p == rgb)
+            .map_or_else(|| c.to_config_string(), |(name, _)| (*name).to_owned()),
+    }
 }
 
 impl SettingChange {
@@ -387,6 +652,11 @@ impl SettingChange {
         Some(match row {
             SettingRow::BackglassPipWidth => SettingChange::BackglassPipWidth(v),
             SettingRow::ScorePipWidth => SettingChange::ScorePipWidth(v),
+            SettingRow::CameraDistance => SettingChange::CameraDistance(v),
+            SettingRow::CameraHeight => SettingChange::CameraHeight(v),
+            SettingRow::CameraPitch => SettingChange::CameraPitch(v),
+            SettingRow::CameraFov => SettingChange::CameraFov(v),
+            SettingRow::CameraLateral => SettingChange::CameraLateral(v),
             SettingRow::DualStageLower => SettingChange::DualStageLower(v),
             SettingRow::DualStageUpper => SettingChange::DualStageUpper(v),
             SettingRow::PlungerDeadzone => SettingChange::PlungerDeadzone(v),
@@ -406,6 +676,14 @@ impl SettingChange {
                 // Saturating cast; NaN → 0 (clamped to the minimum on apply).
                 SettingChange::DecodedAudioBudget(value.round() as u32)
             }
+            // Saturating cast; NaN → 0 (clamped to the minimum on apply).
+            SettingRow::TrailsLength => SettingChange::TrailsLength(value.round() as u32),
+            SettingRow::TrailsOpacity => SettingChange::TrailsOpacity(v),
+            SettingRow::TrailsFade => SettingChange::TrailsFade(v),
+            SettingRow::ResumeCountdown => {
+                // Saturating cast; NaN → 0 (clamped to 0..=3 on apply).
+                SettingChange::ResumeCountdown(value.round() as u8)
+            }
             _ => return None,
         })
     }
@@ -416,6 +694,8 @@ impl SettingChange {
 pub enum MenuInput {
     /// `Esc` / controller menu button: open or close.
     Toggle,
+    /// Show the printed cards from the current table, or return to the menu.
+    Apron,
     /// Focus up.
     Up,
     /// Focus down.
@@ -441,7 +721,10 @@ pub enum MenuInput {
     SetFilter(String),
     /// Direct setting edit.
     Set(SettingChange),
-    /// Ask for a new directory scan.
+    /// Ask for a new directory scan: the Tables panel's Rescan button, or
+    /// from the keyboard and controller [`MENU_RESCAN_SCANCODE`] /
+    /// [`MENU_RESCAN_BUTTON`] while the menu is open (the platform's
+    /// `EventForwarder` maps them, #246).
     Rescan,
 }
 
@@ -449,9 +732,12 @@ pub enum MenuInput {
 /// [`MenuState::drain_commands`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
-    /// The menu opened (pause the game; cabinet inputs now drive the menu).
+    /// The menu opened: cabinet inputs now drive the menu, and the game
+    /// pauses when `[game] pause_on_menu` is on (KP-223,
+    /// [`MenuController`](super::MenuController)).
     MenuOpened,
-    /// The menu closed (resume).
+    /// The menu closed: the menu's pause reason clears (the game resumes
+    /// unless another reason holds it).
     MenuClosed,
     /// Load this table bundle; report back with
     /// [`MenuState::report_load_result`].
@@ -554,10 +840,18 @@ pub fn cabinet_menu_input(input: CabinetInput) -> Option<MenuInput> {
     }
 }
 
-/// Profile ids offered by default: [`AUTO_PROFILE`] then the built-ins.
+/// Profile ids offered by default: [`AUTO_PROFILE`] then the built-ins
+/// that [`keyboard_router`](super::keyboard_router) accepts (the input
+/// profile setting picks the keyboard's profile; gamepads are always
+/// auto-detected, so a gamepad-only profile is not offered, #246).
 pub fn default_profile_choices() -> Vec<String> {
     std::iter::once(AUTO_PROFILE.to_owned())
-        .chain(pin_input::builtin_profiles().iter().map(|p| p.id.clone()))
+        .chain(
+            pin_input::builtin_profiles()
+                .iter()
+                .filter(|p| super::app::keyboard_router(&p.id).is_ok())
+                .map(|p| p.id.clone()),
+        )
         .collect()
 }
 
@@ -566,9 +860,10 @@ pub fn default_profile_choices() -> Vec<String> {
 #[derive(Clone, Debug)]
 pub struct MenuState {
     open: bool,
+    pub(crate) reading_apron: bool,
     panel: Panel,
     /// Focused row per panel (0 = tab bar).
-    focus: [usize; 3],
+    focus: [usize; Panel::COUNT],
     tables: Vec<TableEntry>,
     filter: String,
     /// Indices into `tables` passing the filter.
@@ -587,6 +882,8 @@ pub struct MenuState {
     sim_axes: u8,
     /// Id of the latest accepted load request (0 = none yet).
     load_id: u64,
+    /// `meta.id` of the table being played (the per-table camera row).
+    current_table: Option<String>,
 }
 
 impl Default for MenuState {
@@ -618,8 +915,9 @@ impl MenuState {
         config.sanitize(&mut Vec::new());
         MenuState {
             open: false,
+            reading_apron: false,
             panel: Panel::Tables,
-            focus: [0; 3],
+            focus: [0; Panel::COUNT],
             tables: Vec::new(),
             filter: String::new(),
             visible: Vec::new(),
@@ -633,6 +931,7 @@ impl MenuState {
             sim_buttons: 0,
             sim_axes: 0,
             load_id: 0,
+            current_table: None,
         }
     }
 
@@ -651,23 +950,32 @@ impl MenuState {
         self.focus[self.panel.index()]
     }
 
+    /// The rows of the display panel for the active camera: the custom
+    /// camera exposes its tuning controls after the preset rows (see
+    /// [`panels::display_rows`]). The table override stays in place as it
+    /// cycles through Custom.
+    pub fn display_rows(&self) -> &'static [SettingRow] {
+        panels::display_rows(self.effective_camera())
+    }
+
+    fn clamp_display_focus(&mut self) {
+        let count = self.display_rows().len();
+        let row = &mut self.focus[Panel::Display.index()];
+        *row = (*row).min(count);
+    }
+
     /// Number of rows of the shown panel, tab bar included.
     pub fn row_count(&self) -> usize {
-        1 + match self.panel {
-            Panel::Tables => self.visible.len(),
-            Panel::Display => SettingRow::DISPLAY.len(),
-            Panel::Input => SettingRow::INPUT.len(),
-        }
+        1 + panels::panel_for(self.panel).row_count(self)
     }
 
     /// The setting row under the focus (display/input panels).
     pub fn focused_setting(&self) -> Option<SettingRow> {
         let row = self.focus().checked_sub(1)?;
-        match self.panel {
-            Panel::Tables => None,
-            Panel::Display => SettingRow::DISPLAY.get(row).copied(),
-            Panel::Input => SettingRow::INPUT.get(row).copied(),
-        }
+        panels::panel_for(self.panel)
+            .nav_rows(self)
+            .get(row)
+            .copied()
     }
 
     /// Index (into [`tables`](Self::tables)) of the focused table.
@@ -676,7 +984,7 @@ impl MenuState {
         self.visible.get(row).copied()
     }
 
-    /// The scanned tables, in scan order.
+    /// The player catalog, in scan order.
     pub fn tables(&self) -> &[TableEntry] {
         &self.tables
     }
@@ -704,6 +1012,49 @@ impl MenuState {
     /// The last refusal or hint shown at the bottom of the menu.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// Sets the table being played (`meta.id`; `None`: no table), whose
+    /// camera override [`SettingRow::TableCameraPreset`] edits. Emits
+    /// nothing.
+    pub fn set_current_table(&mut self, id: Option<String>) {
+        self.current_table = id;
+        self.clamp_display_focus();
+    }
+
+    /// The table being played ([`set_current_table`](Self::set_current_table)).
+    pub fn current_table(&self) -> Option<&str> {
+        self.current_table.as_deref()
+    }
+
+    /// The camera preset in effect for the current table
+    /// ([`AppConfig::camera_for`]; the global preset without a table).
+    pub fn effective_camera(&self) -> CameraPreset {
+        match &self.current_table {
+            Some(id) => self.config.camera_for(id),
+            None => self.config.camera_preset,
+        }
+    }
+
+    /// The value text of `row` as the menu shows it
+    /// ([`SettingRow::value_text_for`] with the current table).
+    pub fn setting_text(&self, row: SettingRow) -> String {
+        row.value_text_for(&self.config, self.current_table.as_deref())
+    }
+
+    /// Applies a camera change ([`SettingChange::CameraPreset`] or
+    /// [`SettingChange::TableCameraPreset`]) whether the menu is open or
+    /// closed (camera keys work during play), emitting
+    /// [`UiCommand::ConfigChanged`] when the settings changed. Returns
+    /// `false` (and changes nothing) for any other change.
+    pub fn set_camera(&mut self, change: SettingChange) -> bool {
+        match change {
+            SettingChange::CameraPreset(_) | SettingChange::TableCameraPreset(_) => {
+                self.set(change);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Profile ids the input panel cycles through.
@@ -747,7 +1098,17 @@ impl MenuState {
 
     /// Replaces the table list (a scan result). The focused table is kept by
     /// path when it is still listed.
-    pub fn set_tables(&mut self, tables: Vec<TableEntry>) {
+    pub fn set_tables(&mut self, mut tables: Vec<TableEntry>) {
+        // Keep the shipped diagnostic available by path. Match the validated metadata
+        // as well as the archive name so broken entries and custom tables stay visible.
+        tables.retain(|entry| {
+            !(entry.file_name == "greybox.pinbundle"
+                && entry.info().is_some_and(|info| {
+                    info.id == "greybox"
+                        && info.name == "Grey Box"
+                        && info.author == "Kilohertz Pinball"
+                }))
+        });
         let focused = self.focused_table().map(|i| self.tables[i].path.clone());
         self.tables = tables;
         self.refilter(focused.as_deref());
@@ -808,6 +1169,7 @@ impl MenuState {
     pub fn close(&mut self) {
         if self.open {
             self.open = false;
+            self.reading_apron = false;
             self.commands.push(UiCommand::MenuClosed);
         }
     }
@@ -974,8 +1336,18 @@ impl MenuState {
         if !self.open {
             return;
         }
+        if self.reading_apron {
+            if matches!(
+                input,
+                MenuInput::Back | MenuInput::Apron | MenuInput::Select
+            ) {
+                self.reading_apron = false;
+            }
+            return;
+        }
         self.acknowledge_load();
         match input {
+            MenuInput::Apron => self.reading_apron = true,
             MenuInput::Toggle => {}
             MenuInput::Up => self.move_focus(-1),
             MenuInput::Down => self.move_focus(1),
@@ -1053,7 +1425,7 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input => {
+            Panel::Display | Panel::Input | Panel::Game | Panel::Graphics => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1131,6 +1503,16 @@ impl MenuState {
                         c.camera_preset,
                         dir,
                     ))),
+                    SettingRow::TableCameraPreset => {
+                        // "Global" (no override), then the fourteen presets.
+                        let choices: [Option<CameraPreset>; 15] =
+                            std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
+                        let cur = self
+                            .current_table
+                            .as_deref()
+                            .and_then(|id| c.camera_overrides.get(id).copied());
+                        Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
+                    }
                     SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
                         &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
                         c.score_display,
@@ -1154,6 +1536,29 @@ impl MenuState {
                         dir,
                     ))),
                     SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
+                    SettingRow::RenderQuality => {
+                        let [low, medium, high] = pin_render::post::RenderQuality::ALL.map(Some);
+                        Some(SettingChange::RenderQuality(cycle(
+                            &[None, low, medium, high],
+                            c.render_quality,
+                            dir,
+                        )))
+                    }
+                    SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
+                    SettingRow::TrailsEnabled => {
+                        Some(SettingChange::TrailsEnabled(!c.graphics.trails.enabled))
+                    }
+                    SettingRow::TrailsColor => Some(SettingChange::TrailsColor(cycle(
+                        &trail_color_choices(),
+                        c.graphics.trails.color,
+                        dir,
+                    ))),
+                    SettingRow::PauseOnMenu => {
+                        Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu))
+                    }
+                    SettingRow::PauseOnFocusLoss => {
+                        Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
+                    }
                     _ => None,
                 }
             };
@@ -1195,6 +1600,25 @@ impl MenuState {
                 c.score_pip.width_fraction = clamp(v, SettingRow::ScorePipWidth);
             }
             SettingChange::CameraPreset(p) => c.camera_preset = p,
+            SettingChange::TableCameraPreset(p) => {
+                if let Some(id) = self.current_table.as_deref()
+                    && is_override_table_id(id)
+                {
+                    match p {
+                        Some(p) => {
+                            if !overrides::set(&mut c.camera_overrides, id, p, MAX_CAMERA_OVERRIDES)
+                            {
+                                self.notice = Some(format!(
+                                    "at most {MAX_CAMERA_OVERRIDES} tables keep their own camera"
+                                ));
+                            }
+                        }
+                        None => {
+                            overrides::clear(&mut c.camera_overrides, id);
+                        }
+                    }
+                }
+            }
             SettingChange::ScoreDisplay(k) => c.score_display = k,
             SettingChange::InputProfile(id) => {
                 if self.profiles.contains(&id) {
@@ -1240,17 +1664,48 @@ impl MenuState {
                 c.calibration.nudge.deadzone = clamp(v, SettingRow::NudgeDeadzone);
             }
             SettingChange::NudgeMax(v) => c.calibration.nudge.max = clamp(v, SettingRow::NudgeMax),
+            SettingChange::CameraDistance(v) => {
+                c.camera_distance_m = clamp(v, SettingRow::CameraDistance)
+            }
+            SettingChange::CameraHeight(v) => {
+                c.camera_height_m = clamp(v, SettingRow::CameraHeight)
+            }
+            SettingChange::CameraPitch(v) => c.camera_pitch_deg = clamp(v, SettingRow::CameraPitch),
+            SettingChange::CameraFov(v) => c.camera_fov_deg = clamp(v, SettingRow::CameraFov),
+            SettingChange::CameraLateral(v) => {
+                c.camera_lateral_offset_m = clamp(v, SettingRow::CameraLateral)
+            }
             SettingChange::Wireframe(on) => c.wireframe = on,
+            SettingChange::RenderQuality(q) => c.render_quality = q,
+            SettingChange::ShowPip(on) => c.show_pip = on,
             SettingChange::DecodedAudioBudget(mib) => {
                 c.audio.decoded_budget_mib =
                     mib.clamp(MIN_DECODED_BUDGET_MIB, MAX_DECODED_BUDGET_MIB);
             }
             SettingChange::UiScale(v) => c.ui_scale = clamp(v, SettingRow::UiScale),
+            SettingChange::TrailsEnabled(on) => c.graphics.trails.enabled = on,
+            SettingChange::TrailsLength(ms) => {
+                c.graphics.trails.length_ms = ms.clamp(TRAIL_LENGTH_MIN_MS, TRAIL_LENGTH_MAX_MS);
+            }
+            SettingChange::TrailsOpacity(v) => {
+                c.graphics.trails.opacity = clamp(v, SettingRow::TrailsOpacity);
+            }
+            SettingChange::TrailsColor(k) => c.graphics.trails.color = k,
+            SettingChange::TrailsFade(v) => {
+                c.graphics.trails.fade = clamp(v, SettingRow::TrailsFade);
+            }
+            SettingChange::PauseOnMenu(on) => c.game.pause_on_menu = on,
+            SettingChange::PauseOnFocusLoss(on) => c.game.pause_on_focus_loss = on,
+            SettingChange::ResumeCountdown(s) => {
+                c.game.resume_countdown_s =
+                    s.min(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S);
+            }
         }
         let extra = std::mem::take(&mut self.config.extra);
         let changed = self.config != before;
         self.config.extra = extra;
         if changed {
+            self.clamp_display_focus();
             self.push_config_changed();
         }
     }
@@ -1268,6 +1723,77 @@ mod tests {
     use super::*;
     use crate::ui::config::DEFAULT_UI_SCALE;
 
+    fn greybox_entry(file: &str, id: &str, name: &str, author: &str) -> TableEntry {
+        use crate::ui::{TableInfo, TableStatus};
+
+        TableEntry {
+            path: Path::new("tables").join(file),
+            file_name: file.into(),
+            status: TableStatus::Ready(TableInfo {
+                id: id.into(),
+                name: name.into(),
+                author: author.into(),
+                version: "1.0.0".into(),
+                players_max: 1,
+                features: Vec::new(),
+                preview: None,
+                preview_error: None,
+                warning_count: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn spec_4_4_only_the_packaged_diagnostic_is_hidden_from_the_catalog() {
+        const FILE: &str = "greybox.pinbundle";
+        const AUTHOR: &str = "Kilohertz Pinball";
+        let stock = greybox_entry(FILE, "greybox", "Grey Box", AUTHOR);
+        let mut broken = stock.clone();
+        broken.status = crate::ui::TableStatus::Broken("invalid archive".into());
+        let mut menu = MenuState::default();
+        menu.set_tables(vec![stock.clone()]);
+        assert!(menu.tables().is_empty());
+        assert!(menu.visible_tables().is_empty());
+        for entry in [
+            greybox_entry("custom.pinbundle", "greybox", "Grey Box", AUTHOR),
+            greybox_entry(FILE, "custom", "Grey Box", AUTHOR),
+            greybox_entry(FILE, "greybox", "Custom", AUTHOR),
+            greybox_entry(FILE, "greybox", "Grey Box", "Player"),
+            broken,
+        ] {
+            menu.set_tables(vec![entry.clone()]);
+            assert_eq!(menu.tables(), &[entry]);
+        }
+        menu.request_load(&stock.path).unwrap();
+        assert_eq!(menu.drain_commands(), [UiCommand::LoadTable(stock.path)]);
+    }
+
+    #[test]
+    fn spec_4_4_catalog_rescan_preserves_keyboard_selection_past_diagnostic() {
+        let stock = greybox_entry(
+            "greybox.pinbundle",
+            "greybox",
+            "Grey Box",
+            "Kilohertz Pinball",
+        );
+        let custom = greybox_entry("my.pinbundle", "my", "My Table", "Player");
+        let mut menu = MenuState::default();
+        menu.set_tables(vec![stock.clone(), custom.clone()]);
+        menu.apply(MenuInput::Toggle);
+        menu.apply(MenuInput::ShowPanel(Panel::Tables));
+        menu.apply(MenuInput::Down);
+        assert_eq!(menu.focused_table(), Some(0));
+        menu.set_tables(vec![
+            greybox_entry("another.pinbundle", "another", "Another Table", "Player"),
+            stock,
+            custom.clone(),
+        ]);
+        assert_eq!(menu.focused_table(), Some(1));
+        menu.drain_commands();
+        menu.apply(MenuInput::Select);
+        assert_eq!(menu.drain_commands(), [UiCommand::LoadTable(custom.path)]);
+    }
+
     fn display_menu() -> MenuState {
         let mut m = MenuState::default();
         m.apply(MenuInput::Toggle);
@@ -1276,20 +1802,26 @@ mod tests {
         m
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): the `UiScale` row sits in the display
+    /// #131: the `UiScale` row sits in the display
     /// panel right after `ScoreDisplay` and before the audio budget row
-    /// (which stays last, under its "Advanced" heading).
+    /// (under its "Advanced" heading), which is followed only by the
+    /// per-table camera row #101 appends.
     #[test]
     fn spec_4_4_ui_scale_row_placement() {
         let d = SettingRow::DISPLAY;
         let at = |r| d.iter().position(|x| *x == r).unwrap();
-        assert_eq!(d.len(), 12);
+        assert_eq!(d.len(), 15);
+        assert_eq!(
+            at(SettingRow::RenderQuality),
+            at(SettingRow::CameraPreset) + 1
+        );
         assert_eq!(at(SettingRow::UiScale), at(SettingRow::ScoreDisplay) + 1);
         assert_eq!(
             at(SettingRow::DecodedAudioBudget),
             at(SettingRow::UiScale) + 1
         );
-        assert_eq!(d.last(), Some(&SettingRow::DecodedAudioBudget));
+        assert_eq!(at(SettingRow::DecodedAudioBudget), d.len() - 2);
+        assert_eq!(d.last(), Some(&SettingRow::TableCameraPreset));
         assert!(!SettingRow::INPUT.contains(&SettingRow::UiScale));
         assert_eq!(SettingRow::UiScale.label(), "UI scale");
         assert_eq!(
@@ -1308,7 +1840,7 @@ mod tests {
         assert_eq!(SettingRow::UiScale.value_text(&c), "2.50x");
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): `SettingChange::UiScale` clamps to the
+    /// #131: `SettingChange::UiScale` clamps to the
     /// row range and resets a non-finite value to the default.
     #[test]
     fn spec_4_4_ui_scale_change_clamps() {
@@ -1332,7 +1864,7 @@ mod tests {
         }
     }
 
-    /// SPEC §4 Subphase 4.4 (#131): `Left` / `Right` on the row step by
+    /// #131: `Left` / `Right` on the row step by
     /// 0.25 inside 0.5..=4 and emit one coalesced `ConfigChanged` holding
     /// the latest scale.
     #[test]
@@ -1373,5 +1905,198 @@ mod tests {
             m.apply(MenuInput::Left);
         }
         assert_eq!(m.config().ui_scale, 0.5);
+    }
+
+    /// (input panel), #246 / PR #197 thread r4713880948: the
+    /// input panel offers `auto` and exactly the built-in profiles
+    /// `keyboard_router` accepts; the gamepad-only ones (which it rejects)
+    /// are not offered.
+    #[test]
+    fn spec_4_4_profile_choices_are_the_keyboard_router_ones() {
+        let m = MenuState::default();
+        let want: Vec<String> = std::iter::once(AUTO_PROFILE.to_owned())
+            .chain(
+                pin_input::builtin_profiles()
+                    .iter()
+                    .filter(|p| crate::ui::keyboard_router(&p.id).is_ok())
+                    .map(|p| p.id.clone()),
+            )
+            .collect();
+        assert_eq!(m.profile_choices(), want.as_slice());
+        assert_eq!(default_profile_choices(), want);
+        assert_eq!(
+            m.profile_choices(),
+            ["auto", "generic_keyboard", "xarcade_keyboard"]
+        );
+        for id in m.profile_choices() {
+            assert!(crate::ui::keyboard_router(id).is_ok(), "{id} is rejected");
+        }
+        for rejected in ["generic_gamepad", "xarcade_gamepad"] {
+            assert!(crate::ui::keyboard_router(rejected).is_err());
+            assert!(
+                !m.profile_choices().iter().any(|c| c == rejected),
+                "{rejected} is offered"
+            );
+        }
+        // Cycling the row visits only the offered ids.
+        let mut m = m;
+        m.apply(MenuInput::Toggle);
+        m.apply(MenuInput::ShowPanel(Panel::Input));
+        m.apply(MenuInput::FocusRow(1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::InputProfile));
+        let mut seen = Vec::new();
+        for _ in 0..m.profile_choices().len() {
+            m.apply(MenuInput::Right);
+            seen.push(m.config().input_profile.clone());
+        }
+        seen.sort();
+        let mut offered = m.profile_choices().to_vec();
+        offered.sort();
+        assert_eq!(seen, offered);
+        // Choosing a gamepad-only id directly is refused with a notice.
+        let before = m.config().input_profile.clone();
+        m.apply(MenuInput::Set(SettingChange::InputProfile(
+            "generic_gamepad".into(),
+        )));
+        assert_eq!(m.config().input_profile, before);
+        assert!(m.notice().is_some());
+    }
+
+    /// #246 / PR #197 thread r4713880948: a gamepad-only (or
+    /// unknown) id read from an existing config is kept as read, not
+    /// rewritten or dropped; the app's existing fallback (the auto keyboard
+    /// profile, `keyboard_router` rejecting the id) is unchanged; the input
+    /// panel shows it until the player picks an offered profile (Right goes
+    /// to the first offered one).
+    #[test]
+    fn spec_4_4_unsupported_profile_from_config_keeps_its_fallback() {
+        for id in ["xarcade_gamepad", "no_such_profile"] {
+            let cfg = AppConfig {
+                input_profile: id.to_owned(),
+                ..AppConfig::default()
+            };
+            let mut m = MenuState::new(cfg.clone());
+            assert_eq!(m.config().input_profile, id, "kept as read");
+            assert!(!m.profile_choices().iter().any(|c| c == id));
+            assert!(crate::ui::keyboard_router(id).is_err(), "fallback to auto");
+            m.set_config(cfg);
+            assert_eq!(m.config().input_profile, id);
+            m.apply(MenuInput::Toggle);
+            m.apply(MenuInput::ShowPanel(Panel::Input));
+            m.apply(MenuInput::FocusRow(1));
+            // Navigation and other edits leave it alone.
+            m.apply(MenuInput::Down);
+            m.apply(MenuInput::Up);
+            m.apply(MenuInput::Set(SettingChange::Wireframe(true)));
+            assert_eq!(m.config().input_profile, id);
+            assert_eq!(
+                SettingRow::InputProfile.value_text(m.config()),
+                id,
+                "the panel shows the id read"
+            );
+            m.apply(MenuInput::Right);
+            assert_eq!(m.config().input_profile, AUTO_PROFILE);
+        }
+    }
+
+    /// #246 / PR #197 thread r4713880943: the
+    /// rescan key and button are their own inputs: not the toggle, not a
+    /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
+    /// any shipped profile (as a button or a nudge), so taking them while
+    /// the menu is open never steals a cabinet input.
+    #[test]
+    fn spec_4_4_rescan_inputs_are_unbound_by_shipped_profiles() {
+        use pin_input::RawInput;
+        assert!(is_menu_rescan_key(MENU_RESCAN_SCANCODE));
+        assert!(is_menu_rescan_button(MENU_RESCAN_BUTTON));
+        let keys: Vec<u32> = (0u32..512).filter(|&k| is_menu_rescan_key(k)).collect();
+        assert_eq!(keys, [21], "only R (SDL_SCANCODE_R)");
+        let buttons: Vec<GamepadButton> = GamepadButton::ALL
+            .into_iter()
+            .filter(|b| is_menu_rescan_button(*b))
+            .collect();
+        assert_eq!(buttons, [GamepadButton::DpadDown]);
+        assert!(!is_menu_toggle_key(MENU_RESCAN_SCANCODE));
+        assert!(!is_menu_toggle_button(MENU_RESCAN_BUTTON));
+        // F1..F12 are SDL scancodes 58..=69; V = 25, B = 5.
+        for camera in (58u32..=69).chain([25, 5]) {
+            assert!(!is_menu_rescan_key(camera), "camera key {camera}");
+        }
+        for camera in [GamepadButton::DpadLeft, GamepadButton::DpadRight] {
+            assert!(!is_menu_rescan_button(camera));
+        }
+        for p in pin_input::builtin_profiles() {
+            let raws = p
+                .buttons
+                .iter()
+                .map(|(r, _)| *r)
+                .chain(p.nudge_buttons.iter().map(|(r, _)| *r));
+            for raw in raws {
+                assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
+                assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn quality_row_cycles_and_round_trips() {
+        let mut m = MenuState::new(AppConfig::default());
+        let row = SettingRow::RenderQuality;
+        assert_eq!(m.setting_text(row), "Automatic");
+        for preset in pin_render::post::RenderQuality::ALL {
+            m.step(row, 1);
+            assert_eq!(m.setting_text(row), format!("{preset:?}"));
+            let saved = toml::to_string(m.config()).unwrap();
+            let result = AppConfig::from_toml_str(&saved);
+            assert!(result.warnings.is_empty());
+            assert_eq!(result.config.render_quality, Some(preset));
+        }
+        m.step(row, 1);
+        assert!(m.config().render_quality.is_none());
+    }
+
+    /// #115 KP-034: the "Picture-in-picture" row sits right
+    /// before the backglass PiP corner in the display panel, reads Off by
+    /// default and toggles like the wireframe row (Select, Left, Right, a
+    /// direct edit), each change queuing one `ConfigChanged` (saved and
+    /// published to the render thread, which applies it live).
+    #[test]
+    fn kp115_impl_show_pip_row_toggles() {
+        let i = SettingRow::DISPLAY
+            .iter()
+            .position(|r| *r == SettingRow::ShowPip)
+            .expect("in the display panel");
+        assert_eq!(SettingRow::DISPLAY[i + 1], SettingRow::BackglassPipCorner);
+        assert!(!SettingRow::INPUT.contains(&SettingRow::ShowPip));
+        assert_eq!(SettingRow::ShowPip.label(), "Picture-in-picture");
+        assert_eq!(SettingRow::ShowPip.range(), None);
+        let mut m = display_menu();
+        assert_eq!(m.setting_text(SettingRow::ShowPip), "Off");
+        m.apply(MenuInput::FocusRow(i + 1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::ShowPip));
+        m.drain_commands();
+        m.apply(MenuInput::Select);
+        assert!(m.config().show_pip);
+        assert_eq!(m.setting_text(SettingRow::ShowPip), "On");
+        m.apply(MenuInput::Right);
+        assert!(!m.config().show_pip);
+        m.apply(MenuInput::Left);
+        assert!(m.config().show_pip);
+        m.apply(MenuInput::Set(SettingChange::ShowPip(false)));
+        assert!(!m.config().show_pip);
+        let changed: Vec<bool> = m
+            .drain_commands()
+            .iter()
+            .filter_map(|c| match c {
+                UiCommand::ConfigChanged(c) => Some(c.show_pip),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !changed.is_empty() && changed.last() == Some(&false),
+            "{changed:?}"
+        );
+        m.apply(MenuInput::Set(SettingChange::ShowPip(false)));
+        assert!(m.pending_commands().is_empty(), "no change, no command");
     }
 }

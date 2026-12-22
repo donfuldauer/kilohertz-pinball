@@ -1,5 +1,4 @@
-//! [`WindowKeeper`]: SDL windows that render threads may outlive (issue #9a,
-//! DECISIONS "6.0 — window lifetime").
+//! [`WindowKeeper`]: SDL windows that render threads may outlive (issue #9a).
 //!
 //! wgpu surfaces borrow their window's native handle. A presenter thread
 //! that misses `PRESENTER_JOIN_TIMEOUT` is detached and keeps its surface,

@@ -8,20 +8,35 @@
 //!
 //! * [`menu`]: panels, focus, settings edits, table-switch lifecycle, the
 //!   command stream and cabinet-input routing while the menu is open;
+//! * [`panels`]: one module per menu panel behind the [`panels::Panel`]
+//!   trait (title, visibility, gamepad row order, drawing); the Game,
+//!   Physics, Audio, Controls and Cabinet panels are registered there but
+//!   hidden until the M3 unit that owns each fills its file (the Graphics
+//!   panel is shown since #534 KP-237: the ball trails);
 //! * [`scan`]: the table directory scan ([`scan_tables`]);
 //! * [`config`]: the typed `config.toml` model ([`AppConfig`]) with
-//!   [`AppConfig::load`] / [`AppConfig::save`];
+//!   [`AppConfig::load`] / [`AppConfig::save`], one module per section
+//!   (`config/<section>.rs`; the M3 sections `game`, `physics`, `graphics`,
+//!   `controls` and `cabinet` are registered empty and never written until
+//!   a unit fills them) plus the generic per-table override helper;
 //! * [`live`]: live input readings for the calibration display, OR-ing the
 //!   input sources per cabinet input (3.2 review N5);
 //! * [`view`]: builds the egui widgets of one menu frame from a
 //!   [`MenuState`] (CPU only; `pin_render::ui` paints the result);
-//! * [`app`]: the menu in the running app (REQ-VIEW-006, issue #84):
+//! * [`app`]: the menu in the running app (issue #84):
 //!   [`MenuController`] loads `config.toml` at start, executes the menu's
 //!   commands (releases to the simulation, atomic saves) and sits between
 //!   the input router and the input ring; [`MenuShare`] hands the state to
 //!   the render thread;
 //! * [`overlay`]: [`MenuOverlay`], the menu painted over the playfield on
 //!   the render thread.
+//!
+//! Camera (issue #101): the Display panel's
+//! "Camera" row cycles the fourteen [`CameraPreset`]s by name and "Camera
+//! (this table)" edits the current table's override
+//! ([`AppConfig::camera_overrides`]); the camera keys and buttons act on the
+//! same settings through [`MenuController::apply`] (also while the menu is
+//! closed), so the menu, the keys and `config.toml` always agree.
 //!
 //! Wiring (issue #84): the platform's
 //! [`EventForwarder`](crate::platform::EventForwarder) owns the
@@ -46,6 +61,7 @@ pub mod config;
 pub mod live;
 pub mod menu;
 pub mod overlay;
+pub mod panels;
 pub mod scan;
 pub mod view;
 
@@ -55,15 +71,20 @@ pub use app::{
 };
 pub use config::{
     AUTO_PROFILE, AppConfig, AudioConfig, CONFIG_FILE, CalibrationConfig, CameraPreset, ConfigLoad,
-    ConfigWarning, DEFAULT_DECODED_BUDGET_MIB, DisplayMode, MAX_CONFIG_BYTES,
-    MAX_DECODED_BUDGET_MIB, MIN_DECODED_BUDGET_MIB, NudgeCalibration, PipConfig, PipCorner,
-    PlungerCalibration, ScoreDisplayKind, StagingMode,
+    ConfigWarning, DEFAULT_DECODED_BUDGET_MIB, DEFAULT_TELEMETRY_ENDPOINT, DisplayMode, DofConfig,
+    MAX_CAMERA_OVERRIDES, MAX_CONFIG_BYTES, MAX_DECODED_BUDGET_MIB, MAX_ENDPOINT_BYTES,
+    MAX_TABLE_ID_BYTES, MIN_DECODED_BUDGET_MIB, NudgeCalibration, PipConfig, PipCorner,
+    PlungerCalibration, ScoreDisplayKind, StagingMode, TRAIL_LENGTH_DEFAULT_MS,
+    TRAIL_LENGTH_MAX_MS, TRAIL_LENGTH_MIN_MS, TelemetryConfig, TrailsColor, TrailsConfig,
+    is_override_table_id,
 };
 pub use live::{InputMonitor, MAX_INPUT_SOURCES, PlungerReading};
 pub use menu::{
-    InputRoute, LoadRefusal, MENU_TOGGLE_BUTTON, MENU_TOGGLE_SCANCODE, MenuInput, MenuState,
-    NumericRange, Panel, SettingChange, SettingRow, TableLoadState, UiCommand, cabinet_menu_input,
-    default_profile_choices, is_menu_toggle_button, is_menu_toggle_key,
+    GLOBAL_CAMERA_LABEL, InputRoute, LoadRefusal, MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE,
+    MENU_TOGGLE_BUTTON, MENU_TOGGLE_SCANCODE, MenuInput, MenuState, NumericRange, Panel,
+    SettingChange, SettingRow, TRAIL_PALETTE, TableLoadState, UiCommand, cabinet_menu_input,
+    default_profile_choices, is_menu_rescan_button, is_menu_rescan_key, is_menu_toggle_button,
+    is_menu_toggle_key, trail_color_choices, trail_color_label,
 };
 pub use overlay::{
     MENU_PIXELS_PER_POINT, MenuDebugHooks, MenuFrames, MenuOverlay, menu_overlay_for,

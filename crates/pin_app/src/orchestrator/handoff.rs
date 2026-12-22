@@ -1,5 +1,5 @@
 //! Latest-frame hand-off between the render thread and a presenter thread
-//! (PR #21 round 4, D19), GPU-free and generic over the frame payload.
+//! (PR #21 round 4), GPU-free and generic over the frame payload.
 //!
 //! A [`Handoff`] owns a pool of [`HANDOFF_SLOTS`] frame slots. The render
 //! thread takes a free slot without blocking ([`Handoff::try_take_free`]),
@@ -394,8 +394,7 @@ impl<T> PresenterThread<T> {
         } else {
             // A stalled swap chain: detach rather than hang shutdown. The
             // thread still owns the surface, and its `WindowGuard` keeps the
-            // window alive until it exits (DECISIONS "6.0 — window
-            // lifetime", issue #9a).
+            // window alive until it exits (issue #9a).
             eprintln!(
                 "pin_app: presenter thread {} did not stop in time, detaching it",
                 self.name

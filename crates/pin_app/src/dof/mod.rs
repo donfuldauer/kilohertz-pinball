@@ -11,15 +11,14 @@
 //! * [`ResolvedDofMap::resolve`] turns a table's `[dof]` section (element
 //!   *names*) into telemetry ids at table load, and
 //!   [`ResolvedDofMap::write_file`] writes the JSON map file the bridge reads
-//!   (format `kilohertz-dof-map` v1, DECISIONS.md "3.5 — DOF bridge public
-//!   API").
+//!   (format `kilohertz-dof-map` v1).
 //! * [`DofBridge::start_for_table`] spawns the bridge on Windows when the table
 //!   has `[dof]` (a no-op returning `Ok(None)` on Linux and macOS);
 //!   [`DofBridge::stop`] and `Drop` stop it without blocking the caller.
 //!
 //! Calling the launcher on table load and unload is the orchestrator's job
 //! (Subphase 6.0). Nothing here runs on the sim or render thread. The real-DOF
-//! path is **unverified on hardware** (D33).
+//! path is **unverified on hardware**.
 
 mod launcher;
 mod map;

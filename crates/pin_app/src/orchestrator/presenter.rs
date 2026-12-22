@@ -1,5 +1,5 @@
-//! The presenter thread of a backglass / score surface (PR #21 round 4,
-//! D19: "a separate presenter if only FIFO is available").
+//! The presenter thread of a backglass / score surface (PR #21 round 4: "a separate presenter if
+//! only FIFO is available").
 //!
 //! The render thread draws the surface's table frame into an offscreen
 //! texture ([`offscreen_frame_texture`], of the surface format without its
@@ -10,18 +10,55 @@
 //! swap-chain image (the only call that may block on vertical blank),
 //! copies the frame into it ([`FrameCopy`]: `copy_texture_to_texture` when
 //! the surface allows `COPY_DST`, otherwise a fullscreen-triangle blit) and
-//! presents. Submissions and configurations on both threads are serialised
-//! by one `gpu_lock`, taken only around `queue.submit` and
-//! `Surface::configure`, never around an acquire or a present.
+//! presents.
+//!
+//! # The `gpu_lock` (#312)
+//!
+//! One `gpu_lock` per device serialises every call that uses the device's
+//! queue or waits for the whole device, on the render thread and on every
+//! presenter thread: `queue.submit`, `queue.present`, and
+//! `Surface::configure` (on Vulkan, reconfiguring a configured surface runs
+//! `vkDeviceWaitIdle`, which needs every queue of the device externally
+//! synchronised). A presenter thread holds it across its submit *and* its
+//! present ([`submit_then_present`]), so a configure on another thread can
+//! never wait for idle while that thread is inside `vkQueuePresentKHR`.
+//! Dropping a configured surface also waits for idle, so the render thread
+//! retires a table presenter through `AppSurfaces::into_sources` (which
+//! joins every presenter thread before any surface drops) rather than by
+//! dropping it (`threads.rs`). The render thread's own present of a direct
+//! surface now runs under `gpu_lock`, and `AppSurfaces` retires its
+//! presenters before its surfaces drop (`present.rs`, #430).
+//!
+//! Lock rule: `gpu_lock` is a leaf. While holding it, take no other
+//! application lock (hand-off, hand-back slot, stats) and never block on a
+//! channel receive, a thread join, a sleep or a swap-chain acquire
+//! (`get_current_texture`, which may wait for vertical blank). The only
+//! wait under it is the bounded device wait between configure retries
+//! ([`CONFIGURE_WAIT_TIMEOUT`]). wgpu's internal locks are taken inside it,
+//! never the other way round, so it cannot deadlock.
 
 use super::handoff::{Handoff, Outcome};
 use pin_render::gpu::wgpu;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// Locks the submit / configure lock (it guards no data, so a poisoned
-/// lock is still usable).
+/// Locks the device's `gpu_lock` (it guards no data, so a poisoned lock is
+/// still usable). See the module doc for what it covers and the lock rule.
 pub(crate) fn lock_gpu(m: &Mutex<()>) -> MutexGuard<'_, ()> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `submit` then `present` with `gpu_lock` held across both (#312):
+/// no configure or surface wait on another thread can run between or
+/// during them. `present` must not block on vertical blank (a
+/// `queue.present`; the acquire stays outside the lock).
+pub(crate) fn submit_then_present<R>(
+    gpu_lock: &Mutex<()>,
+    submit: impl FnOnce(),
+    present: impl FnOnce() -> R,
+) -> R {
+    let _g = lock_gpu(gpu_lock);
+    submit();
+    present()
 }
 
 /// Polls a future that wgpu resolves synchronously on native backends
@@ -56,18 +93,27 @@ pub(crate) fn configure_surface(
     config: &wgpu::SurfaceConfiguration,
     gpu_lock: &Mutex<()>,
 ) -> bool {
-    let _g = lock_gpu(gpu_lock);
-    for attempt in 0..CONFIGURE_ATTEMPTS {
+    configure_with_retries(gpu_lock, CONFIGURE_ATTEMPTS, |attempt| {
         if attempt > 0 {
             let _ = pin_render::gpu::wait_for_device(device, CONFIGURE_WAIT_TIMEOUT);
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(device, config);
-        if matches!(resolve(scope.pop()), Some(None)) {
-            return true;
-        }
-    }
-    false
+        matches!(resolve(scope.pop()), Some(None))
+    })
+}
+
+/// The lock and retry structure of [`configure_surface`] (the test seam):
+/// holds `gpu_lock` across every attempt (each a configure, after the
+/// first preceded by a bounded device wait) and stops at the first that
+/// succeeds; `false` when all `attempts` failed.
+fn configure_with_retries(
+    gpu_lock: &Mutex<()>,
+    attempts: u32,
+    mut attempt: impl FnMut(u32) -> bool,
+) -> bool {
+    let _g = lock_gpu(gpu_lock);
+    (0..attempts).any(&mut attempt)
 }
 
 /// How the presenter thread copies a frame into the swap-chain image.
@@ -110,6 +156,7 @@ pub fn offscreen_frame_texture(
     (width, height): (u32, u32),
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("presenter frame"),
         size: wgpu::Extent3d {
             width: width.max(1),
@@ -173,7 +220,7 @@ fn fs_decode(v: VsOut) -> @location(0) vec4<f32> {
 /// display-encoded bytes, and an `*Srgb` target would encode them a second
 /// time. Same-encoding pairs blit unchanged (`fs`).
 pub(crate) fn blit_decodes(src: wgpu::TextureFormat, dst: wgpu::TextureFormat) -> bool {
-    dst.is_srgb() && !src.is_srgb()
+    dst.has_srgb_suffix() && !src.has_srgb_suffix()
 }
 
 /// Whether `src`/`dst` form a supported pair on either path: equal
@@ -185,7 +232,8 @@ pub(crate) fn blit_decodes(src: wgpu::TextureFormat, dst: wgpu::TextureFormat) -
 /// disagree; rejecting the pair on both keeps `FrameCopy`'s result
 /// independent of the path.
 fn same_or_srgb_twin(src: wgpu::TextureFormat, dst: wgpu::TextureFormat) -> bool {
-    src == dst || (dst.is_srgb() && !src.is_srgb() && src == dst.remove_srgb_suffix())
+    src == dst
+        || (dst.has_srgb_suffix() && !src.has_srgb_suffix() && src == dst.remove_srgb_suffix())
 }
 
 /// Whether the blit pipeline can use `src` (sampled as a filterable float
@@ -436,8 +484,9 @@ impl FrameCopy {
 pub(crate) struct PresenterTarget {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    /// Owned by the thread; dropped when [`run_presenter`] returns, before
-    /// the window guard (`spawn_guarded`).
+    /// Owned by the thread; returned by [`run_presenter`] when its hand-off
+    /// closes (#232), dropped while unwinding when it panics. Either way it
+    /// leaves the thread body before the window guard (`spawn_guarded`).
     pub(crate) surface: wgpu::Surface<'static>,
     /// Already applied once on the render thread before the hand-over.
     pub(crate) config: wgpu::SurfaceConfiguration,
@@ -457,7 +506,17 @@ pub(crate) fn frame_still_current(frame_size: (u32, u32), current: (u32, u32)) -
 /// The presenter thread body: until the hand-off closes, takes the latest
 /// frame, reconfigures on a size change (or after a failed configure),
 /// acquires, copies, submits and presents, then returns the slot.
-pub(crate) fn run_presenter(h: &Handoff<wgpu::Texture>, target: PresenterTarget) {
+///
+/// Returns the surface when the hand-off closes (#232), so a device-loss
+/// rebuild can configure it on the new device
+/// ([`AppSurfaces::into_sources`](super::AppSurfaces::into_sources)). Only
+/// the surface comes back: the device, queue and copy pipeline belong to
+/// the device being replaced. A panic drops the surface while unwinding, inside the
+/// thread body, so it still goes before the window guard.
+pub(crate) fn run_presenter(
+    h: &Handoff<wgpu::Texture>,
+    target: PresenterTarget,
+) -> wgpu::Surface<'static> {
     let PresenterTarget {
         device,
         queue,
@@ -518,23 +577,138 @@ pub(crate) fn run_presenter(h: &Handoff<wgpu::Texture>, target: PresenterTarget)
             label: Some("presenter copy"),
         });
         copy.encode(&device, &mut encoder, &src, &image.texture);
-        {
-            let _g = lock_gpu(&gpu_lock);
-            queue.submit([encoder.finish()]);
-        }
-        queue.present(image);
+        let cb = encoder.finish();
+        submit_then_present(
+            &gpu_lock,
+            || {
+                queue.submit([cb]);
+            },
+            || queue.present(image),
+        );
         if suboptimal {
             configured = false;
         }
         h.release(frame, Outcome::Presented);
     }
-    drop(surface);
+    surface
+}
+
+/// Where a presenter thread leaves its surface when its body returns
+/// (#232); see [`HandBack::put`] and [`HandBack::take`]. The thread body
+/// holds one clone, the render thread's slot the other; whichever drops the
+/// last clone drops a value never taken (a detached thread that ends late
+/// therefore drops its surface on its own thread, before its window guard).
+pub(crate) struct HandBack<T>(std::sync::Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for HandBack<T> {
+    fn clone(&self) -> Self {
+        HandBack(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl<T> HandBack<T> {
+    /// An empty slot.
+    pub(crate) fn new() -> HandBack<T> {
+        HandBack(std::sync::Arc::new(Mutex::new(None)))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Leaves `value` for the owner (the thread body's last act).
+    pub(crate) fn put(&self, value: T) {
+        *self.slot() = Some(value);
+    }
+
+    /// The value handed back, if any (after the thread was joined).
+    pub(crate) fn take(&self) -> Option<T> {
+        self.slot().take()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use wgpu::TextureUsages as U;
+
+    /// #312: a presenter
+    /// thread's submit and present both run with `gpu_lock` held, in that
+    /// order, and the lock is free again afterwards.
+    #[test]
+    fn submit_and_present_both_run_under_the_gpu_lock() {
+        let lock = Mutex::new(());
+        let mut order = Vec::new();
+        let presented = submit_then_present(
+            &lock,
+            || {
+                assert!(lock.try_lock().is_err(), "submit ran without gpu_lock");
+                order.push("submit");
+            },
+            || {
+                assert!(lock.try_lock().is_err(), "present ran without gpu_lock");
+                7
+            },
+        );
+        order.push("present");
+        assert_eq!(presented, 7);
+        assert_eq!(order, ["submit", "present"]);
+        assert!(lock.try_lock().is_ok(), "gpu_lock still held");
+    }
+
+    /// #312: every configure
+    /// attempt (and the device wait between attempts) runs with `gpu_lock`
+    /// held; retries stop at the first success and give up after the
+    /// attempt budget.
+    #[test]
+    fn configure_attempts_run_under_the_gpu_lock() {
+        let lock = Mutex::new(());
+        let mut seen = Vec::new();
+        let ok = configure_with_retries(&lock, CONFIGURE_ATTEMPTS, |a| {
+            assert!(lock.try_lock().is_err(), "attempt {a} ran without gpu_lock");
+            seen.push(a);
+            a == 2
+        });
+        assert!(ok);
+        assert_eq!(seen, [0, 1, 2]);
+        let mut n = 0;
+        assert!(!configure_with_retries(&lock, CONFIGURE_ATTEMPTS, |_| {
+            n += 1;
+            false
+        }));
+        assert_eq!(n, CONFIGURE_ATTEMPTS);
+        assert!(lock.try_lock().is_ok(), "gpu_lock still held");
+    }
+
+    /// #312: while another thread holds `gpu_lock` (a configure that
+    /// waits for the device), a presenter's submit and present cannot run;
+    /// they run once it is released. Synchronised with channels only (R6).
+    #[test]
+    fn a_held_gpu_lock_blocks_the_presenter_until_released() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+        let lock = Arc::new(Mutex::new(()));
+        let ran = Arc::new(AtomicBool::new(false));
+        let guard = lock_gpu(&lock);
+        let (started_tx, started_rx) = mpsc::channel();
+        let worker = {
+            let (lock, ran) = (Arc::clone(&lock), Arc::clone(&ran));
+            std::thread::spawn(move || {
+                started_tx.send(()).unwrap();
+                submit_then_present(&lock, || ran.store(true, Ordering::SeqCst), || ());
+            })
+        };
+        started_rx.recv().unwrap();
+        // Whatever the worker has reached, it cannot be past the lock.
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "submit ran while gpu_lock held"
+        );
+        drop(guard);
+        worker.join().unwrap();
+        assert!(ran.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn a_frame_is_current_only_at_the_published_size() {
