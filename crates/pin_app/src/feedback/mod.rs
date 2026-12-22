@@ -1,9 +1,10 @@
 //! Opt-in cabinet feedback on Linux and macOS, **unverified on hardware**.
 //!
-//! Feed the local telemetry sender's packets to a [`FeedbackWorker`] through
-//! its [`FeedbackInput`]. Only trusted, local [`Binding`]s can connect logical
-//! elements to outputs. The worker services timers even when telemetry is
-//! silent. Stop and join it before pausing, leaving the table or closing SDL.
+//! Keep one [`FeedbackSessions`] across tables. It feeds the local telemetry
+//! sender's packets to a [`FeedbackWorker`] through its [`FeedbackInput`].
+//! Only trusted, local [`Binding`]s can connect logical elements to outputs.
+//! The worker services timers even when telemetry is silent. Stop and join it
+//! before pausing, leaving the table or closing SDL.
 //!
 //! The binary profile clips every pulse to 100 ms at the next poll. It cannot
 //! reproduce continuous lighting or variable power. Software cannot guarantee
@@ -14,11 +15,13 @@
 mod hid;
 mod mapper;
 mod relay;
+mod session;
 mod worker;
 
 pub use hid::{connect, relay_channels};
 pub use mapper::{Mapper, Outcome, Update};
 pub use relay::{Binding, RelayBank, Transport};
+pub use session::FeedbackSessions;
 pub use worker::{FeedbackInput, FeedbackWorker};
 
 /// Display this status until physical acceptance on supported devices.

@@ -1,6 +1,7 @@
 //! One locally encoded stream, one device owner. The producer never waits
 //! for discovery, HID writes, room in the ring or the worker's termination.
 
+use super::session::{Admission, Reentry};
 use super::{Binding, Mapper, Outcome, RelayBank, Transport, Update, connect};
 use crate::dof::ResolvedDofMap;
 use pin_audio::telemetry::Datagram;
@@ -48,6 +49,10 @@ pub struct FeedbackInput {
 }
 
 impl FeedbackInput {
+    pub(super) fn last_arrival(&self) -> Duration {
+        self.last_arrival
+    }
+
     /// Offer a timestamped copy without waiting. Call on every observation,
     /// including idle passes (`None`), with the producer's cumulative loss.
     /// `true` means queued or healthy idle, with no promise of actuation.
@@ -104,13 +109,23 @@ impl FeedbackWorker {
         let Some(map) = map.filter(|_| enabled && !bindings.is_empty()) else {
             return Ok(None);
         };
+        let origin = Instant::now();
+        Self::launch_native(map, bindings, move || origin.elapsed(), None)
+    }
+
+    pub(super) fn launch_native(
+        map: &ResolvedDofMap,
+        bindings: &[Binding],
+        now: impl Fn() -> Duration + Send + Sync + 'static,
+        reentry: Option<Reentry>,
+    ) -> io::Result<Option<(Self, FeedbackInput)>> {
         let owned = map.clone();
         let bindings = bindings.to_vec();
-        let origin = Instant::now();
         Self::launch(
             map,
             move || connect(true, Some(&owned), &bindings),
-            move || origin.elapsed(),
+            now,
+            reentry,
         )
     }
 
@@ -125,14 +140,15 @@ impl FeedbackWorker {
         open: impl FnOnce() -> io::Result<Option<RelayBank<T>>> + Send + 'static,
         now: impl Fn() -> Duration + Send + Sync + 'static,
     ) -> io::Result<Option<(Self, FeedbackInput)>> {
-        Self::launch(map, open, now)
+        Self::launch(map, open, now, None)
     }
 
     // Only the factory crosses threads. The native bank itself is !Send.
-    fn launch<T: Transport>(
+    pub(super) fn launch<T: Transport>(
         map: &ResolvedDofMap,
         open: impl FnOnce() -> io::Result<Option<RelayBank<T>>> + Send + 'static,
         now: impl Fn() -> Duration + Send + Sync + 'static,
+        reentry: Option<Reentry>,
     ) -> io::Result<Option<(Self, FeedbackInput)>> {
         let mapper = Mapper::new(map).map_err(io::Error::other)?;
         let (tx, rx) = channel(CAPACITY);
@@ -144,6 +160,9 @@ impl FeedbackWorker {
                     return Ok(());
                 };
                 let start = now();
+                if let Some(sync) = &reentry {
+                    sync.ready(start)?;
+                }
                 bank.poll(start)?;
                 let mut service = Service {
                     bank,
@@ -156,7 +175,14 @@ impl FeedbackWorker {
                 if ready.send((Arc::clone(&service.control), start)).is_err() {
                     return service.bank.shutdown();
                 }
-                let result = service.run(rx, mapper);
+                let result = service.run(
+                    rx,
+                    mapper,
+                    Stream {
+                        last: None,
+                        reentry,
+                    },
+                );
                 service.control.cancel(STOP);
                 result.and(service.bank.shutdown())
             })?;
@@ -187,9 +213,17 @@ impl FeedbackWorker {
         self.shutdown()
     }
 
+    pub(super) fn running(&self) -> bool {
+        self.control.running()
+    }
+
+    pub(super) fn cancel(&self) {
+        self.control.cancel(STOP);
+    }
+
     fn shutdown(&mut self) -> io::Result<()> {
         if let Some(thread) = self.thread.take() {
-            self.control.cancel(STOP);
+            self.cancel();
             join(thread)?;
             if self.control.terminal.load(Ordering::Acquire) & LOSS != 0 {
                 return Err(io::Error::other(
@@ -218,16 +252,24 @@ fn join(thread: JoinHandle<io::Result<()>>) -> io::Result<()> {
 #[derive(Default)]
 struct Stream {
     last: Option<(Option<u64>, u64)>,
+    reentry: Option<Reentry>,
 }
 
 impl Stream {
-    fn admit(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let (session, header) = if bytes.get(4) == Some(&VERSION_V2) {
-            decode_datagram_v2(bytes).map(|(s, _)| (Some(s.session_id), s.header))
+    fn admit(&mut self, bytes: &[u8]) -> io::Result<Admission> {
+        let (session, header, entries) = if bytes.get(4) == Some(&VERSION_V2) {
+            decode_datagram_v2(bytes).map(|(s, entries)| (Some(s.session_id), s.header, entries))
         } else {
-            decode_datagram(bytes).map(|(h, _)| (None, h))
+            decode_datagram(bytes).map(|(h, entries)| (None, h, entries))
         }
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let admission = match &mut self.reentry {
+            Some(sync) => sync.admit(header, &entries)?,
+            None => Admission::Live,
+        };
+        if matches!(admission, Admission::Ignore) {
+            return Ok(admission);
+        }
         let valid = match self.last {
             None => header.is_full_state(),
             Some((id, tick)) => id == session && tick <= header.tick,
@@ -239,7 +281,7 @@ impl Stream {
             ));
         }
         self.last = Some((session, header.tick));
-        Ok(())
+        Ok(admission)
     }
 }
 
@@ -249,8 +291,12 @@ struct Service<T: Transport> {
 }
 
 impl<T: Transport> Service<T> {
-    fn run(&mut self, mut rx: SpscConsumer<Packet>, mut mapper: Mapper) -> io::Result<()> {
-        let mut stream = Stream::default();
+    fn run(
+        &mut self,
+        mut rx: SpscConsumer<Packet>,
+        mut mapper: Mapper,
+        mut stream: Stream,
+    ) -> io::Result<()> {
         while self.control.running() {
             self.bank.poll((self.control.now)())?;
             if !self.control.running() {
@@ -262,11 +308,18 @@ impl<T: Transport> Service<T> {
             };
             self.service_time(arrival)?;
             let bytes = packet.as_bytes();
-            stream.admit(bytes)?;
+            let allow_rise = match stream.admit(bytes)? {
+                Admission::Ignore => continue,
+                Admission::Muted => false,
+                Admission::Live => match &stream.reentry {
+                    Some(sync) => sync.ready(arrival)?,
+                    None => true,
+                },
+            };
             let mut result = Ok(());
             let outcome = mapper.process(bytes, |update| {
                 if result.is_ok() && self.control.running() {
-                    result = self.apply(update, arrival);
+                    result = self.apply(update, arrival, allow_rise);
                 }
             });
             result?;
@@ -287,7 +340,7 @@ impl<T: Transport> Service<T> {
         Ok(now)
     }
 
-    fn apply(&mut self, update: Update, arrival: Duration) -> io::Result<()> {
+    fn apply(&mut self, update: Update, arrival: Duration, allow_rise: bool) -> io::Result<()> {
         // Poll separately at the same timestamp used by apply. An overdue
         // OFF can block, so recheck cancellation and age before any new ON.
         let now = self.service_time(arrival)?;
@@ -296,7 +349,7 @@ impl<T: Transport> Service<T> {
             if self.service_time(arrival)? < now {
                 return Err(io::Error::other("feedback clock moved backwards"));
             }
-            self.bank.apply(update, now)?;
+            self.bank.apply_level(update, now, allow_rise)?;
         }
         Ok(())
     }

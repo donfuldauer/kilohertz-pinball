@@ -45,7 +45,7 @@ pub(super) fn validate(channels: u8, bindings: &[Binding]) -> io::Result<()> {
 }
 
 const MAX_PULSE: Duration = Duration::from_millis(100);
-const MIN_OFF: Duration = Duration::from_millis(100);
+pub(super) const MIN_OFF: Duration = Duration::from_millis(100);
 
 struct Output {
     binding: Binding,
@@ -56,13 +56,13 @@ struct Output {
 }
 
 impl Output {
-    fn change(&mut self, on: bool, now: Duration) -> Option<bool> {
+    fn change(&mut self, on: bool, now: Duration, allow_rise: bool) -> Option<bool> {
         if self.held == on {
             return None;
         }
         self.held = on;
         if on {
-            if self.off_since.is_some_and(|off| now - off < MIN_OFF) {
+            if !allow_rise || self.off_since.is_some_and(|off| now - off < MIN_OFF) {
                 return None;
             }
             self.on_since = Some(now);
@@ -114,11 +114,22 @@ impl<T: Transport> RelayBank<T> {
     /// Process one logical change after expiring overdue pulses. A nonzero
     /// edge can start one pulse, and zero releases the output immediately.
     pub fn apply(&mut self, update: Update, now: Duration) -> io::Result<()> {
+        self.apply_level(update, now, true)
+    }
+
+    // Even a muted nonzero level consumes its edge. A later intensity
+    // change must not retrigger a held output after reconfiguration.
+    pub(super) fn apply_level(
+        &mut self,
+        update: Update,
+        now: Duration,
+        allow_rise: bool,
+    ) -> io::Result<()> {
         self.poll(now)?;
         if let Some(output) = self.outputs.iter_mut().find(|output| {
             (output.binding.element_type, output.binding.number)
                 == (update.element_type, update.number)
-        }) && let Some(on) = output.change(update.value != 0, now)
+        }) && let Some(on) = output.change(update.value != 0, now, allow_rise)
         {
             let channel = output.binding.channel;
             self.transition(channel, on)?;
