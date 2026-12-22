@@ -4,32 +4,32 @@ Every Wave 5 brief includes this file. Read it in full before your subphase brie
 shared working tree at `/home/user/kilohertz-pinball` (branch `ccr-f24f4063-bgqdfk` stands in for
 `wave/5`); the Orchestrator commits. **Agents do not commit, push, stash, reset or check out.**
 
-## RULES (PLAN §2.3, binding)
+## RULES (binding)
 
 1. **Crate and module boundaries.** Edit only your OWNED PATHS. Where two subphases share a crate in one
    wave, each owns a module directory; the `mod` lines are already stubbed. Anything outside your owned
    paths that you need changed: write it down in your report as a request, do not edit it.
-2. **Contract-change protocol (D4).** `pin_core` is changed only through `contracts/CHANGE_REQUESTS.md`:
+2. **Contract-change protocol.** `pin_core` is changed only through `contracts/CHANGE_REQUESTS.md`:
    append a numbered CR (next free number), keep the change additive, keep it in `pin_core` files only,
    and name it in your report. Breaking changes are refused during a wave.
 3. **GPU-free core tests.** `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`,
    `pin_tablegen` and `pin_sim` pass `cargo test` with no display server and no GPU. Render tests live
-   behind the `gpu-tests` feature and run in their own CI job (D20).
-4. **No blocking on the sim thread (D5).** No heap allocation, mutex, or file I/O in `step_1ms()` in Rust
+   behind the `gpu-tests` feature and run in their own CI job.
+4. **No blocking on the sim thread.** No heap allocation, mutex, or file I/O in `step_1ms()` in Rust
    engine code. Tests wrap the tick in a panicking-allocator guard. Exemptions: the Lua VM allocates from
    its own capped, pre-reserved arena; a hot-reload swap tick may allocate and overrun.
-5. **Simulated time in tests (D8).** Headless tests never sleep and never assert on wall-clock time.
+5. **Simulated time in tests.** Headless tests never sleep and never assert on wall-clock time.
 6. **No test-shaped special cases.** Solver code must not branch on named behaviours. Tests assert
    emergent results across parameter sweeps.
-7. **Three roles per subphase (D26, D27).** Implementer, Independent Tester, Reviewer. Tester and
+7. **Three roles per subphase.** Implementer, Independent Tester, Reviewer. Tester and
    Reviewer use the model that did not implement.
-8. **Never wait on a person (D28).** When the brief is ambiguous, choose the option most consistent with
-   the decision log, record it in `docs/DECISIONS.md` (a `## <id> — <topic>` section with Decision /
-   Rationale / Alternatives), add one line to `docs/HUMAN_QUEUE.md`, and continue.
+8. **Never wait on a person.** When the brief is ambiguous, choose the option most consistent with
+   the decision log, record it in the decision log (a `## <id> — <topic>` section with Decision /
+   Rationale / Alternatives), add one line to the human queue, and continue.
 
-Determinism (D9): same binary + same machine ⇒ identical replay. No fast-math, no FMA contraction,
+Determinism: same binary + same machine ⇒ identical replay. No fast-math, no FMA contraction,
 `libm` for transcendental functions, fixed iteration order (no `HashMap` iteration), one seeded PCG.
-Units (D17): SI internally; TOML uses mm / g / deg, converted at load.
+Units: SI internally; TOML uses mm / g / deg, converted at load.
 
 ## ENVIRONMENT
 
@@ -50,7 +50,7 @@ Units (D17): SI internally; TOML uses mm / g / deg, converted at load.
 * GPU tests: `--features gpu-tests` on the render crates, run on lavapipe (`WGPU_BACKEND=vulkan`, mesa
   lavapipe ICD). See `.github/workflows/ci.yml` job `gpu-tests` for the exact env the CI uses.
 
-## GATE (PLAN §2.6 "Subphase gate", all must hold)
+## GATE (the plan "Subphase gate", all must hold)
 
 1. `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` (on the touched crates) are clean.
 2. Implementer tests and every listed verification criterion pass.
@@ -67,14 +67,14 @@ Units (D17): SI internally; TOML uses mm / g / deg, converted at load.
    (`git status --porcelain` / `git diff --stat` against the wave base, filtered to your paths).
 8. Reviewer approves.
 
-Image test policy (D30, render subphases): (a) analytic pixel assertions first (region mean colour,
+Image test policy (render subphases): (a) analytic pixel assertions first (region mean colour,
 luminance ratios, symmetry, energy); (b) a regression snapshot stored only after (a) passes, with
 per-backend tolerance; (c) the Reviewer's visual checklist, logged. A snapshot is never the sole evidence.
 
 ## WHEN SOMETHING IS UNCLEAR
 
-Choose the option most consistent with the decision log (PLAN §0 D1–D33, `docs/DECISIONS.md`), record it
-in `docs/DECISIONS.md`, add a line to `docs/HUMAN_QUEUE.md`, and continue. Do not wait. Append to these
+Choose the option most consistent with the decision log (), record it
+in the decision log, add a line to the human queue, and continue. Do not wait. Append to these
 two files; never rewrite other subphases' entries.
 
 ## ROLE-SPECIFIC
@@ -97,7 +97,7 @@ two files; never rewrite other subphases' entries.
 status: pass | fail | blocked        (Implementer/Tester: done | blocked)
 gate results: <per step, with numbers: tests run/passed, coverage %, timings>
 files changed: <list>
-decisions logged: <DECISIONS.md section titles>
+decisions logged: <the decision log section titles>
 contract-change requests: <CR ids>
 requests outside owned paths: <list or none>
 findings: <B#/N# list — Reviewer; defects found — Tester>
