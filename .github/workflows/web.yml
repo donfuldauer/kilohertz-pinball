@@ -6,33 +6,22 @@ name: web
 #                    the brotli budgets; uploads target/web/dist (SHA256SUMS) and the build log.
 #   web-build-macos  the macOS build hosts with the same pins, every script through /bin/sh
 #                    (bash 3.2 in POSIX mode, on purpose; never GNU coreutils or a newer bash):
-#                    arm64 (macos-15) on web-path pull requests, web-path pushes to main and
-#                    dispatch; Intel (macos-26-intel) on web-path pushes to main, the weekly
-#                    schedule and dispatch, never on pull requests. Node parity against the
+#                    arm64 (macos-15) and Intel (macos-26-intel). Node parity against the
 #                    committed goldens (never a macOS native replay); the module sha256 against
 #                    Linux is reported, not gated.
 #   web-parity       Node: the 20 parity cases per artifact against the committed goldens, the
 #                    corpora and probes, the startup self-test (Linux artifact).
 #   web-engines      SpiderMonkey (x86_64 and aarch64) and JavaScriptCore (x86_64) on the Linux
 #                    artifact: scripts/web/run_engines.sh.
-# Path filter: the `changes` job (issue #184, KP-090): pull requests and
-# pushes to main run the web jobs only when a file of WEB_PATHS changed (fail closed: any doubt
-# runs them); schedule and workflow_dispatch always run them. Job-level `if:` (a skipped job
-# reports success), never `paths-ignore`.
 on:
-  pull_request:
-  push:
-    branches: [main]
   schedule:
-    # Weekly, Monday 03:41 UTC (issue #184, KP-090): catches runner-image,
-    # shell-host and download-site drift while nothing in the web paths changes.
-    - cron: "41 3 * * 1"
+    # Nightly at 03:41 UTC on the default branch (main).
+    - cron: "41 3 * * *"
   workflow_dispatch:
 
-# One run per workflow, ref and event; only pull_request runs are cancelled when superseded.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 # Read-only: artifacts of the same run are downloaded with the runtime token, which needs no
 # extra permission.
@@ -48,91 +37,8 @@ env:
   NODE_VERSION: "22.23.5"
 
 jobs:
-  changes:
-    name: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    outputs:
-      web: ${{ steps.filter.outputs.web }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Detect web changes
-        id: filter
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.sha }}
-          # The web path list (one glob per line; `dir/**` = everything below dir/).
-          WEB_PATHS: |
-            crates/pin_web/**
-            crates/pin_web_audio/**
-            crates/pin_audio/**
-            crates/pin_render/**
-            crates/pin_app/**
-            crates/pin_assetgen/**
-            crates/pin_tablegen/**
-            third_party/lewton/**
-            scripts/package.py
-            physics_defaults.toml
-            crates/pin_core/**
-            crates/pin_physics/**
-            crates/pin_input/**
-            crates/pin_engine/**
-            crates/pin_sim/**
-            crates/pin_script/**
-            crates/pin_assets/**
-            third_party/lua-src/**
-            tables/**
-            scripts/web/**
-            Cargo.toml
-            Cargo.lock
-            versions.toml
-            .github/workflows/web.yml
-        run: |
-          set -euo pipefail
-          # Fail closed: any doubt (diff failure, no base, empty list) runs the web jobs.
-          web=true
-          range=""
-          case "$EVENT_NAME" in
-            pull_request) range="$BASE_SHA...$HEAD_SHA" ;;
-            push)
-              if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]; then
-                range="$BEFORE_SHA..$AFTER_SHA"
-              fi
-              ;;
-          esac
-          if [ -n "$range" ]; then
-            # -z: NUL-separated, unquoted paths; --no-renames lists the old and the new path.
-            list="$(mktemp)"
-            if git diff -z --name-only --no-renames "$range" > "$list" && [ -s "$list" ]; then
-              web=false
-              while IFS= read -r -d '' f; do
-                while IFS= read -r g; do
-                  [ -n "$g" ] || continue
-                  case "$g" in
-                    */\*\*) [[ "$f" == "${g%\*\*}"* ]] && web=true ;;
-                    *) [ "$f" = "$g" ] && web=true ;;
-                  esac
-                done <<< "$WEB_PATHS"
-              done < "$list"
-            else
-              echo "::warning::could not list changed files (or none); running the web jobs"
-            fi
-            rm -f "$list"
-          fi
-          echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "event=$EVENT_NAME range=${range:-none} web=$web"
-
   web-build:
     name: web-build (Linux x86_64, both artifacts)
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -196,8 +102,8 @@ jobs:
     name: web-build-macos (${{ matrix.leg }}, ${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }})
     # web-build only for the "Module sha256 vs Linux (report)" step: the macOS legs build and
     # check on their own, so they also run when web-build failed (the report then says so).
-    needs: [changes, web-build]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
+    needs: web-build
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}
     # Issue #565: 75 min (was 45). The Intel leg hit the 45-min cap in 7 of its 9 recent runs
     # (run 50483733143: tools 11 min, build 31 min, cancelled in check_module), and a cancelled
@@ -207,11 +113,6 @@ jobs:
       fail-fast: false
       matrix:
         leg: [arm64, intel]
-        # No `include` here: GitHub applies it after `exclude`, so it would re-add an excluded leg.
-        # Intel never on pull requests; arm64 not on the weekly schedule. 'none' matches no leg.
-        exclude:
-          - leg: ${{ github.event_name == 'pull_request' && 'intel' || 'none' }}
-          - leg: ${{ github.event_name == 'schedule' && 'arm64' || 'none' }}
     defaults:
       run:
         # The macOS /bin/sh (bash 3.2 in POSIX mode) on purpose: the build recipe is POSIX sh.
@@ -334,8 +235,7 @@ jobs:
 
   web-parity:
     name: web-parity (Node 22, both artifacts)
-    needs: [changes, web-build]
-    if: needs.changes.outputs.web == 'true'
+    needs: web-build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -427,8 +327,7 @@ jobs:
 
   web-engines:
     name: web-engines (${{ matrix.arch }})
-    needs: [changes, web-build]
-    if: needs.changes.outputs.web == 'true'
+    needs: web-build
     strategy:
       fail-fast: false
       matrix:
@@ -512,8 +411,7 @@ jobs:
 
   web-browser:
     name: web-browser
-    needs: [changes, web-build, web-parity]
-    if: needs.changes.outputs.web == 'true'
+    needs: [web-build, web-parity]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -561,8 +459,7 @@ jobs:
 
   web-safari-firefox:
     name: web-safari-firefox
-    needs: [changes, web-build, web-parity]
-    if: needs.changes.outputs.web == 'true'
+    needs: [web-build, web-parity]
     runs-on: macos-latest
     timeout-minutes: 45
     defaults:

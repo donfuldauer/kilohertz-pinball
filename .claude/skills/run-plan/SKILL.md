@@ -36,8 +36,8 @@ the `plan-from-request` skill instead.
 ## 1. Pick ready work
 
 **Red `main` comes first** (PROCESS.md P6 "Merge conditions", red-`main` ownership). Before
-picking, and after each merge, read `main`'s last push CI run (`gh run list --workflow ci --branch main --event
-push --limit 1`). If it is red and there is neither an open PR that fixes or reverts the failing
+picking, and after each merge, read `main`'s latest completed full CI run (`gh run list --workflow ci --branch main --status
+completed --limit 1`). If it is red and there is neither an open PR that fixes or reverts the failing
 run nor a fix issue for it with a governing claim (`work-issue` §1 step 4), the fix is the first
 issue this loop works: claim the existing fix issue, or create a `work-unit` fix issue for the
 failure under PROCESS.md P7 and claim it, and run `work-issue` on it ahead of every other
@@ -113,8 +113,8 @@ for the gate branch becomes a new issue the gate issue depends on.
 
 When every issue with a phase's `phase:` label is complete under the merged-PR rule (closed by a
 merged PR, checked via `issue_read` `closed_by_pull_requests` and `pull_request_read` with the gh search fallback in `work-issue` §1 step 2, or replaced as `work-issue` §1 step 2 describes; or optional and blocked under P7),
-run the phase gate from PROCESS.md P5 on `main`: the full three-OS CI matrix of the last push to
-`main`, replay hashes, earlier phases' tests, the tick-time benchmark (method in
+run the phase gate from PROCESS.md P5 on `main`: the full three-OS CI matrix of the gate commit on
+`main` (dispatch `ci.yml` if the nightly run predates it), replay hashes, earlier phases' tests, the tick-time benchmark (method in
 `docs/DEVELOPMENT.md`), and any automated gate the phase owns (A1, A2, A3). Green: post the
 phase-gate result (commit SHA and CI run) as a comment on the gate's review PR, whose closing
 comment already names `reviewed <sha>` (the reviewed head CodeRabbit approved, not the merge

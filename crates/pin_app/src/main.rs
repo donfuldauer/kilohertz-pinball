@@ -1862,6 +1862,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // window close pending (`Swap::Closed`).
     let mut stopped_report: Option<EngineReport> = None;
     while let Some(running) = threads.as_ref() {
+        if let Some(menu) = forwarder.menu_mut() {
+            menu.refresh_quality_adapter();
+        }
         let outcome = platform.pump(&mut forwarder, PUMP_TIMEOUT);
         if let Some(new) = forwarder
             .menu_mut()

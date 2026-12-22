@@ -213,7 +213,7 @@ When all applicable conditions hold:
 - If invoked standalone, `<P>`'s base is `main`, and the user explicitly asked to merge, confirm
   every `docs/PROCESS.md` P6 merge condition holds on `headRefOid` — including a passing `work-verifier` result for
   `headRefOid` (test or conformance suites alone are not a substitute), dispositions for every
-  CodeRabbit review-body finding without an inline thread (if reviewed), `main`'s last push CI
+  CodeRabbit review-body finding without an inline thread (if reviewed), `main`'s latest completed full CI
   green, and the branch up to date with `main` where required — and run
   `gh pr merge <P> --merge --match-head-commit <headRefOid>` (do not delete the
   branch; the repository deletes merged branches automatically).
