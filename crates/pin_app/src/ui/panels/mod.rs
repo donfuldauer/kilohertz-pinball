@@ -181,6 +181,13 @@ pub(super) fn settings(
                             resp.scroll_to_me(None);
                         }
                         match row {
+                            // ComboBox paints its frame even outside the scroll viewport.
+                            // Keep the row height without drawing an offscreen popup button.
+                            SettingRow::Quality(QualityRow::Aa | QualityRow::Reflections)
+                                if !ui.is_rect_visible(resp.rect) =>
+                            {
+                                ui.allocate_space(ui.spacing().interact_size);
+                            }
                             SettingRow::Quality(QualityRow::Aa) => {
                                 graphics::anti_aliasing(ui, state, r, out)
                             }
