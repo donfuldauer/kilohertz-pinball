@@ -244,8 +244,8 @@ fn whole_stroke_inside_convex_and_concave_outlines_is_accepted() {
 
 #[test]
 fn box_path_keeps_its_three_angle_disc_check() {
-    // The box is unchanged: a bat that clears the walls at -30, -5 and 20
-    // degrees is accepted, one that does not is rejected with the old text.
+    // The box is unchanged: a bat that clears the walls at -30, -5, 0 and
+    // 20 degrees is accepted, one that does not is rejected with the old text.
     flipper(None, "left", [0.0, 100.0], 100.0).unwrap();
     let e = flipper(None, "left", [110.0, 100.0], 100.0).unwrap_err();
     assert_eq!(e.element, "backbox.flippers[0]");
@@ -253,6 +253,20 @@ fn box_path_keeps_its_three_angle_disc_check() {
         e.message,
         "the bat reaches outside the backbox at -30 degrees (196.6, 50.0) mm"
     );
+}
+
+/// The bat reaches furthest sideways when it is level (0 degrees on the
+/// left, 180 on the right), between the box path's other angles.
+#[test]
+fn box_path_checks_the_level_bat() {
+    for (side, sign, level) in [("left", 1.0f32, 0.0f32), ("right", -1.0, 180.0)] {
+        // Level reach: 91.3 + 100 + 8.5 = 199.8 mm of 200.
+        flipper(None, side, [sign * 91.3, 100.0], 100.0).unwrap();
+        // 200.2 mm level, 199.8 mm at 5 degrees.
+        let (deg, p) = assert_outside(flipper(None, side, [sign * 91.7, 100.0], 100.0));
+        assert_eq!(deg, level, "{side}");
+        assert!((p[0] - sign * 191.7).abs() < 0.11, "{p:?}");
+    }
 }
 
 fn dual(lo: &str, hi: &str) -> String {
