@@ -95,7 +95,7 @@ pub use cli::{CliError, run_cli};
 use core::fmt;
 use glam::Vec3;
 use pin_assets::GltfLimits;
-use pin_assets::validate::MAX_MANIFEST_BYTES;
+use pin_assets::validate::{MAX_MANIFEST_BYTES, MAX_SPLINE_LENGTH_M, MAX_SPLINE_POINTS};
 use pin_core::Material;
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::LayoutManifest;
@@ -507,7 +507,8 @@ fn most_common_kind<'a>(
 /// more than 4096 through-points per rail, a ramp whose spline is not in
 /// `base` or starts vertically, a ramp entry zone overlapping a transition
 /// from the ramp's layer to layer 0, an insert whose lamp is not in
-/// `base`, or outputs over the loader's budgets (see the
+/// `base`, a guide or ramp spline of `base` over the loader's point or
+/// length limit, or outputs over the loader's budgets (see the
 /// [module docs](self)).
 pub fn generate(layout: &LayoutManifest, base: &TableManifest) -> Result<GeneratedTable, GenError> {
     generate_with_limits(layout, base, GltfLimits::default())
@@ -914,6 +915,13 @@ impl Builder<'_> {
             .ok()
             .and_then(|s| s.fields.material)
             .unwrap_or_else(|| Material::Steel.name().to_owned());
+        for (i, s) in base.splines.iter().enumerate() {
+            if s.kind == SplineKind::Guide && !s.id.starts_with(GENERATED_PREFIX) {
+                check_spline_size(s).map_err(|m| {
+                    GenError::new(format!("splines[{i}]"), format!("spline {:?}: {m}", s.id))
+                })?;
+            }
+        }
         let guides = base
             .splines
             .iter()
@@ -1343,8 +1351,9 @@ impl Builder<'_> {
                     ),
                 )
             })?;
-        let (points, closed) = loader_points(spline);
         let bad = |m: String| GenError::new(&e, format!("spline {:?}: {m}", r.spline));
+        check_spline_size(spline).map_err(bad)?;
+        let (points, closed) = loader_points(spline);
         if points.len() < 2 || points.iter().any(|p| !p.is_finite()) {
             return Err(bad("needs at least 2 finite points".into()));
         }
@@ -1591,6 +1600,29 @@ fn lane_kind(k: LaneKind) -> &'static str {
         LaneKind::Shooter => "shooter",
         LaneKind::Orbit => "orbit",
     }
+}
+
+/// Refuses a spline over the loader's point count or length (sum of the
+/// chords, computed as the loader does), so that sampling it stays bounded.
+/// Non-finite points are left to the callers.
+fn check_spline_size(s: &SplineDef) -> Result<(), String> {
+    if s.points.len() > MAX_SPLINE_POINTS {
+        return Err(format!(
+            "has {} through-points; a spline may have at most {MAX_SPLINE_POINTS}",
+            s.points.len()
+        ));
+    }
+    let chords: f32 = s
+        .points
+        .windows(2)
+        .map(|w| Vec3::from_array(mm3_to_m(w[0])).distance(Vec3::from_array(mm3_to_m(w[1]))))
+        .sum();
+    if chords > MAX_SPLINE_LENGTH_M {
+        return Err(format!(
+            "is {chords:.1} m long; a spline may be at most {MAX_SPLINE_LENGTH_M} m long"
+        ));
+    }
+    Ok(())
 }
 
 /// Through-points of `s` in metres as the loader takes them (a guide whose
