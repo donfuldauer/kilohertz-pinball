@@ -4,8 +4,7 @@ Vendored from crates.io `sdl3-sys =0.7.3` (`0.7.3+SDL-3.4.20`) and wired in with
 `[patch.crates-io]` in the workspace `Cargo.toml`. The package version is
 unchanged, so the `=0.7.3` pin and the dependents (`sdl3`, `sdl3-image-sys`,
 `sdl3-mixer-sys`, `sdl3-ttf-sys`) resolve to this copy. Every edit is marked
-`KHZ` in the source. Rationale: docs/decisions/2026-11-20-fix-sdl3-space-path.md
-(precedent: docs/DECISIONS.md, "Orchestrator — 4.2 review: patched vendored Lua").
+`KHZ` in the source.
 
 | # | File | Patch |
 |---|------|-------|

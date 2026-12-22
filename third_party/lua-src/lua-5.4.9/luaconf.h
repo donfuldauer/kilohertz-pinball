@@ -606,9 +606,10 @@
 ** leave 'lua_strx2number' undefined and Lua will provide its own
 ** implementation.
 */
-#if !defined(LUA_USE_C89)
-#define lua_strx2number(s,p)		lua_str2number(s,p)
-#endif
+/* KHZ 30 (web): one correctly rounded hexadecimal reader on every target
+** (lkhznum.c); C99 'strtod' differs between C libraries. */
+LUAI_FUNC LUA_NUMBER khz_strx2number (const char *s, char **endptr);
+#define lua_strx2number(s,p)		khz_strx2number(s,p)
 
 
 /*
@@ -624,10 +625,17 @@
 ** Otherwise, you can leave 'lua_number2strx' undefined and Lua will
 ** provide its own implementation.
 */
-#if !defined(LUA_USE_C89)
-#define lua_number2strx(L,b,sz,f,n)  \
-	((void)L, l_sprintf(b,sz,f,(LUAI_UACNUMBER)(n)))
-#endif
+/* KHZ 30 (web): glibc's '%a' output on every target (lkhznum.c). */
+LUAI_FUNC int khz_number2strx (char *buff, int sz, const char *fmt,
+                               LUA_NUMBER x);
+#define lua_number2strx(L,b,sz,f,n)  ((void)L, khz_number2strx(b,sz,f,(n)))
+/* KHZ 36 (web): glibc's text for inf and NaN under any float conversion. */
+LUAI_FUNC int khz_nonfinite2str (char *buff, int sz, const char *fmt,
+                                 LUA_NUMBER x);
+/* KHZ 36 (web, #305): glibc's '%g'/'%G' text from the C library's text of
+** the bare spec (no width, no '-' or '0' flag): trailing fraction zeros and
+** a bare point removed unless '#', then the width applied (lkhznum.c). */
+LUAI_FUNC int khz_gstrip (char *buff, int sz, int len, const char *fmt);
 
 
 /*
@@ -642,6 +650,35 @@
 #define l_mathop(op)		(lua_Number)op  /* no variant */
 #define lua_str2number(s,p)	((lua_Number)strtod((s), (p)))
 #endif
+
+
+/*
+** KHZ 32 (web, D9): the transcendental functions of the math library and
+** the '^' operator call khz_<name>, which the engine provides from the Rust
+** 'libm' crate (pin_script/src/lua/libm_abi.rs), so results are the same
+** bits natively and in the browser, independent of the C library and of the
+** CPU (glibc picks FMA variants at run time). The exact functions (floor,
+** ceil, fabs, fmod, frexp, ldexp, sqrt) keep the C library.
+*/
+#define KHZ_MATHOP(op)	khz_##op
+extern double khz_sin (double), khz_cos (double), khz_tan (double),
+  khz_asin (double), khz_acos (double), khz_atan2 (double, double),
+  khz_exp (double), khz_log (double), khz_log2 (double),
+  khz_log10 (double), khz_pow (double, double), khz_sinh (double),
+  khz_cosh (double), khz_tanh (double);
+
+
+/*
+** KHZ 36 (web): the sign of a NaN produced by arithmetic is not portable
+** (x86 makes 0/0 negative, ARM positive), so a NaN is formatted without it
+** ("nan", never "-nan") wherever a number becomes text: tostring, '..',
+** string.format '%a' '%e' '%f' '%g' (and their upper-case forms).
+** Only the sign of a NaN is normalised here; the text of every non-finite
+** value (inf, NaN) is then written by KHZ code ('khz_nonfinite2str',
+** lkhznum.c) with glibc's output, never by the platform printf (#305).
+** 'n' is evaluated more than once: pass a variable, not a call.
+*/
+#define khz_nansign(n)	((n) != (n) ? l_mathop(fabs)(n) : (n))
 
 
 /*
@@ -772,7 +809,15 @@
 @@ LUAL_BUFFERSIZE is the initial buffer size used by the lauxlib
 ** buffer system.
 */
-#define LUAL_BUFFERSIZE   ((int)(16 * sizeof(void*) * sizeof(lua_Number)))
+/*
+** KHZ 31 (web): a fixed size on every target (1024, the LP64 value, so
+** x86_64 and aarch64 are unchanged) instead of
+** '16 * sizeof(void*) * sizeof(lua_Number)'. KHZ patch 20 charges every
+** luaL_Buffer growth (new size / 64), so a 32-bit target (wasm32) grew its
+** buffers, and was charged, at different sizes: table.concat of 700 bytes
+** fit 2091 times in a tick natively and 810 times on wasm32.
+*/
+#define LUAL_BUFFERSIZE   1024
 
 
 /*

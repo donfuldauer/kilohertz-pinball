@@ -94,8 +94,29 @@ static void *firsttry (global_State *g, void *block, size_t os, size_t ns) {
 #define MINSIZEARRAY	4
 
 
-void *luaM_growaux_ (lua_State *L, void *block, int nelems, int *psize,
-                     int size_elems, int limit, const char *what) {
+/*
+** KHZ 33: the logical heap cap ('lua_khzsetmemcap'). An allocation that
+** would put the logical heap ('gettotalbytes', in lkhzmem.h sizes) over the
+** cap is refused like an allocator failure: Lua then runs an emergency
+** collection and tries once more, exactly as for a real failure, and raises
+** its ordinary memory error ("not enough memory") if the heap is still too
+** large. Frees and shrinking reallocations are never refused.
+*/
+#define khz_overcap(g,ldelta)  ((g)->khzmemcap != 0 && (ldelta) > 0 && \
+    gettotalbytes(g) + cast(lu_mem, (ldelta)) > (g)->khzmemcap)
+
+
+static void *tryallocl (global_State *g, void *block, size_t os, size_t ns,
+                        l_mem ldelta) {
+  if (khz_overcap(g, ldelta))
+    return NULL;  /* KHZ 33: over the logical cap */
+  return firsttry(g, block, os, ns);
+}
+
+
+void *luaM_growauxl_ (lua_State *L, void *block, int nelems, int *psize,
+                      int size_elems, int lsize_elems, int limit,
+                      const char *what) {
   void *newblock;
   int size = *psize;
   if (nelems + 1 <= size)  /* does one extra element still fit? */
@@ -112,8 +133,10 @@ void *luaM_growaux_ (lua_State *L, void *block, int nelems, int *psize,
   }
   lua_assert(nelems + 1 <= size && size <= limit);
   /* 'limit' ensures that multiplication will not overflow */
-  newblock = luaM_saferealloc_(L, block, cast_sizet(*psize) * size_elems,
-                                         cast_sizet(size) * size_elems);
+  newblock = luaM_safereallocl_(L, block, cast_sizet(*psize) * size_elems,
+                                          cast_sizet(size) * size_elems,
+                                          cast_sizet(*psize) * lsize_elems,
+                                          cast_sizet(size) * lsize_elems);
   *psize = size;  /* update only when everything else is OK */
   return newblock;
 }
@@ -125,13 +148,15 @@ void *luaM_growaux_ (lua_State *L, void *block, int nelems, int *psize,
 ** to its number of elements, the only option is to raise an
 ** error.
 */
-void *luaM_shrinkvector_ (lua_State *L, void *block, int *size,
-                          int final_n, int size_elem) {
+void *luaM_shrinkvectorl_ (lua_State *L, void *block, int *size,
+                           int final_n, int size_elem, int lsize_elem) {
   void *newblock;
   size_t oldsize = cast_sizet((*size) * size_elem);
   size_t newsize = cast_sizet(final_n * size_elem);
   lua_assert(newsize <= oldsize);
-  newblock = luaM_saferealloc_(L, block, oldsize, newsize);
+  newblock = luaM_safereallocl_(L, block, oldsize, newsize,
+                                cast_sizet((*size) * lsize_elem),
+                                cast_sizet(final_n * lsize_elem));
   *size = final_n;
   return newblock;
 }
@@ -145,25 +170,28 @@ l_noret luaM_toobig (lua_State *L) {
 
 
 /*
-** Free memory
+** Free memory ('losize': the logical size, KHZ 33)
 */
-void luaM_free_ (lua_State *L, void *block, size_t osize) {
+void luaM_freel_ (lua_State *L, void *block, size_t osize, size_t losize) {
   global_State *g = G(L);
   lua_assert((osize == 0) == (block == NULL));
   callfrealloc(g, block, osize, 0);
-  g->GCdebt -= osize;
+  g->GCdebt -= losize;
 }
 
 
 /*
 ** In case of allocation fail, this function will do an emergency
 ** collection to free some memory and then try the allocation again.
+** (KHZ 33: the logical cap is checked again after the collection.)
 */
-static void *tryagain (lua_State *L, void *block,
-                       size_t osize, size_t nsize) {
+static void *tryagainl (lua_State *L, void *block,
+                        size_t osize, size_t nsize, l_mem ldelta) {
   global_State *g = G(L);
   if (cantryagain(g)) {
     luaC_fullgc(L, 1);  /* try to free some memory... */
+    if (khz_overcap(g, ldelta))
+      return NULL;  /* KHZ 33: still over the logical cap */
     return callfrealloc(g, block, osize, nsize);  /* try again */
   }
   else return NULL;  /* cannot run an emergency collection */
@@ -171,45 +199,48 @@ static void *tryagain (lua_State *L, void *block,
 
 
 /*
-** Generic allocation routine.
+** Generic allocation routine. ('losize'/'lnsize': the logical sizes, which
+** the GC debt and the cap use, KHZ 33.)
 */
-void *luaM_realloc_ (lua_State *L, void *block, size_t osize, size_t nsize) {
+void *luaM_reallocl_ (lua_State *L, void *block, size_t osize, size_t nsize,
+                      size_t losize, size_t lnsize) {
   void *newblock;
   global_State *g = G(L);
+  l_mem ldelta = cast(l_mem, lnsize) - cast(l_mem, losize);
   lua_assert((osize == 0) == (block == NULL));
-  newblock = firsttry(g, block, osize, nsize);
+  newblock = tryallocl(g, block, osize, nsize, ldelta);
   if (l_unlikely(newblock == NULL && nsize > 0)) {
-    newblock = tryagain(L, block, osize, nsize);
+    newblock = tryagainl(L, block, osize, nsize, ldelta);
     if (newblock == NULL)  /* still no memory? */
       return NULL;  /* do not update 'GCdebt' */
   }
   lua_assert((nsize == 0) == (newblock == NULL));
-  g->GCdebt = (g->GCdebt + nsize) - osize;
+  g->GCdebt = (g->GCdebt + cast(l_mem, lnsize)) - cast(l_mem, losize);
   return newblock;
 }
 
 
-void *luaM_saferealloc_ (lua_State *L, void *block, size_t osize,
-                                                    size_t nsize) {
-  void *newblock = luaM_realloc_(L, block, osize, nsize);
+void *luaM_safereallocl_ (lua_State *L, void *block, size_t osize,
+                          size_t nsize, size_t losize, size_t lnsize) {
+  void *newblock = luaM_reallocl_(L, block, osize, nsize, losize, lnsize);
   if (l_unlikely(newblock == NULL && nsize > 0))  /* allocation failed? */
     luaM_error(L);
   return newblock;
 }
 
 
-void *luaM_malloc_ (lua_State *L, size_t size, int tag) {
+void *luaM_mallocl_ (lua_State *L, size_t size, size_t lsize, int tag) {
   if (size == 0)
     return NULL;  /* that's all */
   else {
     global_State *g = G(L);
-    void *newblock = firsttry(g, NULL, tag, size);
+    void *newblock = tryallocl(g, NULL, tag, size, cast(l_mem, lsize));
     if (l_unlikely(newblock == NULL)) {
-      newblock = tryagain(L, NULL, tag, size);
+      newblock = tryagainl(L, NULL, tag, size, cast(l_mem, lsize));
       if (newblock == NULL)
         luaM_error(L);
     }
-    g->GCdebt += size;
+    g->GCdebt += cast(l_mem, lsize);
     return newblock;
   }
 }

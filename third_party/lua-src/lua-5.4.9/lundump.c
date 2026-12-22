@@ -191,7 +191,7 @@ static void loadConstants (LoadState *S, Proto *f) {
 static void loadProtos (LoadState *S, Proto *f) {
   int i;
   int n = loadInt(S);
-  f->p = luaM_newvectorchecked(S->L, n, Proto *);
+  f->p = luaM_newvectorcheckedl(S->L, n, Proto *, KHZL_PTR);  /* KHZ 33 */
   f->sizep = n;
   for (i = 0; i < n; i++)
     f->p[i] = NULL;
@@ -212,7 +212,8 @@ static void loadProtos (LoadState *S, Proto *f) {
 static void loadUpvalues (LoadState *S, Proto *f) {
   int i, n;
   n = loadInt(S);
-  f->upvalues = luaM_newvectorchecked(S->L, n, Upvaldesc);
+  f->upvalues = luaM_newvectorcheckedl(S->L, n, Upvaldesc,
+                                       KHZL_UPVALDESC);  /* KHZ 33 */
   f->sizeupvalues = n;
   for (i = 0; i < n; i++)  /* make array valid for GC */
     f->upvalues[i].name = NULL;
@@ -238,7 +239,8 @@ static void loadDebug (LoadState *S, Proto *f) {
     f->abslineinfo[i].line = loadInt(S);
   }
   n = loadInt(S);
-  f->locvars = luaM_newvectorchecked(S->L, n, LocVar);
+  f->locvars = luaM_newvectorcheckedl(S->L, n, LocVar,
+                                      KHZL_LOCVAR);  /* KHZ 33 */
   f->sizelocvars = n;
   for (i = 0; i < n; i++)
     f->locvars[i].varname = NULL;

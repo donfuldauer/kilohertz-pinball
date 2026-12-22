@@ -70,7 +70,13 @@ static int str_len (lua_State *L) {
 */
 static size_t posrelatI (lua_Integer pos, size_t len) {
   if (pos > 0)
-    return (size_t)pos;
+    /* KHZ 35: where 'size_t' is narrower than 'lua_Integer' (wasm32) the
+       cast wrapped 2^32+k to k (and 2^32 to 0: 'str_sub'/'str_byte' then
+       read the byte before the string). Saturating keeps the 64-bit result:
+       every caller only compares the position with a string length, and no
+       string is anywhere near MAX_SIZET bytes long. */
+    return (sizeof(size_t) < sizeof(lua_Integer) &&
+            pos > (lua_Integer)MAX_SIZET) ? MAX_SIZET : (size_t)pos;
   else if (pos == 0)
     return 1;
   else if (pos < -(lua_Integer)len)  /* inverted comparison */
@@ -1336,6 +1342,34 @@ static void addlenmod (char *form, const char *lenmod) {
 }
 
 
+/*
+** KHZ 36 (#305): for a finite '%g'/'%G' without the '#' flag, writes into
+** 'bare' the spec 'form' without its width and its '-' and '0' flags (the
+** '+' and ' ' flags, the precision and the length modifier are kept) and
+** returns 1; the C library then writes unpadded text, which 'khz_gstrip'
+** (lkhznum.c) strips of trailing fraction zeros and pads as glibc does.
+** Returns 0, writing nothing, for any other conversion or with '#'.
+** 'form' is a checked spec shorter than MAX_FORMAT, so 'bare' (MAX_FORMAT
+** bytes) cannot overflow.
+*/
+static int khz_gbarespec (char *bare, const char *form) {
+  size_t l = strlen(form);
+  const char *f = form + 1;  /* skip '%' */
+  char *b = bare;
+  if (l < 2 || (form[l - 1] != 'g' && form[l - 1] != 'G') ||
+      strchr(form, '#') != NULL)
+    return 0;
+  *b++ = '%';
+  for (; *f == '-' || *f == '+' || *f == ' ' || *f == '0'; f++) {
+    if (*f == '+' || *f == ' ') *b++ = *f;  /* drop '-' and '0' */
+  }
+  while (isdigit(uchar(*f))) f++;  /* drop the width */
+  while (*f != '\0') *b++ = *f++;  /* precision, modifier, conversion */
+  *b = '\0';
+  return 1;
+}
+
+
 static int str_format (lua_State *L) {
   int top = lua_gettop(L);
   int arg = 1;
@@ -1380,13 +1414,15 @@ static int str_format (lua_State *L) {
           nb = l_sprintf(buff, maxitem, form, (LUAI_UACINT)n);
           break;
         }
-        case 'a': case 'A':
+        case 'a': case 'A': {
+          lua_Number n;
           lua_khzcharge(L, KHZ_FLOAT_COST);  /* KHZ */
           checkformat(L, form, L_FMTFLAGSF, 1);
           addlenmod(form, LUA_NUMBER_FRMLEN);
-          nb = lua_number2strx(L, buff, maxitem, form,
-                                  luaL_checknumber(L, arg));
+          n = luaL_checknumber(L, arg);  /* KHZ 36: read once, then unsign */
+          nb = lua_number2strx(L, buff, maxitem, form, khz_nansign(n));
           break;
+        }
         case 'f':
           maxitem = MAX_ITEMF;  /* extra space for '%f' */
           buff = luaL_prepbuffsize(&b, maxitem);
@@ -1396,7 +1432,14 @@ static int str_format (lua_State *L) {
           lua_khzcharge(L, KHZ_FLOAT_COST);  /* KHZ: float conversion */
           checkformat(L, form, L_FMTFLAGSF, 1);
           addlenmod(form, LUA_NUMBER_FRMLEN);
-          nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);
+          n = khz_nansign(n);  /* KHZ 36: inf and NaN text by KHZ code */
+          nb = khz_nonfinite2str(buff, maxitem, form, n);
+          if (nb < 0) {  /* KHZ 36: finite; '%g' text from the bare spec */
+            char bare[MAX_FORMAT];
+            int g = khz_gbarespec(bare, form);
+            nb = l_sprintf(buff, maxitem, g ? bare : form, (LUAI_UACNUMBER)n);
+            if (g) nb = khz_gstrip(buff, maxitem, nb, form);  /* KHZ 36 */
+          }
           break;
         }
         case 'p': {  /* KHZ: addresses are not deterministic */
