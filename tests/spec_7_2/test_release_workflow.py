@@ -55,21 +55,6 @@ class ReleaseWorkflow(unittest.TestCase):
         m = re.search(r"^\s{4}if:\s*(.+)$", self.jobs[job], re.M)
         return m.group(1) if m else None
 
-    def is_non_pr(self, name, seen=()):
-        cond = self.job_if(name)
-        if cond and re.search(r"!=\s*['\"]pull_request['\"]|ref_type\s*==\s*['\"]tag['\"]|refs/tags/"
-                              r"|event_name\s*==\s*['\"](push|workflow_dispatch)['\"]", cond):
-            return True
-        m = re.search(r"^\s{4}needs:\s*(.+)$", self.jobs[name], re.M)
-        needs = []
-        if m:
-            needs = re.findall(r"[A-Za-z0-9_-]+", m.group(1))
-        else:
-            nb = block(self.jobs[name].split("\n"), r"needs:\s*$", 4)
-            for ln in nb or []:
-                needs += re.findall(r"[A-Za-z0-9_-]+", ln)
-        return any(n in self.jobs and n not in seen and self.is_non_pr(n, seen + (name,)) for n in needs)
-
     def test_name_is_release(self):
         self.assertRegex(self.text, r"(?m)^name:\s*['\"]?release['\"]?\s*$")
 
@@ -77,12 +62,8 @@ class ReleaseWorkflow(unittest.TestCase):
         on = block(self.lines, r"""['"]?on['"]?:\s*$""", 0)
         self.assertIsNotNone(on, "no top-level on: block")
         on_text = "\n".join(on)
-        pr = block(on, r"pull_request:\s*$", 2)
-        self.assertIsNotNone(pr, "pull_request trigger missing")
-        pr_text = "\n".join(pr)
-        self.assertIn("paths", pr_text)
-        for p in ("scripts/package.py", "tables/**", "tools/dof_bridge/**", ".github/workflows/release.yml"):
-            self.assertIn(p, pr_text, p)
+        self.assertNotIn("pull_request", on_text)
+        self.assertIn("  schedule:\n    - cron: '23 3 * * *'", on_text)
         self.assertRegex(on_text, r"(?m)^\s{2}workflow_dispatch:")
         push = block(on, r"push:\s*$", 2)
         self.assertIsNotNone(push, "push trigger missing")
@@ -114,25 +95,26 @@ class ReleaseWorkflow(unittest.TestCase):
         for c in cmds:
             self.assertIn("--draft", c, c)
 
-    def test_pull_request_job_runs_package_dry_run_on_linux_target(self):
+    def test_scheduled_job_runs_package_dry_run_on_linux_target(self):
         found = []
         for name, t in self.jobs.items():
             if "scripts/package.py" in t and "--dry-run" in t and "x86_64-unknown-linux-gnu" in t:
                 found.append(name)
         self.assertTrue(found, "no job runs package.py --dry-run for linux")
-        self.assertTrue(any(not self.is_non_pr(j) or self.job_if(j) is None for j in found),
-                        "dry-run job must run on pull requests")
         for j in found:
-            cond = self.job_if(j) or ""
-            self.assertNotRegex(cond, r"!=\s*['\"]pull_request['\"]")
-            self.assertNotRegex(cond, r"ref_type\s*==\s*['\"]tag['\"]|refs/tags/")
+            self.assertEqual(self.job_if(j), "github.event_name == 'schedule' && github.ref == 'refs/heads/main'")
+            self.assertNotIn("upload-artifact", self.jobs[j])
 
-    def test_cargo_build_and_test_jobs_exist_not_pr_triggered_and_deny_warnings(self):
+    def test_release_jobs_exclude_the_nightly_run(self):
+        for j in ("version", "verify", "package", "web-dist"):
+            self.assertEqual(self.job_if(j), "github.event_name == 'workflow_dispatch' || github.event_name == 'push'", j)
+
+    def test_cargo_build_and_test_jobs_exist_exclude_schedule_and_deny_warnings(self):
         for cmd in ("cargo build --release --workspace", "cargo test --release --workspace"):
             holders = [j for j, t in self.jobs.items() if cmd in t]
             self.assertTrue(holders, cmd)
             for j in holders:
-                self.assertTrue(self.is_non_pr(j), "%s (%s) may run on pull requests" % (j, cmd))
+                self.assertEqual(self.job_if(j), "github.event_name == 'workflow_dispatch' || github.event_name == 'push'", j)
                 scope = self.jobs[j] + "\n" + "\n".join(block(self.lines, r"env:\s*$", 0) or [])
                 self.assertRegex(scope, r"RUSTFLAGS:.*-D\s+warnings", (j, cmd))
 
@@ -169,7 +151,7 @@ class ReleaseWorkflow(unittest.TestCase):
             self.assertIsNotNone(cond, "draft-release job needs an if: gate")
             self.assertRegex(cond, r"github\.ref_type\s*==\s*['\"]tag['\"]|startsWith\(\s*github\.ref,\s*['\"]refs/tags/")
             self.assertNotRegex(cond, r"==\s*['\"]workflow_dispatch['\"]")
-            self.assertNotRegex(cond, r"==\s*['\"]pull_request['\"]")
+            self.assertNotRegex(cond, r"==\s*['\"]schedule['\"]")
             self.assertNotRegex(self.jobs[j], r"(?m)^\s*if:.*workflow_dispatch'\s*\|\|")
 
     # --- KP-060 /: in-workflow artifact check -----------------
@@ -223,7 +205,7 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertNotRegex(st, r"extractall")
 
     def test_dry_run_job_does_not_use_check(self):
-        """KP-060: the PR dry-run job deletes the archive, so it never runs --check."""
+        """KP-060: the nightly dry-run job deletes the archive, so it never runs --check."""
         for name, t in self.jobs.items():
             if "--dry-run" in t:
                 self.assertNotRegex(t, r"scripts/package\.py[^\n]*--check", name)

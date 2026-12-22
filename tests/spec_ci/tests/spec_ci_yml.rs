@@ -23,7 +23,7 @@ fn job(id: &str) -> Job {
         .unwrap_or_else(|| panic!("ci.yml has no job `{id}`"))
 }
 
-/// Jobs that are split into a Linux job (`<id>`, PR and push) and a cross-OS job
+/// Jobs that are split into a Linux job (`<id>`) and a cross-OS job
 /// (`<id>-cross`, Windows and macOS, never on pull requests).
 const SPLIT_JOBS: [&str; 4] = ["core-tests", "gpu-tests", "clippy", "replay-hash"];
 
@@ -51,33 +51,14 @@ fn has_no_tabs_and_ends_with_newline() {
 }
 
 #[test]
-fn triggers_on_push_and_only_known_events() {
-    let t = ci().triggers();
-    assert!(t.iter().any(|e| e == "push"), "push trigger missing: {t:?}");
-    assert!(t.iter().any(|e| e == "pull_request"), "{t:?}");
-    assert!(t.iter().any(|e| e == "workflow_dispatch"), "{t:?}");
-    for e in &t {
-        assert!(
-            [
-                "push",
-                "pull_request",
-                "workflow_dispatch",
-                "merge_group",
-                "schedule"
-            ]
-            .contains(&e.as_str()),
-            "unexpected trigger {e}"
-        );
-    }
-}
-
-#[test]
-fn push_runs_only_for_main() {
-    // The full CI runs on pushes to main; PR branches are covered by pull_request.
-    assert_eq!(
-        ci().trigger_branches("push"),
-        Some(vec!["main".to_owned()]),
-        "push must be limited to `branches: [main]`"
+fn triggers_on_every_pr_nightly_and_on_demand() {
+    let mut events = ci().triggers();
+    events.sort();
+    assert_eq!(events, ["pull_request", "schedule", "workflow_dispatch"]);
+    let docs = yaml_rust2::YamlLoader::load_from_str(&workflow_text("ci.yml")).unwrap();
+    assert!(
+        docs[0]["on"]["pull_request"].is_null(),
+        "PRs must have no filters"
     );
 }
 
@@ -94,7 +75,7 @@ fn required_jobs_exist() {
         let cross = format!("{id}-cross");
         assert!(ids.contains(&cross), "job `{cross}` missing; have {ids:?}");
     }
-    for want in ["changes", "coverage", "dof-bridge", "gate-a1"] {
+    for want in ["gpu-trace", "coverage", "dof-bridge", "gate-a1"] {
         assert!(ids.iter().any(|i| i == want), "job `{want}` missing");
     }
 }
@@ -125,84 +106,36 @@ fn build_and_test_jobs_cover_all_three_platforms() {
 }
 
 #[test]
-fn pull_requests_run_only_the_linux_set() {
-    // Every Windows/macOS job and coverage is skipped on pull_request (job-level `if`,
-    // so a skipped job reports success), and no Linux job of the split families is.
-    for id in SPLIT_JOBS {
-        let [lin, cross] = family(id);
-        assert!(
-            skips_pull_requests(&cross),
-            "{id}-cross must skip pull requests: {:?}",
-            cross.condition()
-        );
-        assert!(
-            !skips_pull_requests(&lin),
-            "{id} (Linux) must run on pull requests: {:?}",
-            lin.condition()
-        );
-    }
-    assert!(
-        !skips_pull_requests(&job("fmt")),
-        "fmt must run on pull requests"
-    );
-    assert!(
-        skips_pull_requests(&job("coverage")),
-        "coverage must skip pull requests"
-    );
-    // Any other job on a non-Linux runner (dof-bridge, path-gated) is exempt from the blanket rule.
+fn only_lint_and_the_required_check_run_on_prs() {
     for j in ci().jobs() {
-        if (j.covers(Os::Windows) || j.covers(Os::Macos)) && j.id != "dof-bridge" {
-            assert!(
-                skips_pull_requests(&j),
-                "job `{}` runs on Windows/macOS but is not skipped on pull requests",
-                j.id
-            );
-        }
-    }
-    // A guard that could run a job after an upstream failure would defeat the split.
-    // The one exception is the `pr-checks` aggregator, which must run after any failure.
-    for j in ci().jobs().into_iter().filter(|j| j.id != "pr-checks") {
-        if let Some(c) = j.condition() {
-            assert!(!c.contains("always()"), "job `{}`: {c}", j.id);
+        let expected = match j.id.as_str() {
+            "fmt" | "citation-guard" => None,
+            "pr-checks" => Some("always() && github.event_name == 'pull_request'"),
+            "gate-a1" => Some("github.event_name == 'workflow_dispatch'"),
+            _ => Some("github.event_name != 'pull_request'"),
+        };
+        assert_eq!(j.condition().as_deref(), expected, "{}", j.id);
+        if expected.is_none() {
+            assert!(j.needs().is_empty());
         }
     }
 }
 
 #[test]
-fn path_gated_jobs_follow_the_changes_outputs() {
-    let gpu = job("gpu-tests").condition().unwrap_or_default();
-    assert!(
-        gpu.contains("needs.changes.outputs.code == 'true'")
-            && gpu.contains("needs.changes.outputs.gpu == 'true'"),
-        "gpu-tests (lavapipe) must be gated on the gpu output: {gpu}"
-    );
-    let dof = job("dof-bridge").condition().unwrap_or_default();
-    assert!(
-        dof.contains("needs.changes.outputs.dof == 'true'"),
-        "dof-bridge must be gated on the dof output: {dof}"
-    );
-    let text = job_text("changes");
-    for path in [
-        "crates/pin_render/",
-        "crates/pin_app/",
-        "*.wgsl",
-        "tools/dof_bridge/",
-    ] {
-        assert!(text.contains(path), "changes job does not look at {path}");
+fn pr_lint_steps_skip_builds_and_tests() {
+    for id in ["fmt", "citation-guard"] {
+        for step in job(id).step_infos() {
+            if !step_runs_for(step.condition.as_deref(), "pull_request", "Linux").unwrap() {
+                continue;
+            }
+            for line in step.run.lines() {
+                if line.starts_with("cargo ") {
+                    assert!(line.starts_with("cargo fmt "), "{id}: {line}");
+                }
+                assert!(!line.contains("unittest"), "{id}: {line}");
+            }
+        }
     }
-    // Fail closed: gpu and dof start true and are only cleared for a PR with a file list.
-    assert!(
-        text.contains("gpu=true\n          dof=true"),
-        "gpu and dof must default to true (fail closed)"
-    );
-    assert!(
-        text.contains("git diff -z --name-only --no-renames") && text.contains("read -r -d ''"),
-        "changes step must read NUL-separated paths (git diff -z) so quoted paths cannot miss globs"
-    );
-    assert!(
-        text.contains("case \"$f\" in\n                  *.md | .coderabbit.yaml) ;;\n"),
-        "docs-only skip must stay, with no documentation file listed as code before it"
-    );
 }
 
 #[test]
@@ -301,8 +234,8 @@ fn concurrency_cancels_superseded_runs_per_ref() {
 }
 
 #[test]
-fn main_push_runs_are_never_cancelled() {
-    // The full matrix exists only on main push / workflow_dispatch runs, so only
+fn nightly_runs_are_never_cancelled() {
+    // The full matrix exists only on scheduled / workflow_dispatch runs, so only
     // pull_request runs may be cancelled by a newer run.
     let raw = ci()
         .concurrency_cancel_raw()
@@ -562,9 +495,8 @@ fn replay_hash_records_replays_and_asserts_the_golden_on_every_os() {
         replay_hash_job_checks(&j, text_id);
     }
     // No job compares one leg's output with another's: each leg compares with the committed
-    // golden. Only the pr-checks aggregator may list a replay-hash job (it reads results, not
-    // hashes), no replay-hash job exports outputs, and no expression reads one.
-    for j in ci().jobs().into_iter().filter(|j| j.id != "pr-checks") {
+    // golden. No replay-hash job exports outputs and no expression reads one.
+    for j in ci().jobs() {
         assert!(
             !j.needs().iter().any(|n| n.starts_with("replay-hash")),
             "job `{}` consumes a replay-hash job via needs: {:?}",
@@ -812,14 +744,6 @@ fn replay_hash_aarch64_cross_builds_and_runs_under_qemu() {
     assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
     let t = j.timeout_minutes().expect("timeout-minutes");
     assert!((1..=45).contains(&t), "timeout-minutes = {t}");
-    assert_eq!(j.needs(), vec!["changes".to_owned()]);
-    let cond = j.condition().unwrap_or_default();
-    assert!(
-        cond.contains("needs.changes.outputs.aarch64 == 'true'")
-            && cond.contains("|| github.event_name != 'pull_request'"),
-        "runs on PRs that touch the simulation and on every non-PR event: {cond}"
-    );
-    assert!(!skips_pull_requests_only(&cond), "{cond}");
     let script = j.script();
     for pkg in [
         "qemu-user",
@@ -879,42 +803,6 @@ fn replay_hash_aarch64_cross_builds_and_runs_under_qemu() {
     assert!(!text.contains("continue-on-error"));
 }
 
-/// A condition that would skip every pull request (the aarch64 job must not).
-fn skips_pull_requests_only(cond: &str) -> bool {
-    cond.contains("github.event_name != 'pull_request'") && !cond.contains("||")
-}
-
-#[test]
-fn changes_exposes_the_aarch64_filter_failing_closed() {
-    let text = job_text("changes");
-    assert!(
-        text.contains("aarch64: ${{ steps.filter.outputs.aarch64 }}"),
-        "changes must declare the aarch64 output"
-    );
-    assert!(
-        text.contains("dof=true\n          aarch64=true\n"),
-        "aarch64 must default to true (fail closed)"
-    );
-    assert!(text.contains("echo \"aarch64=$aarch64\" >> \"$GITHUB_OUTPUT\""));
-    for path in [
-        "crates/pin_core/*",
-        "crates/pin_physics/*",
-        "crates/pin_input/*",
-        "crates/pin_sim/*",
-        "crates/pin_script/*",
-        "crates/pin_assets/*",
-        "third_party/lua-src/*",
-        "tables/*",
-        "Cargo.toml",
-        "Cargo.lock",
-        "versions.toml",
-        ".github/workflows/ci.yml",
-        ASSERT_SCRIPT,
-    ] {
-        assert!(text.contains(path), "aarch64 filter misses {path}");
-    }
-}
-
 /// #252: the real-Chromium AudioWorklet parity test runs in CI and cannot skip.
 #[test]
 fn web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
@@ -923,14 +811,6 @@ fn web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
     assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
     let t = j.timeout_minutes().expect("timeout-minutes");
     assert!((1..=45).contains(&t), "timeout-minutes = {t}");
-    assert_eq!(j.needs(), vec!["changes".to_owned()]);
-    let cond = j.condition().unwrap_or_default();
-    assert!(
-        cond.contains("needs.changes.outputs.webaudio == 'true'")
-            && cond.contains("github.event_name != 'pull_request'"),
-        "{cond}"
-    );
-    assert!(!skips_pull_requests_only(&cond), "{cond}");
     // PIN_REQUIRE_BROWSER=1 on the step that runs the crate's tests (or the job).
     let step_env = j.step_env("cargo test -p pin_web_audio", "PIN_REQUIRE_BROWSER");
     let job_env = text.contains("\n    env:\n") && text.contains("PIN_REQUIRE_BROWSER: \"1\"");
@@ -993,40 +873,6 @@ fn web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
         !text.contains("RUSTFLAGS") && !text.contains("simd128"),
         "no RUSTFLAGS or simd128 in the web-audio-browser job"
     );
-    // Aggregated by pr-checks.
-    assert!(
-        job("pr-checks")
-            .needs()
-            .contains(&"web-audio-browser".to_owned())
-    );
-}
-
-/// #252: `changes` exposes a `webaudio` output, failing closed.
-#[test]
-fn changes_exposes_the_webaudio_filter_failing_closed() {
-    let text = job_text("changes");
-    assert!(text.contains("webaudio: ${{ steps.filter.outputs.webaudio }}"));
-    assert!(
-        text.contains("aarch64=true\n          webaudio=true\n"),
-        "webaudio must default to true (fail closed)"
-    );
-    assert!(
-        text.contains("aarch64=false\n              webaudio=false\n"),
-        "webaudio is cleared only for a PR with a file list"
-    );
-    assert!(text.contains("echo \"webaudio=$webaudio\" >> \"$GITHUB_OUTPUT\""));
-    for path in [
-        "crates/pin_web_audio/*",
-        "crates/pin_audio/*",
-        "crates/pin_core/*",
-        "Cargo.toml",
-        "Cargo.lock",
-        "versions.toml",
-        ".github/workflows/ci.yml",
-    ] {
-        assert!(text.contains(path), "webaudio filter misses {path}");
-    }
-    assert!(text.contains(") webaudio=true ;;"));
 }
 
 #[test]
@@ -1244,33 +1090,12 @@ fn cargo_commands_in_ci_exist_in_the_brief() {
     }
 }
 
-/// The Linux/PR-set job ids that `pr-checks` aggregates.
-const PR_SET: [&str; 10] = [
-    "changes",
-    "fmt",
-    "clippy",
-    "core-tests",
-    "replay-hash",
-    "replay-hash-aarch64",
-    "gpu-tests",
-    "dof-bridge",
-    "web-audio-browser",
-    "citation-guard",
-];
-
 #[test]
-fn pr_checks_aggregates_exactly_the_pr_set_and_always_runs() {
+fn pr_checks_aggregates_exactly_the_lint_jobs() {
     let j = job("pr-checks");
-    assert_eq!(j.condition().as_deref(), Some("always()"));
     let mut needs = j.needs();
     needs.sort();
-    let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
-    want.sort();
-    assert_eq!(needs, want, "pr-checks needs");
-    assert!(
-        !needs.iter().any(|n| n.ends_with("-cross")),
-        "pr-checks must not need a -cross job: {needs:?}"
-    );
+    assert_eq!(needs, ["citation-guard", "fmt"]);
     // The check name must be exactly `pr-checks` (the required check in the ruleset).
     let text = job_text("pr-checks");
     assert!(
@@ -1280,115 +1105,55 @@ fn pr_checks_aggregates_exactly_the_pr_set_and_always_runs() {
     assert!(j.runner_labels().contains(&"ubuntu-latest".to_owned()));
 }
 
-#[test]
-fn every_pull_request_job_is_wired_into_pr_checks() {
-    let needs = job("pr-checks").needs();
-    for j in ci().jobs() {
-        if j.id == "pr-checks" || j.id.ends_with("-cross") {
-            continue;
-        }
-        let runs_on_pr = !skips_pull_requests(&j)
-            && !j
-                .condition()
-                .is_some_and(|c| c.contains("github.event_name == 'workflow_dispatch'"));
-        if runs_on_pr {
-            assert!(
-                needs.contains(&j.id),
-                "job `{}` can run on pull_request but is not in pr-checks needs {needs:?}",
-                j.id
-            );
-        }
-    }
-}
-
-/// `pr-checks` needs are exactly the pull-request set (`PR_SET`).
-#[test]
-fn pr_checks_needs_are_unchanged() {
-    let j = job("pr-checks");
-    let mut needs = j.needs();
-    needs.sort();
-    let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
-    want.sort();
-    assert_eq!(needs, want);
-}
-
-fn pr_checks_script() -> String {
-    let j = job("pr-checks");
+fn run_check(id: &str, key: &str, value: &str) -> Option<i32> {
+    let j = job(id);
     let scripts = j.raw_run_scripts();
-    assert_eq!(scripts.len(), 1, "pr-checks has one run step");
-    assert_eq!(
-        j.step_env("jq", "NEEDS").as_deref(),
-        Some("${{ toJSON(needs) }}"),
-        "needs must reach the script as JSON through an env var"
-    );
-    assert!(
-        !scripts[0].contains("${{"),
-        "no expression interpolation inside the script"
-    );
-    scripts[0].clone()
-}
-
-#[test]
-fn pr_checks_script_requires_changes_to_succeed() {
-    let script = pr_checks_script();
-    assert!(
-        script.contains(".changes.result") && script.contains("\"success\""),
-        "script must require changes == success:\n{script}"
-    );
-}
-
-/// Run the extracted script with a NEEDS fixture; the exit code.
-fn run_pr_checks(results: [(&str, &str); 10]) -> Option<i32> {
-    run_pr_checks_with_trace(
-        results,
-        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
-    )
-}
-
-fn run_pr_checks_with_trace(results: [(&str, &str); 10], traces: &str) -> Option<i32> {
-    let body: Vec<String> = results
-        .iter()
-        .map(|&(k, v)| {
-            let outputs = if k == "gpu-tests" && v == "success" {
-                traces
-            } else {
-                "{}"
-            };
-            format!(r#""{k}": {{"result": "{v}", "outputs": {outputs}}}"#)
-        })
-        .collect();
-    let needs = format!("{{{}}}", body.join(","));
+    assert_eq!(scripts.len(), 1);
+    assert!(!scripts[0].contains("${{"));
     std::process::Command::new("bash")
         .arg("-c")
-        .arg(pr_checks_script())
-        .env("NEEDS", needs)
+        .arg(&scripts[0])
+        .env(key, value)
         .output()
         .expect("bash and jq are required")
         .status
         .code()
 }
 
-fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 10] {
-    let mut out = [("", ""); 10];
-    for (i, id) in PR_SET.iter().enumerate() {
-        let r = over
-            .iter()
-            .find(|(k, _)| k == id)
-            .map_or(default, |(_, v)| *v);
-        out[i] = (id, Box::leak(r.to_owned().into_boxed_str()));
+#[test]
+fn pr_checks_requires_both_jobs_to_succeed() {
+    assert_eq!(
+        job("pr-checks").step_env("jq", "NEEDS").as_deref(),
+        Some("${{ toJSON(needs) }}")
+    );
+    let check = |a, b| {
+        run_check(
+            "pr-checks",
+            "NEEDS",
+            &format!(r#"{{"fmt":{{"result":"{a}"}},"citation-guard":{{"result":"{b}"}}}}"#),
+        )
+    };
+    assert_eq!(check("success", "success"), Some(0));
+    for result in ["failure", "skipped", "cancelled"] {
+        assert_ne!(check(result, "success"), Some(0));
+        assert_ne!(check("success", result), Some(0));
     }
-    out
 }
 
 #[test]
 fn real_shot_trace_must_come_from_exactly_one_linux_shard() {
-    let success = fixture(&[], "success");
+    let trace = job("gpu-trace");
+    assert_eq!(trace.needs(), ["gpu-tests"]);
+    assert_eq!(
+        trace.step_env("jq", "OUTPUTS").as_deref(),
+        Some("${{ toJSON(needs.gpu-tests.outputs) }}")
+    );
     for outputs in [
         r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
         r#"{"trace1":"absent","trace2":"valid","trace3":"absent"}"#,
         r#"{"trace1":"absent","trace2":"absent","trace3":"valid"}"#,
     ] {
-        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(0));
+        assert_eq!(run_check("gpu-trace", "OUTPUTS", outputs), Some(0));
     }
     for outputs in [
         "{}",
@@ -1397,71 +1162,8 @@ fn real_shot_trace_must_come_from_exactly_one_linux_shard() {
         r#"{"trace1":"valid","trace2":"valid","trace3":"absent"}"#,
         r#"{"trace1":"absent","trace2":"invalid","trace3":"valid"}"#,
     ] {
-        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(1));
+        assert_eq!(run_check("gpu-trace", "OUTPUTS", outputs), Some(1));
     }
-}
-
-#[test]
-fn pr_checks_script_exit_codes() {
-    assert_eq!(run_pr_checks(fixture(&[], "success")), Some(0));
-    assert_eq!(
-        run_pr_checks(fixture(
-            &[("gpu-tests", "skipped"), ("dof-bridge", "skipped")],
-            "success"
-        )),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("clippy", "failure")], "success")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("core-tests", "cancelled")], "success")),
-        Some(0)
-    );
-    // replay-hash-aarch64 (KP-069): skipped passes, failed or cancelled fails.
-    assert_eq!(
-        run_pr_checks(fixture(&[("replay-hash-aarch64", "skipped")], "success")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("replay-hash-aarch64", "failure")], "success")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("replay-hash-aarch64", "cancelled")], "success")),
-        Some(0)
-    );
-    // citation-guard (#551): failed or cancelled fails; it is never skipped by `changes`.
-    assert_eq!(
-        run_pr_checks(fixture(&[("citation-guard", "failure")], "success")),
-        Some(1)
-    );
-    assert_eq!(
-        run_pr_checks(fixture(&[("citation-guard", "cancelled")], "success")),
-        Some(1)
-    );
-    // web-audio-browser (#252): skipped passes, failed or cancelled fails.
-    assert_eq!(
-        run_pr_checks(fixture(&[("web-audio-browser", "skipped")], "success")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("web-audio-browser", "failure")], "success")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("web-audio-browser", "cancelled")], "success")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("changes", "failure")], "skipped")),
-        Some(0)
-    );
-    assert_ne!(
-        run_pr_checks(fixture(&[("changes", "skipped")], "skipped")),
-        Some(0)
-    );
 }
 
 /// Issue #220 (KP-104): the `save-if` every `Swatinem/rust-cache@v2` step must carry, so only
@@ -1831,15 +1533,12 @@ fn fmt_job_shellchecks_every_shell_script_on_linux_only() {
     assert!(j.covers(Os::Linux) && !j.covers(Os::Windows) && !j.covers(Os::Macos));
 }
 
-/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the rustdoc and shellcheck
-/// steps add no job. The id set and `pr-checks` needs now also name `web-audio-browser`
-/// (#252), the only job added since.
 #[test]
-fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
+fn expected_ci_jobs() {
     let mut ids: Vec<String> = ci().jobs().into_iter().map(|j| j.id).collect();
     ids.sort();
     let mut want: Vec<String> = [
-        "changes",
+        "gpu-trace",
         "core-tests",
         "core-tests-cross",
         "gpu-tests",
@@ -1862,11 +1561,6 @@ fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
     .collect();
     want.sort();
     assert_eq!(ids, want, "job id set");
-    let mut needs = job("pr-checks").needs();
-    needs.sort();
-    let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
-    want.sort();
-    assert_eq!(needs, want, "pr-checks needs");
 }
 
 /// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the `core-tests` comment no
