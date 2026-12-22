@@ -1,5 +1,5 @@
 //! Cabinet model generator: `cabinet.glb` from a resolved `cabinet.toml`
-//! geometry (SPEC §7, REQ-CAB-001, REQ-CAB-003, REQ-CAB-007).
+//! geometry.
 //!
 //! Owners: KP-029 (#110, body, legs, trim and controls) and KP-030 (#111,
 //! backbox and art blades).
@@ -14,18 +14,18 @@
 //! translite opening, the backglass sheet behind it, the score-display quad
 //! and the hinge brackets); and the two inside art blades on the side walls
 //! above the playfield. Every dimension comes from the geometry; nothing
-//! about the cabinet is hard-coded (REQ-CAB-003). The same geometry always
+//! about the cabinet is hard-coded. The same geometry always
 //! gives the same bytes; an invalid one is a [`GenError`] naming its
 //! `cabinet.toml` key, never a panic.
 //!
 //! # Frame and units
 //!
-//! Metres. The cabinet frame of SPEC Appendix A.4: `x` across from the body
+//! Metres. The cabinet frame: `x` across from the body
 //! centreline (player's right positive), `y` along the cabinet from the
 //! body's front face (`y = 0`, player side) toward the rear, `z` up, with
 //! **`z` the height above the floor plane** (the floor is `z = 0`). A
-//! body-fixed point given in `cabinet.toml` as `(y, z above the body
-//! bottom)` is placed at `CabinetGeometry::floor_height_mm(y, z) / 1000`.
+//! body-fixed point given in `cabinet.toml` as `(x, y, z above the body
+//! bottom)` is placed at `CabinetGeometry::floor_height_mm(x, y, z) / 1000`.
 //! Static nodes have an identity transform and their vertices in this frame.
 //!
 //! # Nodes
@@ -51,7 +51,7 @@
 //! face from its bottom edge, as in `cabinet.toml`. The top is flat, slopes
 //! down 10 degrees toward the rear (angled) or is a parabolic crown across
 //! `x` that sags `0.06 * width` at the sides (arched, 32 segments). The
-//! bottom is level at `zb = floor_height_mm(front_y, bottom_z)`.
+//! bottom is level at `zb = floor_height_mm(0, front_y, bottom_z)`.
 //!
 //! * `shell`: bottom, side, rear and top panels, each `body.wall_thickness`
 //!   (`T`) thick, behind the front plates.
@@ -91,7 +91,7 @@
 //!
 //! Twenty-four named materials, in this order: `cabinet.body` (bottom, rear),
 //! `cabinet.side_left`, `cabinet.side_right`, `cabinet.front` (the art
-//! surfaces, swapped by asset ID, D32), `cabinet.trim_metal` (rails and
+//! surfaces, swapped by asset ID), `cabinet.trim_metal` (rails and
 //! lockdown bar: `trim.rail_colour` tint, `trim.metal_finish`),
 //! `cabinet.glass` (alpha-blended), `cabinet.coin_door`, `cabinet.leveler`,
 //! `cabinet.leg.<leg>` for each leg (shaft and bracket: `leg.colour`
@@ -108,11 +108,11 @@
 //!
 //! * The `cabinet.body.*` nodes together span `x` in `±body.width / 2` and
 //!   `y` in `[0, body.length]`; the front wall's top is at
-//!   `floor_height_mm(0, front_height)`, the rear wall's at
-//!   `floor_height_mm(length, rear_height)`, and the side wall tops run
+//!   `floor_height_mm(x, 0, front_height)`, the rear wall's at
+//!   `floor_height_mm(x, length, rear_height)`, and the side wall tops run
 //!   linearly between them; the body bottom's underside follows
-//!   `body_bottom_height_mm(y)`.
-//! * The lockdown bar's top is at `lockdown_bar_top_height_mm()`.
+//!   `body_bottom_height_mm(x, y)`.
+//! * The lockdown bar's centreline top is at `lockdown_bar_top_height_mm()`.
 //! * The glass is `glass_panel.width` across.
 //! * Each leg shaft runs from `z = leveler.extension` to
 //!   `leveler.extension + length` at the `corner_inset` centreline; each
@@ -139,6 +139,7 @@
 //! rear) and the blades (`mount.inset`, `mount.height`, `mount.pitch_deg`).
 
 mod backbox;
+mod detail;
 mod glb;
 mod mesh;
 mod parts;
@@ -526,8 +527,8 @@ fn check_nodes(nodes: &[glb::Node]) -> Result<(), GenError> {
     }
 }
 
-/// Generates `cabinet.glb` from a resolved cabinet geometry (REQ-CAB-001,
-/// REQ-CAB-003, REQ-CAB-007). See the module docs for the frame, the node
+/// Generates `cabinet.glb` from a resolved cabinet geometry. See the module docs for the frame,
+/// the node
 /// and material lists and the guarantees.
 ///
 /// Errors: a non-finite, non-positive (or beyond ±[`MAX_DIMENSION_MM`]) size
@@ -538,11 +539,64 @@ fn check_nodes(nodes: &[glb::Node]) -> Result<(), GenError> {
 /// `backbox.top_profile`, ...). See the module docs' "Errors". Never
 /// panics.
 pub fn generate_cabinet(geom: &CabinetGeometry) -> Result<GeneratedCabinet, GenError> {
-    let (nodes, mats) = build(geom)?;
+    let (mut nodes, mats) = build(geom)?;
+    apply_body_roll(geom, &mut nodes);
+    check_nodes(&nodes)?;
     Ok(GeneratedCabinet {
         glb: glb::write("cabinet", &nodes, &mats),
         nodes: NODE_NAMES.iter().map(|s| (*s).to_owned()).collect(),
     })
+}
+
+/// Draw-ready model with joinery, speaker hardware, trim and metal
+/// finishes. Uses the same node list, dimensions, moving parts and UVs as
+/// [`generate_cabinet`]. Batches static details by material. Authored
+/// cabinet assets take precedence over this generated fallback.
+///
+/// # Errors
+///
+/// The same geometry and colour validation as [`generate_cabinet`].
+pub fn generate_display_cabinet(geom: &CabinetGeometry) -> Result<GeneratedCabinet, GenError> {
+    let (mut nodes, mut mats) = build(geom)?;
+    detail::finish(geom, &mut nodes, &mut mats);
+    apply_body_roll(geom, &mut nodes);
+    check_nodes(&nodes)?;
+    Ok(GeneratedCabinet {
+        glb: glb::write("cabinet", &nodes, &mats),
+        nodes: NODE_NAMES.iter().map(|s| (*s).to_owned()).collect(),
+    })
+}
+
+/// Profiles are constructed at x = 0. Carry their lateral gradient
+/// through every body-fixed vertex, moving-part pivot and normal. The
+/// individual shafts, brackets and levelers already have their own extents.
+fn apply_body_roll(g: &CabinetGeometry, nodes: &mut [glb::Node]) {
+    let slope =
+        ((g.body_bottom_height_mm(1000., 0.) - g.body_bottom_height_mm(0., 0.)) / 1000.) as f32;
+    if slope == 0. {
+        return;
+    }
+    for node in nodes {
+        if node.name.starts_with("cabinet.leg.") {
+            continue;
+        }
+        if let Some(t) = &mut node.translation {
+            t[2] += slope * t[0];
+        }
+        if let Some(mesh) = &mut node.mesh {
+            for p in &mut mesh.positions {
+                p[2] += slope * p[0];
+            }
+            // Inverse transpose of z' = z + slope*x.
+            for n in &mut mesh.normals {
+                n[0] -= slope * n[2];
+                let length = libm::sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if length > 0. {
+                    *n = n.map(|v| v / length);
+                }
+            }
+        }
+    }
 }
 
 /// Checks `geom` and builds the nodes (in [`NODE_NAMES`] order) and the

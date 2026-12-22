@@ -27,7 +27,7 @@ pub fn physical(m: Material) -> FlatMaterial {
 }
 
 /// sRGB channel (0..=255) to linear.
-fn srgb_to_linear(c: u8) -> f32 {
+pub(crate) fn srgb_to_linear(c: u8) -> f32 {
     let c = f64::from(c) / 255.0;
     let l = if c <= 0.04045 {
         c / 12.92

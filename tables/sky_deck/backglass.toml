@@ -1,5 +1,5 @@
 # Sky Deck backglass: the 4.6 placeholder kit's translite art (written into
-# the bundle by pin_assetgen) and a DMD score display.
+# the bundle by pin_assetgen) and an LCD score display.
 schema_version = 1
 
 [translite]
@@ -14,6 +14,6 @@ lamp = "backglass_logo"
 file = "backglass/logo_mask.png"
 
 [score_display]
-mode = "dmd"
+mode = "lcd"
 dmd = { width = 128, height = 32, color = "orange" }
 lcd = { width = 1920, height = 1080 }

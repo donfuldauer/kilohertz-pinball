@@ -1,5 +1,4 @@
-//! The backbox half of the `pin_tablegen` command line (SPEC §4 Subphases
-//! 4.3, 5.5 and 6.4; DECISIONS "#136 KP-055").
+//! The backbox half of the `pin_tablegen` command line.
 //!
 //! * `pin_tablegen <layout.toml> --table <table.toml> --out <dir>
 //!   --backbox <backbox_layout.toml>` adds the backbox to the playfield
@@ -15,7 +14,7 @@
 //!   `pin_assetgen` placeholder kit. `tables/feature_lab/build.sh` runs it.
 //!
 //! The float math here ([`vuk_eject`]) uses `libm` only; the crate's
-//! `clippy.toml` bans std transcendentals and std `min`/`max` (D9).
+//! `clippy.toml` bans std transcendentals and std `min`/`max`.
 
 use super::{
     BACKBOX_COLLIDERS_FILE, BACKBOX_LAYOUT_FILE, BACKBOX_PREFIX, BACKBOX_SCENE_FILE, BackboxFrame,
@@ -23,14 +22,15 @@ use super::{
 };
 use crate::layout::{
     CliError, GENERATED_HEADER, GENERATED_PREFIX, GeneratedTable, LOCK_FILE, PLAYFIELD_FILE,
-    TABLE_FILE, generate, parse_layout,
+    TABLE_FILE, generate_from_dir, parse_layout,
 };
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
 use std::path::{Path, PathBuf};
 
 /// Usage text of `pin_tablegen build`.
-pub const BUILD_USAGE: &str = "usage: pin_tablegen build <src_dir> --out <out_dir>";
+pub const BUILD_USAGE: &str =
+    "usage: pin_tablegen build <src_dir> --out <out_dir> [--print-density high]";
 
 /// Largest source file read, bytes (the same limit as the layout command
 /// line's inputs, the loader's manifest limit).
@@ -117,8 +117,7 @@ pub fn vuk_eject(frame: &BackboxFrame) -> (f32, f32, f32) {
 /// along table `z`, 0.3 m/s along `x`) would not lift the ball over the
 /// entry channel's wall: it would fall back through the entry hole. The
 /// eject velocity is [`VUK_RISE_M_S`] up the backbox plane plus
-/// [`VUK_LATERAL_M_S`] across it ([`vuk_eject`]). DECISIONS "6.4 — backbox
-/// VUK aimed through the entry transition" (note 2026-11-19) and "#136
+/// [`VUK_LATERAL_M_S`] across it ([`vuk_eject`]). (note 2026-11-19) and "#136
 /// KP-055 — VUK aim is CLI logic".
 ///
 /// # Errors
@@ -141,8 +140,7 @@ pub fn aim_backbox_vuk(table: &mut TableManifest, frame: &BackboxFrame) -> Resul
 /// generated header, the backbox comment lines and `table`.
 ///
 /// The comment text is kept exactly as the retired Feature Lab build wrote
-/// it, so the bundle stays byte-identical (DECISIONS "#136 KP-055 —
-/// table.toml header comment kept byte-identical").
+/// it, so the bundle stays byte-identical.
 ///
 /// # Errors
 /// When `table` cannot be serialised (`table.toml: ...`).
@@ -154,6 +152,23 @@ pub fn backbox_table_toml(table: &TableManifest) -> Result<String, String> {
         "{GENERATED_HEADER}# Backbox from {BACKBOX_LAYOUT_FILE} (build_feature_lab example).\n\
          # Entries whose id starts with \"{GENERATED_PREFIX}\" are replaced on every run.\n\n{body}"
     ))
+}
+
+/// Layout generation refreshes all tablegen transitions. Append the
+/// backbox transitions once, after the playfield has consumed its entrance
+/// mech. Match the historical layout-then-backbox manifest order.
+pub(crate) fn merged_table_toml(
+    playfield: &GeneratedTable,
+    backbox: &GeneratedBackbox,
+) -> Result<String, String> {
+    let mut table = playfield.table.clone();
+    table
+        .layer_transitions
+        .extend(backbox.layer_transitions.iter().cloned());
+    aim_backbox_vuk(&mut table, &backbox.frame)?;
+    let text = backbox_table_toml(&table)?;
+    TableManifest::from_toml_str(&text).map_err(|e| format!("table.toml: {e}"))?;
+    Ok(text)
 }
 
 /// Writes `playfield.glb`, `backbox.glb`, `backbox_colliders.glb` and
@@ -187,22 +202,39 @@ pub fn write_bundle_with_backbox(
         (BACKBOX_COLLIDERS_FILE, backbox.colliders_glb.as_slice()),
         (TABLE_FILE, table_toml.as_bytes()),
     ];
-    let result = write_staged(&files, dir);
-    drop(lock); // releases the lock
-    result
+    // The file guard releases the lock on return.
+    write_staged(&files, playfield.tuning.as_deref(), dir)
 }
 
-fn write_staged(files: &[(&str, &[u8])], dir: &Path) -> std::io::Result<()> {
+/// The caller holds the directory lock. Commit settings together with
+/// geometry so a failed update never leaves stale contact bindings.
+pub(crate) fn write_staged(
+    files: &[(&str, &[u8])],
+    tuning: Option<&[u8]>,
+    dir: &Path,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut entries = files.to_vec();
+    if let Some(bytes) = tuning {
+        entries.push(("tuning.toml", bytes));
+    } else if dir.join("tuning.toml").try_exists()? {
+        return Err(std::io::Error::other(
+            "output contains tuning.toml absent from source, use a clean output directory",
+        ));
+    }
+    let files = entries.as_slice();
     let tmp = |name: &str| dir.join(format!(".{name}.tablegen-tmp"));
     let bak = |name: &str| dir.join(format!(".{name}.tablegen-bak"));
-    let cleanup = || {
-        for (name, _) in files {
+    let cleanup = |n| {
+        for (name, _) in &files[..n] {
             let _ = std::fs::remove_file(tmp(name));
         }
     };
-    for (name, bytes) in files {
-        if let Err(e) = std::fs::write(tmp(name), bytes) {
-            cleanup();
+    for (i, (name, bytes)) in files.iter().enumerate() {
+        let mut f = std::fs::File::create_new(tmp(name)).inspect_err(|_| cleanup(i))?;
+        if let Err(e) = f.write_all(bytes) {
+            drop(f);
+            cleanup(i + 1);
             return Err(e);
         }
     }
@@ -235,7 +267,7 @@ fn write_staged(files: &[(&str, &[u8])], dir: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(dir.join(name));
         }
     }
-    cleanup();
+    cleanup(files.len());
     result
 }
 
@@ -269,13 +301,28 @@ fn is_plain_name(name: &str) -> bool {
 /// warnings, sorted.
 ///
 /// The placeholder kit's title is the base table's `meta.name`, its
-/// palette the table's `meta.palette`, its seed 0.
+/// palette the table's `meta.palette`, its seed 0. The playfield glb maps
+/// the playfield art ([`crate::layout::generate_with_art`]) and the kit draws
+/// that art from the layout (`pin_assetgen::generate_kit_for_layout`).
 ///
 /// # Errors
 /// A message naming the step and the file or element that failed; also
 /// when `out_dir` is `src` itself (compared canonically, so a symlink alias
 /// or an unnormalised path is caught), checked before anything is written.
 pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
+    build_with_density(src, out_dir, false)
+}
+
+/// Build a table with high-density illustrated playfield art and stock
+/// apron cards. All other processing, including validation, follows [`build_from`].
+///
+/// # Errors
+/// See [`build_from`].
+pub fn build_from_hd(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
+    build_with_density(src, out_dir, true)
+}
+
+fn build_with_density(src: &Path, out_dir: &Path, high: bool) -> Result<Vec<String>, String> {
     let src_canon = src
         .canonicalize()
         .map_err(|e| format!("{}: {e}", src.display()))?;
@@ -297,16 +344,15 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         parse_layout(&read_source(src, "layout.toml")?).map_err(|e| format!("layout.toml: {e}"))?;
     let base = TableManifest::from_toml_str(&read_source(src, TABLE_FILE)?)
         .map_err(|e| format!("table.toml: {e}"))?;
-    let playfield = generate(&layout, &base).map_err(|e| format!("pin_tablegen: {e}"))?;
-    let mut warnings: Vec<String> = playfield.warnings.iter().map(|w| w.to_string()).collect();
-
+    // Resolve the entrance before building the playfield. The VUK on
+    // layer zero shares its exact mech definition with the simulator.
     let bb = parse_backbox_layout(&read_source(src, BACKBOX_LAYOUT_FILE)?)
         .map_err(|e| format!("{BACKBOX_LAYOUT_FILE}: {e}"))?;
-    let backbox =
-        generate_backbox(&bb.backbox, &playfield.table).map_err(|e| format!("backbox: {e}"))?;
-    let mut table = backbox.table.clone();
-    aim_backbox_vuk(&mut table, &backbox.frame)?;
-    let text = backbox_table_toml(&table)?;
+    let backbox = generate_backbox(&bb.backbox, &base).map_err(|e| format!("backbox: {e}"))?;
+    let playfield = generate_from_dir(&layout, &backbox.table, src, true)
+        .map_err(|e| format!("pin_tablegen: {e}"))?;
+    let mut warnings: Vec<String> = playfield.warnings.iter().map(|w| w.to_string()).collect();
+    let text = merged_table_toml(&playfield, &backbox)?;
     let palette = base
         .meta
         .palette
@@ -314,6 +360,15 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         .map(|c| parse_hex(c))
         .collect::<Result<Vec<_>, _>>()?;
     let mut copied: Vec<String> = COPIED.iter().map(|s| (*s).to_owned()).collect();
+    // Older bundles without a cabinet use the engine default. Keep the
+    // regular-file check below for an explicitly supplied preset.
+    if src
+        .join("cabinet.toml")
+        .try_exists()
+        .map_err(|e| format!("cabinet.toml: {e}"))?
+    {
+        copied.push("cabinet.toml".to_owned());
+    }
     copied.extend(scene_files(src)?);
 
     write_bundle_with_backbox(&playfield, &backbox, &text, out_dir)
@@ -339,7 +394,12 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         palette,
         seed: 0,
     };
-    generate_kit(&meta, out_dir).map_err(|e| format!("pin_assetgen: {e}"))?;
+    let write = if high {
+        pin_assetgen::generate_kit_for_layout_hd
+    } else {
+        generate_kit_for_layout
+    };
+    write(&meta, &layout, &base, out_dir).map_err(|e| format!("pin_assetgen: {e}"))?;
     warnings.sort();
     Ok(warnings)
 }
@@ -356,6 +416,7 @@ fn usage(m: &str) -> CliError {
 /// [`CliError::Usage`] for bad arguments (exit code 2), [`CliError::Failed`]
 /// with [`build_from`]'s message otherwise (exit code 1).
 pub fn run_build_cli(args: &[String]) -> Result<String, CliError> {
+    let mut high = None;
     let mut src: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut it = args.iter();
@@ -365,6 +426,17 @@ pub fn run_build_cli(args: &[String]) -> Result<String, CliError> {
             _ => (a.as_str(), None),
         };
         match key {
+            "--print-density" => {
+                let flag = inline.as_deref().or_else(|| it.next().map(String::as_str));
+                let setting = match flag {
+                    Some("standard") => false,
+                    Some("high") => true,
+                    _ => return Err(usage("expected --print-density high or standard")),
+                };
+                if high.replace(setting).is_some() {
+                    return Err(usage("--print-density given twice"));
+                }
+            }
             "--out" => {
                 let value = match inline {
                     Some(v) => v,
@@ -390,7 +462,8 @@ pub fn run_build_cli(args: &[String]) -> Result<String, CliError> {
     }
     let src = src.ok_or_else(|| usage("missing <src_dir>"))?;
     let out = out.ok_or_else(|| usage("missing --out <out_dir>"))?;
-    let warnings = build_from(&src, &out).map_err(CliError::Failed)?;
+    let warnings =
+        build_with_density(&src, &out, high.unwrap_or_default()).map_err(CliError::Failed)?;
     let mut summary = format!("built bundle {} from {}", out.display(), src.display());
     for w in &warnings {
         summary.push_str("\nwarning: ");
@@ -417,6 +490,14 @@ mod tests {
             &["src", "--out", "o", "--out", "p"],
             &["src", "other", "--out", "o"],
             &["src", "--bogus", "--out", "o"],
+            &["src", "--print-density=ultra", "--out", "o"],
+            &[
+                "src",
+                "--print-density=high",
+                "--print-density=standard",
+                "--out",
+                "o",
+            ],
             &["-h"],
             &["--help"],
         ] {
@@ -432,6 +513,33 @@ mod tests {
         for bad in ["", ".", "..", "a/b.toml", "a\\b.toml"] {
             assert!(!is_plain_name(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn failed_tuning_update_preserves_previous_geometry_and_settings() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("tuning-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let old = b"schema_version = 1";
+        let new = b"schema_version = 1\n[tilt_bob]\ngap = 0.01";
+        write_staged(&[("table.toml", b"old")], Some(old), &dir).unwrap();
+        let files = [("table.toml", b"new".as_slice())];
+        let tmp = dir.join(".tuning.toml.tablegen-tmp");
+        fs::write(&tmp, b"occupied").unwrap();
+        assert!(write_staged(&files, Some(new), &dir).is_err());
+        assert_eq!(fs::read(&tmp).unwrap(), b"occupied");
+        fs::remove_file(&tmp).unwrap();
+        assert!(write_staged(&files, None, &dir).is_err());
+        let bak = dir.join(".tuning.toml.tablegen-bak");
+        fs::create_dir(&bak).unwrap();
+        assert!(write_staged(&files, Some(new), &dir).is_err());
+        assert_eq!(fs::read(dir.join("table.toml")).unwrap(), b"old");
+        assert_eq!(fs::read(dir.join("tuning.toml")).unwrap(), old);
+        fs::remove_dir(bak).unwrap();
+        write_staged(&files, Some(new), &dir).unwrap();
+        assert_eq!(fs::read(dir.join("tuning.toml")).unwrap(), new);
+        assert_eq!(fs::read(dir.join("table.toml")).unwrap(), b"new");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

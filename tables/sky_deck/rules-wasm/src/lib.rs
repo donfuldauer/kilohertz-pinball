@@ -86,6 +86,7 @@ struct Ids {
     vuk: Option<u16>,
     deck: Option<u16>,
     newton: Option<u16>,
+    falcon: Option<u16>,
     d1: Option<u16>,
     d2: Option<u16>,
     d3: Option<u16>,
@@ -108,6 +109,42 @@ struct Ids {
     diverter: Option<u16>,
     lamp_od: Option<u16>,
     lamp_bridge: Option<u16>,
+    action_ready: Option<u16>,
+    fx_callout_mode_start: Option<u16>,
+    fx_callout_mode_complete: Option<u16>,
+    fx_callout_high_score: Option<u16>,
+    fx_callout_extra_ball: Option<u16>,
+    fx_callout_replay: Option<u16>,
+    fx_callout_ball_saved: Option<u16>,
+    fx_sfx_drop_target: Option<u16>,
+    fx_sfx_spinner: Option<u16>,
+    fx_sfx_knocker: Option<u16>,
+    scene_bonus: Option<u16>,
+    scene_high: Option<u16>,
+    scene_save: Option<u16>,
+    scene_extra: Option<u16>,
+    scene_skill: Option<u16>,
+    k_last_bonus: Option<u16>,
+    k_ball_saves: Option<u16>,
+    k_extra_balls: Option<u16>,
+    k_match_digit: Option<u16>,
+    k_replays: Option<u16>,
+    k_pilot: Option<u16>,
+    k_skill_shots: Option<u16>,
+    shooter_lane: Option<u16>,
+    light_arrow_loop: Option<u16>,
+    light_arrow_vuk: Option<u16>,
+    light_arrow_core: Option<u16>,
+    light_arrow_drops: Option<u16>,
+    light_skill_loop: Option<u16>,
+    light_backglass_logo: Option<u16>,
+    light_gi_port: Option<u16>,
+    light_gi_starboard: Option<u16>,
+    light_gi_left: Option<u16>,
+    light_gi_right: Option<u16>,
+    light_gi_loop: Option<u16>,
+    light_gi_bow: Option<u16>,
+    light_gi_bridge: Option<u16>,
     k_games: Option<u16>,
     k_high: Option<u16>,
     k_ball: Option<u16>,
@@ -134,6 +171,7 @@ impl Ids {
         vuk: None,
         deck: None,
         newton: None,
+        falcon: None,
         d1: None,
         d2: None,
         d3: None,
@@ -156,6 +194,42 @@ impl Ids {
         diverter: None,
         lamp_od: None,
         lamp_bridge: None,
+        action_ready: None,
+        fx_callout_mode_start: None,
+        fx_callout_mode_complete: None,
+        fx_callout_high_score: None,
+        fx_callout_extra_ball: None,
+        fx_callout_replay: None,
+        fx_callout_ball_saved: None,
+        fx_sfx_drop_target: None,
+        fx_sfx_spinner: None,
+        fx_sfx_knocker: None,
+        scene_bonus: None,
+        scene_high: None,
+        scene_save: None,
+        scene_extra: None,
+        scene_skill: None,
+        k_last_bonus: None,
+        k_ball_saves: None,
+        k_extra_balls: None,
+        k_match_digit: None,
+        k_replays: None,
+        k_pilot: None,
+        k_skill_shots: None,
+        shooter_lane: None,
+        light_arrow_loop: None,
+        light_arrow_vuk: None,
+        light_arrow_core: None,
+        light_arrow_drops: None,
+        light_skill_loop: None,
+        light_backglass_logo: None,
+        light_gi_port: None,
+        light_gi_starboard: None,
+        light_gi_left: None,
+        light_gi_right: None,
+        light_gi_loop: None,
+        light_gi_bow: None,
+        light_gi_bridge: None,
         k_games: None,
         k_high: None,
         k_ball: None,
@@ -185,6 +259,7 @@ struct SkyDeck {
     last_ramp_made: i64,
     last_loop_entry: i64,
     newton_hit: bool,
+    falcon_hits: i64,
     /// Bit 1, 2, 4: drop_1..3 down.
     drops: i64,
     drops_done: bool,
@@ -197,6 +272,17 @@ struct SkyDeck {
     glo_rising: bool,
     glo_out: bool,
     empty_checks: i64,
+    save_until: i64,
+    skill_until: i64,
+    saves: i64,
+    extras: i64,
+    bonus: i64,
+    extra_pending: bool,
+    record: bool,
+    pilot: i64,
+    replays: i64,
+    skill_shots: i64,
+
     ids: Ids,
     /// `save_state` output buffer.
     blob: [u8; BLOB_LEN],
@@ -207,7 +293,7 @@ saved_fields!(SkyDeck;
     vuk_at, drop_at, attract_at, bridge_until, last_ramp_made,
     last_loop_entry, newton_hit, drops, drops_done, od_ready, od_active,
     od_used, od_starts, glo_at, glo_after_eject, glo_rising, glo_out,
-    empty_checks,
+    empty_checks, save_until, skill_until, saves, extras, bonus, extra_pending, record, pilot, replays, skill_shots, falcon_hits,
 );
 
 /// Length of the `save_state` output buffer, bytes.
@@ -236,6 +322,7 @@ impl SkyDeck {
         last_ramp_made: LONG_AGO,
         last_loop_entry: LONG_AGO,
         newton_hit: false,
+        falcon_hits: 0,
         drops: 0,
         drops_done: false,
         od_ready: false,
@@ -247,6 +334,17 @@ impl SkyDeck {
         glo_rising: false,
         glo_out: false,
         empty_checks: 0,
+        save_until: -1,
+        skill_until: -1,
+        saves: 0,
+        extras: 0,
+        bonus: 0,
+        extra_pending: false,
+        record: false,
+        pilot: 0,
+        replays: 0,
+        skill_shots: 0,
+
         ids: Ids::NONE,
         blob: [0; BLOB_LEN],
     };
@@ -273,6 +371,7 @@ impl SkyDeck {
         i.vuk = s("vuk_sw");
         i.deck = s("deck_opto");
         i.newton = s("newton_sw");
+        i.falcon = s("falcon_hit");
         i.d1 = s("drop_1_sw");
         i.d2 = s("drop_2_sw");
         i.d3 = s("drop_3_sw");
@@ -295,8 +394,44 @@ impl SkyDeck {
         i.prof_steel = pin::id_of(Kind::Profile, "standard_steel");
         i.prof_glo = pin::id_of(Kind::Profile, "uv_globall");
         i.diverter = pin::id_of(Kind::Diverter, "bridge_diverter");
+        i.action_ready = pin::lamp("action_ready");
         i.lamp_od = pin::lamp("overdrive_lamp");
         i.lamp_bridge = pin::lamp("bridge_lamp");
+        i.fx_callout_mode_start = pin::sound("callout_mode_start");
+        i.fx_callout_mode_complete = pin::sound("callout_mode_complete");
+        i.fx_callout_high_score = pin::sound("callout_high_score");
+        i.fx_callout_extra_ball = pin::sound("callout_extra_ball");
+        i.fx_callout_replay = pin::sound("callout_replay");
+        i.fx_callout_ball_saved = pin::sound("callout_ball_saved");
+        i.fx_sfx_drop_target = pin::sound("sfx_drop_target");
+        i.fx_sfx_spinner = pin::sound("sfx_spinner");
+        i.fx_sfx_knocker = pin::sound("sfx_knocker");
+        i.scene_bonus = sc("scene_bonus");
+        i.scene_high = sc("scene_high");
+        i.scene_save = sc("scene_save");
+        i.scene_extra = sc("scene_extra");
+        i.scene_skill = sc("scene_skill");
+        i.k_last_bonus = pin::persist_key("last_bonus");
+        i.k_ball_saves = pin::persist_key("ball_saves");
+        i.k_extra_balls = pin::persist_key("extra_balls");
+        i.k_match_digit = pin::persist_key("match_digit");
+        i.k_replays = pin::persist_key("replays");
+        i.k_pilot = pin::persist_key("pilot");
+        i.k_skill_shots = pin::persist_key("skill_shots");
+        i.shooter_lane = s("shooter_lane");
+        i.light_arrow_loop = pin::lamp("arrow_loop");
+        i.light_arrow_vuk = pin::lamp("arrow_vuk");
+        i.light_arrow_core = pin::lamp("arrow_core");
+        i.light_arrow_drops = pin::lamp("arrow_drops");
+        i.light_skill_loop = pin::lamp("skill_loop");
+        i.light_backglass_logo = pin::lamp("backglass_logo");
+        i.light_gi_port = pin::lamp("gi_port");
+        i.light_gi_starboard = pin::lamp("gi_starboard");
+        i.light_gi_left = pin::lamp("gi_left");
+        i.light_gi_right = pin::lamp("gi_right");
+        i.light_gi_loop = pin::lamp("gi_loop");
+        i.light_gi_bow = pin::lamp("gi_bow");
+        i.light_gi_bridge = pin::lamp("gi_bridge");
         let p = pin::persist_key;
         i.k_games = p("games_played");
         i.k_high = p("high_score");
@@ -305,6 +440,61 @@ impl SkyDeck {
         i.k_mode = p("mode:night_overdrive");
         i.k_bridge = p("bridge_open");
         i.k_ready = p("overdrive_ready");
+    }
+
+    fn action_light(&self) {
+        let power = if self.state != GAME || self.od_active {
+            0.0
+        } else if self.od_ready {
+            if self.ticks / 200 % 2 == 0 { 1.0 } else { 0.25 }
+        } else if self.bridge_until < 0 {
+            0.6
+        } else {
+            0.0
+        };
+        pin::set_lamp(id(self.ids.action_ready), power);
+    }
+
+    fn lights(&self) {
+        let i = self.ids;
+        let phase = (self.ticks / 200) % 4;
+        let demo = self.state != GAME;
+        let set = |lamp, on| pin::set_lamp(id(lamp), if on { 1.0 } else { 0.0 });
+        set(i.light_backglass_logo, !demo || phase < 2);
+        set(i.light_arrow_loop, !demo || phase == 0);
+        set(
+            i.light_arrow_core,
+            if demo { phase == 1 } else { !self.newton_hit },
+        );
+        set(
+            i.light_arrow_vuk,
+            if demo {
+                phase == 2
+            } else {
+                !self.od_ready || phase % 2 == 0
+            },
+        );
+        set(
+            i.light_arrow_drops,
+            if demo {
+                phase == 3
+            } else {
+                self.od_active || !self.drops_done
+            },
+        );
+        set(
+            i.light_skill_loop,
+            (demo && phase == 3) || self.ticks <= self.skill_until,
+        );
+        set(
+            i.lamp_bridge,
+            (demo && phase == 1) || self.bridge_until >= 0,
+        );
+        set(
+            i.lamp_od,
+            (demo && phase == 0) || self.od_ready || self.od_active,
+        );
+        self.action_light();
     }
 
     /// Lua `add` (voided while tilted).
@@ -342,6 +532,7 @@ impl SkyDeck {
         pin::hold_coil(id(self.ids.coil_bridge), false);
         pin::set_lamp(id(self.ids.lamp_bridge), 0.0);
         pin::persist_set(id(self.ids.k_bridge), 0);
+        self.action_light();
     }
 
     /// Lua `open_bridge`.
@@ -351,6 +542,7 @@ impl SkyDeck {
         pin::hold_coil(id(self.ids.coil_bridge), true);
         pin::set_lamp(id(self.ids.lamp_bridge), 1.0);
         pin::persist_set(id(self.ids.k_bridge), 1);
+        self.action_light();
     }
 
     /// Lua `set_ready(on)`.
@@ -376,6 +568,8 @@ impl SkyDeck {
             return;
         }
         self.od_active = false;
+        self.action_light();
+        pin::play_sound(id(self.ids.fx_callout_mode_complete), 1.0);
         pin::set_gi_tint(1.0, 1.0, 1.0, 1.0);
         pin::set_lamp(id(self.ids.lamp_od), 0.0);
         pin::show_scene(id(self.ids.scene_score));
@@ -385,6 +579,10 @@ impl SkyDeck {
     fn start_overdrive(&mut self) {
         self.set_ready(false);
         self.od_active = true;
+        self.action_light();
+        self.save_until = 0;
+        self.skill_until = -1;
+        pin::play_sound(id(self.ids.fx_callout_mode_start), 1.0);
         self.od_used = true;
         self.od_starts += 1;
         pin::persist_set(id(self.ids.k_mode), self.od_starts);
@@ -418,6 +616,7 @@ impl SkyDeck {
     fn check_armed(&mut self) {
         if self.newton_hit && self.drops_done && !self.od_used && !self.od_active {
             self.set_ready(true);
+            self.action_light();
         }
     }
 
@@ -432,8 +631,19 @@ impl SkyDeck {
     fn start_game(&mut self) {
         self.state = GAME;
         self.score = 0;
+        self.falcon_hits = 0;
         self.ball = 1;
         self.tilted = false;
+        self.saves = 0;
+        self.extras = 0;
+        self.skill_shots = 0;
+        self.bonus = 0;
+        self.record = false;
+        self.extra_pending = false;
+        pin::persist_set(id(self.ids.k_ball_saves), 0);
+        pin::persist_set(id(self.ids.k_extra_balls), 0);
+        pin::persist_set(id(self.ids.k_skill_shots), 0);
+        self.lights();
         self.attract_at = -1;
         self.dirty = true;
         pin::persist_set(id(self.ids.k_state), GAME);
@@ -445,6 +655,19 @@ impl SkyDeck {
     fn end_ball(&mut self) {
         self.end_overdrive();
         self.set_ready(false);
+        self.save_until = -1;
+        self.skill_until = -1;
+        self.action_light();
+        if self.tilted {
+            self.bonus = 0;
+        }
+        pin::persist_set(id(self.ids.k_last_bonus), self.bonus);
+        if self.bonus > 0 {
+            self.add(self.bonus);
+            pin::play_sound(id(self.ids.fx_sfx_knocker), 1.0);
+            pin::show_scene(id(self.ids.scene_bonus));
+            self.bonus = 0;
+        }
         self.glo_at = -1;
         self.glo_after_eject = false;
         self.glo_rising = false;
@@ -460,15 +683,30 @@ impl SkyDeck {
             self.reset_bank();
         }
         self.live = 0;
+        if self.extra_pending {
+            self.extra_pending = false;
+            pin::show_scene(id(self.ids.scene_extra));
+            self.serve_ball();
+            return;
+        }
         if self.ball < BALLS_PER_GAME {
             self.ball += 1;
             self.serve_ball();
             return;
         }
         self.state = OVER;
+        self.action_light();
         self.ball = 0;
         self.games += 1;
-        if self.score > self.high {
+        let digit = (self.ticks + 7 * self.games) % 10;
+        pin::persist_set(id(self.ids.k_match_digit), digit);
+        if self.score > 0 && (self.score / 100) % 10 == digit {
+            self.replays += 1;
+            pin::persist_set(id(self.ids.k_replays), self.replays);
+            pin::play_sound(id(self.ids.fx_callout_replay), 1.0);
+        }
+        self.record = self.score > self.high;
+        if self.record {
             self.high = self.score;
         }
         self.close_bridge();
@@ -477,7 +715,12 @@ impl SkyDeck {
         pin::persist_set(id(self.ids.k_high), self.high);
         pin::persist_set(id(self.ids.k_ball), 0);
         pin::persist_set(id(self.ids.k_state), OVER);
-        pin::show_scene(id(self.ids.scene_over));
+        if self.record {
+            pin::play_sound(id(self.ids.fx_callout_high_score), 1.0);
+            pin::show_scene(id(self.ids.scene_high));
+        } else {
+            pin::show_scene(id(self.ids.scene_over));
+        }
         self.attract_at = self.ticks + GAME_OVER_TICKS;
     }
 
@@ -496,7 +739,17 @@ impl SkyDeck {
             self.live = 0;
         }
         if self.live <= 0 {
-            self.end_ball();
+            if !self.tilted && self.ticks <= self.save_until && self.saves == 0 {
+                self.saves = 1;
+                self.save_until = -1;
+                self.skill_until = -1;
+                pin::persist_set(id(self.ids.k_ball_saves), self.saves);
+                pin::play_sound(id(self.ids.fx_callout_ball_saved), 1.0);
+                pin::show_scene(id(self.ids.scene_save));
+                self.serve_ball();
+            } else {
+                self.end_ball();
+            }
         }
     }
 
@@ -505,10 +758,19 @@ impl SkyDeck {
         if self.drops & bit != 0 {
             return;
         }
+        pin::play_sound(id(self.ids.fx_sfx_drop_target), 1.0);
         self.drops |= bit;
         self.add_deck(100);
         if self.drops == 7 {
             self.add_deck(1000);
+            self.bonus += 2000;
+            if self.od_active && self.extras == 0 && !self.tilted {
+                self.extras = 1;
+                self.extra_pending = true;
+                pin::persist_set(id(self.ids.k_extra_balls), self.extras);
+                pin::play_sound(id(self.ids.fx_callout_extra_ball), 1.0);
+                pin::show_scene(id(self.ids.scene_extra));
+            }
             self.drops_done = true;
             self.drop_at = self.ticks + DROP_RESET_DELAY;
             self.check_armed();
@@ -522,6 +784,16 @@ impl Rules for SkyDeck {
         let i = self.ids;
         self.games = pin::persist_get(id(i.k_games));
         self.high = pin::persist_get(id(i.k_high));
+        self.replays = pin::persist_get(id(i.k_replays));
+        self.pilot = pin::persist_get(id(i.k_pilot));
+        pin::set_lamp(id(i.light_gi_port), 1.0);
+        pin::set_lamp(id(i.light_gi_starboard), 1.0);
+        pin::set_lamp(id(i.light_gi_left), 1.0);
+        pin::set_lamp(id(i.light_gi_right), 1.0);
+        pin::set_lamp(id(i.light_gi_loop), 1.0);
+        pin::set_lamp(id(i.light_gi_bow), 1.0);
+        pin::set_lamp(id(i.light_gi_bridge), 1.0);
+        self.lights();
         pin::persist_set(id(i.k_ball), 0);
         pin::persist_set(id(i.k_state), ATTRACT);
         pin::persist_set(id(i.k_mode), 0);
@@ -545,11 +817,22 @@ impl Rules for SkyDeck {
             }
             return;
         }
+        if self.state == OVER && self.record && is(s.action) {
+            self.pilot = (self.pilot + 1) % 10;
+            pin::persist_set(id(s.k_pilot), self.pilot);
+            pin::show_scene(id(s.scene_high));
+        }
         if self.state != GAME {
             return;
         }
         if is(s.trough_1) || is(s.trough_2) {
             self.drained();
+        } else if is(s.shooter_lane) {
+            if self.save_until < 0 && !self.od_active {
+                self.save_until = self.ticks + 5000;
+                self.skill_until = self.ticks + 1600;
+                pin::set_lamp(id(s.light_skill_loop), 1.0);
+            }
         } else if is(s.launch) {
             pin::pulse_coil(id(s.coil_plunger), 300);
         } else if is(s.action) {
@@ -569,18 +852,30 @@ impl Rules for SkyDeck {
             pin::play_sound(id(s.snd_sling), 1.0);
             self.add(1000);
         } else if is(s.loop_entry) {
+            pin::play_sound(id(s.fx_sfx_spinner), 1.0);
             self.add(1000);
             self.last_loop_entry = self.ticks;
         } else if is(s.loop_top) {
+            pin::play_sound(id(s.fx_sfx_spinner), 1.0);
             self.add(1000);
+            if self.ticks <= self.skill_until && !self.tilted {
+                self.skill_until = -1;
+                self.skill_shots += 1;
+                pin::persist_set(id(s.k_skill_shots), self.skill_shots);
+                pin::show_scene(id(s.scene_skill));
+                self.add(5000);
+            }
             if self.ticks - self.last_loop_entry <= LOOP_WINDOW {
                 self.add(50000);
             }
             self.last_loop_entry = LONG_AGO;
         } else if is(s.ramp_entry) {
+            pin::play_sound(id(s.fx_sfx_spinner), 1.0);
             self.add(1000);
         } else if is(s.ramp_made) {
+            pin::play_sound(id(s.snd_bumper), 1.0);
             if self.ticks - self.last_ramp_made > RAMP_DEBOUNCE {
+                self.bonus += 1000;
                 self.add(25000);
             }
             self.last_ramp_made = self.ticks;
@@ -594,8 +889,19 @@ impl Rules for SkyDeck {
                 self.start_overdrive();
             }
         } else if is(s.deck) {
+            pin::play_sound(id(s.snd_bumper), 1.0);
             self.add_deck(100);
+        } else if is(s.falcon) && !self.tilted {
+            self.falcon_hits += 1;
+            self.add(500);
+            if self.falcon_hits == 3 {
+                self.add(10000);
+                pin::play_sound(id(s.fx_sfx_knocker), 1.0);
+            } else {
+                pin::play_sound(id(s.snd_bumper), 1.0);
+            }
         } else if is(s.newton) {
+            pin::play_sound(id(s.snd_bumper), 1.0);
             self.add(100);
             self.newton_hit = true;
             self.check_armed();
@@ -635,6 +941,9 @@ impl Rules for SkyDeck {
         if self.bridge_until >= 0 && self.ticks >= self.bridge_until {
             self.close_bridge();
         }
+        if self.state == OVER && self.record && self.ticks == self.attract_at - 1500 {
+            pin::show_scene(id(self.ids.scene_over));
+        }
         if self.attract_at >= 0 && self.ticks >= self.attract_at {
             self.attract_at = -1;
             if self.state == OVER {
@@ -663,6 +972,9 @@ impl Rules for SkyDeck {
             } else {
                 self.empty_checks = 0;
             }
+        }
+        if self.ticks % 200 == 0 {
+            self.lights();
         }
         if self.dirty {
             pin::set_score(1, self.score);
@@ -711,16 +1023,32 @@ mod tests {
         a.glo_out = true;
         a.last_drain = -1;
         a.empty_checks = 1;
+        a.save_until = 5001;
+        a.skill_until = 1601;
+        a.saves = 1;
+        a.extras = 2;
+        a.bonus = 3000;
+        a.extra_pending = true;
+        a.record = true;
+        a.pilot = 4;
+        a.replays = 5;
+        a.skill_shots = 6;
+        a.falcon_hits = 2;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, SkyDeck::SAVED_BYTES);
-        // The layout fingerprint slot plus 27 saved slots.
-        assert_eq!(n, (1 + 27) * 8);
+        // The layout fingerprint slot plus 38 saved slots.
+        assert_eq!(n, (1 + 38) * 8);
         assert_eq!(buf[..8], SkyDeck::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = SkyDeck::INITIAL;
         assert!(b.decode_state(&buf[..n]));
+        assert_eq!(b.falcon_hits, 2);
         assert_eq!((b.score, b.drops, b.empty_checks), (987_654, 5, 1));
         assert!(b.od_active && b.glo_out && !b.glo_rising);
+        assert_eq!((b.save_until, b.skill_until), (5001, 1601));
+        assert_eq!((b.saves, b.extras, b.bonus), (1, 2, 3000));
+        assert!(b.extra_pending && b.record);
+        assert_eq!((b.pilot, b.replays, b.skill_shots), (4, 5, 6));
         assert_eq!(b.last_ramp_made, LONG_AGO);
     }
 

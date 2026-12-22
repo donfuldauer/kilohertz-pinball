@@ -1,0 +1,39 @@
+schema_version = 1
+
+# The Falcon's tail is one continuous switch face. The displaced pivot
+# couples off-centre hits to yaw. All three axes share the same carriage.
+[[models]]
+id = "falcon"
+file = "falcon.obj"
+position_mm = [368.0, 660.0, 0.0]
+scale_mm = 1.0
+layer = 0
+look = "porcelain"
+material = "rubber"
+restitution = 0.72
+hit_switch = "falcon_hit"
+mount = { kind = "suspension", pivot_mm = [368.0, 684.0, 15.0], mass_kg = 0.28, linear = [{ axis = [0.0, 1.0, 0.0], stiffness_n_m = 360.0, damping_ns_m = 10.0, travel_mm = 8.0 }, { axis = [1.0, 0.0, 0.0], stiffness_n_m = 400.0, damping_ns_m = 12.0, travel_mm = 6.0 }], angular = [{ axis = [0.0, 0.0, 1.0], inertia_kg_m2 = 0.0002, stiffness_nm_rad = 0.6, damping_nms_rad = 0.012, travel_deg = 12.0 }] }
+
+[[finishes]]
+id = "porcelain"
+base_color = [0.90, 0.96, 1.00, 1.0]
+metallic = 0.26
+roughness = 0.28
+
+[[finishes]]
+id = "sunfoil"
+base_color = [1.0, 0.51, 0.025, 1.0]
+metallic = 0.54
+roughness = 0.30
+
+[[finishes]]
+id = "windscreen"
+base_color = [0.008, 0.60, 1.00, 1.0]
+metallic = 0.35
+roughness = 0.14
+
+[[finishes]]
+id = "nozzle"
+base_color = [0.026, 0.045, 0.085, 1.0]
+metallic = 0.6
+roughness = 0.4

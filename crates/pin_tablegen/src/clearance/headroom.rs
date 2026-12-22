@@ -699,7 +699,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(192))]
 
-        /// SPEC 2.8, 6.0 (#231): the pruned headroom check keeps exactly
+        /// 6.0 (#231): the pruned headroom check keeps exactly
         /// the entries of the unpruned loop (ceiling mesh, gap bits, named
         /// support) on random scenes full of exact ties, for unrestricted
         /// and area-restricted balls and either index. #266: it never
@@ -752,7 +752,7 @@ mod tests {
         }
     }
 
-    /// SPEC 2.8, 6.0 (#231): exact ties. Three identical level floors
+    /// 6.0 (#231): exact ties. Three identical level floors
     /// (meshes 0..3) under two identical level decks: every sample has the
     /// same headroom, and the first support mesh in triangle order is the
     /// one named, with and without the prune, for both decks.
@@ -790,7 +790,7 @@ mod tests {
         }
     }
 
-    /// SPEC 2.8, 6.0 (#231): on the too-low deck (60 and 65 mm decks, a
+    /// 6.0 (#231): on the too-low deck (60 and 65 mm decks, a
     /// 79.4 mm ball), nine times the triangles (8 k to 75 k) costs the
     /// pruned check at most nine times the examined pairs (linear), where
     /// the unpruned loop grows with the product of the densities; the
