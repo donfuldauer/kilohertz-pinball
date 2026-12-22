@@ -1,0 +1,4 @@
+id_of L=0 F=6
+id_of L=10 F=16
+id_of L=1000 F=1006
+id_of L=60000 F=60006

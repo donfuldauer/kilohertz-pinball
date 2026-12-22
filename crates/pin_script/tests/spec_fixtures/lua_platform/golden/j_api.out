@@ -1,0 +1,1189 @@
+pulse 1 ok  ok 
+lamp 1 ok  ok  ok 
+random 1 err runtime error: pinball.random: interval is empty ([1, 0])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: interval is empty ([1, 0])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ ok i:-7227250483740418543
+persist 1 ok  ok i:0 ok boolean:false
+pulse 2 ok  ok 
+lamp 2 ok  ok  ok 
+random 2 ok i:1 ok i:1 ok i:1
+persist 2 ok  ok i:0 ok boolean:false
+pulse 3 err runtime error: pinball.pulse_coil: coil id -1 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration -1 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 3 err runtime error: pinball.set_lamp: intensity -1 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain -1 is negative
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok 
+random 3 err runtime error: pinball.random: interval is empty ([1, -1])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: interval is empty ([1, -1])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: interval is empty ([1, -1])
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 3 err runtime error: pinball.persist_set: persist key id -1 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key id -1 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch id -1 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 4 ok  ok 
+lamp 4 err runtime error: pinball.set_lamp: intensity 65535 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  ok 
+random 4 ok i:22748 ok i:2813 ok i:9775
+persist 4 err runtime error: pinball.persist_set: persist key 65535 out of range 0..64
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key 65535 out of range 0..64
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ ok boolean:false
+pulse 5 err runtime error: pinball.pulse_coil: coil id 65536 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration 65536 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 5 err runtime error: pinball.set_lamp: intensity 65536 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  ok 
+random 5 ok i:60088 ok i:391 ok i:47876
+persist 5 err runtime error: pinball.persist_set: persist key id 65536 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key id 65536 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch id 65536 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 6 err runtime error: pinball.pulse_coil: coil id 4294967296 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration 4294967296 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 6 err runtime error: pinball.set_lamp: intensity 4294967296 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  ok 
+random 6 ok i:1681448913 ok i:1802235526 ok i:3343715179
+persist 6 err runtime error: pinball.persist_set: persist key id 4294967296 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key id 4294967296 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch id 4294967296 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 7 err runtime error: pinball.pulse_coil: coil id 9223372036854775807 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration 9223372036854775807 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 7 err runtime error: pinball.set_lamp: intensity 9223372036854776000 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  ok 
+random 7 ok i:7641241805585648222 ok i:4220187369427021615 ok i:2787083742143096916
+persist 7 err runtime error: pinball.persist_set: persist key id 9223372036854775807 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key id 9223372036854775807 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch id 9223372036854775807 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 8 err runtime error: pinball.pulse_coil: coil id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 8 err runtime error: pinball.set_lamp: intensity -9223372036854776000 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain -9223372036854776000 is negative
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok 
+random 8 err runtime error: pinball.random: interval is empty ([1, -9223372036854775808])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: interval is empty ([1, -9223372036854775808])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: interval is empty ([1, -9223372036854775808])
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 8 err runtime error: pinball.persist_set: persist key id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 9 ok  ok 
+lamp 9 ok  ok  ok 
+random 9 ok i:1 ok i:1 ok i:1
+persist 9 ok  ok i:0 ok boolean:false
+pulse 10 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 10 err runtime error: pinball.set_lamp: intensity 1.5 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 10 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 10 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 11 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 11 err runtime error: pinball.set_lamp: intensity 9223372036854776000 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 11 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 11 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 12 err runtime error: pinball.pulse_coil: coil id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 12 err runtime error: pinball.set_lamp: intensity -9223372036854776000 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain -9223372036854776000 is negative
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok 
+random 12 err runtime error: pinball.random: interval is empty ([1, -9223372036854775808])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: interval is empty ([1, -9223372036854775808])
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: interval is empty ([1, -9223372036854775808])
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 12 err runtime error: pinball.persist_set: persist key id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch id -9223372036854775808 out of range 0..=65535
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 13 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 13 err runtime error: pinball.set_lamp: intensity 18446744073709552000 outside 0..1
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ ok  err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 13 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 13 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 14 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 14 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 14 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 14 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 15 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 15 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 15 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 15 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 16 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 16 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 16 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 16 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 17 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 17 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 17 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 17 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 18 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 18 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 18 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 18 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 19 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 19 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 19 err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.random: upper bound must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ err runtime error: pinball.math.random: upper bound must be an integer
+stack traceback:
+	[C]: in function 'math.random'
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+
+persist 19 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+pulse 20 err runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+ err runtime error: pinball.pulse_coil: duration must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:33: in function 'on_tick'
+
+lamp 20 err runtime error: pinball.set_lamp: intensity must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.play_sound: gain must be a finite number
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+ err runtime error: pinball.set_score: score must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:34: in function 'on_tick'
+
+random 20 err runtime error: pinball.random: expected random(n) or random(m, n)
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:35: in function 'on_tick'
+ ok i:1 ok f:0x1.c89e58f0ec148p-4=0.11147913687342
+persist 20 err runtime error: pinball.persist_set: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.persist_get: persist key must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+ err runtime error: pinball.switch: switch must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:17: in function 'try'
+	rules.lua:36: in function 'on_tick'
+
+tick ok i:1 ok i:0
+names ok table:table err rules.lua:39: pinball.sw is read-only err cannot rawset a read-only pinball table
+extra_args ok  ok i:1

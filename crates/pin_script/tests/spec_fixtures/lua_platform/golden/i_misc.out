@@ -1,0 +1,154 @@
+ENV _G.S8_OUT table
+ENV _G.S8_OUT.1 nil
+ENV _G._G table
+ENV _G._VERSION string
+ENV _G.assert function
+ENV _G.error function
+ENV _G.getmetatable function
+ENV _G.ipairs function
+ENV _G.math table
+ENV _G.math.abs function
+ENV _G.math.acos function
+ENV _G.math.asin function
+ENV _G.math.atan function
+ENV _G.math.atan2 function
+ENV _G.math.ceil function
+ENV _G.math.cos function
+ENV _G.math.cosh function
+ENV _G.math.deg function
+ENV _G.math.exp function
+ENV _G.math.floor function
+ENV _G.math.fmod function
+ENV _G.math.frexp function
+ENV _G.math.huge number
+ENV _G.math.ldexp function
+ENV _G.math.log function
+ENV _G.math.log10 function
+ENV _G.math.max function
+ENV _G.math.maxinteger number
+ENV _G.math.min function
+ENV _G.math.mininteger number
+ENV _G.math.modf function
+ENV _G.math.pi number
+ENV _G.math.pow function
+ENV _G.math.rad function
+ENV _G.math.random function
+ENV _G.math.randomseed function
+ENV _G.math.sin function
+ENV _G.math.sinh function
+ENV _G.math.sqrt function
+ENV _G.math.tan function
+ENV _G.math.tanh function
+ENV _G.math.tointeger function
+ENV _G.math.type function
+ENV _G.math.ult function
+ENV _G.next function
+ENV _G.on_tick function
+ENV _G.out function
+ENV _G.pairs function
+ENV _G.pcall function
+ENV _G.pinball table
+ENV _G.pinball.balls_in_play function
+ENV _G.pinball.coil table
+ENV _G.pinball.dispenser table
+ENV _G.pinball.diverter table
+ENV _G.pinball.flipper table
+ENV _G.pinball.hold_coil function
+ENV _G.pinball.lamp table
+ENV _G.pinball.magnet table
+ENV _G.pinball.persist_get function
+ENV _G.pinball.persist_key table
+ENV _G.pinball.persist_set function
+ENV _G.pinball.play_sound function
+ENV _G.pinball.profile table
+ENV _G.pinball.pulse_coil function
+ENV _G.pinball.random function
+ENV _G.pinball.scene table
+ENV _G.pinball.set_diverter function
+ENV _G.pinball.set_gi_tint function
+ENV _G.pinball.set_lamp function
+ENV _G.pinball.set_magnet function
+ENV _G.pinball.set_score function
+ENV _G.pinball.set_zipper function
+ENV _G.pinball.show_scene function
+ENV _G.pinball.sound table
+ENV _G.pinball.spawn_ball function
+ENV _G.pinball.sw table
+ENV _G.pinball.switch function
+ENV _G.pinball.tick function
+ENV _G.print function
+ENV _G.rawequal function
+ENV _G.rawget function
+ENV _G.rawlen function
+ENV _G.rawset function
+ENV _G.select function
+ENV _G.ser function
+ENV _G.setmetatable function
+ENV _G.string table
+ENV _G.string.byte function
+ENV _G.string.char function
+ENV _G.string.find function
+ENV _G.string.format function
+ENV _G.string.gmatch function
+ENV _G.string.gsub function
+ENV _G.string.len function
+ENV _G.string.lower function
+ENV _G.string.match function
+ENV _G.string.rep function
+ENV _G.string.reverse function
+ENV _G.string.sub function
+ENV _G.string.upper function
+ENV _G.table table
+ENV _G.table.concat function
+ENV _G.table.insert function
+ENV _G.table.move function
+ENV _G.table.pack function
+ENV _G.table.remove function
+ENV _G.table.sort function
+ENV _G.table.unpack function
+ENV _G.tonumber function
+ENV _G.tostring function
+ENV _G.try function
+ENV _G.type function
+ENV _G.utf8 table
+ENV _G.utf8.char function
+ENV _G.utf8.charpattern string
+ENV _G.utf8.codepoint function
+ENV _G.utf8.codes function
+ENV _G.utf8.len function
+ENV _G.utf8.offset function
+ENV _G.xpcall function
+ENV string_mt string locked
+absent nil nil nil nil nil nil nil nil nil nil nil nil nil
+pos 4294967296 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 4294967296 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos 4294967297 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 4294967297 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos 4294967298 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 4294967298 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos 4294967301 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 4294967301 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos 8589934593 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 8589934593 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos 1099511627778 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 1099511627778 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos 9223372036854775807 ok s:"" ok s:"hello" ok s:"" ok  ok i:104 i:101 i:108 i:108 i:111 ok nil:nil ok nil:nil ok nil:nil ok nil:nil ok s:""
+utf8pos 9223372036854775807 err bad argument #2 to 'utf8.len' (initial position out of bounds) err bad argument #3 to 'utf8.len' (final position out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.codepoint' (out of bounds) err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos -4294967296 ok s:"hello" ok s:"" ok s:"hello" ok  ok  ok i:3 i:3 ok i:1 i:0 ok i:3 i:3 ok s:"h" ok s:"hello"
+utf8pos -4294967296 err bad argument #2 to 'utf8.len' (initial position out of bounds) ok i:0 err bad argument #2 to 'utf8.codepoint' (out of bounds) ok  err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos -4294967297 ok s:"hello" ok s:"" ok s:"hello" ok  ok  ok i:3 i:3 ok i:1 i:0 ok i:3 i:3 ok s:"h" ok s:"hello"
+utf8pos -4294967297 err bad argument #2 to 'utf8.len' (initial position out of bounds) ok i:0 err bad argument #2 to 'utf8.codepoint' (out of bounds) ok  err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos -4294967291 ok s:"hello" ok s:"" ok s:"hello" ok  ok  ok i:3 i:3 ok i:1 i:0 ok i:3 i:3 ok s:"h" ok s:"hello"
+utf8pos -4294967291 err bad argument #2 to 'utf8.len' (initial position out of bounds) ok i:0 err bad argument #2 to 'utf8.codepoint' (out of bounds) ok  err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+pos -9223372036854775808 ok s:"hello" ok s:"" ok s:"hello" ok  ok  ok i:3 i:3 ok i:1 i:0 ok i:3 i:3 ok s:"h" ok s:"hello"
+utf8pos -9223372036854775808 err bad argument #2 to 'utf8.len' (initial position out of bounds) ok i:0 err bad argument #2 to 'utf8.codepoint' (out of bounds) ok  err bad argument #3 to 'utf8.offset' (position out of bounds) ok nil:nil err bad argument #3 to 'utf8.offset' (position out of bounds)
+utf8char ok s:"������" err bad argument #1 to 'utf8.char' (value out of range) err bad argument #1 to 'utf8.char' (value out of range) ok s:"􏿿����"
+utf8dec 1 ok nil:nil i:1 ok i:1 ok i:2147483647 err invalid UTF-8 code ok s:"1:2147483647"
+utf8dec 2 ok nil:nil i:1 ok i:1 ok i:1114112 err invalid UTF-8 code ok s:"1:1114112"
+utf8dec 3 ok nil:nil i:1 ok i:1 ok i:2147483647 err invalid UTF-8 code ok s:"1:2147483647"
+utf8dec 4 ok nil:nil i:1 ok nil:nil i:1 err invalid UTF-8 code err invalid UTF-8 code err rules.lua:59: invalid UTF-8 code
+utf8dec 5 ok nil:nil i:1 ok nil:nil i:1 err invalid UTF-8 code err invalid UTF-8 code err rules.lua:59: invalid UTF-8 code
+utf8dec 6 ok nil:nil i:1 ok nil:nil i:1 err invalid UTF-8 code err invalid UTF-8 code err rules.lua:59: invalid UTF-8 code
+utf8dec 7 ok nil:nil i:1 ok i:1 ok i:55296 err invalid UTF-8 code ok s:"1:55296"
+utf8dec 8 ok nil:nil i:1 ok i:1 ok i:2097152 err invalid UTF-8 code ok s:"1:2097152"
+utf8dec 9 ok i:1 ok i:1 ok i:65 ok i:65 ok s:"1:65"
