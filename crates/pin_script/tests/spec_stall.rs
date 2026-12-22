@@ -419,7 +419,7 @@ fn save_state_built_inside_the_hook_past_the_memory_cap() {
 }
 
 // ---------------------------------------------------------------------------
-// DECISIONS "4.2 re-review round 2" (B9): C-function calls are charged against
+// (B9): C-function calls are charged against
 // the budget, so a loop that only calls into C still faults. No wall-clock
 // assertions (rule 5): each case must simply return, faulted, at the default
 // configuration.

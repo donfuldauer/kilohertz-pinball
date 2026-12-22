@@ -287,7 +287,7 @@ mod tests {
     use proptest::prelude::*;
 
     proptest! {
-        /// KP-047, SPEC 4.2 (acceptance criterion 1): after any sequence of
+        /// KP-047, (acceptance criterion 1): after any sequence of
         /// holds, releases and drains (queue room varying from full to
         /// empty), the O(1) pending-release counter equals the number of
         /// bits a full scan of the pending set finds, and
@@ -309,7 +309,7 @@ mod tests {
             }
         }
 
-        /// KP-047, SPEC 4.2: releases still go out in ascending coil order,
+        /// KP-047: releases still go out in ascending coil order,
         /// resuming where a full queue stopped them, and every coil held at
         /// the release is released exactly once.
         #[test]

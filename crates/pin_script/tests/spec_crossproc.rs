@@ -64,8 +64,7 @@ function on_tick()
 end";
 
 /// Tables and functions used as keys hash by address, so their `pairs` order
-/// is not required to be reproducible across processes (DECISIONS
-/// "Orchestrator — 4.2 pointer-keyed pairs order"). Iteration must still work:
+/// is not required to be reproducible across processes. Iteration must still work:
 /// every key is visited exactly once and nothing faults.
 const TABLE_KEY_SCRIPT: &str = "
 local keys = {}

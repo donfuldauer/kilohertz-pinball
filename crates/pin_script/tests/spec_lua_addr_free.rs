@@ -1,4 +1,4 @@
-//! Spec (KP-068, D9 amended, REQ-WEB-005 prerequisite): the vendored Lua's
+//! Spec (KP-068, amended, prerequisite): the vendored Lua's
 //! table iteration order (KHZ 34) and API string cache (KHZ 37) no longer
 //! depend on memory addresses.
 //!
@@ -44,7 +44,7 @@ const TICKS: usize = 8;
 // Scripts
 // ---------------------------------------------------------------------------
 
-/// D9 / KHZ 34: `pairs` order over address-identity keys, folded into one
+/// KHZ 34: `pairs` order over address-identity keys, folded into one
 /// integer digest per section and tick. Garbage made at the end of every tick
 /// frees earlier keys, so later ticks create keys in reused memory. Result
 /// slot 3s holds the digest of section s, 3s+1 its visit count and 3s+2 its
@@ -115,7 +115,7 @@ function on_tick()
   for i = 1, 3000 do local g = {i} end
 end";
 
-/// D9 / KHZ 37: 60 objects whose metatable `__name` is a long string (more
+/// KHZ 37: 60 objects whose metatable `__name` is a long string (more
 /// than 40 bytes); `tostring` pushes the name through the C API, which goes
 /// through the string cache. `CREATE` is replaced by the creation loop.
 /// [`NameStyle::Suffix`] is the spike probe (names share long prefixes);
@@ -171,7 +171,7 @@ enum CreationOrder {
     Strided,
 }
 
-/// D9 / §3.4: a fixed-seed script whose command stream depends on random
+/// §3.4: a fixed-seed script whose command stream depends on random
 /// draws and on `pairs` order over object keys.
 const COMMANDS_SCRIPT: &str = r"
 local held = {}
@@ -367,7 +367,7 @@ fn assert_identical_across_processes(mode: &str, runs: usize) {
         let child = spawn(mode);
         assert_eq!(
             child, local,
-            "D9 {mode}: process {run} differs from the parent process"
+            "{mode}: process {run} differs from the parent process"
         );
     }
 }
@@ -376,14 +376,14 @@ fn assert_identical_across_processes(mode: &str, runs: usize) {
 // KHZ 34: pairs order
 // ---------------------------------------------------------------------------
 
-/// D9 / REQ-WEB-005: `pairs` order over table, closure, C-function and
+/// `pairs` order over table, closure, C-function and
 /// userdata keys is identical in separately spawned processes.
 #[test]
 fn d9_pairs_order_identical_across_processes() {
     assert_identical_across_processes("order", 3);
 }
 
-/// D9 / REQ-WEB-005: the same script in states built under different heap
+/// The same script in states built under different heap
 /// layouts (and with garbage and address reuse between ticks) gives the same
 /// `pairs` order.
 #[test]
@@ -393,12 +393,12 @@ fn d9_pairs_order_independent_of_heap_layout() {
         assert_eq!(
             queue_transcript(ORDER_SCRIPT, TICKS, noise),
             reference,
-            "D9: heap noise {noise} changed the pairs order"
+            "heap noise {noise} changed the pairs order"
         );
     }
 }
 
-/// D9: two states alive at the same time, ticked alternately with heap noise
+/// Two states alive at the same time, ticked alternately with heap noise
 /// between them, give the same `pairs` order.
 #[test]
 fn d9_pairs_order_identical_for_interleaved_states() {
@@ -411,17 +411,17 @@ fn d9_pairs_order_identical_for_interleaved_states() {
         ha.tick(&mut a);
         keep.push(heap_noise(t as u64 + 11, 40));
         hb.tick(&mut b);
-        assert_eq!(ha.cmd, hb.cmd, "D9: tick {t} differs between states");
+        assert_eq!(ha.cmd, hb.cmd, "tick {t} differs between states");
         let ra = order_results(&mut ha, &mut a);
         keep.push(heap_noise(t as u64 + 23, 17));
         let rb = order_results(&mut hb, &mut b);
-        assert_eq!(ra, rb, "D9: tick {t} pairs order differs between states");
+        assert_eq!(ra, rb, "tick {t} pairs order differs between states");
     }
     black_box(&keep);
     assert!(!a.is_faulted() && !b.is_faulted());
 }
 
-/// D9 / KHZ 34 regression pin: FNV-1a 64 of the order transcript. This pins
+/// KHZ 34 regression pin: FNV-1a 64 of the order transcript. This pins
 /// the vendored Lua's (deterministic, but unspecified) object-key order; it may
 /// change only with a deliberate change to the Lua table implementation.
 #[test]
@@ -430,13 +430,16 @@ fn d9_pairs_order_digest_regression_pin() {
     assert_eq!(
         fnv(&t),
         PAIRS_ORDER_PIN,
-        "D9: pairs order digest changed (regression pin)"
+        "pairs order digest changed (regression pin)"
     );
 }
 
 /// Regression pin, recorded from the first run on the patched tree (KP-068).
 /// Change it only together with a deliberate change to the Lua table code.
-const PAIRS_ORDER_PIN: u64 = 17_527_598_892_468_026_563;
+/// Re-pinned by #167 KP-073: without `collectgarbage` the sandbox
+/// creates fewer objects per state, so every later object's creation id (KHZ
+/// 34) shifts (was 17_527_598_892_468_026_563).
+const PAIRS_ORDER_PIN: u64 = 10_791_117_521_971_644_283;
 
 /// KHZ 34: the order transcript actually exercises every section: each key
 /// visited exactly once and found again by lookup.
@@ -670,14 +673,14 @@ end";
 // KHZ 37: string cache by content
 // ---------------------------------------------------------------------------
 
-/// D9 / REQ-WEB-005: budget units and `used_memory()` of the long-`__name`
+/// Budget units and `used_memory()` of the long-`__name`
 /// string-cache probe are identical across separately spawned processes.
 #[test]
 fn d9_string_cache_units_and_heap_identical_across_processes() {
     assert_identical_across_processes("strcache", 2);
 }
 
-/// D9: the same probe gives the same units and heap in one process under
+/// The same probe gives the same units and heap in one process under
 /// different heap layouts.
 #[test]
 fn d9_string_cache_units_and_heap_independent_of_heap_layout() {
@@ -688,13 +691,13 @@ fn d9_string_cache_units_and_heap_independent_of_heap_layout() {
             assert_eq!(
                 strcache_report(&src, noise),
                 reference,
-                "D9: heap noise {noise} changed the {style:?} string-cache probe"
+                "heap noise {noise} changed the {style:?} string-cache probe"
             );
         }
     }
 }
 
-/// D9: the probe's units and heap do not depend on the order in which the
+/// The probe's units and heap do not depend on the order in which the
 /// long strings were created.
 #[test]
 fn d9_string_cache_independent_of_creation_order() {
@@ -704,7 +707,7 @@ fn d9_string_cache_independent_of_creation_order() {
             assert_eq!(
                 strcache_report(&strcache_script(style, order), 0),
                 reference,
-                "D9: creation order {order:?} changed the {style:?} string-cache probe"
+                "creation order {order:?} changed the {style:?} string-cache probe"
             );
         }
     }
@@ -741,7 +744,7 @@ fn d9_string_cache_probe_sanity() {
 // Existing behaviour: command streams
 // ---------------------------------------------------------------------------
 
-/// D9 / §3.4: a fixed-seed script whose commands depend on random draws and
+/// §3.4: a fixed-seed script whose commands depend on random draws and
 /// object-key `pairs` order gives identical command queues in two processes.
 #[test]
 fn d9_command_streams_identical_across_processes() {
@@ -901,7 +904,7 @@ fn prop_run(src: &str, ticks: usize, noise: u64) -> Vec<[i64; 4]> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
 
-    /// D9 / KHZ 34 property: random create/insert/delete/garbage sequences
+    /// KHZ 34 property: random create/insert/delete/garbage sequences
     /// give the same iteration-order digest in two backends built under
     /// different heap noise, and visit exactly the live key set.
     #[test]
@@ -919,6 +922,6 @@ proptest! {
             prop_assert_eq!(a[t][1], a[t][3], "tick {}: visit count != live count", t);
             prop_assert_eq!(a[t][3], model[t], "tick {}: live count != model", t);
         }
-        prop_assert_eq!(a, b, "D9: heap noise changed the pairs order digest");
+        prop_assert_eq!(a, b, "heap noise changed the pairs order digest");
     }
 }
