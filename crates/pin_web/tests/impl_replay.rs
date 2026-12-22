@@ -4,16 +4,19 @@
 //! CI fixture and the generated soak) replays to its committed compact
 //! golden (`tests/fixtures/goldens/`), the CI fixture's final `state_hash`
 //! equals `pin_sim`'s x86_64 golden, and the committed recordings equal
-//! what the generators make.
+//! what the generators make in their original v1 envelopes.
 
 mod impl_support;
 
 use impl_support::{check_golden, ci_zip, on_big_stack, table};
+use pin_core::session::{GameMode, SessionOptions, SessionSettings};
 use pin_core::sim::SimStep;
+use pin_sim::replay::{GameOp, GameRecording, Recording, ReplayError};
 use pin_web::engine::RulesKind;
 use pin_web::fixtures::{self, Table};
 use pin_web::headless::{
-    self, HeadlessError, ParsedRecording, Player, RecordingKind, ext_hash, format_digests,
+    self, HeadlessError, ParsedRecording, Player, RecordingKind, Spawn, SpawnPrelude, ext_hash,
+    format_digests,
 };
 use pin_web::loader::{LoadError, load_bundle, load_bundle_with};
 
@@ -103,17 +106,74 @@ fn soak_equals_golden() {
     });
 }
 
-/// The committed recordings are exactly the generators' output.
+/// KP-214. Compare raw bytes at both versions, including signed zeros,
+/// any spawn prelude and checksums computed independently of the codec.
+fn check_v1_fixture(name: &str, committed: &[u8], generated: &[u8], kind: RecordingKind) {
+    let (_, v1) = SpawnPrelude::split(committed).unwrap();
+    let (_, v2) = SpawnPrelude::split(generated).unwrap();
+    let prefix = committed.len() - v1.len();
+    assert_eq!(
+        &committed[..prefix],
+        &generated[..generated.len() - v2.len()],
+        "{name} prelude"
+    );
+    let magic = match kind {
+        RecordingKind::Input => b"KHZREPL\0",
+        RecordingKind::Game => b"KHZGAME\0",
+    };
+    let checksum = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .fold(0xcbf29ce484222325u64, |acc, &b| {
+                (acc ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            })
+            .to_le_bytes()
+    };
+    for (body, version) in [(v1, 1u32), (v2, 2)] {
+        assert_eq!(&body[..8], magic, "{name} magic");
+        assert_eq!(body[8..12], version.to_le_bytes(), "{name} version");
+        let (data, trailer) = body.split_at(body.len() - 8);
+        assert_eq!(trailer, checksum(data), "{name} checksum");
+    }
+    assert_eq!(
+        &v1[44..v1.len() - 8],
+        &v2[84..v2.len() - 8],
+        "{name} payload"
+    );
+    const DEFAULT_SESSION: [u8; 40] = [
+        0, 1, 4, 1, 0, 60, 5, 15, 100, 0, 232, 3, 160, 134, 1, 0, 100, 0, 250, 0, 3, 0, 244, 1,
+        232, 3, 232, 3, 232, 3, 232, 3, 232, 3, 0, 0, 232, 3, 232, 3,
+    ];
+    assert_eq!(v2[44..84], DEFAULT_SESSION, "{name} default extension");
+    let parsed = ParsedRecording::parse(committed, kind).unwrap();
+    assert_eq!(parsed.config().session, SessionSettings::default());
+    let upgraded = match parsed.body {
+        headless::RecordingBody::Input(r) => r.to_bytes(),
+        headless::RecordingBody::Game(g) => g.to_bytes(),
+    };
+    assert!(upgraded == v2, "{name} v2 generator drift");
+    let mut old = generated[..prefix + 44].to_vec();
+    old[prefix + 8..prefix + 12].copy_from_slice(&1u32.to_le_bytes());
+    old.extend_from_slice(&v2[84..v2.len() - 8]);
+    old.extend_from_slice(&checksum(&old[prefix..]));
+    assert!(committed == old, "{name} v1 generator drift");
+}
+
+/// All ten committed recordings still equal the generators' original bytes.
 #[test]
 fn committed_recordings_equal_generators() {
     on_big_stack(|| {
+        let hash = fixtures::table_hash(ci_zip()).unwrap();
+        check_v1_fixture(
+            "ci",
+            pin_web::selftest::FIXTURE_RECORDING,
+            &fixtures::ci_recording(hash).to_bytes(),
+            RecordingKind::Input,
+        );
         for t in Table::ALL {
             for (name, bytes, kind) in fixtures::table_recordings(table(t)).expect("generate") {
                 let committed = fixtures::committed_recording(&name).expect("committed");
-                assert!(
-                    committed == bytes,
-                    "{name}: regenerate with pin_web_fixtures --regenerate"
-                );
+                check_v1_fixture(&name, &committed, &bytes, kind);
                 assert_eq!(kind, fixtures::kind_of_fixture(&name));
                 assert!(
                     (1_000..=36_000).contains(&committed.len()),
@@ -281,5 +341,92 @@ fn replay_operation_errors_name_the_tick() {
             headless::alloc_check(ci_zip(), &r.to_bytes(), RecordingKind::Input).is_err(),
             "no counting allocator in this binary"
         );
+    });
+}
+
+/// KP-214. A rejected preparation cannot consume even the first spawn or switch.
+#[test]
+fn both_recordings_restore_session_and_check_before_prepare() {
+    on_big_stack(|| {
+        use pin_core::{CabinetInput, InputEvent};
+        let session = SessionSettings::new(SessionOptions {
+            mode: GameMode::Practice,
+            players: 2,
+            ..Default::default()
+        })
+        .0;
+        let mut input = Recording::new(77, 123);
+        input.session = session;
+        input.ticks = 1;
+        input
+            .events
+            .push((1, InputEvent::button(1, CabinetInput::Start, true)));
+        let mut game = GameRecording::new(77, 123);
+        game.session = session;
+        game.ticks = 1;
+        game.ops.push((
+            1,
+            GameOp::SetSwitch {
+                input: CabinetInput::Start,
+                closed: true,
+            },
+        ));
+        for (kind, payload) in [
+            (RecordingKind::Input, input.to_bytes()),
+            (RecordingKind::Game, game.to_bytes()),
+        ] {
+            let mut bytes = SpawnPrelude {
+                spawns: vec![Spawn {
+                    tick: 1,
+                    profile: 0,
+                    layer: 0,
+                    position_m: [0.2, 0.5, 0.0135],
+                    velocity_m_s: [0.0; 3],
+                }],
+            }
+            .to_bytes();
+            bytes.extend_from_slice(&payload);
+            let rec = ParsedRecording::parse(&bytes, kind).unwrap();
+            assert_eq!(
+                rec.config(),
+                pin_sim::SimConfig {
+                    seed: 77,
+                    session,
+                    ..Default::default()
+                }
+            );
+            let mut player = Player::new(&rec);
+            let mut engine = load_bundle(ci_zip().to_vec()).unwrap();
+            let sim = engine.sim_mut();
+            let before = (
+                sim.state_hash(),
+                sim.balls_in_play(),
+                sim.switch_hits("start"),
+            );
+            assert_eq!(
+                player.prepare(sim),
+                Err(HeadlessError::Recording(ReplayError::SettingsMismatch {
+                    field: "mode"
+                }))
+            );
+            assert_eq!(sim.tick(), 0);
+            assert_eq!(
+                (
+                    sim.state_hash(),
+                    sim.balls_in_play(),
+                    sim.switch_hits("start")
+                ),
+                before
+            );
+
+            // Reusing the same player with a matching session still applies the first spawn.
+            let mut matching = load_bundle_with(ci_zip().to_vec(), rec.config()).unwrap();
+            let sim = matching.sim_mut();
+            let balls = sim.balls_in_play();
+            assert_eq!(player.prepare(sim), Ok(1));
+            assert_eq!(sim.balls_in_play(), balls + 1);
+            player.step(sim, 1);
+            assert_eq!(sim.tick(), 1);
+        }
     });
 }

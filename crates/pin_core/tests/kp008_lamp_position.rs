@@ -6,7 +6,7 @@ use pin_core::snapshot::{
     FrameStateSnapshot, MAX_DYNAMIC_MESHES, MAX_LAMPS, MeshTransform, NEWTON_SWING_RANGE_RAD,
 };
 use pin_core::{
-    TableManifest,
+    SessionState, TableManifest,
     schema::table::{LampDef, LampKind, MechKind},
 };
 use proptest::prelude::*;
@@ -302,11 +302,12 @@ fn snapshot_contract_unchanged_by_kp008() {
     fn assert_traits<T: Copy + Default + Send + 'static>() {}
     assert_traits::<FrameStateSnapshot>();
     // Measured on origin/main (612573b) before KP-008: 4000 bytes.
-    assert!(
-        size_of::<FrameStateSnapshot>() <= 4000,
-        "{}",
-        size_of::<FrameStateSnapshot>()
-    );
+    // CR-030 adds exactly one independently bounded, inline session.
+    let added = size_of::<SessionState>();
+    let total = size_of::<FrameStateSnapshot>();
+    assert!(added <= 128, "session: {added}");
+    assert!(total <= 4000 + added, "snapshot: {total}, session: {added}");
+    assert!(total - added <= 4000);
     assert_eq!(MAX_DYNAMIC_MESHES, 64);
     assert_eq!(MAX_LAMPS, 256);
     // The struct is repr(Rust), so the compiler picks the memory order; the declared field
@@ -322,6 +323,7 @@ fn snapshot_contract_unchanged_by_kp008() {
         offset_of!(FrameStateSnapshot, dynamic_meshes),
         offset_of!(FrameStateSnapshot, lamps),
         offset_of!(FrameStateSnapshot, gi),
+        offset_of!(FrameStateSnapshot, session),
     ];
     let mut sorted = offs;
     sorted.sort_unstable();
@@ -336,7 +338,9 @@ fn snapshot_contract_unchanged_by_kp008() {
         dynamic_meshes: _,
         lamps: _,
         gi: _,
+        session,
     } = FrameStateSnapshot::default();
+    assert_eq!(session, SessionState::default());
 }
 
 const MECHS: &str = r#"

@@ -154,7 +154,7 @@ kilohertz-pinball/
 │                                  # build_web.sh · check_module.sh · size_report.sh · serve.cjs · tests/ (run_all.sh)
 ├── spikes/                        # Subphase 0.1 dependency probes (separate workspace) and spec_0_1 log tests
 ├── crates/
-│   ├── pin_core/       # ALL shared contracts: ids, units, profiles, flipper, script, sim, input, haptics,
+│   ├── pin_core/       # ALL shared contracts: ids, units, profiles, flipper, script, session, sim, input, haptics,
 │   │                   # telemetry, materials, schema/, snapshot, triple_buffer, spsc
 │   ├── pin_physics/    # world/ · ball/ · ball_ext/ (Magnus, remanence) · flipper/ · flipper_banana/ · mech/ · debug/
 │   ├── pin_input/      # events/ · staging/ · profiles/ · calibration/ · haptics/
@@ -201,7 +201,7 @@ kilohertz-pinball/
 | `pin_audio` | no | 60 % | feature `sdl` (default) | SDL output stream behind `sdl`. |
 | `pin_web_audio` | no (one test needs a browser) | 60 % | cdylib | Browser audio: `pin_audio::Mixer` without SDL in an AudioWorklet wasm module (cdylib); `pwa_*` C ABI and trigger record protocol; main-thread fallback. `www/` holds `worklet.js`, `fallback-worklet.js` and `audio.js`. The Chromium parity test `tests/wa_browser.rs` needs node, Playwright, Chromium and the wasm32 target; `PIN_REQUIRE_BROWSER=1` turns a missing one into a failure instead of a skip (same convention as `PIN_REQUIRE_GPU`). |
 | `pin_engine` | yes | none set | `native-backends` (default), `lua`, `wasmi` | [Embedding API](EMBEDDING.md). |
-| `pin_web` | browser host | none set | cdylib, rlib | Browser reference player. |
+| `pin_web` | browser host | 60 % (host) | cdylib, rlib | Browser reference player. |
 | `pin_app` | no | 60 % | `pin_app`; feature `gpu-tests` | Desktop reference player. |
 | `pin_testmain` | yes | none set | — | Dev-only test helper. |
 | `pin_guest_sdk` | yes | none set | — | Built for `wasm32-unknown-unknown` by the rule ports. |
@@ -1012,7 +1012,8 @@ are work-unit issues.
 | SPSC ring | `pin_core::spsc` | CR-001 (with 1.3) |
 | `SimStep` | `pin_core::sim` | CR-002 (with 1.4) |
 | `HapticsTelemetryEvent` | `pin_core::haptics` | 1.1; rich event CR-003 (with 3.4) |
-| `FrameStateSnapshot`, `TripleBuffer` | `pin_core::snapshot`, `pin_core::triple_buffer` | 1.1; mech motion slots and lamp positions KP-008 (#88) |
+| `FrameStateSnapshot`, `TripleBuffer` | `pin_core::snapshot`, `pin_core::triple_buffer` | 1.1; mech motion slots and lamp positions KP-008 (#88), inline `SessionState` CR-030 (KP-214, #511) |
+| Game-start settings and session state | `pin_core::session`, `pin_sim::SimConfig::session` | CR-030 (KP-214, #511) |
 | `HostCommandQueue` clearing rule | `pin_core::script` | 1.1; doc CR-008 |
 | Game-flow surface (`GameView`, game commands and callbacks, `PLAYER_SLOTS`) | `pin_core::script` | CR-028 (KP-212, #509) |
 | `table.toml`, `backglass.toml`, `layout.toml` | `pin_core::schema`, fixtures `crates/pin_core/fixtures/` | 1.1; `[[mechs]]` parameters CR-004 (2.4); `[balls] restrict` area CR-005 (2.8); `[dof]` 3.5; `[game]` and `[[part_adjust]]` CR-029 (KP-213, #510) |
@@ -1021,7 +1022,7 @@ are work-unit issues.
 | Part styles, material library, table theme, part placement, built-ins `crates/pin_core/data/materials.toml` and `part_styles.toml` | `pin_core::schema::parts` | CR-013 (KP-010, #90) |
 | `physics_defaults.toml` and bounds | repository root | 1.1; `[mechs]` CR-004; steel–acrylic pair CR-006; feel defaults KP-007 (#87), data only |
 | UDP telemetry protocol v1 | `pin_core::telemetry`, `pin_audio::telemetry`, `docs/TELEMETRY_PROTOCOL.md` | 1.1 (packet types); 3.4 (encoder, sender, written protocol) |
-| Replay file format (`*.khzrec`, game recordings) | `pin_sim::replay` | 2.5; game recordings with Gate A2 (PR #61) |
+| Replay file format (`*.khzrec`, game recordings) | `pin_sim::replay` | 2.5; game recordings with Gate A2 (PR #61), v2 session headers for both formats and v1 defaults CR-030 (KP-214, #511) |
 | `.pinbundle` layout and its hardening | `pin_assets::vfs`, `pin_assets::zip`; packages `scripts/package.py` | 4.1; release layout 7.2 |
 | Asset manifest IDs (`assets.toml`) | `pin_assetgen` | 4.6 |
 | Lua `pinball` module, sandbox, budgets | `pin_script::lua` | 4.2 |

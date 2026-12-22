@@ -380,15 +380,19 @@ brief summary, verifier or investigator result), and stop.
   `work-verifier` are green. If CodeRabbit posted findings anyway (a person asked it to), account
   for them as below first.
 - **Gate issues:** run the gate review of PROCESS.md P6 before merging:
-  1. Base: the reviewed head named in the closing comment of the previous gate review PR
-     (`Gate <gate> closed: reviewed <sha>`; PROCESS.md P6 "Review PR" step 1): list the closed
-     PRs titled `Gate review: …` newest first
-     (`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:pr is:closed in:title "Gate review"' -f sort=updated -F per_page=100 -F page=<N>`,
-     paged explicitly) and take the first closing comment that names a reviewed head, skipping
-     `unreviewed` gates. Never a merge commit. If the previous gate's closing comment is not
-     written yet, use its reviewed head: the commit CodeRabbit's approving review covered on its
-     review PR (§7 step 4). If no gate review PR closed under this rule names one, the base is
-     `00f0434` (the `11-contracts` gate, review PR #269; PROCESS.md "Transition note"). Push
+  1. **Base** (PROCESS.md P6 "Review PR" step 1). Fetch all closed `Gate review: …` PRs with
+     `gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:pr is:closed in:title "Gate review"' -F per_page=100 -F page=<N>`.
+     Page explicitly from 1 until fewer than 100 results (split by creation date at the search
+     cap). Filter by title prefix and sort the combined results locally by `closed_at` descending,
+     then PR number descending, independent of later updates. Page each PR's comments the same
+     way (`gh api -X GET repos/donfuldauer/kilohertz-pinball/issues/<R>/comments -F per_page=100 -F page=<N>`).
+     Skip superseded oversized PRs and `Gate <gate> closed: unreviewed (<reason>)` gates.
+     Read the first line `Gate <gate> closed: reviewed <sha>` of the newest qualifying closing
+     comment. Group split areas by gate and use their common built-from SHA. For a missing
+     closing comment require effective CodeRabbit approval on the final review head, or on
+     every area's own final head for that common SHA (§7 step 0). Without evidence continue
+     to the next older gate. Never use the issue PR's merge commit or an area snapshot. If no
+     reviewed head qualifies, use `00f0434` (the `11-contracts` gate, review PR #269). Push
      `review-base/<gate>` at it
      (`git push origin <sha>:refs/heads/review-base/<gate>`), where `<gate>` is the phase label
      without `phase:` (for example `12-rendering`) or the milestone (`M1`). No git tags (D39).
@@ -436,31 +440,26 @@ brief summary, verifier or investigator result), and stop.
      - Batch fix commits, push once per round, re-run `work-verifier`, then post
        `@coderabbitai review` on the review PR (`add_issue_comment` or `gh pr comment`); at most
        one re-ask per head if it does not review it.
-     - **CodeRabbit rate-limited or unavailable** (it reports a rate, review, usage or plan limit,
-       or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the
-       push and one re-ask): ask at most once per head and never after a rate-limit notice; do not
-       wait out the quota, sleep-poll or schedule check-ins for it, and never stop or ask a person.
-       Disposition and resolve the threads it already posted, then merge the gate as `unreviewed`
-       (P6 "Gate reviews" step 6, "Unreviewed gate"; the review PR's closing comment reads
-       `Gate <gate> closed: unreviewed (<reason>)`) with no reviewed head, so the next gate's
-       review covers it.
+     - **CodeRabbit unavailable** (P6 step 5). On each current review head, even while pending,
+       check for a rate, review, usage or plan limit or paused, skipped or failed review without
+       a subsequent completed review, or no review 15 minutes after the push and one re-ask.
+       Never re-ask after a rate-limit notice. Do not wait out quota, schedule check-ins for
+       an unavailable review or ask a person. Disposition every posted finding, resolve each
+       thread when justified and apply §7's `unreviewed` path. Withheld approval on a completed
+       review remains subject to the approval and round rules.
      - When CodeRabbit's approval is all that is missing, post `@coderabbitai approve`.
   4. Nothing is committed to record the gate: the round's `fix paths` comments are on the review
-     PR, and the closing comment (§7 step 4) records the reviewed head, rounds and deferred
-     issues. The final verifier run is on the reviewed head itself.
+     PR, and the closing comment (§7 steps 3–4) records the outcome, rounds and deferred
+     issues. The final verifier run is on the candidate itself.
 
 ## 7. Merge
 
-When every P6 merge condition holds on the head commit (`pr-checks` and every other PR check
-green; branch up to date with `main` where P6 requires it; `main`'s latest completed full CI green; last
-work-verifier result `pass` for the head; for a gate issue, the pre-merge conditions of P6 "Gate
-reviews" step 6: CodeRabbit approved the gate's reviewed head on every review PR of the gate
-(area PRs built from the reviewed head) with no outstanding change request, every thread replied
-to and resolved (or, for an `unreviewed` gate, every posted thread resolved and the approval and
-reviewed-head conditions waived); the head that merges is that reviewed head; CI with
-`pr-checks`, the last work-verifier `pass`, and the phase's automated gates, and a milestone's
-exit criteria, are on that final head, and the merge names it; the P5 phase gate on `main` is
-confirmed after the merge):
+Require every P6 merge condition on the candidate head. This includes `pr-checks` and all other
+PR checks green, the branch up to date with `main` where required, `main`'s latest completed full CI
+green and the last work-verifier result `pass` for that SHA. For a gate, also require the phase's
+automated gates and any milestone exit criteria on that SHA, every finding dispositioned, all
+threads replied to and resolved where possible, and no open blocker (P6 "Review PR" step 6).
+Confirm the P5 phase gate on `main` after merge.
 
 If `main`'s latest completed full CI is red, only a PR that fixes or reverts the failing run may merge
 (PROCESS.md P6). When this PR is not that fix, run §1 step 5 now: unless an open fix or revert PR
@@ -477,6 +476,17 @@ wait; step 0's gate test still applies.
    if `#<N>` has become a gate issue, run §6's gate review first instead of merging. A red-`main`
    fix PR skips this ordering wait (§5 step 2), even for a lower-numbered PR waiting for `main` to
    be green, but still runs the gate test.
+   **Pin the candidate** immediately before merging or closing a missed gate (step 3).
+   Recheck base and head branches and SHAs. Use the issue PR's current head, or the backstop
+   candidate in step 3. The unsplit review PR must share that head. For a split gate verify
+   every current area head's built-from record matches the candidate. Rebuild stale areas and
+   repeat the checks on any change. For a reviewed gate capture approval **before** action
+   on each applicable review PR `<R>` (`gh pr view <R> --json headRefOid,reviews`). Require an
+   effective `coderabbitai` `APPROVED` whose `commit.oid` equals that PR's own `headRefOid`,
+   with no superseding `CHANGES_REQUESTED` or `DISMISSED` review. Record the candidate as reviewed, using the common
+   built-from SHA for split gates. Only P6 step 5 unavailability skips the affected approval
+   capture and makes the gate `unreviewed`. Keep all other checks, including review of other
+   areas. Apply the distinct round-eight `capped` rule in §6 separately.
 1. Merge with a merge commit: `merge_pull_request` (method `merge`) or
    `gh pr merge <P> --merge --match-head-commit <sha>`, naming the head SHA. Merge only a PR
    whose base is `main` (`gh pr view <P> --json baseRefName` is `main`); a review-only PR (base
@@ -488,16 +498,16 @@ wait; step 0's gate test still applies.
    is one review), a gate was missed (unless a review of that gate G is already open: then the
    backstop does not fire for G, and a review fix issue of that review is never a gate issue; P6
    "Gate issue", "Review fix issues"): open its review now as P6 "Gate issue" (3) describes (`review/<gate>-missed` at the merge commit,
-   against `review-base/<gate>`), one gate review at a time, and record no phase-gate result until
-   it is approved. That review PR is never merged. Its candidate head is its reviewed head (the
-   commit CodeRabbit last approved on it; for a split review, the gate-head SHA the area PRs
-   record as built-from), and CI, `main`'s latest completed full CI, the last work-verifier `pass` and the
-   phase's automated gates must hold on that head before the approval is recorded. Then close
-   it out as P6 "Gate reviews" step 6 ("Missed gate") says, in place of step 4's gate-issue
-   close-out: close every review PR unmerged with the closing comment (first line
-   `Gate <gate> closed: reviewed <reviewed head sha>`, then the review PR links, rounds, deferred
-   issues and the review fix PRs) and leave the review branches in place (never delete a branch,
-   PROCESS.md P6 "Gate reviews" step 7); nothing is committed for it. Then **unblock dependents.** List the open `work-unit` issues with status Backlog
+   against `review-base/<gate>`), one gate review at a time. The candidate is the current
+   backstop head, or the common built-from SHA for split areas, matching the `main` commit
+   last brought into the backstop. Apply step 0's candidate and review checks before close-out.
+   Require green candidate CI, the last work-verifier `pass`, automated gates and milestone
+   criteria on that SHA, `main`'s latest completed full CI green and all dispositions
+   (P6 step 6 "Missed gate").
+   Close every review PR **unmerged** with step 4's applicable first line and records, listing
+   review fix PRs in place of a merge commit. Keep the review branches and confirm the phase
+   on `main` after close-out. Nothing is committed for it.
+   Then **unblock dependents.** List the open `work-unit` issues with status Backlog
    (`scripts/issue_status.py list Backlog --label work-unit`, or the status search with explicit
    paging) and re-check each one's "Depends on" list, whether or not it names `#<N>`
    (a dependency on a cancelled issue can be covered by a replacement issue). For each whose
@@ -526,14 +536,11 @@ wait; step 0's gate test still applies.
    first line `Gate <gate> closed: reviewed <reviewed head sha>` (or
    `Gate <gate> closed: unreviewed (<reason>)`), then the merge commit, the review PR links, the
    rounds, `capped` when it applies, and the deferred issues (P6 "Gate reviews" steps 6 and 7);
-   it is the base of the next gate review. Leave `review-base/<gate>` and any `review/<gate>-*`
+   only a reviewed head advances the next gate's base. Leave `review-base/<gate>` and any `review/<gate>-*`
    branches in place (they are inert; never delete a branch). The phase-gate result on `main`
-   (commit SHA and CI run) is posted on the same review PR once it runs (`run-plan` §5). The
-   reviewed head is the commit CodeRabbit last reviewed and approved, never the merge commit:
-   capture it **before** the step 1 merge call with
-   `gh pr view <R> --json headRefOid,reviews --jq '{head: .headRefOid, approved: [.reviews[] | select(.author.login == "coderabbitai" and .state == "APPROVED") | .commit.oid] | last}'`
-   on the step-2 review PR `<R>` (`approved` must equal `head`; record `approved`); for a split review, record the gate-head SHA the approved area PRs record as
-   built-from. Do not read the head after the merge or use the merge commit.
+   (commit SHA and CI run) is posted separately on the same review PR (`run-plan` §5). For a
+   reviewed gate use the SHA captured in step 0, never the merge commit or an area snapshot.
+   For `unreviewed` give the reason and name no reviewed SHA.
 5. Remove the issue's worktree from the main checkout (if a worktree was used):
    `git worktree remove ../kilohertz-issue-<N>`.
 6. Tell the user: what merged, the PR link, the issues it unblocked, and the next Todo issues

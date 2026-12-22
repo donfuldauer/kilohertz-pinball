@@ -108,14 +108,23 @@ cabinet, art) → tables → automated gates → cohesive gate review → accept
 ## 4. Create the issues
 
 0. List the existing `work-unit` issues, open and closed (label search, explicit paging), and
-   match each drafted unit to one by its `Plan ID`. Leave unaffected units alone. Edit a changed
-   unit in place (`issue_write`, method `update`: body, labels) only while it is open, with a
-   comment saying what changed and why. Never edit a closed (completed) unit to carry new work:
-   `work-issue` stops on a closed issue. When a new request affects a completed unit, create a
-   follow-up unit instead (next free `KP-NNN`) that depends on the completed one and references
-   it. Create only units with no match, using the next free `KP-NNN` numbers. Close units dropped
-   from the breakdown as "not planned" (`issue_write`, `state_reason` `not_planned`), with a
-   comment naming what replaced them.
+   match each drafted unit to one by its `Plan ID`. Leave unaffected units alone. Immediately
+   before changing scope, dependencies, acceptance criteria or owned paths, or dropping a unit,
+   re-read its state, status, labels, linked PRs and all pages of claim comments. Apply
+   `work-issue` §1 step 4 to identify the governing claim. Preserve any `status:blocked-failure`
+   hold (P7).
+   - An open unit is active if it has a live governing claim (even at Todo), status In progress
+     or In review, or an open linked PR. Coordinate through the governing session. It rechecks
+     dependencies and path reservations (`work-issue` §1 steps 2 and 4.3), updates the open
+     issue with an explanatory comment, reissues affected executor and verifier briefs and
+     verifies the revised scope under P5 before completion. If coordination is unavailable,
+     leave the active unit intact and plan a follow-up for the new work as below.
+   - Correct an inactive open unit in place (`issue_write`, method `update`, body and labels),
+     commenting what changed and why. Close dropped units as "not planned" (`issue_write`,
+     `state_reason` `not_planned`) with a comment naming what replaced them.
+   - Never edit a closed unit to carry new work. For completed units and the follow-ups
+     above, create a new unit that references and depends on the original. Create only unmatched
+     units, including these follow-ups, with the next free `KP-NNN` numbers.
 1. Ensure every label and tracking issue exists before the first unit that uses it is created
    (a missing label the session cannot create is a `human` issue labelled `p8:setting`).
 2. Open the new issues in plan order (`issue_write`, method `create`), so every "Depends on" entry
@@ -128,6 +137,6 @@ cabinet, art) → tables → automated gates → cohesive gate review → accept
    call (`status` in `gh api -X POST repos/donfuldauer/kilohertz-pinball/issues`) or right after
    it with `python3 scripts/issue_status.py <n> <Todo|Backlog> --if none`. An open dependency, or
    one closed as not planned without a qualifying replacement, is not complete.
-4. Re-read the created issues against §3 and fix any gap with an issue edit.
+4. Re-read the created issues against §3. Apply step 0 again before correcting any gap.
 5. Nothing is committed for the plan itself. Then: "Start work on issue X" (`work-issue`) or
    `run-plan`.

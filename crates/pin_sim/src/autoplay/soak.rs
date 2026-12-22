@@ -400,6 +400,7 @@ fn play_selected(
     let mut rec = GameRecording::default();
     let mut r = play_game(bundle, info, cfg, game, hist, &mut rec)?;
     rec.seed = r.summary.seed;
+    rec.session = cfg.sim.session;
     rec.table_hash = r.table_hash;
     rec.ticks = r.summary.ticks;
     r.recording = Some(rec);
@@ -469,7 +470,7 @@ impl From<SimError> for RecordSoakError {
 /// Checks that the games `record` of the soak `cfg` can be recorded:
 /// `record` strictly ascending with every index below `cfg.games`,
 /// `cfg.sim` with [`SimConfig::default`]'s script limits (a recording
-/// stores only the seed and replays with the defaults) and
+/// stores the seed and session but omits limits) and
 /// `cfg.max_game_ticks` at most [`MAX_TICKS`].
 ///
 /// # Errors
@@ -505,7 +506,7 @@ pub fn check_record_selection(cfg: &SoakConfig, record: &[u32]) -> Result<(), Re
 /// [`run_soak`], also recording the bot operations of the games `record`
 /// (strictly ascending indices below `cfg.games`) as [`GameRecording`]s.
 /// The report is the one [`run_soak`] gives; the recordings depend only on
-/// the soak seed, skill, bot settings and game index, not on the thread
+/// the soak seed, session, skill, bot settings and game index, not on the thread
 /// count. Each recording's `seed`, `table_hash` and `ticks` are the game's
 /// [`GameSummary`] values.
 ///

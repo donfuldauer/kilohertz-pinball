@@ -40,6 +40,7 @@ fn build(seed: u64, table_hash: u64, base_ticks: u64, raw: &[RawEvent]) -> Recor
         events.push((tick1, ev));
     }
     Recording {
+        session: Default::default(),
         seed,
         table_hash,
         ticks: tick.max(1) + base_ticks,
@@ -64,6 +65,7 @@ fn arb_raw() -> impl Strategy<Value = Vec<RawEvent>> {
 fn assert_same(a: &Recording, b: &Recording) {
     assert_eq!(a.seed, b.seed);
     assert_eq!(a.table_hash, b.table_hash);
+    assert_eq!(a.session, b.session);
     assert_eq!(a.ticks, b.ticks);
     assert_eq!(a.events.len(), b.events.len());
     for (i, (x, y)) in a.events.iter().zip(&b.events).enumerate() {
@@ -115,6 +117,7 @@ fn round_trip_preserves_every_field() {
 
     // Extremes.
     let empty = Recording {
+        session: Default::default(),
         seed: 0,
         table_hash: 0,
         ticks: 0,
@@ -122,6 +125,7 @@ fn round_trip_preserves_every_field() {
     };
     assert_same(&empty, &Recording::from_bytes(&empty.to_bytes()).unwrap());
     let max = Recording {
+        session: Default::default(),
         seed: u64::MAX,
         table_hash: u64::MAX,
         ticks: MAX_TICKS,
@@ -139,6 +143,7 @@ fn round_trip_preserves_every_field() {
 fn tick_counts_over_the_cap_are_refused() {
     assert_eq!(MAX_TICKS, 1u64 << 32);
     let at_cap = Recording {
+        session: Default::default(),
         seed: 1,
         table_hash: 2,
         ticks: MAX_TICKS,
@@ -147,6 +152,7 @@ fn tick_counts_over_the_cap_are_refused() {
     assert_same(&at_cap, &Recording::from_bytes(&at_cap.to_bytes()).unwrap());
     for ticks in [MAX_TICKS + 1, MAX_TICKS * 2, u64::MAX / 2, u64::MAX] {
         let over = Recording {
+            session: Default::default(),
             seed: 1,
             table_hash: 2,
             ticks,
@@ -185,6 +191,7 @@ fn every_cabinet_input_and_axis_round_trips() {
         }
     }
     let r = Recording {
+        session: Default::default(),
         seed: 1,
         table_hash: 2,
         ticks: tick,
@@ -232,6 +239,7 @@ fn truncated_files_are_errors() {
     for r in [
         sample(),
         Recording {
+            session: Default::default(),
             seed: 7,
             table_hash: 8,
             ticks: 9,
