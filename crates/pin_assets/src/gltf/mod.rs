@@ -18,7 +18,7 @@ use crate::validate::{IdKind, TableIds, ValidationError};
 use crate::{AssetError, Vfs};
 use ::gltf::json;
 use ::gltf::{Document, Semantic};
-use data::{Buffers, read_f32s, read_indices};
+use data::{Buffers, SourceKey, read_f32s, read_indices};
 use std::borrow::Cow;
 
 /// Resource budgets for one [`load_gltf_with_limits`] call. Every budget is
@@ -750,7 +750,9 @@ fn load_bytes(
         }
     }
     let mut remap: Vec<usize> = (0..document.images().len()).collect();
-    let mut first_by_source = std::collections::HashMap::new();
+    // Views and URIs are looked up apart: no file name can alias a view.
+    let mut first_by_view = std::collections::HashMap::new();
+    let mut first_by_uri = std::collections::HashMap::new();
     let mut images = Vec::with_capacity(document.images().len());
     let mut spent: u64 = 0;
     for image in document.images() {
@@ -759,32 +761,33 @@ fn load_bytes(
             images.push(ImageData::default());
             continue;
         }
-        let source = match image.source() {
+        let what = format!("image {i}");
+        let (first, encoded) = match image.source() {
             ::gltf::image::Source::View { view, .. } => {
-                std::borrow::Cow::Owned(format!("view:{}", view.index()))
+                let first = *first_by_view.entry(view.index()).or_insert(i);
+                if first == i {
+                    (i, Cow::Borrowed(buffers.view(&view)?))
+                } else {
+                    (first, Cow::default())
+                }
             }
-            ::gltf::image::Source::Uri { uri, .. } => data::source_key(uri, base)?,
+            ::gltf::image::Source::Uri { uri, .. } => {
+                let source = data::source_key(uri, base)?;
+                let first = *first_by_uri.entry(source.clone()).or_insert(i);
+                let encoded = match &source {
+                    _ if first != i => Vec::new(),
+                    SourceKey::Data(uri) => data::decode_data_uri(uri)?,
+                    SourceKey::File(path) => read_image_file(vfs, path, &what, limits)?,
+                };
+                (first, Cow::Owned(encoded))
+            }
         };
-        if let Some(&first) = first_by_source.get(&source) {
+        if first != i {
             remap[i] = first;
             images.push(ImageData::default());
             continue;
         }
-        first_by_source.insert(source.clone(), i);
-        let what = format!("image {i}");
-        let decoded = match image.source() {
-            ::gltf::image::Source::View { view, .. } => {
-                decode_image(buffers.view(&view)?, &what, limits, &mut spent)?
-            }
-            ::gltf::image::Source::Uri { .. } => {
-                let encoded = if source.starts_with("data:") {
-                    data::load_source(&source, vfs)?
-                } else {
-                    read_image_file(vfs, &source, &what, limits)?
-                };
-                decode_image(&encoded, &what, limits, &mut spent)?
-            }
-        };
+        let decoded = decode_image(&encoded, &what, limits, &mut spent)?;
         images.push(decoded);
     }
 

@@ -718,3 +718,33 @@ fn relative_uris_resolve_against_the_normalised_gltf_path() {
         assert_eq!(load_gltf(&vfs, path).as_ref(), Ok(&plain), "{path}");
     }
 }
+
+/// A bundle file named like a bufferView key is that file, not the view.
+#[test]
+fn image_file_named_like_a_buffer_view_is_not_the_view() {
+    let png = tiny_png();
+    let images = json!([{"bufferView": 0, "mimeType": "image/png"}, {"uri": "./view:0"}]);
+    let glb = image_glb(images, &png);
+    let r = load_gltf(&vfs_of(&[("x.glb", &glb)]), "x.glb");
+    assert_eq!(r.err(), Some(AssetError::NotFound("view:0".into())));
+}
+
+/// `./data:,abc` is a relative path (RFC 3986 §4.2), not a `data:` URI.
+#[test]
+fn image_file_named_like_a_data_uri_is_read_from_the_bundle() {
+    let png = tiny_png();
+    let glb = image_glb(json!([{"uri": "./data:,abc"}]), &[0; 4]);
+    let vfs = vfs_of(&[("x.glb", &glb), ("data:,abc", &png)]);
+    let scene = load_gltf(&vfs, "x.glb").unwrap();
+    assert_ne!(scene.images[0].width, 0);
+}
+
+/// The same for a buffer.
+#[test]
+fn buffer_file_named_like_a_data_uri_is_read_from_the_bundle() {
+    let doc = serde_json::to_vec(&tri_gltf("./data:,abc", json!({}))).unwrap();
+    let bin = tri_bin();
+    let vfs = vfs_of(&[("t.gltf", &doc), ("data:,abc", &bin)]);
+    let scene = load_gltf(&vfs, "t.gltf").unwrap();
+    assert_eq!(scene.meshes[0].positions[1], [1.0, 0.0, 0.0]);
+}
