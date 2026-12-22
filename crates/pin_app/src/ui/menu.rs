@@ -1999,13 +1999,12 @@ mod tests {
         }
     }
 
-    /// #246 / PR #197 thread r4713880943: the
-    /// rescan key and button are their own inputs: not the toggle, not a
-    /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
-    /// any shipped profile (as a button or a nudge), so taking them while
-    /// the menu is open never steals a cabinet input.
+    /// #246 / PR #197 thread r4713880943 and KP-262. Rescan stays separate
+    /// from menu toggle, camera and nudge controls. R is unbound in every
+    /// shipped profile. Only the two gamepads share D-pad down with Tilt,
+    /// which applies when the menu is closed.
     #[test]
-    fn spec_4_4_rescan_inputs_are_unbound_by_shipped_profiles() {
+    fn spec_4_4_rescan_inputs_only_share_dpad_down_with_tilt() {
         use pin_input::RawInput;
         assert!(is_menu_rescan_key(MENU_RESCAN_SCANCODE));
         assert!(is_menu_rescan_button(MENU_RESCAN_BUTTON));
@@ -2025,17 +2024,27 @@ mod tests {
         for camera in [GamepadButton::DpadLeft, GamepadButton::DpadRight] {
             assert!(!is_menu_rescan_button(camera));
         }
+        let mut dpad_down = Vec::new();
         for p in pin_input::builtin_profiles() {
-            let raws = p
-                .buttons
-                .iter()
-                .map(|(r, _)| *r)
-                .chain(p.nudge_buttons.iter().map(|(r, _)| *r));
-            for raw in raws {
+            for &(raw, input) in &p.buttons {
+                assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
+                if raw == RawInput::Button(MENU_RESCAN_BUTTON) {
+                    dpad_down.push((p.id.as_str(), input));
+                }
+            }
+            for &(raw, _) in &p.nudge_buttons {
                 assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
                 assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
             }
         }
+        dpad_down.sort_unstable();
+        assert_eq!(
+            dpad_down,
+            [
+                ("generic_gamepad", CabinetInput::Tilt),
+                ("xarcade_gamepad", CabinetInput::Tilt),
+            ]
+        );
     }
 
     #[test]

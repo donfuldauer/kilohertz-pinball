@@ -43,7 +43,8 @@
 //! Layout: this file is the root (the [`AppConfig`] struct, the known-key
 //! lists and the registered M3 sections); the settings of each group live in
 //! `config/<section>.rs` and everything public is re-exported here. The
-//! `game`, `physics`, `graphics`, `controls` and `cabinet` sections are
+//! Game panel shows the three pause settings in `[game]` (KP-223). The
+//! `physics`, `graphics`, `controls` and `cabinet` sections are
 //! registered but empty (never written, unknown keys preserved and warned as
 //! `<section>.<key>`) until the M3 unit that owns each fills its file.
 //!
@@ -194,8 +195,9 @@ pub struct AppConfig {
     /// valid UTF-8 is kept in memory but left out of the saved file.
     #[serde(skip_serializing_if = "skip_path")]
     pub last_table: Option<PathBuf>,
-    /// `[game]` (game modes and player options; empty until the M3 game unit
-    /// fills `config/game.rs`). Never written while empty.
+    /// The Game panel's `[game]` settings are `pause_on_menu`,
+    /// `pause_on_focus_loss` and `resume_countdown_s`. Saves omit this section
+    /// when all three are at their defaults and no unknown keys are preserved.
     #[serde(skip_serializing_if = "GameConfig::is_empty")]
     pub game: GameConfig,
     /// `[physics]` (empty until the M3 physics unit fills `config/physics.rs`).

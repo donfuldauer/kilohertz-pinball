@@ -1,4 +1,4 @@
-# Generic SDL gamepad preset: identical to Subphase 1.3's default gamepad map
+# Generic SDL gamepad preset matches the app's default gamepad map
 # (pin_app::platform::keymap::{gamepad_button_input, gamepad_axis_input}).
 id = "generic_gamepad"
 name = "Gamepad"
@@ -12,7 +12,7 @@ right_upper = [ "button:right_stick" ]
 launch = [ "button:south" ]
 action = [ "button:east" ]
 start = [ "button:start" ]
-tilt = [ "button:back" ]
+tilt = [ "button:dpad_down" ]
 
 # Triggers drive the analog flipper travel.
 [[axes]]
