@@ -683,3 +683,68 @@ fn spring_extras_require_complete_consistent_triangle_owners() {
     doc["nodes"] = json!([node,{"name":"model:ship#1","mesh":0}]);
     assert!(run(&doc).is_err());
 }
+
+/// A GLB with one material per image; bufferView 0 is the whole BIN chunk.
+fn image_glb(images: serde_json::Value, bin: &[u8]) -> Vec<u8> {
+    let n = images.as_array().unwrap().len();
+    let doc = json!({
+        "asset": {"version": "2.0"},
+        "images": images,
+        "textures": (0..n).map(|i| json!({"source": i})).collect::<Vec<_>>(),
+        "materials": (0..n)
+            .map(|i| json!({"emissiveTexture": {"index": i}}))
+            .collect::<Vec<_>>(),
+        "bufferViews": [{"buffer": 0, "byteLength": bin.len()}],
+        "buffers": [{"byteLength": bin.len()}],
+    });
+    glb(&doc, bin)
+}
+
+/// Relative URIs resolve against the normalised path of the glTF file, so
+/// every spelling of that path loads the same scene.
+#[test]
+fn relative_uris_resolve_against_the_normalised_gltf_path() {
+    let png = tiny_png();
+    let glb = image_glb(json!([{"uri": "../tex.png"}]), &[0; 4]);
+    let vfs = vfs_of(&[("models/pf.glb", &glb), ("tex.png", &png)]);
+    let plain = load_gltf(&vfs, "models/pf.glb").unwrap();
+    for path in [
+        "models/./pf.glb",
+        "models//pf.glb",
+        "./models/pf.glb",
+        "models\\pf.glb",
+        ".\\models\\.\\pf.glb",
+    ] {
+        assert_eq!(load_gltf(&vfs, path).as_ref(), Ok(&plain), "{path}");
+    }
+}
+
+/// A bundle file named like a bufferView key is that file, not the view.
+#[test]
+fn image_file_named_like_a_buffer_view_is_not_the_view() {
+    let png = tiny_png();
+    let images = json!([{"bufferView": 0, "mimeType": "image/png"}, {"uri": "./view:0"}]);
+    let glb = image_glb(images, &png);
+    let r = load_gltf(&vfs_of(&[("x.glb", &glb)]), "x.glb");
+    assert_eq!(r.err(), Some(AssetError::NotFound("view:0".into())));
+}
+
+/// `./data:,abc` is a relative path (RFC 3986 §4.2), not a `data:` URI.
+#[test]
+fn image_file_named_like_a_data_uri_is_read_from_the_bundle() {
+    let png = tiny_png();
+    let glb = image_glb(json!([{"uri": "./data:,abc"}]), &[0; 4]);
+    let vfs = vfs_of(&[("x.glb", &glb), ("data:,abc", &png)]);
+    let scene = load_gltf(&vfs, "x.glb").unwrap();
+    assert_ne!(scene.images[0].width, 0);
+}
+
+/// The same for a buffer.
+#[test]
+fn buffer_file_named_like_a_data_uri_is_read_from_the_bundle() {
+    let doc = serde_json::to_vec(&tri_gltf("./data:,abc", json!({}))).unwrap();
+    let bin = tri_bin();
+    let vfs = vfs_of(&[("t.gltf", &doc), ("data:,abc", &bin)]);
+    let scene = load_gltf(&vfs, "t.gltf").unwrap();
+    assert_eq!(scene.meshes[0].positions[1], [1.0, 0.0, 0.0]);
+}
