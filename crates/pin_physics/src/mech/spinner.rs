@@ -31,6 +31,12 @@
 //! `|γ(φ)|·dt` is itself smaller than `REST_OMEGA`, so snapping there would
 //! freeze the flap upside down; kept, the speed grows until the flap falls
 //! over and settles hanging.
+//!
+//! Angle storage: the committed angle is kept within half a turn of hanging
+//! (`[−π, π]`) and whole turns are counted apart. The slow motion near the
+//! top advances only ~6e-5 rad per tick, which an `f32` holding the total
+//! angle rounds away after some hundred turns; the flap would then freeze
+//! upside down.
 
 use glam::Vec3;
 
@@ -63,9 +69,12 @@ pub(crate) struct Spinner {
     pub friction: f32,
     /// Gravity (m/s², solver frame) for the restoring torque.
     pub gravity: Vec3,
-    /// Committed angle (unwrapped, rad) and angular velocity.
+    /// Committed angle (rad, within `[−π, π]` after every tick; whole turns
+    /// are in `turns`) and angular velocity.
     pub angle: f32,
     pub omega: f32,
+    /// Whole turns taken out of `angle` so far (an integer, signed).
+    turns: f64,
     /// Pulses counted so far.
     pub pulses: u64,
     /// A pulse happened in the last committed tick.
@@ -112,6 +121,7 @@ impl Spinner {
             gravity: Vec3::new(0.0, 0.0, -9.81),
             angle: 0.0,
             omega: 0.0,
+            turns: 0.0,
             pulses: 0,
             pulsed: false,
             tick_crossings: 0,
@@ -164,6 +174,22 @@ impl Spinner {
         if n.is_finite() { n as u64 } else { 0 }
     }
 
+    /// Total angle turned (unwrapped, rad, 0 = hanging).
+    pub fn total_angle(&self) -> f32 {
+        (self.turns * core::f64::consts::TAU + f64::from(self.angle)) as f32
+    }
+
+    /// Brings the committed angle back to `[−π, π]`, counting whole turns.
+    fn wrap(&mut self) {
+        use core::f32::consts::{PI, TAU};
+        if self.angle.abs() > PI {
+            // Exact: no rounding of the angle within the turn.
+            let wrapped = libm::remainderf(self.angle, TAU);
+            self.turns += f64::from(libm::roundf((self.angle - wrapped) / TAU));
+            self.angle = wrapped;
+        }
+    }
+
     pub fn begin_tick(&mut self, dt: f32) {
         self.dt = dt;
         self.tick_crossings = 0;
@@ -199,6 +225,9 @@ impl Spinner {
         self.tick_crossings = 0;
         self.pulsed = n > 0;
         self.pulses = self.pulses.saturating_add(n);
+        // Only after the crossings are counted. The wrap is at the upright
+        // position, a quarter turn from the nearest crossing.
+        self.wrap();
         self.dt = dt;
         self.start_segment(dt, self.angle, self.omega);
         self.seg_t = 0.0;
@@ -290,7 +319,7 @@ mod tests {
                     break;
                 }
             }
-            let total = s.angle;
+            let total = s.total_angle();
             let analytic = w0 / d;
             assert!(
                 (total - analytic).abs() / analytic < 1e-3,
@@ -298,6 +327,36 @@ mod tests {
             );
             let expected = (total / core::f32::consts::PI).floor() as i64;
             assert!((s.pulses as i64 - expected).abs() <= 1);
+        }
+    }
+
+    #[test]
+    fn wrapping_keeps_the_total_angle_and_every_pulse() {
+        use core::f32::consts::{FRAC_PI_2, PI};
+        for rate in [40.0f32, -40.0, 900.0, -900.0] {
+            let mut s = flap();
+            s.gravity = Vec3::ZERO;
+            s.damping = 0.0;
+            s.omega = rate;
+            let mut pulses = 0;
+            for i in 1..=20_000 {
+                s.begin_tick(1e-3);
+                s.end_tick(1e-3);
+                assert!(s.angle.abs() <= PI, "tick {i}: {}", s.angle);
+                let total = f64::from(rate) * 1e-3 * f64::from(i);
+                assert!(
+                    (f64::from(s.total_angle()) - total).abs() < 2e-5 * total.abs() + 1e-5,
+                    "tick {i}: {} vs {total}",
+                    s.total_angle()
+                );
+                // One pulse per horizontal position passed, in order: after
+                // an even number the flap points down.
+                pulses += u64::from(s.pulsed);
+                assert_eq!(s.pulses, pulses);
+                assert_eq!(s.pulses % 2 == 0, s.angle.abs() < FRAC_PI_2, "tick {i}");
+            }
+            let expected = libm::fabs(f64::from(rate)) * 20.0 / core::f64::consts::PI;
+            assert!((pulses as f64 - expected).abs() <= 1.0, "{pulses}");
         }
     }
 

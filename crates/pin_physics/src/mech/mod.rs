@@ -733,7 +733,7 @@ impl MechSet {
     #[must_use]
     pub fn spinner_state(&self, index: usize) -> Option<(f32, f32)> {
         match self.mechs.get(index).map(|m| &m.part) {
-            Some(Part::Spinner(s)) => Some((s.angle, s.omega)),
+            Some(Part::Spinner(s)) => Some((s.total_angle(), s.omega)),
             _ => None,
         }
     }
