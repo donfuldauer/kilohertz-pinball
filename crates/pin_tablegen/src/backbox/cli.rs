@@ -25,6 +25,7 @@ use crate::layout::{
     TABLE_FILE, generate_from_dir, parse_layout,
 };
 use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assets::validate::MAX_MANIFEST_BYTES;
 use pin_core::schema::table::TableManifest;
 use std::path::{Path, PathBuf};
 
@@ -167,6 +168,16 @@ pub(crate) fn merged_table_toml(
         .extend(backbox.layer_transitions.iter().cloned());
     aim_backbox_vuk(&mut table, &backbox.frame)?;
     let text = backbox_table_toml(&table)?;
+    // The layout stage checked its own table.toml. The backbox entries come
+    // on top of that.
+    if text.len() > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "{TABLE_FILE}: the generated table.toml with the backbox would be {} bytes, more \
+             than the {MAX_MANIFEST_BYTES} the loader reads; use a smaller base table.toml or \
+             fewer layout elements",
+            text.len()
+        ));
+    }
     TableManifest::from_toml_str(&text).map_err(|e| format!("table.toml: {e}"))?;
     Ok(text)
 }
