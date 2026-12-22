@@ -45,7 +45,7 @@
 //! * GPU: [`PostChain`], [`HdrInput`], [`FrameRenderer`].
 
 mod quality;
-pub use quality::{QualitySettings, RenderQuality};
+pub use quality::{QualitySettings, RenderQuality, ResolvedQuality};
 mod chain;
 mod frame;
 #[cfg(not(target_arch = "wasm32"))]

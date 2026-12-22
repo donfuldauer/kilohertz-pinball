@@ -97,7 +97,7 @@ and can detect accidental changes. They do not authenticate a remote result.
   seconds, mean FPS and nearest-rank p50/p95/p99 in milliseconds for each
   repeat. `high_over_low_gpu_p50` divides High median GPU time by Low for
   each pair. A value above 1 means Low used less GPU time.
-* `Low.png`, `Medium.png` and `High.png` come from separate untimed passes
+* Each preset gets a PNG named after it from a separate untimed pass
   through the first sampled tick at or after 16900. Compare the ball edges,
   shadows, reflections, deck visibility and display text at native size.
 
@@ -121,7 +121,8 @@ The renderer uses the Standard camera and identical precomputed snapshots
 and display commands from the 305-tick Sky Deck input sequence. At rounded
 display frequency H it samples tick `14000 + floor(1000 × frame / H)`, warms
 up for 2H frames and measures 20H frames. Wall time varies with throughput.
-Low uses half scene resolution on each axis. Medium and High use full scale.
+Minimum uses 70% scale on each axis and Low uses 85%. Medium and High use
+full scale. Ultra uses 125%.
 The log lists exact preset settings. The timed path excludes simulation,
 audio, input processing, menus, extra displays and capture readback.
 

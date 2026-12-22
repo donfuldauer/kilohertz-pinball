@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOSTS = {"win32": "windows", "linux": "linux", "darwin": "macos"}
 BACKENDS = {"windows": ("dx12", "vulkan"), "linux": ("vulkan",), "macos": ("metal",)}
 VIDEO = {"windows": ("windows",), "linux": ("x11", "wayland"), "macos": ("cocoa",)}
-PRESETS = {"Low": 0.5, "Medium": 1, "High": 1}
+PRESETS = {"Minimum": 0.7, "Low": 0.85, "Medium": 1, "High": 1, "Ultra": 1.25}
 COLUMNS = "tick,previous_ns,start_ns,acquired_ns,submitted_ns,presented_ns,gpu_ns,probe_ns"
 COMMAND = ["cargo", "test", "--locked", "--release", "-p", "pin_app", "--features", "gpu-tests",
            "--test", "windows_gpu", "--", "--ignored", "--exact", "standard_camera", "--nocapture"]
@@ -178,7 +178,7 @@ def summarize(folder, args, drivers):
         require(digest not in captures.values(), f"{preset}: duplicate capture")
         captures[preset] = digest
         results[preset] = [trace(folder / f"{preset}-{i}.csv", samples, warm, hz,
-                                  start, refresh or hz, preset != "Low", counters)
+                                  start, refresh or hz, preset not in ("Minimum", "Low"), counters)
                            for i in range(1, args.repeats + 1)]
     ratios = [hi["gpu_ms"]["p50"] / lo["gpu_ms"]["p50"]
               for hi, lo in zip(results["High"], results["Low"])] if counters else None

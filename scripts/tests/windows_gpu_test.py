@@ -45,7 +45,7 @@ class Benchmark(unittest.TestCase):
             for i in range(1200):
                 previous = (i + 1) * 20000000
                 tick = 14000 + (120 + i) * 1000 // 60
-                probe = 0 if preset == "Low" else 3000000
+                probe = 0 if preset in ("Minimum", "Low") else 3000000
                 records.append(f"{tick},{previous},{previous+1},{previous+2},{previous+3},"
                                f"{previous+20000000},{7000000+probe},{probe}")
             for repeat in (1, 2):
