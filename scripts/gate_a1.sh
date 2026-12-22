@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate A1 runner (PLAN Gate A1): runs every criterion on the grey-box and
+# Gate A1 runner: runs every criterion on the grey-box and
 # prints a per-criterion PASS/FAIL table. Exits non-zero when anything fails.
 #
 #   OUT=target/gate_a1 GAMES=1000 SEED=1 scripts/gate_a1.sh
@@ -14,6 +14,9 @@
 # exist FAILS loudly with "missing test target <name>"; it is never skipped):
 #   1a rolling 5/7 g sin(theta) within 1 %      pin_physics a1_analytic
 #        (rolling_107m_*), ball_criteria (ball_rolls_down_an_incline_at_five_sevenths_g_sin)
+#   1a rolling 5/7 g (sin - c cos) at the        pin_sim kp032_attitude_gravity,
+#        cabinet-derived pitch, 0.1 %; leveler    spec_kp032_attitude_gravity
+#        roll drift 1 %
 #   1b drop-bounce height ratio = e^2 (2 %)     pin_physics a1_analytic
 #        (drop_bounce_height_ratio_is_restitution_squared), ball_criteria (drop_bounce_*)
 #   1c tilt bob period within 2 %               pin_physics mech_tilt
@@ -28,8 +31,7 @@
 #      switch coverage, p99.9 tick < 0.35 ms at every skill; median ball
 #      time 15..=120 s judged at `standard` only (the other medians are
 #      reported). Judged by `pin_sim soak --gate a1`.
-# The flipper dead-spot depth (<= 25 %) is REPORTED, not gating (DECISIONS
-# "Orchestrator - Gate A1: the 25 % dead-spot depth is reported ..."); the
+# The flipper dead-spot depth (<= 25 %) is REPORTED, not gating (a decision of the Gate A1 work); the
 # lines come from spec_2_3_criteria and flipper_criteria with --nocapture.
 set -euo pipefail
 
@@ -74,6 +76,7 @@ run_test() { # criterion package target [extra cargo-test args after --]
 }
 
 # A criterion with no covering test target at all prints NO TEST and fails.
+# shellcheck disable=SC2329 # kept for criteria without a test target
 no_test() { # criterion
   echo "NO TEST for $1"
   record "$1" "FAIL (NO TEST)"
@@ -90,6 +93,8 @@ fi
 # 1. Analytic checks
 run_test "1a rolling 5/7 g sin(theta) within 1 %" pin_physics a1_analytic
 run_test "1a rolling 5/7 g sin(theta) (ball_criteria)" pin_physics ball_criteria
+run_test "1a rolling 5/7 g sin(theta) at the cabinet-derived pitch" pin_sim kp032_attitude_gravity
+run_test "1a rolling 5/7 g sin(theta) at the cabinet-derived pitch (spec)" pin_sim spec_kp032_attitude_gravity
 run_test "1b drop-bounce height ratio = e^2 within 2 %" pin_physics a1_analytic
 run_test "1c tilt bob period within 2 %" pin_physics mech_tilt
 run_test "1d energy never increases in passive scenes" pin_app a1_bundle_passive

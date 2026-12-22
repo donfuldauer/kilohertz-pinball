@@ -7,15 +7,11 @@ on:
       - "spikes/**"
       - "versions.toml"
       - ".github/workflows/spikes.yml"
-      - "docs/DECISIONS.md"
-      - "docs/HUMAN_QUEUE.md"
   pull_request:
     paths:
       - "spikes/**"
       - "versions.toml"
       - ".github/workflows/spikes.yml"
-      - "docs/DECISIONS.md"
-      - "docs/HUMAN_QUEUE.md"
   workflow_dispatch:
 
 # One run per workflow, ref and event; a newer push cancels the older push run
@@ -51,6 +47,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             spikes -> target
             spikes/spec_0_1 -> target
@@ -58,6 +55,7 @@ jobs:
       - name: Install Linux packages (lavapipe, Xvfb, SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \

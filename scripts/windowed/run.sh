@@ -1,5 +1,5 @@
 #!/bin/sh
-# The windowed latency harness (KP-002, SPEC §7.5; docs/DEVELOPMENT.md
+# The windowed latency harness (KP-002; docs/DEVELOPMENT.md
 # "Windowed latency harness"): builds the grey-box bundle and the release
 # pin_app, then runs the 60 s driver (crates/pin_app/tests/windowed) under
 # Xvfb on lavapipe:

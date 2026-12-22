@@ -1,9 +1,10 @@
-//! Issue #205 (KP-099), SPEC §8 (CI): the `gpu-tests-cross` job must finish, including the
-//! `Swatinem/rust-cache@v2` post-step save, inside the 45-minute job cap (DECISIONS.md
-//! "#205 KP-099 — gpu-tests-cross build budget and robust cache save").
+//! Issue #205 (KP-099), (CI): the `gpu-tests-cross` job must finish, including the
+//! `Swatinem/rust-cache@v2` post-step save, inside the job cap. Issue #433 (KP-185)
+//! raised that cap from 45 to 60 minutes for this main-only job, because a cold cache (an
+//! eviction under the 10 GB repository limit) no longer fit 45.
 //!
-//! Checked against `.github/workflows/ci.yml`: the cap stays 45 minutes, debug info is
-//! line-tables-only, the build (`cargo test --no-run`) is a bounded step before the test run,
+//! Checked against `.github/workflows/ci.yml`: the cap is 60 minutes, debug info is
+//! zero, the build (`cargo nextest run --no-run`) is a bounded step before the test run,
 //! the cache key is the pinned compiler plus `Cargo.lock` and is saved on failure, and the test
 //! step's timeout leaves a reserve for the cache save. The budget script is run in bash with a
 //! fixed clock.
@@ -15,11 +16,15 @@ use spec_ci::*;
 use yaml_rust2::{Yaml, YamlLoader};
 
 const JOB: &str = "gpu-tests-cross";
-const GPU_TEST: &str = "cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+const GPU_TEST: &str = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}";
+const GPU_BUILD: &str =
+    "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app";
 const BUILD_TIMEOUT_MIN: i64 = 32;
 const MIN_TEST_MIN: i64 = 10;
+/// Issue #433 (KP-185): the job cap, `timeout-minutes` and both `JOB_TIMEOUT_MIN` values.
+const JOB_CAP_MIN: i64 = 60;
 // Step timeouts never exceed the job cap.
-const _: () = assert!(BUILD_TIMEOUT_MIN <= 45);
+const _: () = assert!(BUILD_TIMEOUT_MIN <= JOB_CAP_MIN);
 
 fn key(k: &str) -> Yaml {
     Yaml::String(k.to_owned())
@@ -58,24 +63,25 @@ fn step_by_id<'a>(steps: &'a [Yaml], id: &str) -> (usize, &'a Yaml) {
         .unwrap_or_else(|| panic!("{JOB} has no step with id `{id}`"))
 }
 
+/// Issue #433 (KP-185); amends #205 (KP-099): the job cap is 60 minutes.
 #[test]
-fn gpu_cross_cache_job_timeout_stays_45_minutes() {
+fn gpu_cross_cache_job_timeout_is_60_minutes() {
     let j = Workflow::load("ci.yml").job(JOB).expect("job present");
     assert_eq!(
         j.timeout_minutes(),
-        Some(45),
-        "#205 keeps the 45-minute cap"
+        Some(JOB_CAP_MIN),
+        "#433 sets the 60-minute cap for the cold-cache path"
     );
 }
 
 #[test]
-fn gpu_cross_cache_debug_info_is_line_tables_only() {
+fn gpu_cross_cache_debug_info_is_zero() {
     let env = &job_node()["env"];
     for var in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
         assert_eq!(
             str_of(env, var),
-            Some("line-tables-only"),
-            "{JOB} env {var}"
+            Some("0"),
+            "{JOB} env {var}: issue #393 (KP-169) cut debug info to 0"
         );
     }
     // The existing adapter settings stay, and no opt-level override sneaks in.
@@ -94,7 +100,7 @@ fn gpu_cross_cache_debug_info_is_line_tables_only() {
 #[test]
 fn gpu_cross_cache_build_step_precedes_bounded_test_run() {
     let steps = steps();
-    let build = run_step_index(&steps, &format!("{GPU_TEST} --no-run"));
+    let build = run_step_index(&steps, GPU_BUILD);
     let test = run_step_index(&steps, GPU_TEST);
     assert!(
         build < test,
@@ -159,7 +165,7 @@ fn gpu_cross_cache_build_budget_clamps_to_the_job_cap() {
     let lines: Vec<&str> = script.lines().map(str::trim).collect();
     let test_lines: Vec<&str> = test_script.lines().map(str::trim).collect();
     for formula in [
-        r#"if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=8; fi"#,
+        r#"if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=5; fi"#,
         "elapsed=$(( ($(date +%s) - JOB_START + 59) / 60 + 1 ))",
         "minutes=$(( JOB_TIMEOUT_MIN - reserve - elapsed ))",
     ] {
@@ -190,7 +196,7 @@ fn gpu_cross_cache_rust_cache_saves_on_failure_with_a_pinned_key() {
     );
     let (start, _) = step_by_id(&steps, "start");
     assert_eq!(start, 0, "the job start time is recorded by the first step");
-    let build = run_step_index(&steps, &format!("{GPU_TEST} --no-run"));
+    let build = run_step_index(&steps, GPU_BUILD);
     assert!(cache < build, "cache is restored before the build");
 }
 
@@ -229,20 +235,31 @@ struct Budget {
 
 /// Runs the budget step's script in bash with `date` fixed at `now`.
 fn run_budget(start: u64, now: u64, cache_hit: &str) -> Budget {
+    run_budget_step("budget", start, now, cache_hit)
+}
+
+/// Runs the script of the budget step with id `id` (`budget` or `build_budget`) in bash with
+/// `date` fixed at `now`, with the step's own literal env values.
+fn run_budget_step(id: &str, start: u64, now: u64, cache_hit: &str) -> Budget {
     let steps = steps();
-    let (_, budget) = step_by_id(&steps, "budget");
+    let (_, budget) = step_by_id(&steps, id);
     let script = str_of(budget, "run")
         .expect("budget has a script")
         .to_owned();
     let timeout = str_of(&budget["env"], "JOB_TIMEOUT_MIN")
         .unwrap()
         .to_owned();
-    let min_test = str_of(&budget["env"], "MIN_TEST_MIN")
-        .expect("budget declares MIN_TEST_MIN")
+    let (limit_var, limit) = if id == "build_budget" {
+        ("MAX_BUILD_MIN", str_of(&budget["env"], "MAX_BUILD_MIN"))
+    } else {
+        ("MIN_TEST_MIN", str_of(&budget["env"], "MIN_TEST_MIN"))
+    };
+    let limit = limit
+        .unwrap_or_else(|| panic!("`{id}` declares {limit_var}"))
         .to_owned();
 
     let dir: PathBuf = std::env::temp_dir().join(format!(
-        "spec_ci_gpu_cross_cache_{}_{start}_{now}_{cache_hit}",
+        "spec_ci_gpu_cross_cache_{}_{id}_{start}_{now}_{cache_hit}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -266,7 +283,7 @@ fn run_budget(start: u64, now: u64, cache_hit: &str) -> Budget {
         .env("GITHUB_OUTPUT", &output)
         .env("JOB_START", start.to_string())
         .env("JOB_TIMEOUT_MIN", timeout)
-        .env("MIN_TEST_MIN", min_test)
+        .env(limit_var, limit)
         .env("CACHE_HIT", cache_hit)
         .output()
         .expect("bash runs");
@@ -285,27 +302,50 @@ fn run_budget(start: u64, now: u64, cache_hit: &str) -> Budget {
 
 /// Expects a successful run writing exactly one `minutes=` value.
 fn minutes_of(start: u64, now: u64, cache_hit: &str) -> i64 {
-    let b = run_budget(start, now, cache_hit);
-    assert!(b.success, "budget script failed: {}", b.stdout);
+    minutes_of_step("budget", start, now, cache_hit).0
+}
+
+/// Expects a successful run of step `id` writing exactly one `minutes=` value; returns it and
+/// the `elapsed` minutes the script reported.
+fn minutes_of_step(id: &str, start: u64, now: u64, cache_hit: &str) -> (i64, i64) {
+    let b = run_budget_step(id, start, now, cache_hit);
+    assert!(b.success, "`{id}` script failed: {}", b.stdout);
     assert_eq!(b.minutes.len(), 1, "one minutes= line");
-    b.minutes[0]
+    let elapsed = b
+        .stdout
+        .split_whitespace()
+        .skip_while(|w| *w != "elapsed")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| panic!("`{id}` reports its elapsed minutes: {}", b.stdout));
+    (b.minutes[0], elapsed)
 }
 
 #[test]
 fn gpu_cross_cache_budget_leaves_time_for_the_cache_save() {
     const T0: u64 = 1_000_000;
+    // Job cap 60 since issue #433 (was 45 under #205/#220/#393).
     // (a) Cold run (no exact cache hit), 25 min after the first step: elapsed rounds to
-    // 25 + 1 min set-up allowance, reserve 8 -> 45 - 8 - 26 = 11.
-    assert_eq!(minutes_of(T0, T0 + 25 * 60, "false"), 11);
-    // A partial minute rounds up: 25 min 1 s counts as 26 (+1) -> 10, exactly MIN_TEST_MIN.
-    assert_eq!(minutes_of(T0, T0 + 25 * 60 + 1, ""), 10);
-    // Warm run (exact hit, save skipped): 12 min used, reserve 1 -> 45 - 1 - 13 = 31,
-    // which covers the 15.5-minute test run.
-    assert_eq!(minutes_of(T0, T0 + 12 * 60, "true"), 31);
+    // 25 + 1 min set-up allowance, reserve 5 (issue #220, was 8) -> 60 - 5 - 26 = 29.
+    assert_eq!(minutes_of(T0, T0 + 25 * 60, "false"), 29);
+    // A partial minute rounds up: 28 min 1 s counts as 29 (+1) -> 60 - 5 - 30 = 25.
+    assert_eq!(minutes_of(T0, T0 + 28 * 60 + 1, ""), 25);
+    // Warm run (exact hit, save skipped): 12 min used, reserve 1 -> 60 - 1 - 13 = 46,
+    // which covers the ~15-minute warm test run.
+    assert_eq!(minutes_of(T0, T0 + 12 * 60, "true"), 46);
+    // Boundaries: exactly MIN_TEST_MIN left still runs the tests.
+    assert_eq!(minutes_of(T0, T0 + 44 * 60, "false"), MIN_TEST_MIN);
+    assert_eq!(minutes_of(T0, T0 + 48 * 60, "true"), MIN_TEST_MIN);
     // (b) Too little time left: the step fails before the test step (non-zero exit), writes
-    // no `minutes=` line and reports the reason. Previously the clamp wrote minutes=1 here
-    // (assert_eq!(run_budget(T0, T0 + 44 * 60, "false"), 1)), eating into the 8-minute reserve.
-    for (used, hit) in [(44u64, "false"), (30, "false"), (27, ""), (40, "true")] {
+    // no `minutes=` line and reports the reason. Previously the clamp wrote minutes=1 here,
+    // eating into the cache-save reserve. Fails when 60 - reserve - (used + 1) < MIN_TEST_MIN.
+    for (used, hit) in [
+        (59u64, "false"),
+        (45, "false"),
+        (46, ""),
+        (49, "true"),
+        (55, "true"),
+    ] {
         let b = run_budget(T0, T0 + used * 60, hit);
         assert!(!b.success, "used {used} min, hit {hit:?} must fail");
         assert!(b.minutes.is_empty(), "no minutes= below the threshold");
@@ -314,31 +354,87 @@ fn gpu_cross_cache_budget_leaves_time_for_the_cache_save() {
     }
     // (c) The reserve is never reduced: every value written ends at least `reserve` minutes
     // before the job cap, and is at least MIN_TEST_MIN.
-    for (hit, reserve) in [("false", 8i64), ("true", 1)] {
-        for used in 0..=60u64 {
+    for (hit, reserve) in [("false", 5i64), ("true", 1)] {
+        for used in 0..=75u64 {
             let b = run_budget(T0, T0 + used * 60, hit);
             for m in &b.minutes {
                 assert!(*m >= MIN_TEST_MIN);
                 assert!(
-                    (used as i64) + 1 + m + reserve <= 45,
+                    (used as i64) + 1 + m + reserve <= JOB_CAP_MIN,
                     "used {used} min, reserve {reserve}, test step gets {m} min"
                 );
             }
             assert_eq!(b.success, !b.minutes.is_empty(), "used {used} min");
             assert_eq!(
                 b.success,
-                45 - reserve - (used as i64 + 1) >= MIN_TEST_MIN,
+                JOB_CAP_MIN - reserve - (used as i64 + 1) >= MIN_TEST_MIN,
                 "used {used} min, reserve {reserve}"
             );
         }
     }
 }
 
+/// Issue #433 (KP-185): at the start of the job (1 min used, + 1 min set-up
+/// allowance) the build budget is clamped to MAX_BUILD_MIN 32 on a cold and on a warm cache:
+/// min(32, 60 - 5 - 2) = 32 and min(32, 60 - 1 - 2) = 32.
+#[test]
+fn gpu_cross_cache_build_budget_at_start_is_clamped_to_max_build_min_kp185() {
+    const T0: u64 = 2_000_000;
+    for hit in ["false", "", "true"] {
+        let (m, elapsed) = minutes_of_step("build_budget", T0, T0 + 60, hit);
+        assert_eq!(elapsed, 2, "hit {hit:?}");
+        assert_eq!(
+            m, BUILD_TIMEOUT_MIN,
+            "hit {hit:?}: build gets MAX_BUILD_MIN"
+        );
+    }
+}
+
+/// Issue #433 (KP-185): the cold-cache path measured in run 48744893248 (2 min
+/// set-up, 21 min build, ~20 min of tests: 2742 of 3235 tests in 1010.7 s, scaled to ~1193 s)
+/// fits the 60-minute cap with margin, and the worst case (the full 32-minute build) still
+/// leaves MIN_TEST_MIN for the tests and the cache-save reserve inside the cap.
+#[test]
+fn gpu_cross_cache_cold_path_fits_the_60_minute_cap_kp185() {
+    const T0: u64 = 3_000_000;
+    const COLD_TEST_MIN: i64 = 20;
+    const RESERVE_MISS: i64 = 5;
+    // Measured cold run: the test-step budget ran at "elapsed 23 min" (and got 17 at cap 45).
+    // At cap 60 the same point gets 60 - 5 - 23 = 32 min.
+    let (m, elapsed) = minutes_of_step("budget", T0, T0 + 22 * 60, "false");
+    assert_eq!((m, elapsed), (32, 23));
+    // Predicted cold path: build done at elapsed 24 (2 set-up + 21 build + 1 allowance).
+    // The test step needs ~20 min plus MIN_TEST_MIN of margin, minus 2 min of slack: >= 28.
+    let (m, elapsed) = minutes_of_step("budget", T0, T0 + 23 * 60, "false");
+    assert_eq!(elapsed, 24);
+    assert!(
+        m >= COLD_TEST_MIN + MIN_TEST_MIN - 2,
+        "cold test step gets {m} min"
+    );
+    assert_eq!(m, 31, "60 - 5 - 24: ~11 min over the ~20 min cold test run");
+    assert!(elapsed + COLD_TEST_MIN + RESERVE_MISS <= JOB_CAP_MIN - 10);
+
+    // Worst case: the build budget is computed 1 min 30 s in (elapsed 3), the build uses all
+    // of its 32 min, and the test budget runs right after it.
+    let b_at = T0 + 90;
+    let (build_min, b_elapsed) = minutes_of_step("build_budget", T0, b_at, "false");
+    assert_eq!((build_min, b_elapsed), (BUILD_TIMEOUT_MIN, 3));
+    let t_at = b_at + (build_min as u64) * 60;
+    let (m, elapsed) = minutes_of_step("budget", T0, t_at, "false");
+    assert_eq!(
+        (m, elapsed),
+        (20, 35),
+        "60 - 5 - 35: zero margin over a 20 min run"
+    );
+    assert!(m >= MIN_TEST_MIN);
+    assert!(elapsed + m + RESERVE_MISS <= JOB_CAP_MIN);
+}
+
 #[test]
 fn gpu_cross_cache_test_run_keeps_full_gpu_coverage() {
     let j = Workflow::load("ci.yml").job(JOB).unwrap();
     let script = j.script();
-    let runs: Vec<&str> = cargo_lines(&script, "test")
+    let runs: Vec<&str> = cargo_lines(&script, "nextest")
         .into_iter()
         .filter(|l| !l.contains("--no-run"))
         .collect();

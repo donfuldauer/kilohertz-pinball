@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sky Deck · Browser benchmark</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="ball.svg">
+  <script type="module" src="bench.mjs"></script>
+</head>
+<body>
+<main>
+  <header><span>KILOHERTZ PINBALL</span><code id="revision"></code></header>
+  <h1>Sky Deck <span> / </span> Browser benchmark</h1>
+  <p>Standard camera · Low, Medium and High · Local measurements</p>
+  <section>
+    <label>Graphics API<select id="backend"><option value="webgpu">WebGPU</option><option value="webgl">WebGL2</option></select></label>
+    <label>Drawable pixels<select id="size"></select></label>
+    <button id="run" disabled>Run all</button>
+    <button id="stop" disabled>Cancel</button>
+  </section>
+  <p id="status" role="status">Loading build information…</p>
+  <div class="stage"><canvas id="view" aria-label="Sky Deck rendered playfield"></canvas></div>
+  <p id="adapter"></p>
+  <div id="results" hidden>
+    <table>
+      <caption>Successful draw submissions · Frame intervals in ms</caption>
+      <thead><tr><th>Quality</th><th>FPS</th><th>p50</th><th>p95</th><th>p99</th><th>Missed</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <nav id="downloads" aria-label="Download results"></nav>
+  </div>
+  <footer>Keep this page visible and the window size fixed. Display refresh can cap the result. Browser callbacks and host timing cannot measure GPU execution time.</footer>
+</main>
+</body>
+</html>

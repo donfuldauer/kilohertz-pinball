@@ -93,7 +93,7 @@ public sealed class UdpBridgeHost : IDisposable
     private void ReceiveLoop()
     {
         // One byte larger than the largest valid datagram so an oversized one is seen (and rejected).
-        byte[] buffer = new byte[TelemetryParser.MaxDatagramLength + 1];
+        byte[] buffer = new byte[TelemetryParser.MaxSessionDatagramLength + 1];
         while (!_stopping)
         {
             int n;

@@ -1,0 +1,164 @@
+name: Gate A3
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    types: [ready_for_review, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-a3-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'gate-a3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        table: [apex_circuit, feature_lab, sky_deck]
+    env:
+      # Gate reports must be fresh. Cache only this sibling build tree.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/a3-cargo
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SDL_AUDIO_DRIVER: dummy
+      SDL_VIDEO_DRIVER: dummy
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Toolchain (rustc 1.97.0)
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "1.97.0" ]; then
+            echo "::error::rustc $version, expected exactly 1.97.0"; exit 1
+          fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: a3-cargo-v1
+          workspaces: ". -> target/a3-cargo"
+          key: gate-a3-soak-${{ matrix.table }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install native dependencies for the readiness tests
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+      - name: Run three skills and full replays
+        run: python3 -I scripts/gate_a3/run.py --soak-table "${{ matrix.table }}"
+      - name: Upload independent A2 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-a3-soak-${{ matrix.table }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            target/gate_a3_partial/revision
+            target/gate_a3_partial/gate_a2*.txt
+            target/gate_a3_partial/readiness.tsv
+            target/gate_a3_partial/${{ matrix.table }}/*.rc
+            target/gate_a3_partial/${{ matrix.table }}/*.tsv
+            target/gate_a3_partial/${{ matrix.table }}/*/soak_report.json
+            target/gate_a3_partial/logs/readiness*.log
+
+  play:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.label.name == 'gate-a3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      RUST_BACKTRACE: "1"
+      # Gate reports must be fresh. Cache only this sibling build tree.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/a3-cargo
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      THREADS: "3"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Toolchain (rustc 1.97.0)
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "1.97.0" ]; then
+            echo "::error::rustc $version, expected exactly 1.97.0"; exit 1
+          fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: a3-cargo-v1
+          workspaces: ". -> target/a3-cargo"
+          key: gate-a3
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install SDL, Vulkan software renderer and window capture tools
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev xdotool x11-apps imagemagick
+      - name: Exercise failure paths
+        run: python3 -I -m unittest discover -s scripts/gate_a3
+      - name: Capture the play evidence and run all Sky Deck readiness tests
+        run: python3 -I scripts/gate_a3/run.py --capture
+      - name: Verify all nine tables contributed 13 views each
+        run: |
+          test "$(find target/gate_a3/screenshots -type f -name '*.png' | wc -l)" -eq 117
+      - name: Upload the presented views, windowed trace and readiness evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-a3-play-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            target/gate_a3/verdict.json
+            target/gate_a3/*.log
+            target/gate_a3/windowed
+            target/gate_a3/screenshots
+            target/gate_a3/cards
+            target/gate_a3/capture.json
+            target/gate_a3/readiness
+
+  verdict:
+    needs: [soak, play]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: gate-a3-play-${{ github.sha }}
+          path: target/gate_a3
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: gate-a3-soak-*
+          path: target/gate_a3_shards
+      - name: Verify same-revision evidence and recompute all A2 and A3 criteria
+        run: scripts/gate_a3.sh --from-matrix
+      - name: Upload the complete gate evidence and verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-a3-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: target/gate_a3

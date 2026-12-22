@@ -4,9 +4,9 @@ name: windowed
 # grey-box table for 60 s in the real windowed path (Xvfb, lavapipe through
 # Vulkan) while XTest key presses (xdotool) drive both flippers; the driver
 # (crates/pin_app/tests/windowed, scripts/windowed/run.sh) checks its
-# latency trace and shutdown line: key to coil (REQ-LAT-004), key to photon
-# in presented frames (REQ-LAT-001, CI form) and dropped ticks <= 0.1 %
-# (REQ-LAT-002, CI form). docs/DEVELOPMENT.md "Windowed latency harness".
+# latency trace and shutdown line: key to coil, key to photon
+# in presented frames (CI form) and dropped ticks <= 0.1 %
+# (CI form). docs/DEVELOPMENT.md "Windowed latency harness".
 # Not part of pr-checks: it becomes required only when the owner makes it a
 # required check (repository setting). Gate A3 will reuse this workflow.
 on:
@@ -21,6 +21,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      presentation_coverage:
+        description: Measure presentation coverage only (P5)
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
@@ -38,22 +44,27 @@ env:
   # keeps a core (docs/DEVELOPMENT.md "Windowed latency harness").
   LP_NUM_THREADS: "2"
   WGPU_BACKEND: vulkan
-  SDL_VIDEODRIVER: x11
 
 jobs:
   windowed:
+    if: github.event_name != 'workflow_dispatch' || !inputs.presentation_coverage
     name: windowed latency (linux, lavapipe)
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      SDL_VIDEODRIVER: x11
     steps:
       - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@1.97.0
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux packages (lavapipe, Xvfb, XTest tools, SDL3 build headers)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -80,6 +91,14 @@ jobs:
       - name: Build the grey-box bundle
         run: tables/greybox/build.sh target/greybox
 
+      # #534 KP-237: ball trails turned on through the in-game menu in the
+      # real windowed app (R12); the script checks its captures analytically
+      # and the config.toml the app wrote, and exits non-zero on a failure.
+      - name: Ball trails through the menu (KP-237, Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: scripts/windowed/kp237_trails.sh target/kp237_windowed
+
       # The verdict's pure tests (no display).
       - name: Windowed verdict unit tests
         run: cargo test --release -p pin_app --test windowed
@@ -90,6 +109,21 @@ jobs:
           # lavapipe or nothing: wgpu may only pick the fallback adapter.
           PIN_FORCE_FALLBACK_ADAPTER: "1"
         run: scripts/windowed/run.sh target/windowed
+
+      # #564 KP-259 (R12): the score devices in the real windowed app: a
+      # fixture LCD score view with score lamps and every segment technology,
+      # captured from the X root and checked by the step's script. Its
+      # captures go into the one windowed-latency artifact below.
+      - name: Score devices windowed evidence (Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+          KP_GREYBOX_BUNDLE: target/greybox
+        run: scripts/windowed/kp259_score_devices.sh target/windowed_kp259
+
+      - name: Windowed pause run (KP-223, Xvfb + lavapipe)
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: scripts/windowed/kp223_pause.sh target/windowed
 
       - name: Summary
         if: always()
@@ -108,4 +142,157 @@ jobs:
             target/windowed/summary.txt
             target/windowed/pin_app_stderr.log
             target/windowed/frame_*.png
+            target/windowed_kp259/*.png
+            target/windowed_kp259/summary.txt
+            target/windowed_kp259/app_*.log
           if-no-files-found: warn
+
+  # #312 KP-141: ordinary runs of
+  # the two presenter-thread windowed targets under the Khronos validation
+  # layer (Xvfb + lavapipe) must report no error-level message. A separate
+  # job: the latency job's steps above are unchanged. WGPU_VALIDATION=0 and
+  # WGPU_DEBUG=0 keep wgpu from registering its own debug messenger (which
+  # routes the layer's messages to the `log` crate, unprinted here), so the
+  # layer prints to stdout; VK_LOADER_DEBUG=layer makes the loader print the
+  # layer it inserted, so a run where the layer never loaded fails instead
+  # of passing vacuously. scripts/validation/vk_validation_check.sh <log>:
+  # 0 clean, 1 validation error (lines printed), 2 missing / empty log,
+  # 3 layer not loaded; any non-zero exit fails the step, as does a failing
+  # target. Issue #312, KP-141 (CI validation-layer job). The scanner
+  # allow-lists exactly one upstream false positive,
+  # VUID-StandaloneSpirv-None-10684 / MessageID 0xb210f7c2 (naga decorations,
+  # gfx-rs/wgpu#7696), and prints how many lines it dropped; every other
+  # message still fails. Issue #312, KP-141 (allow-list of
+  # VUID-StandaloneSpirv-None-10684 in the validation-log scanner).
+  vulkan-validation:
+    if: github.event_name != 'workflow_dispatch' || !inputs.presentation_coverage
+    name: windowed targets under the Vulkan validation layer (linux, lavapipe)
+    # Pinned: the validation layer version (26.04: 1.4.341) is part of what
+    # this check measures; bump it deliberately, not with ubuntu-latest.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      SDL_VIDEODRIVER: x11
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Linux packages (lavapipe, validation layer, Xvfb, SDL3 build headers)
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 vulkan-validationlayers xvfb xauth cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+          ls /usr/share/vulkan/explicit_layer.d/
+          dpkg -s vulkan-validationlayers | grep -E '^(Package|Version):'
+
+      - name: Build the windowed GPU targets
+        run: |
+          cargo test -p pin_app --features gpu-tests \
+            --test device_loss_window --test presenter_thread_window --no-run
+
+      - name: Run both targets under the validation layer
+        shell: bash
+        env:
+          VK_LOADER_LAYERS_ENABLE: "*validation*"
+          VK_LAYER_REPORT_FLAGS: info,warn,error
+          VK_LOADER_DEBUG: layer
+          WGPU_VALIDATION: "0"
+          WGPU_DEBUG: "0"
+          WGPU_BACKEND: vulkan
+          PIN_REQUIRE_GPU: "1"
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: |
+          set -uo pipefail
+          mkdir -p target/vk-validation
+          status=0
+          for t in device_loss_window presenter_thread_window; do
+            log="target/vk-validation/$t.log"
+            echo "::group::$t"
+            # Actions enables errexit. Collect both failures before exiting.
+            run=0
+            xvfb-run -a cargo test -p pin_app --features gpu-tests --test "$t" 2>&1 | tee "$log" || run=$?
+            echo "::endgroup::"
+            if [ "$run" -ne 0 ]; then
+              echo "::error::$t failed (exit $run)"; status=1
+            fi
+            check=0
+            bash scripts/validation/vk_validation_check.sh "$log" || check=$?
+            if [ "$check" -ne 0 ]; then
+              echo "::error::$t: validation check exit $check (1 error, 2 missing log, 3 layer not loaded)"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vulkan-validation-logs
+          path: |
+            target/vk-validation/device_loss_window.log
+            target/vk-validation/presenter_thread_window.log
+          if-no-files-found: warn
+
+  # Xvfb supplies DISPLAY for real windows. Leave both SDL video driver
+  # variables unset so --headless can select dummy via its SDL3 hint.
+  presentation-coverage:
+    name: Presentation line coverage (P5, lavapipe)
+    if: github.event_name == 'workflow_dispatch' && inputs.presentation_coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      PIN_REQUIRE_GPU: "1"
+      SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
+      - name: Install SDL headers and software Vulkan
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+      - name: Instrument and run all five host suites
+        id: tests
+        run: |
+          df -h /
+          xvfb-run -a cargo llvm-cov nextest --no-report --locked \
+            -p pin_render -p pin_audio -p pin_app -p pin_web -p pin_web_audio \
+            --features pin_render/gpu-tests
+      - name: Record line coverage and check each floor
+        if: always() && steps.tests.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo llvm-cov report --json --summary-only --output-path "$RUNNER_TEMP/lines.json"
+          python3 -I scripts/windowed/coverage.py "$RUNNER_TEMP/lines.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: presentation-lines
+          path: ${{ runner.temp }}/lines.json
+          retention-days: 7
+          if-no-files-found: error

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D9 reference-set gate (SPEC §0 row D9, §2.4; PROCESS R3): the replay-hash fixture's
+# Reference-set gate (§2.4; PROCESS R3): the replay-hash fixture's
 # state_hash must equal the committed x86_64-linux golden on every desktop leg that runs this
 # script (x86_64 Linux, aarch64 under qemu-user, macOS arm64, Windows x86_64, and x86_64 macOS
 # under Rosetta 2 in release.yml). The one place the CI legs share this logic (KP-069, #163).
