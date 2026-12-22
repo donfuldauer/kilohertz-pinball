@@ -19,6 +19,7 @@ use crate::{AssetError, Vfs};
 use ::gltf::json;
 use ::gltf::{Document, Semantic};
 use data::{Buffers, read_f32s, read_indices};
+use std::borrow::Cow;
 
 /// Resource budgets for one [`load_gltf_with_limits`] call. Every budget is
 /// checked before the memory it bounds is allocated; exceeding one is an
@@ -58,8 +59,9 @@ pub struct GltfLimits {
     /// bounds that peak to about 2.75 × the cap. Large payloads belong in a
     /// GLB `BIN` chunk or in separate bundle files. The same cap bounds the
     /// sum of the name and extras string bytes copied into every
-    /// [`MeshData`]: one mesh placed by many nodes is charged once per
-    /// placed primitive.
+    /// [`MeshData`] (one mesh placed by many nodes is charged once per
+    /// placed primitive) and, separately, the sum of the mesh extras string
+    /// bytes copied for every node that places a mesh.
     pub max_json_bytes: u64,
 }
 
@@ -318,7 +320,7 @@ fn parse_document(
 /// Reads one extras object into `out`, overriding keys that are present.
 fn apply_extras(
     extras: &json::Extras,
-    owner: &str,
+    owner: impl std::fmt::Display,
     out: &mut NodeExtras,
 ) -> Result<(), AssetError> {
     let Some(raw) = extras else {
@@ -415,6 +417,55 @@ fn apply_extras(
         })?);
     }
     Ok(())
+}
+
+/// What the node walk needs of one mesh, read once however many nodes place
+/// it, so the work does not grow as nodes x mesh size.
+struct MeshParts<'a> {
+    /// The mesh's own extras; a node's keys are applied to a copy.
+    extras: NodeExtras,
+    triangles: Vec<::gltf::Primitive<'a>>,
+    /// Whether the mesh also has primitives of another mode.
+    other_modes: bool,
+}
+
+impl<'a> MeshParts<'a> {
+    /// `name` is the name of the node being read, for errors.
+    fn read(mesh: &::gltf::Mesh<'a>, name: &str) -> Result<Self, AssetError> {
+        let mut parts = MeshParts {
+            extras: NodeExtras::default(),
+            triangles: Vec::new(),
+            other_modes: false,
+        };
+        apply_extras(
+            mesh.extras(),
+            format_args!("mesh {name:?}"),
+            &mut parts.extras,
+        )?;
+        for prim in mesh.primitives() {
+            #[cfg(test)]
+            tests::PRIMITIVES_SCANNED.with(|n| n.set(n.get() + 1));
+            if prim.mode() == ::gltf::mesh::Mode::Triangles {
+                parts.triangles.push(prim);
+            } else {
+                parts.other_modes = true;
+            }
+        }
+        Ok(parts)
+    }
+}
+
+/// Bytes of the strings a clone of `extras` copies.
+fn extras_bytes(extras: &NodeExtras) -> u64 {
+    [
+        &extras.switch,
+        &extras.hit_switch,
+        &extras.mount_owner,
+        &extras.lamp,
+    ]
+    .into_iter()
+    .flatten()
+    .fold(0, |acc, s| acc.saturating_add(s.len() as u64))
 }
 
 /// Smooth normals accumulated from triangle faces.
@@ -782,6 +833,8 @@ fn load_bytes(
     };
     let mut meshes = Vec::new();
     let (mut vertices, mut index_total, mut meta_bytes) = (0u64, 0u64, 0u64);
+    let mut node_tag_bytes = 0u64;
+    let mut mesh_parts: Vec<Option<MeshParts<'_>>> = document.meshes().map(|_| None).collect();
     let mut visited = vec![false; document.nodes().len()];
     let mut stack: Vec<(::gltf::Node<'_>, [[f32; 4]; 4], usize)> =
         roots.into_iter().rev().map(|n| (n, IDENTITY, 0)).collect();
@@ -804,40 +857,40 @@ fn load_bytes(
             format!("node {}: world transform", node.index())
         })?;
         if let Some(mesh) = node.mesh() {
-            let name = node
-                .name()
-                .or(mesh.name())
-                .map_or_else(|| format!("node{}", node.index()), str::to_owned);
-            let mut extras = NodeExtras::default();
-            apply_extras(mesh.extras(), &format!("mesh {name:?}"), &mut extras)?;
-            apply_extras(node.extras(), &format!("node {name:?}"), &mut extras)?;
+            // Borrowed: many nodes may take the name of one mesh.
+            let name = node.name().or(mesh.name()).map_or_else(
+                || Cow::Owned(format!("node{}", node.index())),
+                Cow::Borrowed,
+            );
+            let parts = match &mut mesh_parts[mesh.index()] {
+                Some(parts) => parts,
+                slot @ None => slot.insert(MeshParts::read(&mesh, &name)?),
+            };
+            // The mesh's tags are copied for every node, triangles or not.
+            node_tag_bytes = node_tag_bytes.saturating_add(extras_bytes(&parts.extras));
+            budget(
+                "mesh extras bytes copied to nodes",
+                node_tag_bytes,
+                limits.max_json_bytes,
+            )?;
+            let mut extras = parts.extras.clone();
+            apply_extras(node.extras(), format_args!("node {name:?}"), &mut extras)?;
             if !extras.collider && (extras.hit_switch.is_some() || extras.restitution.is_some()) {
                 return Err(gerr(format!(
                     "node {name:?}: hit_switch and restitution require collider=true"
                 )));
             }
-            for prim in mesh.primitives() {
-                if prim.mode() != ::gltf::mesh::Mode::Triangles {
-                    if extras.mount.is_some() {
-                        return Err(gerr(format!(
-                            "node {name:?}: mounts require triangle primitives"
-                        )));
-                    }
-                    continue;
-                }
+            if parts.other_modes && extras.mount.is_some() {
+                return Err(gerr(format!(
+                    "node {name:?}: mounts require triangle primitives"
+                )));
+            }
+            for prim in &parts.triangles {
                 // Name and extras are copied into every placed primitive:
                 // charge them before cloning, so one long string on a mesh
                 // that many nodes place cannot multiply past the JSON size.
-                let copied = [
-                    extras.switch.as_deref(),
-                    extras.hit_switch.as_deref(),
-                    extras.mount_owner.as_deref(),
-                    extras.lamp.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                .fold(name.len(), |acc, s| acc.saturating_add(s.len()));
-                meta_bytes = meta_bytes.saturating_add(copied as u64);
+                let copied = extras_bytes(&extras).saturating_add(name.len() as u64);
+                meta_bytes = meta_bytes.saturating_add(copied);
                 budget(
                     "mesh name and extras bytes",
                     meta_bytes,
@@ -893,7 +946,7 @@ fn load_bytes(
                     )));
                 }
                 meshes.push(MeshData {
-                    name: name.clone(),
+                    name: name.to_string(),
                     positions,
                     normals,
                     uvs,
@@ -972,6 +1025,37 @@ pub fn validate_gltf_bindings_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Mesh primitives the node walk has looked at on this thread.
+        pub(super) static PRIMITIVES_SCANNED: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+    }
+
+    /// Security (work amplification): primitives that are not triangles are
+    /// looked at once per mesh, not once per node that places the mesh.
+    #[test]
+    fn non_triangle_primitives_are_scanned_once_per_mesh() {
+        let point = serde_json::json!({"attributes": {"POSITION": 0}, "mode": 0});
+        let doc = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "nodes": vec![serde_json::json!({"mesh": 0}); 40],
+            "meshes": [{"primitives": vec![point; 50]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]}],
+            "bufferViews": [{"buffer": 0, "byteLength": 12}],
+            "buffers": [{"byteLength": 12, "uri": "data:;base64,AAAAAAAAAAAAAAAA"}],
+        });
+        // An empty archive: the end-of-central-directory record alone.
+        let mut zip = b"PK\x05\x06".to_vec();
+        zip.resize(22, 0);
+        let vfs = Vfs::from_zip_bytes(zip, crate::ZipLimits::default()).unwrap();
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        PRIMITIVES_SCANNED.with(|n| n.set(0));
+        let scene = load_bytes(&vfs, "t.gltf", bytes, &GltfLimits::default()).unwrap();
+        assert!(scene.meshes.is_empty());
+        assert_eq!(PRIMITIVES_SCANNED.with(std::cell::Cell::get), 50);
+    }
 
     #[test]
     fn matrix_product() {
