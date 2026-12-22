@@ -15,7 +15,7 @@
 //! SDL is initialised once per process. Without a native video driver it
 //! reports the target as skipped in libtest's `ignored` form, or fails when
 //! `PIN_REQUIRE_GPU=1`; the dummy driver is never
-//! used (sdl3's raw-window-handle impl panics on it, DECISIONS 0.1 Q4).
+//! used (sdl3's raw-window-handle impl panics on it, 0.1 Q4).
 //! The target accepts libtest filters and `--list` through `pin_testmain`.
 #![cfg(feature = "gpu-tests")]
 
@@ -28,7 +28,7 @@ use pin_render::gpu::{
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 
 /// Paced (vsync-limited) playfield frames a new window may take to become
-/// presentable. Counts, not durations (D8): a presenting playfield that
+/// presentable. Counts, not durations: a presenting playfield that
 /// never lets the secondary acquire fails after this many paced frames
 /// instead of looping for hours.
 const MAX_PACED_FRAMES: u32 = 600;
@@ -110,6 +110,7 @@ fn source(
         viewports.push((SurfaceRole::Backglass, Rect::new(0, 0, lw / 2, lw * 3 / 8)));
     }
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the windows outlive every SurfaceSet built from these

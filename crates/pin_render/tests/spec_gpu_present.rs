@@ -1,5 +1,5 @@
 //! Independent spec tests for `pin_render::gpu::choose_present_mode` (Subphase 1.4,
-//! verification criterion 5, PLAN §2.2 / D19). Pure policy: no adapter needed.
+//! verification criterion 5). Pure policy: no adapter needed.
 //!
 //! The oracle below is written from the brief's table:
 //!   Playfield: Direct(FifoRelaxed) if vrr && offered contains it, else Direct(Fifo).
@@ -136,7 +136,7 @@ fn empty_offered_list_is_treated_as_fifo_only() {
 #[test]
 fn named_cases_from_the_policy() {
     use PresentMode::*;
-    // Lavapipe under Xvfb reports this list (DECISIONS 0.1 Q4).
+    // Lavapipe under Xvfb reports this list (0.1 Q4).
     let lavapipe = [Immediate, Mailbox, Fifo, FifoRelaxed];
     assert!(matches!(
         choose_present_mode(SurfaceRole::Playfield, &lavapipe, false),

@@ -1,9 +1,8 @@
 //! Independent GPU spec tests for Subphase 5.2 (ball reflection probes and HDR post), under
-//! the image test policy D30: analytic pixel assertions first; a regression snapshot is
+//! the image test policy: analytic pixel assertions first; a regression snapshot is
 //! compared (and can only be stored) after the analytic assertions of the same image pass.
 //!
-//! Written from the brief and the published contract (DECISIONS "5.2 — Reflection probes
-//! and post public API") without reading the implementation.
+//! Written from the brief and the published contract without reading the implementation.
 //!
 //! Scene convention (as in the 5.1 spec tests): the camera sits on the +X axis looking at
 //! the origin with +Z up, so image right = world +Y and image up = world +Z. Each pixel's
@@ -81,8 +80,7 @@ fn new_context() -> Option<GpuContext> {
 }
 
 /// One context per test process, shared by every test (Wave 5 gate fix: a
-/// device created and dropped per test thread crashed lavapipe in CI; see
-/// DECISIONS "Wave 5 gate fix").
+/// device created and dropped per test thread crashed lavapipe in CI).
 fn gpu() -> Option<&'static GpuContext> {
     static CTX: std::sync::OnceLock<Option<GpuContext>> = std::sync::OnceLock::new();
     CTX.get_or_init(new_context).as_ref()
@@ -1318,7 +1316,7 @@ fn bloom_conserves_energy_and_moves_only_the_part_above_the_threshold() {
     );
     assert!((total_lum(&out2) - sum_in).abs() <= 0.05 * 2.0 * moved_max);
 
-    // Secondary evidence (D30 b): the golden display image, after the analytic checks.
+    // Secondary evidence (b): the golden display image, after the analytic checks.
     let ldr = c.ldr(bloom_only(cfg), &img, &[]);
     snapshot(&c.ctx, "bloom_spot", &ldr);
 }

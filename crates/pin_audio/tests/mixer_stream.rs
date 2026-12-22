@@ -7,18 +7,18 @@
 //! (`decode` + `Mixer::register`).
 //!
 //! Traceability:
-//! * SPEC 3.3 (mixer) and #130 AC1: [`ten_minute_stream_equals_full_decode`],
+//! * (mixer) and #130 AC1: [`ten_minute_stream_equals_full_decode`],
 //!   [`stereo_streams_equal_full_decode`], [`ogg_streams_equal_full_decode`],
 //!   [`boundary_lengths_equal_full_decode`], [`rewind_after_end_and_after_steal`],
 //!   [`second_trigger_is_ignored_while_playing`], [`zero_length_track`],
 //!   [`underrun_invariants`].
-//! * Budget (D25, "Human ruling - decoded-audio budget"): [`budget_charge_and_release`],
+//! * Budget ("Human ruling - decoded-audio budget"): [`budget_charge_and_release`],
 //!   [`header_errors_match_decode`], the 1 MiB part of the AC1 test.
-//! * D5 (no allocation on the audio render path): [`render_does_not_allocate`]
+//! * (no allocation on the audio render path): [`render_does_not_allocate`]
 //!   and the per-render count in the AC1 test.
-//! * D25 / R11 (hostile input): [`hostile_bytes_and_corruption`].
+//! * R11 (hostile input): [`hostile_bytes_and_corruption`].
 //!
-//! The global allocator keeps a per-thread allocation counter (D5: only the
+//! The global allocator keeps a per-thread allocation counter (only the
 //! test thread, which plays the audio thread, is counted; the loader thread
 //! is not) and a global live-bytes / peak tracker (S5 memory bound, all
 //! threads). Every test holds one static lock so the tracker is not polluted
@@ -418,7 +418,7 @@ impl Pair {
 
 // =============================================================== AC1
 
-/// #130 AC1, SPEC 3.3, D5, D25: a 10-minute mono 24 kHz music fixture streams
+/// #130 AC1: a 10-minute mono 24 kHz music fixture streams
 /// at 48 kHz (resampled) through a 1 MiB budget, bit-identical to the full
 /// decode block by block, including a callout (ducking), an ignored mid-play
 /// retrigger and a rewind after the end; the live-heap peak stays within
@@ -488,7 +488,7 @@ fn ten_minute_stream_equals_full_decode() {
     }
     let rise = peak().saturating_sub(baseline);
     p.assert_no_underrun();
-    assert_eq!(p.allocs, 0, "D5: allocations in streamed render");
+    assert_eq!(p.allocs, 0, "allocations in streamed render");
     assert!(
         rise <= ring_bytes + (4 << 20),
         "S5: peak rose {rise} bytes above baseline (ring {ring_bytes})"
@@ -500,7 +500,7 @@ fn ten_minute_stream_equals_full_decode() {
 
 // =============================================================== S3 / S11
 
-/// SPEC 3.3 (S3): 20 s stereo tracks at 48 kHz and 44.1 kHz with different
+/// S3: 20 s stereo tracks at 48 kHz and 44.1 kHz with different
 /// left and right content, gains 0.5 and 1.7 (clipping), with a callout.
 #[test]
 fn stereo_streams_equal_full_decode() {
@@ -549,7 +549,7 @@ fn stereo_streams_equal_full_decode() {
     }
 }
 
-/// SPEC 3.3 (S11): the Ogg Vorbis fixtures stream bit-identically to their
+/// S11: the Ogg Vorbis fixtures stream bit-identically to their
 /// resident decode at mixer rates 48 kHz and 44.1 kHz, twice (rewind).
 #[test]
 fn ogg_streams_equal_full_decode() {
@@ -587,7 +587,7 @@ fn ogg_streams_equal_full_decode() {
     }
 }
 
-/// SPEC 3.3 (S3, SHORT): tracks shorter than, equal to, one longer than and
+/// S3, SHORT: tracks shorter than, equal to, one longer than and
 /// twice the ring (ring 1000 frames), at the mixer rate and resampled from
 /// 44.1 kHz, mono and stereo; played twice (rewind) with a callout.
 #[test]
@@ -657,7 +657,7 @@ fn mono_track_bytes(frames: usize) -> Vec<u8> {
     wav_i16(1, RATE, frames, varied)
 }
 
-/// S1 / S9 (budget, D25): the ring is charged (4 bytes per mono frame, 8 per
+/// S1 / S9 (budget): the ring is charged (4 bytes per mono frame, 8 per
 /// stereo frame), over-budget opens fail without a charge, and dropping the
 /// track, its owning mixer or replacing its registration releases exactly;
 /// only `Bus::Music` accepts a stream.
@@ -808,7 +808,7 @@ fn budget_charge_and_release() {
 
 // =============================================================== S2
 
-/// S2 (decode rules, D25): header errors are synchronous and equal to
+/// S2 (decode rules): header errors are synchronous and equal to
 /// `decode_with_budget`'s; nothing is charged on error; never panics.
 #[test]
 fn header_errors_match_decode() {
@@ -893,7 +893,7 @@ fn header_errors_match_decode() {
 
 // =============================================================== S6
 
-/// SPEC 3.3 (S6): after a streamed voice ends the next trigger plays from
+/// S6: after a streamed voice ends the next trigger plays from
 /// source frame 0 again, bit-identical to the first play and to the resident
 /// reference; `is_finished` reads false for the new pass; and after the
 /// stream's voice is stolen (one music voice) a later trigger starts at
@@ -965,7 +965,7 @@ fn rewind_after_end_and_after_steal() {
 
 // =============================================================== S7
 
-/// SPEC 3.3 (S7): one voice per streamed track; a trigger while its voice is
+/// S7: one voice per streamed track; a trigger while its voice is
 /// active is ignored (the output equals a single play).
 #[test]
 fn second_trigger_is_ignored_while_playing() {
@@ -994,7 +994,7 @@ fn second_trigger_is_ignored_while_playing() {
     assert_eq!(budget.used_bytes(), 0);
 }
 
-/// SPEC 3.3 (S7): a zero-length track (valid WAV, no frames) opens, charges
+/// S7: a zero-length track (valid WAV, no frames) opens, charges
 /// at most its ring, and a trigger starts no voice (exact silence).
 #[test]
 fn zero_length_track() {
@@ -1034,17 +1034,26 @@ fn zero_length_track() {
 
 // =============================================================== S8
 
-/// SPEC 3.3 (S8): frames the ring cannot supply render as silence and are
+/// S8: frames the ring cannot supply render as silence and are
 /// counted one per missing frame; the voice never skips: exactly N frames of
 /// the DC track (0.25) play, and the zero frames between the trigger render
 /// and the last real frame equal the underrun count. Only invariants are
-/// asserted (underruns depend on thread timing).
+/// asserted (underruns depend on thread timing). The test thread waits on the
+/// loader with `wait_filled` after any render that played no real frame, so
+/// the loop is bounded by a number of renders, not by loader speed.
 #[test]
 fn underrun_invariants() {
     let _g = serial();
     const N: usize = 20_000;
     const CHUNK: usize = 300;
-    const MAX_FRAMES: u64 = 50_000_000;
+    // Render bound (a hang guard, not a clock). The track is opened fresh
+    // each run and never rewound, so after `wait_filled` returns with the
+    // pass not ended the ring holds at least ring_frames() - 1 = 511 frames,
+    // more than CHUNK = 300: every all-zero render is followed by a render
+    // that plays real frames or ends the voice. At most N renders play real
+    // frames, so renders <= 2 * N + a few. If the loader dies, `wait_filled`
+    // returns at once and this bound still stops the loop.
+    const MAX_RENDERS: usize = 2 * N + 4;
     let bytes = wav_i16(1, RATE, N, |_, _| 8_192);
     for run in 0..3 {
         let budget = Arc::new(DecodeBudget::new(1 << 20));
@@ -1061,12 +1070,16 @@ fn underrun_invariants() {
         let mut out = vec![0.0f32; 2 * CHUNK];
         let (mut real, mut zeros_pending, mut gaps) = (0usize, 0u64, 0u64);
         let mut rendered = 0u64;
+        let mut renders = 0usize;
         loop {
             m.render(&mut out);
             rendered += CHUNK as u64;
+            renders += 1;
+            let mut real_here = 0usize;
             for f in out.chunks_exact(2) {
                 if f[0] == 0.25 && f[1] == 0.25 {
                     real += 1;
+                    real_here += 1;
                     gaps += zeros_pending;
                     zeros_pending = 0;
                 } else if f[0] == 0.0 && f[1] == 0.0 {
@@ -1078,8 +1091,17 @@ fn underrun_invariants() {
             if m.active_voices(Bus::Music) == 0 {
                 break;
             }
-            assert!(rendered < MAX_FRAMES, "run {run}: voice never ended");
-            std::thread::yield_now();
+            assert!(
+                renders < MAX_RENDERS,
+                "run {run}: voice never ended ({real} of {N} frames)"
+            );
+            if real_here == 0 {
+                // Test thread only (never the audio thread): lets the loader
+                // refill however slow its parking is on this platform.
+                h.wait_filled();
+            } else {
+                std::thread::yield_now();
+            }
         }
         assert_eq!(real, N, "run {run}: S8 every source frame played once");
         assert_eq!(
@@ -1140,7 +1162,7 @@ fn exercise(bytes: Vec<u8>, out: &mut [f32]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// D25 / R11 (S10): arbitrary bytes and corrupted WAV / Ogg files never
+/// R11 (S10): arbitrary bytes and corrupted WAV / Ogg files never
 /// panic or hang `open_stream`, the loader or `render`; errors leave nothing
 /// charged; opened tracks play to the end and release the budget.
 /// Deterministic (fixed ChaCha seed, R3), 64 cases per strategy.
@@ -1220,7 +1242,7 @@ fn hostile_bytes_and_corruption() {
 
 // =============================================================== S4
 
-/// D5 (S4): `render` of a streamed voice never allocates on the audio
+/// S4: `render` of a streamed voice never allocates on the audio
 /// thread: start, middle, end, after the end, retrigger while playing,
 /// rewind, steal, replay after the steal, and a render without waiting for
 /// the ring (underrun path), with a callout ducking the music.
@@ -1291,7 +1313,7 @@ fn render_does_not_allocate() {
         report.push(("no wait", render(&mut m, &mut out[..2 * 300], false)));
     }
     let bad: Vec<_> = report.iter().filter(|(_, a)| *a != 0).collect();
-    assert!(bad.is_empty(), "D5: allocating renders: {bad:?}");
+    assert!(bad.is_empty(), "allocating renders: {bad:?}");
     drop(m);
     assert_eq!(budget.used_bytes(), 0);
 }

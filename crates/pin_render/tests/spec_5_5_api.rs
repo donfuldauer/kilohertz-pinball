@@ -2,8 +2,7 @@
 //! render spec tests touch the `pin_render::backbox` API, included with
 //! `#[path]` (an empty test crate on its own).
 //!
-//! BOUND TO THE REAL API (5.5-FIX1, DECISIONS "5.5 — spec adapter bound to
-//! the real API"): every function below translates the assumed calls
+//! BOUND TO THE REAL API (5.5-FIX1): every function below translates the assumed calls
 //! described next onto `pin_render::backbox`'s real types. The original
 //! header follows.
 //!
@@ -14,8 +13,7 @@
 //! a backglass without `[backbox]` renders byte-identically to 5.3), not
 //! the signatures. The signatures below are the tester's assumption,
 //! modelled on the merged 5.3 displays API (`BackglassDesc`,
-//! `render_backglass_to_image`); see DECISIONS "5.5-T — Assumed backbox API
-//! of the spec tests". If the implementation differs, only this file needs
+//! `render_backglass_to_image`). If the implementation differs, only this file needs
 //! to change.
 //!
 //! Assumed:

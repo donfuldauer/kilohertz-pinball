@@ -161,8 +161,8 @@ fn every_module_translates_to_hlsl() {
     }
 }
 
-/// The brief pins naga to the exact version wgpu 30.0.1 uses. The lock file must carry
-/// exactly one naga, and it must be 30.0.1 (two versions would mean the test validates
+/// The brief pins naga to the exact version wgpu 31.0.0 uses. The lock file must carry
+/// exactly one naga, and it must be 31.0.0 (two versions would mean the test validates
 /// with a different compiler than the one that ships).
 #[test]
 fn naga_is_pinned_to_the_wgpu_version() {
@@ -177,7 +177,7 @@ fn naga_is_pinned_to_the_wgpu_version() {
     }
     assert_eq!(
         versions,
-        vec!["version = \"30.0.1\"".to_owned()],
+        vec!["version = \"31.0.0\"".to_owned()],
         "naga versions in Cargo.lock"
     );
     let root = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
@@ -186,7 +186,7 @@ fn naga_is_pinned_to_the_wgpu_version() {
         .lines()
         .find(|l| l.trim_start().starts_with("naga ") || l.trim_start().starts_with("naga="))
         .expect("root Cargo.toml has a `naga` workspace dependency");
-    assert!(pin.contains("=30.0.1"), "naga is not pinned exactly: {pin}");
+    assert!(pin.contains("=31.0.0"), "naga is not pinned exactly: {pin}");
     for feat in ["wgsl-in", "spv-out", "msl-out", "hlsl-out"] {
         assert!(
             pin.contains(feat),

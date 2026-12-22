@@ -3,7 +3,7 @@
 //!
 //! Test harnesses run every test on its own thread, and each test usually
 //! makes its own context: lavapipe crashed (SIGSEGV) under exactly that load
-//! in CI (DECISIONS "1.4 — CI fix: lavapipe SIGSEGV, macOS occlusion"). This
+//! in CI. This
 //! test reproduces the pattern on purpose and keeps it in the suite.
 
 use pin_render::debug::{Camera, DebugLine, DebugLines, render_offscreen};

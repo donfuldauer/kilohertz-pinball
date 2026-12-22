@@ -1,4 +1,4 @@
-//! Menu overlay smoke test (Subphase 4.4, gpu-tests; D30 analytic checks).
+//! Menu overlay smoke test (Subphase 4.4, gpu-tests; analytic checks).
 //!
 //! Paints the overlay (backdrop + a few widgets) with the egui-wgpu painter
 //! over a bright solid "playfield" into an offscreen target and checks

@@ -2,6 +2,8 @@
 //! stage. Pure Rust; [`Mixer::render`] fills any interleaved stereo buffer, so
 //! tests render offline and [`SdlOutput`](super::SdlOutput) only forwards.
 
+mod tracks;
+
 use std::sync::Arc;
 
 use pin_core::SoundId;
@@ -138,6 +140,10 @@ struct Voice {
 pub struct Mixer {
     cfg: MixerConfig,
     triggers: SoundReceiver,
+    mechanics: crate::mechanics::Mechanics,
+    tracks: tracks::Tracks,
+    pending: Option<crate::scene::TrackCommand>,
+    track_frame: u64,
     sounds: Vec<Option<Registered>>,
     /// One fixed-size slot array per bus (`cfg.max_voices`).
     voices: [Vec<Voice>; 3],
@@ -153,6 +159,8 @@ pub struct Mixer {
     next_seq: u64,
     stolen: u64,
     unknown: u64,
+    /// Paused (KP-223): `render` writes exact silence and advances nothing.
+    paused: bool,
 }
 
 fn ramp_step(span: f64, ms: f32, rate: u32) -> f64 {
@@ -176,6 +184,10 @@ impl Mixer {
         let span = (1.0 - duck_target).abs();
         Self {
             triggers,
+            mechanics: crate::mechanics::Mechanics::new(cfg.sample_rate),
+            tracks: tracks::Tracks::default(),
+            pending: None,
+            track_frame: 0,
             sounds: Vec::new(),
             voices: cfg.max_voices.map(|n| vec![Voice::default(); n]),
             duck: 1.0,
@@ -188,6 +200,7 @@ impl Mixer {
             next_seq: 0,
             stolen: 0,
             unknown: 0,
+            paused: false,
             cfg,
         }
     }
@@ -248,6 +261,7 @@ impl Mixer {
     }
 
     fn insert(&mut self, id: SoundId, reg: Registered) {
+        self.tracks.remove(id);
         let i = usize::from(id.0);
         if self.sounds.len() <= i {
             self.sounds.resize_with(i + 1, || None);
@@ -267,19 +281,90 @@ impl Mixer {
         matches!(self.sounds.get(usize::from(id.0)), Some(Some(_)))
     }
 
+    /// Pauses (`true`) or resumes (`false`) the whole mix (KP-223): music,
+    /// effects, mechanical sounds and scene tracks. While paused,
+    /// [`render`](Self::render) fills its output with exact 0.0 and
+    /// advances nothing: no voice or stream position, no duck envelope, no
+    /// scene track, no trigger is drained (they wait in their ring) and
+    /// [`frames_rendered`](Self::frames_rendered) does not move. Resuming
+    /// continues every voice from the sample it had reached. Takes effect
+    /// from the next `render` call (within one audio buffer).
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// Whether the mix is paused ([`set_paused`](Self::set_paused)).
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Mixes into `out` (interleaved stereo; an odd trailing value is set to
     /// 0). Drains every pending trigger first, so a trigger's first frame is
-    /// frame 0 of this call. Never allocates, locks or blocks.
+    /// frame 0 of this call. Never allocates, locks or blocks. While paused
+    /// ([`set_paused`](Self::set_paused)) it only writes 0.0 to all of `out`.
     pub fn render(&mut self, out: &mut [f32]) {
+        if self.paused {
+            out.fill(0.0);
+            return;
+        }
         self.drain();
         let frames = out.len() / 2;
         if out.len() % 2 == 1 {
             out[out.len() - 1] = 0.0;
         }
         let mut done = 0;
+        let mut budget = self.triggers.capacity();
+        if self.triggers.overflowed() {
+            self.tracks = tracks::Tracks::default();
+            self.pending = None;
+            for _ in 0..budget {
+                if self.triggers.pop_track().is_none() {
+                    break;
+                }
+            }
+        }
+        let now = self
+            .triggers
+            .latest_tick()
+            .map(|t| tracks::frames(t, self.cfg.sample_rate));
+        // Seek to simulation time after a suspended or starved callback.
+        // Preserve small batches so a one-millisecond cue is not dropped.
+        if let Some(frame) = now
+            && frame.saturating_sub(self.track_frame) > 2 * BLOCK_FRAMES as u64
+        {
+            self.tracks.skip(frame - self.track_frame);
+            self.track_frame = frame;
+        }
         while done < frames {
-            let n = (frames - done).min(BLOCK_FRAMES);
-            self.render_block(&mut out[2 * done..2 * (done + n)]);
+            let mut n = (frames - done).min(BLOCK_FRAMES);
+            while budget > 0 {
+                let Some(mut cmd) = self.pending.take().or_else(|| self.triggers.pop_track())
+                else {
+                    budget = 0;
+                    break;
+                };
+                let due = tracks::frames(cmd.tick, self.cfg.sample_rate);
+                if due > self.track_frame {
+                    self.pending = Some(cmd);
+                    n = n.min(usize::try_from(due - self.track_frame).unwrap_or(usize::MAX));
+                    break;
+                }
+                let late = self.track_frame - due;
+                let rate = u64::from(self.cfg.sample_rate.max(1));
+                cmd.offset_ms = cmd
+                    .offset_ms
+                    .saturating_add(late.saturating_mul(1000) / rate);
+                self.track(cmd);
+                budget -= 1;
+            }
+            // A paused native table cannot run scene voices indefinitely.
+            // Web Audio owns its own suspension, and never sets this clock.
+            let active =
+                now.is_none_or(|t| self.track_frame < t.saturating_add(2 * BLOCK_FRAMES as u64));
+            self.render_block(&mut out[2 * done..2 * (done + n)], active);
+            if active {
+                self.track_frame = self.track_frame.saturating_add(n as u64)
+            }
             done += n;
         }
         self.clock += frames as u64;
@@ -287,7 +372,7 @@ impl Mixer {
 
     /// Voices currently playing on `bus`.
     pub fn active_voices(&self, bus: Bus) -> usize {
-        self.voices[bus.index()].iter().filter(|v| v.active).count()
+        self.voices[bus.index()].iter().filter(|v| v.active).count() + self.tracks.active(bus)
     }
 
     /// Voices cut off by a newer trigger on a full bus.
@@ -311,6 +396,15 @@ impl Mixer {
     }
 
     fn drain(&mut self) {
+        for _ in 0..self.triggers.capacity().min(256) {
+            let Some(cue) = self.triggers.motion() else {
+                break;
+            };
+            if self.cfg.max_voices[Bus::Sfx.index()] != 0 {
+                self.mechanics.cue(cue);
+            }
+        }
+
         // Bounded so a producer pushing concurrently cannot keep us here.
         for _ in 0..self.triggers.capacity() {
             match self.triggers.pop() {
@@ -372,7 +466,7 @@ impl Mixer {
         }
     }
 
-    fn render_block(&mut self, out: &mut [f32]) {
+    fn render_block(&mut self, out: &mut [f32], scene_active: bool) {
         let n = out.len() / 2;
         out.fill(0.0);
 
@@ -391,7 +485,12 @@ impl Mixer {
                     })
             })
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(if scene_active {
+                self.tracks.callout_frames()
+            } else {
+                0
+            });
         // Frame k is mixed with the multiplier as it stands, then the
         // multiplier takes one ramp step (attack if a callout played frame k).
         for (k, d) in self.duck_curve[..n].iter_mut().enumerate() {
@@ -445,6 +544,15 @@ impl Mixer {
             }
         }
 
+        if scene_active {
+            self.tracks.render(
+                out,
+                &self.sounds,
+                self.cfg.sample_rate,
+                &self.duck_curve[..n],
+            );
+        }
+        self.mechanics.render(out, &self.duck_curve[..n]);
         // Master gain, then a hard clip to [-1, 1] (NaN → 0).
         let m = self.cfg.master_gain;
         for o in out.iter_mut() {
@@ -552,7 +660,85 @@ mod tests {
         all
     }
 
-    /// SPEC §4 Subphase 3.3 (#227): mono voices on every bus, with gains,
+    /// KP-223 requirement 7: while paused `render` writes exact zeros over
+    /// the whole buffer (also an odd tail), advances no voice and no frame
+    /// count, drains no trigger, and leaves the duck level; resuming
+    /// continues every voice from the sample it had reached, so the paused
+    /// render equals the unpaused one with the paused blocks cut out.
+    #[test]
+    fn paused_render_is_silent_and_resume_continues_at_the_same_sample() {
+        let cfg = MixerConfig {
+            duck_gain: 0.4,
+            duck_attack_ms: 5.0,
+            duck_release_ms: 5.0,
+            ..MixerConfig::default()
+        };
+        let music = signal(4_000, 7);
+        let callout = signal(600, 8);
+        let build = || {
+            let (mut tx, rx) = trigger_ring(16);
+            let mut m = Mixer::new(cfg, rx);
+            m.register(SoundId(0), Arc::new(Sample::from_mono(&music)), Bus::Music);
+            m.register(
+                SoundId(1),
+                Arc::new(Sample::from_mono(&callout)),
+                Bus::Callout,
+            );
+            for id in [0u16, 1] {
+                assert!(tx.send(SoundTrigger {
+                    sound: SoundId(id),
+                    gain: 0.5,
+                }));
+            }
+            (tx, m)
+        };
+        let (_tx_a, mut plain) = build();
+        let (mut tx_b, mut paused) = build();
+        let mut a = vec![0.0f32; 2 * 256];
+        let mut b = vec![0.0f32; 2 * 256];
+        plain.render(&mut a);
+        paused.render(&mut b);
+        assert_eq!(a, b);
+        assert!(!paused.is_paused());
+        paused.set_paused(true);
+        assert!(paused.is_paused());
+        let (frames, duck, voices) = (
+            paused.frames_rendered(),
+            paused.duck_level(),
+            paused.active_voices(Bus::Music) + paused.active_voices(Bus::Callout),
+        );
+        assert!(voices == 2 && duck < 1.0, "{voices} {duck}");
+        // A trigger sent while paused waits in the ring (an unregistered id
+        // is counted only when drained).
+        assert!(tx_b.send(SoundTrigger {
+            sound: SoundId(9),
+            gain: 1.0,
+        }));
+        let mut odd = vec![0.5f32; 2 * 300 + 1];
+        for _ in 0..5 {
+            paused.render(&mut odd);
+            assert!(odd.iter().all(|v| v.to_bits() == 0), "exact +0.0");
+            assert_eq!(paused.frames_rendered(), frames);
+            assert_eq!(paused.duck_level(), duck);
+            assert_eq!(
+                paused.active_voices(Bus::Music) + paused.active_voices(Bus::Callout),
+                voices
+            );
+            assert_eq!(paused.unknown_sounds(), 0);
+        }
+        paused.set_paused(false);
+        let mut a2 = vec![0.0f32; 2 * 256];
+        let mut b2 = vec![0.0f32; 2 * 256];
+        plain.render(&mut a2);
+        paused.render(&mut b2);
+        // The same samples as if the pause never happened; the trigger
+        // that waited is drained now.
+        assert_eq!(a2, b2);
+        assert_eq!(paused.unknown_sounds(), 1);
+        assert_eq!(paused.frames_rendered(), plain.frames_rendered());
+    }
+
+    /// #227: mono voices on every bus, with gains,
     /// a callout duck, master gain and clipping, mix bit-identically to the
     /// same frames stored as duplicated stereo.
     #[test]
@@ -627,7 +813,7 @@ mod tests {
         assert_eq!(a.active_voices(Bus::Callout), 0);
     }
 
-    /// SPEC §4 Subphase 3.3 (#227): the SSF roll loop built from a mono
+    /// #227: the SSF roll loop built from a mono
     /// sample renders bit-identically to one built from its duplicated
     /// stereo copy.
     #[test]

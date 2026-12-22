@@ -1,5 +1,5 @@
 //! PBR renderer on a real adapter (gpu-tests; Verification 2, 3 and 5 of
-//! 5.1, image test policy D30: analytic pixel assertions first, then a
+//! 5.1, image test policy: analytic pixel assertions first, then a
 //! regression snapshot).
 //!
 //! Without an adapter every test prints a SKIP note and passes, unless
@@ -166,6 +166,7 @@ fn sphere_draw(mesh: pin_render::pbr::MeshId, material: MaterialParams) -> DrawI
         material,
         transparent: false,
         emission: 0.0,
+        double_sided: false,
     }
 }
 
@@ -247,7 +248,7 @@ fn fixture(name: &str) -> PathBuf {
         .join(format!("{name}.png"))
 }
 
-/// D30 (b): regression snapshot, only called after the analytic checks.
+/// Regression snapshot, only called after the analytic checks.
 fn check_snapshot(name: &str, img: &HdrImage) {
     let got = img.to_srgb8();
     let path = fixture(name);
@@ -399,6 +400,50 @@ fn golden_uv_emissive() {
 }
 
 #[test]
+fn fluorescent_core_tracks_chord_only_on_ball_meshes() {
+    let Some(ctx) = ctx() else { return };
+    let mut sc = scene(ctx);
+    let ball = sc
+        .renderer
+        .upload_ball_sphere(&MeshGeometry::uv_sphere(SPHERE_R, 96, 64))
+        .expect("ball");
+    // Subtract the unlit GI pass to isolate the fluorescent contribution
+    // from the real highlights, even with a custom surface finish.
+    let tint = [0.3, 0.1, 1.0, 0.8];
+    for mesh in [ball, sc.sphere] {
+        let mut draw = DrawItem::new(mesh, IDENTITY, MaterialKind::UvEmissive);
+        draw.material.clearcoat = 1.0;
+        draw.material.roughness = 0.22;
+        let mut shot = |gi| {
+            render(
+                ctx,
+                &mut sc.renderer,
+                &[draw],
+                &[golden_light()],
+                Environment::STUDIO,
+                gi,
+            )
+        };
+        let dark = shot([0.0; 4]);
+        let lit = shot(tint);
+        assert_clean(&lit, "UV core");
+        for x in [64, 80, 96] {
+            let (hit, n) = sphere_hit(&camera(), x, 64, SPHERE_R, 0.0).unwrap();
+            let v = norm(sub([0.0, -3.0, 0.0], hit));
+            let depth = if mesh == ball { dot(n, v).powi(3) } else { 1.0 };
+            for (channel, value) in tint[..3].iter().enumerate() {
+                let observed = lit.at(x, 64)[channel] - dark.at(x, 64)[channel];
+                let expected = depth * value * tint[3] * draw.material.gi_emissive;
+                assert!(
+                    (observed - expected).abs() < 0.015,
+                    "{mesh:?} x={x} got {observed} expected {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn golden_playfield_wood() {
     let Some(ctx) = ctx() else { return };
     let img = golden(ctx, MaterialKind::PlayfieldWood, [1.0; 4], 0.0);
@@ -540,6 +585,7 @@ fn golden_clear_acrylic() {
         material: MaterialParams::lambert([0.8, 0.05, 0.05]),
         transparent: false,
         emission: 0.0,
+        double_sided: false,
     };
     let acrylic = DrawItem::new(sc.sphere, IDENTITY, MaterialKind::ClearAcrylic);
     assert!(acrylic.transparent);
@@ -665,6 +711,7 @@ fn clustered_lights_match_the_analytic_sum_everywhere() {
         material: MaterialParams::lambert([1.0; 3]),
         transparent: false,
         emission: 0.0,
+        double_sided: false,
     };
     // 12 × 10 = 120 lights on a grid 5 cm above the floor.
     let mut lights = Vec::new();
@@ -1102,4 +1149,134 @@ fn mirrored_models_keep_their_front_faces() {
             model[0][0]
         );
     }
+}
+
+/// A single-winding quad seen from behind renders the analytic
+/// PBR radiance of its flipped normal (`-n`) when `double_sided: true`, and
+/// the clear colour when `double_sided: false` (across 1x and 4x MSAA, and
+/// under mirrored transforms).
+#[test]
+fn double_sided_opaque_quad_renders_flipped_normal_from_behind() {
+    let Some(ctx) = ctx() else { return };
+    let mut sc = scene(ctx);
+    // MeshGeometry::quad lies in z = 0 with normal +z (front face seen from
+    // +z). The camera on -z sees its back face, whose flipped normal (-z)
+    // points at the camera and the light.
+    let cam = PbrCamera::look_at(
+        [0.0, 0.0, -2.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        35f32.to_radians(),
+        1.0,
+        0.1,
+        10.0,
+    );
+    let light = PointLight::new([0.0, 0.0, -1.5], [1.0, 1.0, 1.0], 8.0, 20.0);
+
+    let default_draw = DrawItem::new(sc.quad, IDENTITY, MaterialKind::CeramicPearl);
+    assert!(
+        !default_draw.double_sided,
+        "DrawItem::new defaults double_sided to false"
+    );
+    let ds_builder = default_draw.with_double_sided(true);
+    assert!(ds_builder.double_sided);
+    assert!(!ds_builder.with_double_sided(false).double_sided);
+
+    for samples in [1u32, 4u32] {
+        sc.renderer.set_msaa_samples(samples).unwrap();
+        for mirrored_x in [1.0f32, -1.0f32] {
+            let mut model = scale_translation(2.0, [0.0, 0.0, 0.0]);
+            model[0][0] *= mirrored_x;
+            let mat = MaterialParams::lambert([0.8, 0.6, 0.4]);
+
+            let lights = [light];
+            // Single-sided: back face must be culled -> clear colour everywhere.
+            let single = DrawItem {
+                mesh: sc.quad,
+                model,
+                material: mat,
+                transparent: false,
+                emission: 0.0,
+                double_sided: false,
+            };
+            let single_draws = [single];
+            let mut f_single = FrameDesc::new(&cam, &lights, &single_draws);
+            f_single.environment = Environment::BLACK;
+            f_single.gi = [0.0; 4];
+            f_single.clear = GREY;
+            let img_single = sc.renderer.render_to_image(ctx, &f_single).unwrap();
+            let c_single = img_single.at(N / 2, N / 2);
+            for k in 0..3 {
+                assert!(
+                    (c_single[k] - GREY[k]).abs() < 1e-3,
+                    "samples {samples}, mirror {mirrored_x}: single-sided back face not culled: {c_single:?}"
+                );
+            }
+
+            // Double-sided: back face renders with flipped normal (-z) -> analytic Lambert.
+            let dbl = DrawItem {
+                double_sided: true,
+                ..single
+            };
+            let dbl_draws = [dbl];
+            let mut f_dbl = FrameDesc::new(&cam, &lights, &dbl_draws);
+            f_dbl.environment = Environment::BLACK;
+            f_dbl.gi = [0.0; 4];
+            f_dbl.clear = GREY;
+            let img_dbl = sc.renderer.render_to_image(ctx, &f_dbl).unwrap();
+
+            // Analytic Lambert radiance at centre (0, 0, 0) with flipped normal [0, 0, -1]:
+            // light is at [0, 0, -1.5], so d = 1.5, cos = 1.0, albedo = [0.8, 0.6, 0.4].
+            let d = 1.5f32;
+            let irr = light.intensity * window(d, light.range) / (core::f32::consts::PI * d * d);
+            let c_dbl = img_dbl.at(N / 2, N / 2);
+            eprintln!(
+                "samples {samples}, mirror {mirrored_x}: back face {:?}, analytic {:?}, single-sided {:?}",
+                &c_dbl[..3],
+                &mat.base_color.map(|c| c * irr)[..3],
+                &c_single[..3]
+            );
+            for k in 0..3 {
+                let want = mat.base_color[k] * irr;
+                assert!(
+                    (c_dbl[k] - want).abs() <= 0.02 * want + 2e-3,
+                    "samples {samples}, mirror {mirrored_x}, ch {k}: got {} vs analytic {want}",
+                    c_dbl[k]
+                );
+            }
+
+            // Seen from the front (+z), the double-sided draw is pixel for
+            // pixel the single-sided one: the flag only adds back faces.
+            let front_cam = PbrCamera::look_at(
+                [0.0, 0.0, 2.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                35f32.to_radians(),
+                1.0,
+                0.1,
+                10.0,
+            );
+            let front_lights = [PointLight::new([0.0, 0.0, 1.5], [1.0, 1.0, 1.0], 8.0, 20.0)];
+            let render_front = |sc: &mut Scene, d: DrawItem| {
+                let draws = [d];
+                let mut f = FrameDesc::new(&front_cam, &front_lights, &draws);
+                f.environment = Environment::BLACK;
+                f.gi = [0.0; 4];
+                f.clear = GREY;
+                sc.renderer.render_to_image(ctx, &f).unwrap()
+            };
+            let front_single = render_front(&mut sc, single);
+            let front_dbl = render_front(&mut sc, dbl);
+            assert_eq!(
+                front_single.pixels, front_dbl.pixels,
+                "samples {samples}, mirror {mirrored_x}: front view changed by double_sided"
+            );
+            let c_front = front_dbl.at(N / 2, N / 2);
+            assert!(
+                (c_front[0] - GREY[0]).abs() > 1e-2,
+                "samples {samples}, mirror {mirrored_x}: front face not drawn: {c_front:?}"
+            );
+        }
+    }
+    sc.renderer.set_msaa_samples(1).unwrap();
 }
