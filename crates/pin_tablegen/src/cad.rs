@@ -160,6 +160,8 @@ fn export_axes(out: &Path, mounts: &[pin_assets::validate::SpringMount]) -> io::
 ///
 /// # Errors
 /// Returns an error for invalid geometry, exceeded budgets or filesystem failures.
+/// A failed export removes the directory it created. An existing one is refused
+/// and left untouched.
 pub fn export(scene: &GltfScene, out: &Path, driven: &BTreeSet<String>) -> io::Result<()> {
     // Limit both output expansion and per-primitive edge set storage.
     let count: usize = scene.meshes.iter().map(|m| m.indices.len() / 3).sum();
@@ -184,9 +186,24 @@ pub fn export(scene: &GltfScene, out: &Path, driven: &BTreeSet<String>) -> io::R
             format!("{role}{}_P{id:04}", m.extras.collision_layer.unwrap_or(0))
         })
         .collect();
-    let names = layers.iter().cloned().collect();
     fs::create_dir(out)?;
-    export_axes(out, &mounts)?;
+    // The writers are closed when this returns, so the folder can be removed.
+    write_files(scene, out, driven, &mounts, springs, layers).inspect_err(|_| {
+        let _ = fs::remove_dir_all(out);
+    })
+}
+
+/// Writes every export file into the new directory `out`.
+fn write_files(
+    scene: &GltfScene,
+    out: &Path,
+    driven: &BTreeSet<String>,
+    mounts: &[pin_assets::validate::SpringMount],
+    springs: Vec<Option<&pin_assets::validate::SpringMount>>,
+    layers: Vec<String>,
+) -> io::Result<()> {
+    let names = layers.iter().cloned().collect();
+    export_axes(out, mounts)?;
     let mut inventory = file(out, "parts.csv")?;
     writeln!(
         inventory,
@@ -364,6 +381,40 @@ mod tests {
         assert!(read("plan.dxf").contains("10\n100.0000\n20\n200.0000"));
         assert!(read("front.dxf").contains("11\n90.0000\n21\n5.0000"));
         assert!(read("side.dxf").contains("11\n200.0000\n21\n5.0000"));
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn failed_export_leaves_no_directory_and_can_be_retried() {
+        let tmp = std::env::temp_dir().join(format!("cad-retry-{}", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        let out = tmp.join("cad");
+        let mesh = |x: f32| MeshData {
+            name: format!("posts[{x}]"),
+            positions: vec![[x, 0., 0.], [x + 0.02, 0., 0.], [x, 0.01, 0.005]],
+            indices: vec![0, 1, 2],
+            transform: [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ],
+            ..Default::default()
+        };
+        let scene = |meshes| GltfScene {
+            meshes,
+            ..Default::default()
+        };
+        // The second mesh is out of range, after the first has been written.
+        let bad = scene(vec![mesh(0.), mesh(2000.)]);
+        let e = export(&bad, &out, &BTreeSet::new()).unwrap_err();
+        assert!(e.to_string().contains("1 km"), "{e}");
+        assert!(!out.exists(), "the failed export left its directory");
+        export(&scene(vec![mesh(0.)]), &out, &BTreeSet::new()).unwrap();
+        // An existing directory is refused and keeps its files.
+        let before = fs::read(out.join("parts.csv")).unwrap();
+        assert!(export(&bad, &out, &BTreeSet::new()).is_err());
+        assert_eq!(fs::read(out.join("parts.csv")).unwrap(), before);
         fs::remove_dir_all(tmp).unwrap();
     }
 
