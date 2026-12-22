@@ -1217,6 +1217,7 @@ jobs:
               --test spec_kp101_captive_snapshot
               --test spec_kp125_feature_lab_endless
               --test spec_kp131_standup_sim
+              --test spec_kp214_session_replay
               --test tilt_tuning
               --test vuk_remove_ball
               --test window_descent
