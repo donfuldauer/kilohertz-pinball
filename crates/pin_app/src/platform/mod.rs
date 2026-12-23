@@ -122,6 +122,7 @@ pub struct PumpOutcome {
     /// A quit was requested.
     pub quit: bool,
     /// Displays changed; re-query with [`DisplayTopologyManager::refresh`].
+    /// The forwarder's menu already offers the new monitor count.
     pub displays_changed: bool,
     /// Kept windows destroyed because their last guard was dropped.
     pub windows_destroyed: u32,
@@ -263,7 +264,9 @@ impl Platform {
     /// One main-thread iteration: waits up to `timeout` for an event, then
     /// drains the queue completely, forwarding every event; then lets the
     /// forwarder's router end timed input (digital nudge) and destroys kept
-    /// windows whose guards were all dropped.
+    /// windows whose guards were all dropped. After a display change the
+    /// forwarder's menu gets the new monitor count (the windows and their
+    /// topology still change at the next start only).
     ///
     /// A zero timeout only drains (used by tests, which never sleep).
     pub fn pump(&mut self, forwarder: &mut EventForwarder, timeout: Duration) -> PumpOutcome {
@@ -279,6 +282,14 @@ impl Platform {
             // `poll_iter` borrow, so `handle` can open gamepads.
             while let Some(ev) = self.event_pump.poll_event() {
                 self.handle(forwarder, &ev, &mut out);
+            }
+        }
+        if out.displays_changed
+            && let Some(menu) = forwarder.menu_mut()
+        {
+            match self.video.displays() {
+                Ok(d) => menu.set_display_count(u32::try_from(d.len()).unwrap_or(u32::MAX)),
+                Err(e) => eprintln!("pin_app: displays changed but cannot be listed: {e}"),
             }
         }
         // SAFETY: SDL_GetTicksNS has no preconditions and is thread-safe.

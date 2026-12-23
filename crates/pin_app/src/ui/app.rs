@@ -489,7 +489,10 @@ impl MenuController {
     /// First window on a fresh desktop install. At landscape aspect the
     /// physical backbox shrinks the playable area, so show the score and
     /// translite in the right gutter beside the full-height player view.
-    /// Leave every saved configuration (including explicit Standard)
+    /// The choice is marked with [`AppConfig::auto_layout`], so a later
+    /// start plans the same viewports again while the saved PiP placements
+    /// are still the automatic ones for this display.
+    /// Leave every other saved configuration (including explicit Standard)
     /// untouched. The initial choice alone causes no file write.
     #[must_use]
     pub fn first_playfield_plan(
@@ -497,7 +500,8 @@ impl MenuController {
         displays: &[pin_render::topology::DisplayInfo],
     ) -> Option<pin_render::topology::TopologyPlan> {
         use pin_render::topology::{SurfaceRole, plan_topology};
-        if !matches!(self.path.try_exists(), Ok(false))
+        let fresh = matches!(self.path.try_exists(), Ok(false));
+        if !(fresh || self.config().auto_layout)
             || self.config().display_mode != super::DisplayMode::Single
         {
             return None;
@@ -522,10 +526,18 @@ impl MenuController {
         if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
             return None;
         }
-        c.camera_preset = super::CameraPreset::ClosePlayfield;
-        c.show_pip = true;
+        let saved_pips = (c.backglass_pip, c.score_pip);
+        let d = AppConfig::default();
+        (c.backglass_pip, c.score_pip) = (d.backglass_pip, d.score_pip);
         c.score_pip.width_fraction = width / w;
         c.backglass_pip.width_fraction = width / w;
+        if fresh {
+            c.camera_preset = super::CameraPreset::ClosePlayfield;
+            c.show_pip = true;
+            c.auto_layout = true;
+        } else if saved_pips != (c.backglass_pip, c.score_pip) {
+            return None;
+        }
         let mut plan = plan_topology(displays, &c.topology_mode()).ok()?;
         for (role, r) in &mut plan.windows[0].viewports {
             match role {
@@ -535,8 +547,10 @@ impl MenuController {
             }
             r.x -= pad;
         }
-        self.menu.set_config(c);
-        self.saved = self.config().clone();
+        if fresh {
+            self.menu.set_config(c);
+            self.saved = self.config().clone();
+        }
         Some(plan)
     }
 
@@ -1146,6 +1160,63 @@ mod tests {
             let before = menu.config().clone();
             assert!(menu.first_playfield_plan(&[display(1920, 1080)]).is_none());
             assert_eq!(*menu.config(), before);
+        }
+    }
+
+    #[test]
+    fn automatic_layout_is_kept_at_the_next_start_until_a_pip_changes() {
+        use crate::ui::SettingChange;
+        use pin_render::topology::{DisplayInfo, Rect};
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let path = dir("automatic_layout").join("config.toml");
+            let displays = [DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, w, h),
+                refresh_hz: 60.,
+                content_scale: 1.,
+            }];
+            let mut first = MenuController::load(&path).0;
+            let plan = first.first_playfield_plan(&displays).unwrap();
+            assert!(!path.exists());
+            // An unrelated setting writes the file.
+            first.toggle(1, &mut |_| {});
+            first.apply(
+                MenuInput::Set(SettingChange::Wireframe(true)),
+                2,
+                &mut |_| {},
+            );
+            assert_eq!(first.saves(), 1);
+
+            let (mut second, warnings) = MenuController::load(&path);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let before = second.config().clone();
+            assert_eq!(second.first_playfield_plan(&displays), Some(plan));
+            assert_eq!(*second.config(), before);
+
+            // The player's own PiP choice is an explicit layout.
+            second.toggle(3, &mut |_| {});
+            second.apply(
+                MenuInput::Set(SettingChange::ScorePipWidth(0.1)),
+                4,
+                &mut |_| {},
+            );
+            assert_eq!(second.saves(), 1);
+            let mut third = MenuController::load(&path).0;
+            assert_eq!(third.first_playfield_plan(&displays), None);
+
+            // So is a written layout that happens to have the automatic size.
+            let (bg, score) = (before.backglass_pip, before.score_pip);
+            std::fs::write(
+                &path,
+                format!(
+                    "[backglass_pip]\nwidth_fraction = {}\n[score_pip]\nwidth_fraction = {}\n",
+                    bg.width_fraction, score.width_fraction
+                ),
+            )
+            .unwrap();
+            let mut written = MenuController::load(&path).0;
+            assert_eq!(written.config().backglass_pip, bg);
+            assert_eq!(written.first_playfield_plan(&displays), None);
         }
     }
 

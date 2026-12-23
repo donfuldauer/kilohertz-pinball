@@ -135,6 +135,12 @@ pub struct AppConfig {
     /// its own default.
     #[serde(deserialize_with = "de_score_pip")]
     pub score_pip: PipConfig,
+    /// The app chose the PiP placement itself at the first start
+    /// (`MenuController::first_playfield_plan`): the next starts keep that
+    /// layout's margins while both placements are still the chosen ones.
+    /// Left out of the file when `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_layout: bool,
     /// Playfield camera preset (global).
     pub camera_preset: CameraPreset,
     /// Custom camera distance (m).
@@ -241,6 +247,7 @@ impl Default for AppConfig {
                 corner: PipCorner::BottomRight,
                 width_fraction: 0.25,
             },
+            auto_layout: false,
             camera_preset: CameraPreset::Standard,
             camera_distance_m: crate::orchestrator::CustomCameraParams::default().distance_m,
             camera_height_m: crate::orchestrator::CustomCameraParams::default().height_m,
@@ -282,6 +289,7 @@ const TOP_KEYS: &[&str] = &[
     "show_pip",
     "backglass_pip",
     "score_pip",
+    "auto_layout",
     "camera_preset",
     "camera_distance_m",
     "camera_height_m",

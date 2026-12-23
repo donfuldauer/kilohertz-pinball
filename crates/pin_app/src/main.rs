@@ -1087,7 +1087,8 @@ struct EngineOptions {
     /// multi-monitor cabinet mode, whose displays have their own windows.
     backbox_displays: bool,
     shadows: bool,
-    /// Only the automatically fitted landscape gutter may change per table.
+    /// Only the automatically fitted landscape gutter (chosen at the first
+    /// start and kept by later ones) may change per table.
     fresh_gutter: bool,
 }
 
