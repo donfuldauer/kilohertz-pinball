@@ -265,6 +265,10 @@ class LayoutTest(PackageCase):
                          "--bundle-dir", self.bundles)
         self.assertEqual(p.returncode, 2, p.stderr)
 
+    def test_version_with_trailing_newline_is_usage_error(self):
+        p = self.run_pkg("--target", LINUX, "--out", self.out, "--list", "--version", "1.2.3\n")
+        self.assertEqual(p.returncode, 2, p.stdout)
+
     def test_rerun_replaces_package_dir(self):
         self.package(LINUX)
         stray = self.pkgdir(LINUX) / "stray.txt"
@@ -363,6 +367,28 @@ class BundleTest(PackageCase):
         (self.bundles / "greybox" / ".DS_Store").write_bytes(b"junk")
         self.package(LINUX)
         self.assertNotIn(".DS_Store", self.bundle_names()["greybox"])
+
+    def test_unreadable_folder_fails(self):
+        """A folder that cannot be listed is an error, never a bundle without its files."""
+        folder = self.bundles / "greybox"
+        real = os.scandir
+
+        def scandir(path):
+            # Injected, since root may list a folder whatever its mode.
+            if Path(path) == folder / "display":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with mock.patch.object(os, "scandir", scandir):
+            with self.assertRaisesRegex(pkgmod.PackagingError, "display"):
+                pkgmod.bundle_entries("greybox", folder)
+
+    def test_windows_junk_is_skipped_in_any_case(self):
+        """The same rule as the loader: Windows names in any ASCII case, the others exactly."""
+        for name in ("Thumbs.db", "THUMBS.DB", "Desktop.ini", "display/desktop.INI", "__MACOSX/a"):
+            self.assertTrue(pkgmod.is_os_junk(name), name)
+        for name in (".ds_store", "__macosx/a", "thumbs.db.png", "des\u212atop.ini"):
+            self.assertFalse(pkgmod.is_os_junk(name), name)
 
     def test_bundles_are_byte_identical_across_runs(self):
         out2 = self.tmp / "out2"
@@ -726,6 +752,11 @@ class CheckTest(PackageCase):
                 (self.out / "PACKAGE_MANIFEST.json").write_text(pristine)
                 self.edit_manifest(fn)
                 self.assertNotIn("CHECK OK", self.check(LINUX, 1).stdout)
+
+    def test_manifest_digest_with_trailing_newline(self):
+        self.package(LINUX)
+        self.edit_manifest(lambda d: d["files"][0].__setitem__("sha256", d["files"][0]["sha256"] + "\n"))
+        self.assertIn("not 64 lowercase hex digits", self.check(LINUX, 1).stderr)
 
     def test_layout_missing_and_unexpected_paths(self):
         """KP-060: a required path missing or an unplanned path present -> exit 1."""

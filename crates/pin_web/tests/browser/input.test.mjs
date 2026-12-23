@@ -189,3 +189,80 @@ test('a refused source stays down until it is released',()=>{
   edge('gamepad0:launch','launch',true,4);
   assert.deepEqual(out,[['launch',true],['launch',true]]);
 });
+
+// Polls inputs() against one stub gamepad.
+function gamepad(t,{mapping='standard',saved={}}={}) {
+  const pad={connected:true,index:0,mapping,buttons:Array.from({length:17},()=>({pressed:false}))};
+  const sent=[],pads=[pad];
+  let open=false,toggles=0;
+  const old=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{value:{getGamepads:()=>pads},configurable:true});
+  globalThis.window={addEventListener(){}};
+  globalThis.document={getElementById:()=>({addEventListener(){}}),querySelector:()=>null};
+  t.after(()=>{
+    if(old)Object.defineProperty(globalThis,'navigator',old);else delete globalThis.navigator;
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  const controls=inputs({config:{profile:0,pad:saved},playing:()=>!open,start(){},ui:()=>false,camera(){},
+    // Like the page, opening the quick menu releases every control.
+    menu(){toggles++;open=!open;if(open)controls.clear(0);},
+    send:(name,down)=>sent.push([name,down])});
+  return {sent,pads,pad,clear:()=>controls.clear(0),toggles:()=>toggles,
+    set(index,pressed){pad.buttons[index].pressed=pressed;},
+    poll(count=1){for(let i=0;i<count;i++)controls.poll(i);}};
+}
+
+test('one press of the pad menu button toggles the quick menu once',t=>{
+  const {set,poll,toggles}=gamepad(t);
+  for(const presses of [1,2]) {
+    set(3,true);
+    poll(5);
+    assert.equal(toggles(),presses);
+    set(3,false);
+    poll();
+  }
+});
+
+test('a pad button held while the controls are cleared waits for its release',t=>{
+  const {sent,set,poll,clear}=gamepad(t);
+  set(4,true);
+  poll(2);
+  clear();
+  poll(3);
+  assert.deepEqual(sent,[['left_flipper',true],['left_flipper',false]]);
+  set(4,false);
+  poll();
+  set(4,true);
+  poll();
+  assert.deepEqual(sent.slice(2),[['left_flipper',true]]);
+});
+
+test('unplugging a pad releases its buttons and a new connection starts fresh',t=>{
+  const {sent,set,poll,pads,pad}=gamepad(t);
+  set(4,true);
+  poll();
+  pads.pop();
+  poll();
+  pads.push(pad);
+  poll();
+  assert.deepEqual(sent,[['left_flipper',true],['left_flipper',false],['left_flipper',true]]);
+});
+
+for(const mapping of ['standard',''])
+  test('a saved pad button replaces the default, mapping '+JSON.stringify(mapping),t=>{
+    const {sent,set,poll}=gamepad(t,{mapping,saved:{launch:2}});
+    set(0,true);
+    poll();
+    assert.deepEqual(sent,[]);
+    set(2,true);
+    poll();
+    assert.deepEqual(sent,[['launch',true]]);
+  });
+
+test('actions without a saved button keep the standard default',t=>{
+  const {sent,set,poll}=gamepad(t,{saved:{launch:2}});
+  set(4,true);
+  poll();
+  assert.deepEqual(sent,[['left_flipper',true]]);
+});

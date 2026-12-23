@@ -136,6 +136,9 @@ export function inputs(options) {
     });
   }
   let connected=new Set();
+  // Buttons physically down at the last poll. clear() releases their controls
+  // but leaves this alone, so a button still held is not read as a new press.
+  const pressed=new Set();
   function poll(now) {
     const seen=new Set();
     const pads=navigator.getGamepads?.() || [];
@@ -143,12 +146,18 @@ export function inputs(options) {
       if (!pad?.connected) continue;
       const prefix='gamepad'+pad.index+':';
       seen.add(prefix);
-      const map=pad.mapping==='standard'?standardPad:config.pad;
+      const map=pad.mapping==='standard'?{...standardPad,...config.pad}:config.pad;
       for (const [name,index] of Object.entries(map)) {
-        edge(prefix+name,name,!!pad.buttons[index]?.pressed,now);
+        const id=prefix+name,down=!!pad.buttons[index]?.pressed;
+        if (down===pressed.has(id)) continue;
+        pressed[down?'add':'delete'](id);
+        edge(id,name,down,now);
       }
     }
-    for (const prefix of connected) if (!seen.has(prefix)) clear(now,prefix);
+    for (const prefix of connected) if (!seen.has(prefix)) {
+      clear(now,prefix);
+      for (const id of pressed) if (id.startsWith(prefix)) pressed.delete(id);
+    }
     connected=seen;
   }
   return {poll,clear};
