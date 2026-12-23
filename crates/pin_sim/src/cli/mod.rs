@@ -13,7 +13,8 @@
 //! [`Simulation::state_hash`](crate::Simulation::state_hash)) on stdout;
 //! diagnostics go to stderr. `S` is decimal or `0x` hex (default
 //! [`DEFAULT_SEED`](crate::DEFAULT_SEED)). Exit code 0 on success, 2 for bad
-//! arguments, 1 for any other failure.
+//! arguments, 1 for any other failure. In every form a flag's value cannot
+//! begin with `--` (that is a missing value); write such a path as `./--name`.
 //!
 //! [`run`] does the work on the calling thread; the binary calls it on a
 //! thread with [`SIM_THREAD_STACK_BYTES`] of stack (enough for a Wasm
@@ -141,6 +142,13 @@ pub enum Command {
     },
 }
 
+/// The value after a flag: the next argument, or `None` when there is none
+/// or it is itself a flag (a path that begins with `--` is given as
+/// `./--name`).
+fn flag_value<'a>(it: &mut core::slice::Iter<'a, String>) -> Option<&'a String> {
+    it.next().filter(|v| !v.starts_with("--"))
+}
+
 fn parse_u64(flag: &str, v: &str) -> Result<u64, CliError> {
     let r = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
         Some(hex) => u64::from_str_radix(hex, 16),
@@ -163,7 +171,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |flag: &str| {
-            it.next()
+            flag_value(&mut it)
                 .cloned()
                 .ok_or_else(|| CliError::Usage(format!("{flag} needs a value")))
         };
@@ -508,7 +516,7 @@ pub fn parse_soak_args(args: &[String]) -> Result<SoakArgs, CliError> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |flag: &str| {
-            it.next()
+            flag_value(&mut it)
                 .cloned()
                 .ok_or_else(|| soak_usage(format!("{flag} needs a value")))
         };
@@ -634,10 +642,11 @@ pub fn soak_summary(report: &SoakReport, out: &Path) -> String {
 ///
 /// # Errors
 /// [`CliError::Usage`] when `--out` lies inside a folder bundle;
-/// [`CliError::Failed`] when a report path is a symbolic link (checked
-/// before the soak starts), the soak cannot run, the reports cannot be
-/// written, or the soak fails (the message is the summary, which names
-/// every finding).
+/// [`CliError::Failed`] when an output folder cannot be one (it, or a folder
+/// above it, is something else) or the path of a report or recording is a
+/// symbolic link or a folder (checked before the soak starts), the soak
+/// cannot run, the reports cannot be written, or the soak fails (the message
+/// is the summary, which names every finding).
 pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
     if record_inside_bundle(&args.bundle, &args.out) {
         return Err(soak_usage(format!(
@@ -656,8 +665,16 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
         )));
     }
     // Refuse before playing, so that a long soak is not lost at the end.
+    check_output_dir(&args.out)?;
     for name in [SOAK_JSON, SOAK_MARKDOWN] {
-        refuse_symlink(&args.out.join(name))?;
+        check_output_file(&args.out.join(name))?;
+    }
+    if let Some(dir) = &args.record_dir {
+        check_output_dir(dir)?;
+        for &g in &args.record_games {
+            check_output_file(&dir.join(record_file_name(g)))?;
+        }
+        check_output_file(&dir.join(RECORDED_GAMES_TSV))?;
     }
     let (report, recordings) = if args.record_games.is_empty() {
         // No recording requested: exactly the plain soak, with none of the
@@ -701,6 +718,43 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
     } else {
         Err(CliError::Failed(summary))
     }
+}
+
+/// Fails when the output folder `dir` neither is a folder nor can be created
+/// because something else is in its place or above it. Creates nothing.
+fn check_output_dir(dir: &Path) -> Result<(), CliError> {
+    let fail = |why: String| {
+        Err(CliError::Failed(format!(
+            "cannot create {}: {why}",
+            dir.display()
+        )))
+    };
+    for p in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => return Ok(()),
+            Ok(_) => return fail(format!("{} is not a folder", p.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(p).is_ok() {
+                    return fail(format!("{} is a dangling symbolic link", p.display()));
+                }
+            }
+            Err(e) => return fail(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// Fails when a file cannot be written at `path` because it is a symbolic
+/// link ([`refuse_symlink`]) or a folder.
+fn check_output_file(path: &Path) -> Result<(), CliError> {
+    refuse_symlink(path)?;
+    if path.is_dir() {
+        return Err(CliError::Failed(format!(
+            "cannot write {}: it is a folder",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Fails when `path` is a symbolic link, so a write there cannot reach a
@@ -753,8 +807,7 @@ pub fn parse_replay_game_args(args: &[String]) -> Result<Option<(PathBuf, PathBu
     while let Some(a) = it.next() {
         match a.as_str() {
             "--replay-game" => {
-                let v = it
-                    .next()
+                let v = flag_value(&mut it)
                     .ok_or_else(|| CliError::Usage("--replay-game needs a value".into()))?;
                 if file.replace(PathBuf::from(v)).is_some() {
                     return Err(CliError::Usage("--replay-game given twice".into()));

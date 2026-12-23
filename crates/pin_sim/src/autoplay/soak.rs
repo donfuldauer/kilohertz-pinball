@@ -11,6 +11,10 @@
 //! tick-time measurement around `sim.advance(1)` and the soak's total wall
 //! time, both reported in the separate [`Timing`] section.
 //!
+//! The bundle is read once, into a [`BundleSnapshot`]: every game and the
+//! table info come from the same bytes, so a bundle edited while the soak
+//! runs changes nothing and the reported table hash holds for every game.
+//!
 //! A game stopped at `max_game_ticks` with a ball still on the table gets an
 //! [`FindingKind::EndlessBall`] finding for that ball
 //! ([`GameMonitor::end_at_cap`]); a ball older than
@@ -42,6 +46,7 @@ use super::report::{
 };
 use super::table::{MODE_PERSIST_PREFIX, TableInfo};
 use crate::cli::SIM_THREAD_STACK_BYTES;
+use crate::load::BundleSnapshot;
 use crate::replay::{GameOpSink, GameRecording, MAX_TICKS};
 use crate::{DEFAULT_SEED, SimConfig, SimError, Simulation};
 
@@ -283,7 +288,7 @@ fn completed_at_limit(
 /// Plays game `game` of the soak, reporting the bot's operations to `sink`
 /// (`()` for none).
 fn play_game<S: GameOpSink>(
-    bundle: &Path,
+    bundle: &BundleSnapshot,
     info: &TableInfo,
     cfg: &SoakConfig,
     game: u32,
@@ -291,7 +296,7 @@ fn play_game<S: GameOpSink>(
     sink: &mut S,
 ) -> Result<GameResult, SimError> {
     let seed = game_seed(cfg.seed, game);
-    let mut sim = Simulation::load(bundle, SimConfig { seed, ..cfg.sim })?;
+    let mut sim = Simulation::load_snapshot(bundle, SimConfig { seed, ..cfg.sim })?;
     let mut bot = Bot::new(bot_seed(seed), cfg.skill)
         .with_table(info)
         .with_config(cfg.bot);
@@ -387,7 +392,7 @@ fn play_game<S: GameOpSink>(
 /// Plays game `game`, recording its bot operations when `record` (sorted
 /// ascending) selects it.
 fn play_selected(
-    bundle: &Path,
+    bundle: &BundleSnapshot,
     info: &TableInfo,
     cfg: &SoakConfig,
     game: u32,
@@ -419,7 +424,8 @@ pub fn play_soak_game(
     cfg: &SoakConfig,
     game: u32,
 ) -> Result<(GameSummary, GameOutcome), SimError> {
-    let info = TableInfo::load(bundle)?;
+    let bundle = &BundleSnapshot::capture(bundle)?;
+    let info = TableInfo::from_vfs(bundle.vfs())?;
     let cfg = SoakConfig {
         measure_timing: false,
         ..*cfg
@@ -543,7 +549,8 @@ fn soak(
     record: &[u32],
 ) -> Result<(SoakReport, Vec<(u32, GameRecording)>), SimError> {
     let wall = Instant::now();
-    let info = TableInfo::load(bundle)?;
+    let bundle = &BundleSnapshot::capture(bundle)?;
+    let info = TableInfo::from_vfs(bundle.vfs())?;
     let games = cfg.games;
     let threads = cfg.threads.max(1).min(games.max(1) as usize);
     let next = AtomicU32::new(0);

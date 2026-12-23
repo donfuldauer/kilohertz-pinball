@@ -1053,3 +1053,46 @@ fn mismatches_and_tick_limits_have_no_side_effects() {
         assert_eq!(sim.state_hash(), before);
     });
 }
+
+/// Every game of a soak plays the table the report names, also while the
+/// bundle is being edited.
+#[cfg(unix)]
+#[test]
+fn a_bundle_edited_during_a_soak_does_not_change_its_games() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = Scratch::new("edited_during_soak");
+    let bundle = root.join("bundle");
+    copy_dir(&fixture("clean"), &bundle);
+    let table = bundle.join("table.toml");
+    let text = std::fs::read_to_string(&table).unwrap();
+    let games = 100;
+    let cfg = SoakConfig {
+        max_game_ticks: 20,
+        measure_timing: false,
+        ..cfg(games, 1, 20)
+    };
+    let all: Vec<u32> = (0..games).collect();
+    let done = AtomicBool::new(false);
+    let soak = std::thread::scope(|s| {
+        s.spawn(|| {
+            // An author saving the file again and again (atomic replace).
+            let tmp = root.join("table.tmp");
+            let mut i = 0u32;
+            while !done.load(Ordering::Relaxed) {
+                std::fs::write(&tmp, format!("{text}\n# edit {i}\n")).unwrap();
+                std::fs::rename(&tmp, &table).unwrap();
+                i += 1;
+            }
+        });
+        let r = run_soak_recording(&bundle, &cfg, &all);
+        done.store(true, Ordering::Relaxed);
+        r
+    })
+    .unwrap();
+    let other = soak
+        .recordings
+        .iter()
+        .filter(|(_, g)| g.table_hash != soak.report.table_hash)
+        .count();
+    assert_eq!(other, 0, "games on a table other than the reported one");
+}

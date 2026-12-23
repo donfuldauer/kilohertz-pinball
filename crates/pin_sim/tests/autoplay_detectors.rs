@@ -480,3 +480,48 @@ fn a_shot_on_a_single_ball_still_counts() {
     let out = mon.finish(&sim);
     assert_eq!(out.shot_counts[i], 1, "{:?}", out.shot_counts);
 }
+
+/// Every bot presses `start` once, also with a ball already on the table;
+/// only a ball that appears after that press ends the retries.
+#[test]
+fn a_ball_before_the_first_start_press_does_not_block_starting() {
+    let p = [0.300, 0.500, BALL_Z];
+    // The rules serve a ball on `start`: one press is enough.
+    let (mut sim, _) = load("clean");
+    let early = sim.spawn_ball("standard_steel", p, [0.0; 3]).unwrap();
+    let mut bot = Bot::new(5, SkillLevel::Standard);
+    for _ in 0..5_000 {
+        sim.set_ball_state(early, &at_rest(p));
+        bot.tick(&mut sim);
+        sim.advance(1);
+        if bot.stats().starts > 0 && sim.balls_in_play() > 1 {
+            break;
+        }
+    }
+    assert!(sim.balls_in_play() > 1, "start served a ball");
+    for _ in 0..5_000 {
+        sim.set_ball_state(early, &at_rest(p));
+        bot.tick(&mut sim);
+        sim.advance(1);
+    }
+    assert_eq!(bot.stats().starts, 1);
+    // Every served ball is removed before the bot sees it: the bot retries.
+    let (mut sim, _) = load("clean");
+    let early = sim.spawn_ball("standard_steel", p, [0.0; 3]).unwrap();
+    let mut bot = Bot::new(5, SkillLevel::Standard);
+    for _ in 0..12_000 {
+        sim.set_ball_state(early, &at_rest(p));
+        bot.tick(&mut sim);
+        sim.advance(1);
+        for h in sim.ball_handles() {
+            if h != early {
+                sim.remove_ball(h);
+            }
+        }
+    }
+    assert_eq!(sim.balls_in_play(), 1, "only the early ball is left");
+    assert_eq!(
+        bot.stats().starts,
+        u64::from(BotConfig::default().max_starts)
+    );
+}
