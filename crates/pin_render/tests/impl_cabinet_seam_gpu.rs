@@ -244,3 +244,36 @@ fn impl_cabinet_blit_shader_validates() {
     .validate(&module)
     .unwrap();
 }
+
+#[test]
+fn impl_cabinet_blit_has_source_after_binding_and_rebinding() {
+    use pin_render::gpu::wgpu;
+
+    let Some(ctx) = ctx("impl_cabinet_blit_has_source_after_binding_and_rebinding") else {
+        return;
+    };
+    let device = ctx.device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut blit = TransformBlit::new(device, format);
+    assert!(!blit.has_source(), "a fresh blit has no source");
+
+    for width in [1, 2] {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cabinet blit source"),
+            size: wgpu::Extent3d {
+                width,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        blit.set_source(device, &view);
+        assert!(blit.has_source(), "missing source after binding {width}x1");
+    }
+}
