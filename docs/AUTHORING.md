@@ -1202,6 +1202,9 @@ per millimetre of Y. Choose a front height from −200 to −30 mm. Keep the rea
 height at or above −200 mm and allow at least 20 mm for backing below the floor
 inside the cabinet. For the ball to roll toward the rear, use a slope more
 negative than `-tan(pitch)`. At 6.5° this requires a value below about −0.114.
+When the source folder has a `cabinet.toml`, the generator uses the pitch and
+depth its legs and mount give, as the simulation does, instead of
+`meta.pitch_deg` and the −200 mm limit at the rear.
 
 Place lower hardware using `z + slope_y * (y - min_y)`. At Y = 700 mm, the
 example gives −117.1 mm. For a bat there, set `collision_layer = 1`, put its
