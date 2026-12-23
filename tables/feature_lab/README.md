@@ -219,7 +219,8 @@ time in ms, 0 until measured), `last_bonus`, `player_id` and `replays`.
   the time, so no ball re-enters the lane from the top.
 * A ball ends when the last ball in play has drained through a trough
   switch (centre, outlane or XL). The first outlane loss within 5 s of
-  launch saves the ball. Two full orbits earn one extra ball per game.
+  launch saves the ball; it is served again once the last ball in play has
+  drained, wherever and whenever that one drains. Two full orbits earn one extra ball per game.
 * Each scoring award banks 10 bonus points per whole 100. After the final
   drain the score's tens digit is matched against the clock's last digit.
   A match increments `replays`. A record enables ACTION to set a two-digit
