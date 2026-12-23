@@ -148,7 +148,6 @@ use pin_render::gpu::{
     create_surface,
 };
 use pin_render::topology::WindowEvent;
-use pin_render::topology::{DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, TopologyMode};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -622,9 +621,9 @@ fn unanswered_selection(menu: &MenuController) -> Option<&Path> {
 /// directory entry on a case-insensitive volume), which the start-up
 /// comparison ([`config_alias`]) cannot know. Then the trace is not
 /// published either: `--latency-trace: <dest> is the configuration file:
-/// the trace was not published`. The configuration's recovery copy
-/// ([`AppConfig::recovery_path`], which a malformed configuration's load
-/// makes) is compared the same way (gate 163 round 14, review comment
+/// the trace was not published`. The configuration's recovery copies
+/// ([`AppConfig::recovery_paths`], which a malformed configuration's load
+/// makes) are compared the same way (gate 163 round 14, review comment
 /// 4713880930): `... is the configuration recovery copy: the trace was not
 /// published`.
 ///
@@ -680,24 +679,24 @@ fn finish_trace(
 /// gives `--latency-trace: <dest> is the configuration file`; distinct
 /// files, or either path missing (or unreadable), give `None`.
 ///
-/// The configuration's recovery copy ([`AppConfig::recovery_path`]) is
+/// The configuration's recovery copies ([`AppConfig::recovery_paths`]) are
 /// compared the same way (gate 163 round 14, review comment 4713880930):
 /// the same file gives `--latency-trace: <dest> is the configuration
 /// recovery copy`.
 fn config_identity_alias(dest: &Path, config: &Path) -> Option<String> {
     let dm = std::fs::metadata(dest).ok()?;
-    let backup = AppConfig::recovery_path(config);
-    [
-        (Some(config), "the configuration file"),
-        (backup.as_deref(), "the configuration recovery copy"),
-    ]
-    .into_iter()
-    .find_map(|(p, what)| {
-        let p = p?;
-        let pm = std::fs::metadata(p).ok()?;
-        same_file(&dm, dest, &pm, p)
-            .then(|| format!("--latency-trace: {} is {what}", dest.display()))
-    })
+    let backups = AppConfig::recovery_paths(config);
+    std::iter::once((config, "the configuration file"))
+        .chain(
+            backups
+                .iter()
+                .map(|b| (b.as_path(), "the configuration recovery copy")),
+        )
+        .find_map(|(p, what)| {
+            let pm = std::fs::metadata(p).ok()?;
+            same_file(&dm, dest, &pm, p)
+                .then(|| format!("--latency-trace: {} is {what}", dest.display()))
+        })
 }
 
 /// The `config.toml` path of this run: the `--config <file>`
@@ -806,8 +805,8 @@ fn same_entry_ignoring_case(a: &Path, b: &Path) -> bool {
 /// save is protected too), or `config` is one of the trace's sibling
 /// temp-file names (`.kp-trace.<pid>.<n>.part` beside `dest`, which the
 /// commit would move away). The text is `--latency-trace: <dest> is the
-/// configuration file`. A `dest` that is the configuration's recovery copy
-/// ([`AppConfig::recovery_path`], the same [`is_config_path`] test; gate
+/// configuration file`. A `dest` that is a recovery copy of the configuration
+/// ([`AppConfig::recovery_paths`], the same [`is_config_path`] test; gate
 /// 163 round 14, review comment 4713880930) gives `--latency-trace: <dest>
 /// is the configuration recovery copy`. `None` for a separate destination.
 fn config_alias(
@@ -824,9 +823,12 @@ fn config_alias(
     if is_config_path(dest, dest_meta, config) {
         return refuse();
     }
-    // The recovery copy a malformed configuration's load makes (gate 163
+    // The recovery copies a malformed configuration's load makes (gate 163
     // round 14, review comment 4713880930).
-    if AppConfig::recovery_path(config).is_some_and(|b| is_config_path(dest, dest_meta, &b)) {
+    if AppConfig::recovery_paths(config)
+        .iter()
+        .any(|b| is_config_path(dest, dest_meta, b))
+    {
         return Some(format!(
             "--latency-trace: {} is the configuration recovery copy",
             dest.display()
@@ -1092,7 +1094,8 @@ struct EngineOptions {
     /// multi-monitor cabinet mode, whose displays have their own windows.
     backbox_displays: bool,
     shadows: bool,
-    /// Only the automatically fitted landscape gutter may change per table.
+    /// Only the automatically fitted landscape gutter (chosen at the first
+    /// start and kept by later ones) may change per table.
     fresh_gutter: bool,
 }
 
@@ -1231,10 +1234,12 @@ fn engine_config(
         .map_or_else(FlipperBindings::new, |t| t.bindings);
     let mut cfg = match table {
         Some(t) => {
+            let telemetry_hold = t.sim.telemetry().map(TelemetryFeed::hold);
             // The ProfiledSim's clock is the sim loop's: SDL's event
             // timestamp clock, which the input latencies are measured on.
             let (mut cfg, reader) =
                 ThreadsConfig::with_profiled_sim(t.sim, input, sdl_now_ns, Profiler::new());
+            cfg.telemetry_hold = telemetry_hold;
             render.present_profiler = cfg.render.present_profiler.take();
             render.hud = o.profiler_hud.then(|| reader.clone());
             profiler = Some(reader);
@@ -1388,8 +1393,9 @@ impl Cabinet {
     }
 
     /// Starts the DOF bridge for `app` when `[dof] enabled`, the table has
-    /// `[dof]`, telemetry runs, the OS is supported and the bridge is
-    /// installed; otherwise one line says why not. Errors never fail the run.
+    /// `[dof]`, telemetry runs and goes to a loopback address, the OS is
+    /// supported and the bridge is installed; otherwise one line says why
+    /// not. Errors never fail the run.
     fn start_dof(&mut self, app: &LoadedApp) {
         if !self.dof_enabled || app.manifest.dof.is_none() {
             return;
@@ -1404,6 +1410,13 @@ impl Cabinet {
         }
         let Some(cfg) = DofLaunchConfig::for_app(addr.port()) else {
             eprintln!("pin_app: dof: not started: {BRIDGE_EXE_NAME} not found next to the engine");
+            return;
+        };
+        let Some(cfg) = cfg.listening_on(addr.ip()) else {
+            eprintln!(
+                "pin_app: dof: not started: the bridge listens on loopback only, and telemetry \
+                 goes to {addr}"
+            );
             return;
         };
         match DofBridge::start_for_table(&app.manifest, &cfg) {
@@ -1707,6 +1720,13 @@ fn submit_scan(worker: &IoWorker, dir: &Path) {
     }
 }
 
+/// Whether the main loop ends the run now: a `quit` event, a window close,
+/// or an engine thread that died (without it the run could only go on
+/// broken; the shutdown's join reports the panic as the run's failure).
+fn run_ended(quit: bool, running: &Threads) -> bool {
+    quit || running.close_requested() || running.thread_exited()
+}
+
 fn run_app(args: &[String]) -> Result<(), String> {
     reject_table_equals(args)?;
     // config.toml first: its settings shape the windows.
@@ -1774,14 +1794,10 @@ fn run_app(args: &[String]) -> Result<(), String> {
     applied = menu.config().clone();
     options.fresh_gutter = first_plan.is_some();
     let plan = first_plan
-        .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
+        .map_or_else(|| manager.plan_or_fit(&applied.topology_mode()), Ok)
         .or_else(|e| {
             eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
-            manager.plan(&TopologyMode::SingleMonitor {
-                display: manager.displays().first().map_or(0, |d| d.index),
-                backglass: DEFAULT_BACKGLASS_PIP,
-                score: DEFAULT_SCORE_PIP,
-            })
+            manager.plan_one_window()
         })
         .map_err(|e| e.to_string())?;
     menu.set_display_count(u32::try_from(manager.displays().len()).unwrap_or(u32::MAX));
@@ -1923,7 +1939,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                 input_drops.total()
             );
         }
-        if outcome.quit || running.close_requested() {
+        if run_ended(outcome.quit, running) {
             break;
         }
         if let Some((dir, worker)) = &browser {
@@ -3522,6 +3538,56 @@ mod tests {
         assert!(run(&[]).is_none());
     }
 
+    /// The main loop ends the run when an engine thread died, whichever it
+    /// is, and the shutdown then fails the run naming it; a quit ends it
+    /// too, and nothing else does.
+    #[test]
+    fn a_dead_engine_thread_ends_the_run() {
+        use super::run_ended;
+        use pin_app::orchestrator::{AudioSink, ThreadsConfig, spawn_threads};
+        use pin_core::{FrameStateSnapshot, InputEvent, SimStep};
+        use std::time::{Duration, Instant};
+        struct Dies;
+        impl SimStep for Dies {
+            fn step_1ms(&mut self, _: u64, _: &[InputEvent], _: &mut FrameStateSnapshot) {
+                panic!("sim failure (expected by the test)");
+            }
+        }
+        impl AudioSink for Dies {
+            fn name(&self) -> &'static str {
+                "dies"
+            }
+            fn write(&mut self, _: &[f32], _: usize) {
+                panic!("audio failure (expected by the test)");
+            }
+        }
+        let config = || {
+            let (_, input_rx) = pin_core::spsc::channel(8);
+            ThreadsConfig::idle(input_rx)
+        };
+        let mut dead_sim = config();
+        dead_sim.sim = Box::new(Dies);
+        let mut dead_audio = config();
+        dead_audio.audio.sink = Some(Box::new(Dies));
+        for (name, cfg) in [("sim", dead_sim), ("audio", dead_audio)] {
+            let threads = spawn_threads(cfg).unwrap();
+            let t0 = Instant::now();
+            while !run_ended(false, &threads) {
+                assert!(
+                    t0.elapsed() < Duration::from_secs(60),
+                    "the run goes on without its {name} thread"
+                );
+                std::thread::yield_now();
+            }
+            let error = threads.shutdown_with_audio().unwrap_err();
+            assert_eq!(error, format!("thread(s) panicked: {name}"));
+        }
+        let threads = spawn_threads(config()).unwrap();
+        assert!(!run_ended(false, &threads));
+        assert!(run_ended(true, &threads));
+        threads.shutdown().unwrap();
+    }
+
     /// One engine's trace collector with `frames` presented frames (snapshot
     /// tick 0, present times from `base_ns`).
     fn engine_trace(frames: u64, base_ns: u64) -> pin_app::orchestrator::trace::TraceCollector {
@@ -4207,6 +4273,35 @@ mod tests {
         assert_eq!(std::fs::read(&other).unwrap(), b"csv,trace\n");
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "wireframe = [\n");
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "wireframe = [\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second recovery name, and the recovery names next to the file a
+    /// symlinked configuration points to, are refused like `<config>.bak`.
+    #[test]
+    fn every_config_recovery_copy_is_refused_as_the_trace_destination() {
+        let dir = fresh_dir("recovery_names");
+        let cfg = dir.join("session.toml");
+        let refused = |config: &std::path::Path, trace: &std::path::Path| {
+            let (c, t) = (config.to_str().unwrap(), trace.to_str().unwrap());
+            assert_eq!(
+                open_latency_trace(&args(&["--config", c, "--latency-trace", t]))
+                    .expect_err("refused"),
+                format!("--latency-trace: {t} is the configuration recovery copy")
+            );
+        };
+        let bak2 = dir.join("session.toml.bak2");
+        refused(&cfg, &bak2);
+        std::fs::write(&bak2, "mine = [").unwrap();
+        refused(&cfg, &bak2);
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.toml");
+            std::os::unix::fs::symlink("session.toml", &link).unwrap();
+            for name in ["link.toml.bak2", "session.toml.bak", "session.toml.bak2"] {
+                refused(&link, &dir.join(name));
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

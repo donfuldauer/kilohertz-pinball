@@ -98,9 +98,10 @@ pub fn render_music(meta: &TableMeta, sample_rate: u32) -> Option<Vec<f32>> {
 }
 
 /// Encodes mono samples as a 16-bit PCM WAV (values clamped to ±1, rounded
-/// half away from zero). `None` for a sample rate of 0.
+/// half away from zero). `None` for a sample rate of 0, or one whose byte rate
+/// (2 bytes per sample) does not fit the header's `u32` field.
 pub fn encode_wav(samples: &[f32], sample_rate: u32) -> Option<Vec<u8>> {
-    if sample_rate == 0 {
+    if sample_rate == 0 || sample_rate.checked_mul(2).is_none() {
         return None;
     }
     let spec = hound::WavSpec {
@@ -209,5 +210,14 @@ mod tests {
         let got: Vec<i16> = r.samples::<i16>().map(Result::unwrap).collect();
         assert_eq!(got, [0, 16384, -16384, 32767, -32767]);
         assert!(encode_wav(&samples, 0).is_none());
+    }
+
+    /// The header's byte rate (2 bytes per sample) is a `u32`: a rate that
+    /// overflows it is refused, and the largest one that fits is encoded.
+    #[test]
+    fn wav_refuses_a_rate_whose_byte_rate_overflows() {
+        assert!(encode_wav(&[0.0], u32::MAX).is_none());
+        assert!(encode_wav(&[0.0], u32::MAX / 2 + 1).is_none());
+        assert!(encode_wav(&[0.0], u32::MAX / 2).is_some());
     }
 }

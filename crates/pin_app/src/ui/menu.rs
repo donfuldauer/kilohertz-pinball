@@ -41,6 +41,7 @@ use super::live::InputMonitor;
 use super::panels;
 use super::scan::TableEntry;
 use crate::orchestrator::CustomCameraParams as Custom;
+use crate::orchestrator::pause::SimInputs;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
 use pin_render::post::{AaCapabilities, RenderQuality};
@@ -1005,6 +1006,9 @@ pub struct MenuState {
     /// Axes forwarded to the sim with a non-neutral value (bit = position in
     /// `CabinetAxis::ALL`).
     sim_axes: u8,
+    /// Buttons whose latest press the open menu consumed and that were not
+    /// released since (bit = `CabinetInput::index`).
+    menu_buttons: u8,
     /// Id of the latest accepted load request (0 = none yet).
     load_id: u64,
     /// `meta.id` of the table being played (the per-table camera row).
@@ -1060,6 +1064,7 @@ impl MenuState {
             monitor: InputMonitor::new(),
             sim_buttons: 0,
             sim_axes: 0,
+            menu_buttons: 0,
             load_id: 0,
             current_table: None,
             pacing_note: None,
@@ -1334,11 +1339,16 @@ impl MenuState {
     /// nothing) and must not reach the simulation; while closed it goes to
     /// the simulation untouched, and the menu remembers what the sim holds so
     /// that opening the menu releases it ([`UiCommand::ReleaseToSim`]).
-    /// A button still held when the menu closes reaches the sim on its next
-    /// press.
+    /// A button pressed while the menu was open and still held when it
+    /// closes reaches the sim on its next press.
     pub fn route_cabinet(&mut self, input: CabinetInput, pressed: bool) -> InputRoute {
+        let bit = 1u8 << input.index();
+        if self.open && pressed {
+            self.menu_buttons |= bit;
+        } else {
+            self.menu_buttons &= !bit;
+        }
         if !self.open {
-            let bit = 1u8 << input.index();
             if pressed {
                 self.sim_buttons |= bit;
             } else {
@@ -1350,6 +1360,31 @@ impl MenuState {
             self.apply(m);
         }
         InputRoute::Menu
+    }
+
+    /// The held buttons whose press the menu consumed (bit =
+    /// `CabinetInput::index`): the simulation must not get those presses.
+    pub(crate) fn menu_buttons(&self) -> u8 {
+        self.menu_buttons
+    }
+
+    /// Restores [`menu_buttons`](Self::menu_buttons) after synthetic resume
+    /// events, which are not physical releases, went through
+    /// [`route_cabinet`](Self::route_cabinet).
+    pub(crate) fn set_menu_buttons(&mut self, buttons: u8) {
+        self.menu_buttons = buttons;
+    }
+
+    /// Records that the simulation holds what `given` says, so that opening
+    /// the menu releases it: a menu opened and closed while the game was
+    /// held forgot it, although its releases never reached the simulation.
+    pub(crate) fn note_sim_holds(&mut self, given: &SimInputs) {
+        self.sim_buttons |= given.buttons;
+        for (k, value) in given.axes.iter().enumerate() {
+            if *value != 0.0 {
+                self.sim_axes |= 1 << k;
+            }
+        }
     }
 
     /// Whether analog cabinet input (plunger, nudge, flipper axes) goes to

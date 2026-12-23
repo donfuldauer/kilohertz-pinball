@@ -147,11 +147,13 @@ impl Tracks {
     }
 
     fn release(&mut self, i: usize, frames: u64) {
-        self.tails[i] = self.voices[i].take().filter(|_| frames != 0).map(|mut v| {
-            v.release = frames;
-            v.remaining = frames;
-            v
-        });
+        // An emptied lane has nothing to release: its older fade-out finishes.
+        let Some(mut v) = self.voices[i].take() else {
+            return;
+        };
+        v.release = frames;
+        v.remaining = frames;
+        self.tails[i] = (frames != 0).then_some(v);
     }
 
     pub(super) fn render(
@@ -195,6 +197,10 @@ impl Mixer {
                 return false;
             }
             self.tracks.release(i, fade);
+            if fade == 0 {
+                // A stop without a fade also silences a fade-out in progress.
+                self.tracks.tails[i] = None;
+            }
             return true;
         }
         let replaceable = |v: Voice| cmd.interrupt && cmd.priority >= v.cmd.priority;

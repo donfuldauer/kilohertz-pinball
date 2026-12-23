@@ -228,7 +228,8 @@ pub struct ForceContext<'a> {
     /// Duration of the current step (tick), seconds.
     pub tick_dt: f32,
     /// Start of this sub-step, seconds since the start of the tick
-    /// (`substep · h`, `h = tick_dt / substeps`).
+    /// (`substep · h`, `h = tick_dt / substeps`, unless the ball's grid was
+    /// refined within the tick).
     pub tick_time: f32,
     /// Absolute simulated time of the start of this sub-step, seconds: the
     /// sum of the `dt` of every completed step plus `tick_time`.
@@ -236,7 +237,11 @@ pub struct ForceContext<'a> {
     /// Index of this sub-step of the ball within the tick.
     pub substep: u32,
     /// Number of sub-steps of the ball this tick (`h = tick_dt / substeps`
-    /// is the `dt` passed to the force call).
+    /// is the `dt` passed to the force call). When something strikes the ball
+    /// or a body near it, the rest of the tick may be divided more finely:
+    /// `substep` and `substeps` then count the new sub-steps, and the force
+    /// calls of the tick still have durations that add up to `tick_dt` (time
+    /// already integrated before the refinement is left out).
     pub substeps: u32,
     /// The gravity the solver applied this sub-step, m/s²: the `g` of the
     /// `g·h` it added to the ball's velocity just before calling the hooks
@@ -250,7 +255,10 @@ pub struct ForceContext<'a> {
 /// A hook implements [`force`](Self::force) (the 2.2 signature) or
 /// [`force_in`](Self::force_in) (with the [`ForceContext`]); the solver calls
 /// `force_in`, once per ball sub-step, in ball-handle order, after gravity,
-/// and adds the result (N) times `h / m` to the ball's velocity. Per-ball
+/// and adds the result (N) times `h / m` to the ball's velocity. For a ball
+/// that a guide carries through the step (a through-floor lift) it calls
+/// `force_in` once for the whole step and drops the result, so that state
+/// which changes with time goes on. Per-ball
 /// state keyed by [`BallHandle`] must be reset in
 /// [`ball_added`](Self::ball_added): a handle is reused by the next ball added
 /// after a removal. None of these may allocate once the hook is registered.

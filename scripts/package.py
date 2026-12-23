@@ -137,11 +137,13 @@ LIMIT_ENTRIES = 10_000
 RATIO_FLOOR = 1 << 20
 ARCHIVE_RATIO_FLOOR = 8 << 20
 
-# OS metadata the loader ignores; never packed into a bundle.
-OS_JUNK_NAMES = frozenset((".DS_Store", "Thumbs.db", "desktop.ini"))
+# OS metadata the loader ignores; never packed into a bundle. As in the loader,
+# the Windows names (listed in lower case) match in any ASCII case.
+OS_JUNK_NAMES = frozenset((".DS_Store",))
+OS_JUNK_NAMES_ANY_CASE = frozenset(("thumbs.db", "desktop.ini"))
 OS_JUNK_DIRS = frozenset(("__MACOSX",))
 
-VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
+VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]*")
 
 
 class UsageError(Exception):
@@ -203,7 +205,8 @@ def check_entry_name(name):
 def is_os_junk(rel):
     """True for OS metadata files and folders the loader ignores."""
     parts = rel.split("/")
-    return parts[0] in OS_JUNK_DIRS or parts[-1] in OS_JUNK_NAMES
+    return (parts[0] in OS_JUNK_DIRS or parts[-1] in OS_JUNK_NAMES
+            or (parts[-1].isascii() and parts[-1].lower() in OS_JUNK_NAMES_ANY_CASE))
 
 
 def validate_bundle_zip(path):
@@ -353,9 +356,12 @@ def _tar_fix(ti, kind, mode, size):
 
 def _walk_all(root):
     """Every path under ``root`` as ``(posix relative path, is_dir)``, sorted;
-    refuses symlinks."""
+    refuses symlinks and folders that cannot be listed."""
+    def unreadable(e):
+        raise PackagingError(f"{e.filename}: cannot list the folder: {e.strerror}") from e
+
     out = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
         dirnames.sort()
         base = Path(dirpath)
         for d in dirnames:
@@ -738,7 +744,7 @@ def parse_args(argv):
 def resolve_version(args):
     """The package version (flag or Cargo.toml), validated for file names."""
     version = args.version if args.version is not None else workspace_version()
-    if not VERSION_RE.match(version):
+    if not VERSION_RE.fullmatch(version):
         raise UsageError(f"--version {version!r}: use letters, digits, '.', '+', '_' or '-'")
     return version
 
@@ -757,7 +763,7 @@ def do_list(args, version):
 
 
 CHECK_READ_CAP = LIMIT_FILE
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 SIGNATURE_PREFIX = f"{APP_NAME}/Contents/_CodeSignature/"
 
 
@@ -866,7 +872,7 @@ def _check_manifest_doc(doc, version, target, problems):
         prev = path
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             problems.append(f"{MANIFEST_NAME}: {path}: size {size!r} is not a non-negative integer")
-        if not isinstance(digest, str) or not _HEX64.match(digest):
+        if not isinstance(digest, str) or not _HEX64.fullmatch(digest):
             problems.append(f"{MANIFEST_NAME}: {path}: sha256 {digest!r} is not 64 lowercase hex digits")
         files[path] = (size, digest)
     return files

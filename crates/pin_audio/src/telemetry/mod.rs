@@ -33,12 +33,18 @@
 //! * **Split.** More than 180 entries split into several datagrams with the
 //!   same tick and flags, in order (`pin_core::telemetry::for_each_datagram`
 //!   semantics).
+//!
+//! # Hold
+//! While the simulation is held (paused) no tick is encoded. The sim thread
+//! marks the hold on a [`TelemetryHold`] and the sender thread sends every
+//! coil and magnet as off until it ends ([`TelemetrySender::spawn`]).
 
 mod sender;
 
 pub use sender::{
-    DEFAULT_TELEMETRY_RING_CAPACITY, TelemetryReceiver, TelemetrySender, TelemetrySenderHandle,
-    TelemetryTx, telemetry_channel, telemetry_channel_unclamped,
+    DEFAULT_TELEMETRY_RING_CAPACITY, HOLD_REPEAT, TelemetryHold, TelemetryReceiver,
+    TelemetrySender, TelemetrySenderHandle, TelemetryTx, telemetry_channel,
+    telemetry_channel_unclamped,
 };
 
 pub use pin_core::input::HapticsTelemetryEvent;

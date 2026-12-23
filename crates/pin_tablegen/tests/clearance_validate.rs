@@ -904,3 +904,97 @@ fn validate_cli() {
     std::fs::remove_dir_all(ok_dir).unwrap();
     std::fs::remove_dir_all(bad_dir).unwrap();
 }
+
+/// The restriction findings of `area` (standard steel ball, layer 0) on an
+/// empty playfield.
+fn area_errors(area: &[[f32; 2]], tag: &str) -> Vec<String> {
+    let base = base_with(&[STEEL], vec![restrict(STEEL, &[0], area)], "");
+    let r = check(&layout_with(""), &base, tag);
+    of(&r, Feature::Restriction, STEEL)
+        .iter()
+        .map(|e| format!("{}: {}", e.path, e.message))
+        .collect()
+}
+
+/// A restriction area is untrusted: its outline has a point limit, far over
+/// what a real outline needs.
+#[test]
+fn restriction_area_over_the_point_limit_is_an_error() {
+    let circle = |n: usize| -> Vec<[f32; 2]> {
+        (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * core::f32::consts::TAU;
+                [257.0 + 200.0 * libm::cosf(a), 500.0 + 200.0 * libm::sinf(a)]
+            })
+            .collect()
+    };
+    assert_eq!(
+        area_errors(&circle(1024), "area_1024"),
+        Vec::<String>::new()
+    );
+    let e = area_errors(&circle(1025), "area_1025");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].starts_with("balls.restrict[0].area: "), "{e:?}");
+    assert!(e[0].contains("has 1025 points, at most 1024"), "{e:?}");
+}
+
+/// Collinear edges are split at each other's endpoints, so nested overlaps
+/// multiply the pieces: a few retraced strokes are fine, hundreds are
+/// refused.
+#[test]
+fn restriction_area_with_too_many_overlapping_edges_is_an_error() {
+    // A 200 mm square whose bottom edge runs to and fro along its own line,
+    // each stroke inside the one before.
+    let zigzag = |strokes: usize| -> Vec<[f32; 2]> {
+        let mut a = Vec::new();
+        for i in 0..strokes {
+            let d = i as f32 * 100.0 / strokes as f32;
+            a.extend([[100.0 + d, 100.0], [300.0 - d, 100.0]]);
+        }
+        a.extend([[300.0, 100.0], [300.0, 300.0], [100.0, 300.0]]);
+        a
+    };
+    assert_eq!(area_errors(&zigzag(10), "zigzag_10"), Vec::<String>::new());
+    let e = area_errors(&zigzag(200), "zigzag_200");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].starts_with("balls.restrict[0].area: "), "{e:?}");
+    assert!(e[0].contains("overlap"), "{e:?}");
+}
+
+/// A `length` mm strip of 1024 points, `gap_um` µm narrower than the steel
+/// ball: about the most work the inscribed-circle search can be given.
+fn hostile_strip(length: f32, gap_um: f32) -> Vec<[f32; 2]> {
+    let ball = pin_core::profiles::builtin_profile(STEEL).unwrap();
+    let w = ball.diameter_m * 1.0e3 - gap_um * 1.0e-3;
+    let x = |i: usize| length * i as f32 / 511.0;
+    (0..512)
+        .map(|i| [x(i), 0.0])
+        .chain((0..512).rev().map(|i| [x(i), w]))
+        .collect()
+}
+
+/// The work on all areas together is bounded: a table of many areas that
+/// are each costly to decide is refused, with one error at the entry where
+/// the budget ran out, always the same one.
+#[test]
+fn restriction_areas_share_one_work_budget() {
+    let strip = restrict(STEEL, &[0], &hostile_strip(500.0, 1.5));
+    let open = restrict(STEEL, &[0], &[[0.0, 0.0], [500.0, 0.0], [500.0, 500.0]]);
+    let mut entries = vec![open];
+    entries.extend(std::iter::repeat_n(strip, 40));
+    let base = base_with(&[STEEL], entries, "");
+    let run = || {
+        let r = check(&layout_with(""), &base, "area_budget");
+        assert!(!r.is_ok());
+        r.errors
+            .into_iter()
+            .filter(|e| e.message.contains("too much work"))
+            .collect::<Vec<_>>()
+    };
+    let e = run();
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].feature, Feature::Restriction);
+    assert_eq!(e[0].file, "table.toml");
+    assert_eq!(e[0].path, format!("{}.area", e[0].name));
+    assert_eq!(run(), e);
+}

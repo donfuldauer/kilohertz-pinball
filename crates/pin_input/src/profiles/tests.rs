@@ -568,6 +568,10 @@ fn semantic_errors_name_the_key() {
             "[buttons]\nstart = \"axis:left_y\"\n[[axes]]\nraw = \"left_y\"\naxis = \"plunger\"",
             "buttons.start: raw axis axis:left_y is also bound",
         ),
+        (
+            "[nudge]\nright = [\"key:1\", \"axis:left_y\"]\n[[axes]]\nraw = \"left_y\"\naxis = \"nudge_x\"",
+            "nudge.right: raw axis axis:left_y is also bound",
+        ),
         ("when = 1979-05-27", "when: unknown key"),
     ];
     for (body, want) in cases {

@@ -1,14 +1,17 @@
 //! Thread orchestrator: spawn sim/render/audio/io with IdleSim and no GPU,
 //! shut down within 1 s (the brief's bound); window events reach the render
-//! thread; a panicking sim is reported. Plus the non-gating real-time drift
+//! thread; a panicking sim is reported and leaves no coil driven. Plus the non-gating real-time drift
 //! benchmark (`#[ignore]`).
 
 use pin_app::orchestrator::{
-    ClosePolicy, HybridTimer, RenderConfig, Threads, ThreadsConfig, monotonic_now_ns, spawn_threads,
+    ClosePolicy, HybridTimer, RenderConfig, TelemetryFeed, TelemetryMap, TelemetrySources, Threads,
+    ThreadsConfig, monotonic_now_ns, open_telemetry, spawn_threads,
 };
+use pin_audio::telemetry::{TelemetryKind, decode_datagram};
 use pin_core::spsc::channel;
 use pin_core::{FrameStateSnapshot, InputEvent, SimStep, TICK_NS};
 use pin_render::topology::{WindowEvent, WindowEventKind};
+use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
 /// Waits (yielding) until `cond` holds; gives up after `limit` of wall time.
@@ -120,6 +123,52 @@ fn panicking_sim_is_reported() {
         == ["sim"]));
     let e = threads.shutdown().unwrap_err();
     assert!(e.contains("sim"), "{e}");
+}
+
+/// A sim thread that dies leaves no coil driven at a telemetry listener,
+/// before anything stops the other threads.
+#[test]
+fn a_panicking_sim_turns_the_coils_off() {
+    struct DrivesACoil(TelemetryFeed);
+    impl SimStep for DrivesACoil {
+        fn step_1ms(&mut self, tick: u64, _: &[InputEvent], out: &mut FrameStateSnapshot) {
+            assert!(tick < 5, "sim failure (expected by the test)");
+            out.tick = tick;
+            let mut src = TelemetrySources::default();
+            src.coils[0] = true;
+            self.0.tick(tick, out, &src, &[]);
+        }
+    }
+    let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+    listener
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let (tx, link) = open_telemetry(&listener.local_addr().unwrap().to_string()).unwrap();
+    let map = TelemetryMap {
+        coils: vec![(0, 0)],
+        ..TelemetryMap::default()
+    };
+    let feed = TelemetryFeed::new(tx, map);
+    let hold = feed.hold();
+    let (_tx, rx) = channel::<InputEvent>(4);
+    let mut cfg = ThreadsConfig::with_sim(Box::new(DrivesACoil(feed)), rx);
+    cfg.telemetry_hold = Some(hold);
+    let threads = spawn_threads(cfg).unwrap();
+    let mut coil = None;
+    let mut buf = [0u8; 2048];
+    while coil != Some(0.0) {
+        let n = listener
+            .recv(&mut buf)
+            .unwrap_or_else(|e| panic!("coil 0 left at {coil:?}: {e}"));
+        for e in decode_datagram(&buf[..n]).unwrap().1 {
+            if (e.kind, e.id) == (TelemetryKind::Coil, 0) {
+                assert!(coil.is_some() || e.value == 1.0, "driven first");
+                coil = Some(e.value);
+            }
+        }
+    }
+    assert!(threads.shutdown().unwrap_err().contains("sim"));
+    link.stop();
 }
 
 /// Non-gating benchmark (verification criterion 6): real-time drift of the

@@ -30,6 +30,7 @@
 //!
 //! A runtime error, an exhausted instruction budget or per-tick allowance, or
 //! the memory cap aborts the callback, and the commands it had queued are dropped (all-or-nothing).
+//! A fault in the GC step drops the commands of the `on_tick` before it.
 //! The backend then queues `(coil, false)` for every coil the
 //! script holds (continuing on later callbacks if the queue is full, also
 //! after a successful reload clears the fault), stops
@@ -45,6 +46,11 @@
 //! `on_save_state` result is copied over as plain data and passed to the new
 //! `on_restore_state`. `on_init` is not called again.
 //!
+//! `on_save_state` must only read the script's state, never change it: it runs
+//! in the old script, and when the reload is then rejected (the new
+//! `on_restore_state` fails) that script keeps running with whatever the hook
+//! changed. Nothing is rolled back.
+//!
 //! # Allocation
 //!
 //! In steady state `on_tick`/`on_switch_edge` perform no heap allocation for a
@@ -57,8 +63,9 @@
 //!
 //! Randomness comes only from the host `Pcg32` (`pinball.random`,
 //! `math.random`), so identical seeds and inputs give identical command
-//! queues, as long as rules do not depend on `pairs` order over string keys or
-//! on `tostring` of tables (Lua seeds its string hash per state).
+//! queues, as long as rules do not depend on `pairs` order, for string
+//! or integer keys (a hot reload may change it), or on `tostring` of tables
+//! (Lua seeds its string hash per state).
 
 // #168 KP-074: no `unwrap`, `expect` or `panic!` in the Lua backend (it runs
 // untrusted tables on the sim thread; every failure is a `ScriptError`). The
@@ -125,6 +132,11 @@ pub const GC_STEP_KBYTES: i32 = 16;
 /// `persist_get(key)`, `switch(id)`, `tick()`, `balls_in_play()`,
 /// `random(n)` / `random(m, n)`, plus the name tables `pinball.sw`,
 /// `pinball.coil`, … (see [`NameTables`]).
+///
+/// `hold_coil(coil, false)` also ends a pulse of the coil. A tick's pulses
+/// are applied before its holds and releases, so a release cancels a pulse of
+/// the same coil queued in the same tick, whatever the order of the calls: to
+/// pulse a coil just released, do so on the next tick.
 pub struct LuaScriptBackend {
     // Field order: the state drops before the bridge it references.
     vm: Vm,
@@ -418,6 +430,8 @@ impl LuaScriptBackend {
             self.vm.reset_budget(&self.bridge, per_callback);
             let r = sandbox::gc_step(&self.vm.lua, GC_STEP_KBYTES);
             if let Some(err) = self.vm.check(&self.bridge, r) {
+                // The faulting tick is all-or-nothing here too.
+                mark.rollback(ctx.cmd, &self.bridge);
                 self.fault(err, ctx);
             }
         }
@@ -552,6 +566,34 @@ mod tests {
             .unwrap();
         assert!(!b.is_faulted());
         assert_eq!(tick(&mut b).coil_pulses.len(), 1);
+    }
+
+    /// The heap grows until the GC step after a completed `on_tick` runs out
+    /// of its budget.
+    #[test]
+    fn gc_step_fault_drops_the_ticks_commands() {
+        let cfg = LuaConfig {
+            memory_limit_bytes: 16 << 20,
+            instruction_budget: 5000,
+        };
+        let src = "t = {} i = 0 done = 0 function on_tick() i = i + 1 \
+             if i <= 1500 then t[i] = string.rep('x', 8000) .. i end \
+             pinball.pulse_coil(1, 10) pinball.hold_coil(3, true) done = i end";
+        let mut b = LuaScriptBackend::new(src.as_bytes(), &NameTables::default(), cfg).unwrap();
+        for n in 1..=5000 {
+            let mut q = HostCommandQueue::default();
+            at(&mut b, n, &mut q, |b, ctx| b.on_tick(ctx));
+            if !b.is_faulted() {
+                assert_eq!(q.coil_pulses.len(), 1);
+                continue;
+            }
+            assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+            assert_eq!(global(&b, "done"), n as i64, "on_tick itself completed");
+            assert!(q.coil_pulses.is_empty(), "the faulting tick kept its pulse");
+            assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), false)]);
+            return;
+        }
+        panic!("the GC step never faulted");
     }
 
     /// A budget hit lowers the hook interval to every instruction; the next

@@ -226,8 +226,15 @@ fn spec_3_4_kp006_loopback_full_state_then_deltas_match_the_snapshot() {
     assert_eq!(report.send_errors, 0);
     assert_eq!(report.ring_dropped, 0);
     assert!(report.sent >= TICKS, "{report:?}");
-    let got = listener.finish(report.sent);
+    let mut got = listener.finish(report.sent);
     assert_eq!(stats.ticks(), TICKS);
+    // The stop ends the stream with every coil and magnet off.
+    let off = got.split_off(got.len() - 2);
+    assert!(off.iter().all(|d| d.0 == TICKS - 1 && !d.1));
+    assert_eq!(off.iter().map(|d| d.2.len()).sum::<usize>(), 256 + 32);
+    assert!(off.iter().flat_map(|d| &d.2).all(|e| {
+        matches!(e.kind, TelemetryKind::Coil | TelemetryKind::Magnet) && e.value == 0.0
+    }));
 
     // The first tick is a full state of 5 datagrams (832 entries).
     let first: Vec<&Received> = got.iter().take_while(|d| d.0 == 0).collect();

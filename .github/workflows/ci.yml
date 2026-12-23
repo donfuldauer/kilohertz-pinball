@@ -1055,6 +1055,7 @@ jobs:
               --test sim_mech_wiring
               --test sim_tick_order
               --test sky_deck_suspension
+              --test spawn_same_tick
               --test spec_2_5_alloc
               --test spec_2_5_api
               --test spec_2_5_cli

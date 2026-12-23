@@ -66,7 +66,7 @@
 //! Files larger than [`MAX_PROFILE_BYTES`] (64 KiB) are rejected.
 //! Unknown keys, unknown names, malformed raw specs, wrong value types, a raw
 //! input bound twice in one section, and a raw axis used both as an axis and as
-//! a button are errors. Syntax errors display as `<line>:<col>: <message>`;
+//! a button (in `[buttons]` or `[nudge]`) are errors. Syntax errors display as `<line>:<col>: <message>`;
 //! semantic errors as `<key>: <message> (line L, column C)` where `<key>` is
 //! the dotted path of the offending entry (e.g. `buttons.left_flipper[1]`).
 

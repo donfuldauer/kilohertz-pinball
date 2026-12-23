@@ -644,8 +644,7 @@ impl MovingBodies for SpringSet {
         // Constant relative velocity on each side of a stop. Transform only
         // the query and result. The mesh BVH remains immutable.
         let stop = (m.stop_time() - time).clamp(0.0, window);
-        let cast = |start: f32, duration: f32| {
-            let (x, v) = m.at(time + start);
+        let cast = |start: f32, duration: f32, (x, v): (f32, f32)| {
             let h = surface.world.cast_sphere(
                 center + velocity * start - axis * x,
                 radius,
@@ -655,17 +654,25 @@ impl MovingBodies for SpringSet {
             )?;
             Some(BodyCast::Hit {
                 time: start + h.time,
-                point: h.point + axis * m.at(time + start + h.time).0,
+                point: h.point
+                    + axis
+                        * if v == 0.0 {
+                            x
+                        } else {
+                            m.at(time + start + h.time).0
+                        },
                 normal: h.normal,
             })
         };
         if stop > 0.0
-            && let Some(hit) = cast(0.0, stop)
+            && let Some(hit) = cast(0.0, stop, m.at(time))
         {
             return Some(hit);
         }
         if stop < window {
-            cast(stop, window - stop)
+            // At rest on the stop. `at(time + stop)` can round to just before
+            // the stop and give the speed from before it.
+            cast(stop, window - stop, (m.limit.copysign(m.v), 0.0))
         } else {
             None
         }

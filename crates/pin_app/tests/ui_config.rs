@@ -679,3 +679,27 @@ fn backup_is_kept_and_bounded() {
     assert!(l.warnings[0].to_string().contains("not backed up"));
     assert!(!dir.join(format!("{CONFIG_FILE}.bak")).exists());
 }
+
+/// With a `.bak` already present, a file whose content is lost by the load
+/// is kept under one second name, so a save cannot destroy it; the first
+/// `.bak` stays, and no further names are made.
+#[test]
+fn a_newly_corrupt_file_survives_the_save_when_a_backup_exists() {
+    let d = temp_dir("second_backup");
+    let path = d.join(CONFIG_FILE);
+    let (bak, bak2) = (d.join("config.toml.bak"), d.join("config.toml.bak2"));
+    let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
+    std::fs::write(&bak, "old = [bad").unwrap();
+    // The content `.bak` already holds needs no second copy.
+    std::fs::write(&path, "old = [bad").unwrap();
+    AppConfig::load(&path);
+    assert!(!bak2.exists());
+    for mine in ["# tuned\nbroken = [", "# tuned again\nbroken = ["] {
+        std::fs::write(&path, mine).unwrap();
+        let l = AppConfig::load(&path);
+        l.config.save(&path).unwrap();
+        assert_eq!(read(&bak2), mine);
+        assert_eq!(read(&bak), "old = [bad");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3);
+    }
+}

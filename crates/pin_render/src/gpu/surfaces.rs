@@ -400,8 +400,9 @@ pub enum SurfaceStatus {
     /// redraw stays pending and the frame is not paced, so the caller sleeps.
     Occluded,
     /// Acquiring the swap-chain image failed (timeout, occluded, outdated,
-    /// lost); the surface was reconfigured where that helps and the redraw
-    /// stays pending.
+    /// lost), or the window is larger than the device's
+    /// `max_texture_dimension_2d`; the surface was reconfigured where that
+    /// helps and the redraw stays pending.
     Skipped,
 }
 
@@ -1508,6 +1509,18 @@ impl SurfaceSet {
                 && p.busy.load(Ordering::Acquire)
             {
                 return SurfaceStatus::Busy;
+            }
+            // A direct surface is refused by its configuration; the source
+            // texture of a presenter thread is created outside it.
+            let max = self.device.limits().max_texture_dimension_2d;
+            if matches!(s.present, Present::Thread(_)) && s.pixel_size.0.max(s.pixel_size.1) > max {
+                if s.configure_log.may_attempt() {
+                    s.configure_log.record(&format_args!(
+                        "{}x{} exceeds the maximum texture size {max}",
+                        s.pixel_size.0, s.pixel_size.1
+                    ));
+                }
+                return SurfaceStatus::Skipped;
             }
         }
         self.pip_overlay(i);

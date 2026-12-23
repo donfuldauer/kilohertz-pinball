@@ -13,6 +13,7 @@
 //! composed state is an edge, in ascending switch order.
 
 use glam::Vec3;
+use pin_core::fmath::min_f32;
 use pin_core::input::{CabinetInput, HapticsTelemetryEvent, InputEvent};
 use pin_core::script::MAX_SWITCHES;
 use pin_core::sim::SimStep;
@@ -21,11 +22,11 @@ use pin_core::snapshot::{
     MeshTransform, NEWTON_SWING_RANGE_RAD,
 };
 use pin_core::{CabinetAxis, HostCtx, SwitchEdge, TableScriptBackend};
-use pin_physics::ball::{BallHandle as PhysHandle, Geometry};
+use pin_physics::ball::{BallHandle as PhysHandle, Geometry, NewtonChain};
 use pin_physics::world::layers;
 
 use crate::alloc_guard::ExemptScope;
-use crate::sim::{PendingEdge, Simulation, SlotPlan, SlotSource, bit, set_bit};
+use crate::sim::{NewtonBinding, PendingEdge, Simulation, SlotPlan, SlotSource, bit, set_bit};
 
 /// Seconds per tick.
 pub const DT: f32 = 0.001;
@@ -34,8 +35,26 @@ pub const DT: f32 = 0.001;
 /// (30 m/s² ≈ 3 g of cabinet acceleration for one tick).
 pub const NUDGE_DV_PER_TICK: f32 = 0.03;
 
-/// Speed (m/s) above which a captive Newton ball closes its mech's switch.
+/// Speed (m/s) above which a struck captive Newton ball closes its mech's
+/// switch. Struck means that it can get faster than its earlier motion and
+/// gravity explain (by [`NEWTON_STRIKE_GAIN`]): its turnaround up a pitched
+/// table and its rebounds off the near stop belong to the strike that caused
+/// them and do not close the switch again.
 pub const NEWTON_SWITCH_SPEED: f32 = 0.05;
+
+/// Rise (m/s) in the speed a captive ball can reach on its own that counts as
+/// a new strike once its switch is open; far above the rounding of one step.
+pub const NEWTON_STRIKE_GAIN: f32 = 0.02;
+
+/// A captive ball that comes back to its rest end and rebounds no faster
+/// than this (m/s) opens its switch: a strike from then on counts again.
+pub const NEWTON_HOME_SPEED: f32 = 0.3;
+
+/// A captive ball that can no longer pass this speed (m/s) without a new
+/// strike has settled, wherever it is, and its switch opens. One held up away
+/// from its rest end has settled when it has been this slow for longer than
+/// gravity takes to turn a free ball around.
+pub const NEWTON_SETTLED_SPEED: f32 = 0.04;
 
 /// Angle (rad) about its hinge axis that an open gate's dynamic mesh slot
 /// publishes; a closed gate publishes 0.
@@ -97,6 +116,49 @@ pub fn axis_angle_quat(axis: Vec3, angle_rad: f32) -> [f32; 4] {
     }
 }
 
+/// Advances the switch latch of a captive ball by one tick: closed by a
+/// strike ([`NEWTON_SWITCH_SPEED`]) and open again once the ball is back home
+/// ([`NEWTON_HOME_SPEED`]) or has settled ([`NEWTON_SETTLED_SPEED`]). A
+/// strike while the switch is closed joins the one before.
+fn update_newton_switch(
+    n: &mut NewtonBinding,
+    chain: &NewtonChain,
+    gravity: Vec3,
+    rolling_resistance: f32,
+) {
+    let u = chain.ball_speed(0);
+    let (a, d) = chain.ball_descent(0, gravity, rolling_resistance);
+    // The fastest the ball can still get by itself.
+    let reach = libm::sqrtf(u * u + 2.0 * a * d);
+    let before = core::mem::replace(&mut n.speed, u);
+    if !n.closed {
+        n.closed = u.abs() > NEWTON_SWITCH_SPEED && reach > n.reach + NEWTON_STRIKE_GAIN;
+        n.reach = min_f32(n.reach, reach);
+        n.slow_ticks = 0;
+        return;
+    }
+    n.slow_ticks = if u.abs() <= NEWTON_SETTLED_SPEED {
+        n.slow_ticks.saturating_add(1)
+    } else {
+        0
+    };
+    // Slower and the other way round within a tick, at the rest end: a
+    // rebound off the near stop, not a new strike.
+    let home = before * u <= 0.0
+        && u.abs() < before.abs()
+        && u.abs() <= NEWTON_HOME_SPEED
+        && d <= NEWTON_HOME_SPEED * DT;
+    // A free ball is slow for at most `2·v/a` around its turnaround (two
+    // ticks more for the discrete steps); one slow for longer is held.
+    let held = n.slow_ticks as f32 * DT > 2.0 * NEWTON_SETTLED_SPEED / a + 2.0 * DT;
+    // A NaN counts as settled, as it never closes the switch either.
+    let moving = reach > NEWTON_SETTLED_SPEED;
+    if home || held || !moving {
+        n.closed = false;
+        n.reach = reach;
+    }
+}
+
 impl Simulation {
     /// One tick, numbered `tick` (the next is `tick + 1`), with the input
     /// events whose timestamp is ≤ the tick's end. Writes `self.snapshot`.
@@ -146,8 +208,7 @@ impl Simulation {
             0.0,
         );
         if nudge != Vec3::ZERO {
-            self.mechs.nudge(nudge * NUDGE_DV_PER_TICK);
-            self.springs.nudge(nudge * NUDGE_DV_PER_TICK);
+            self.nudge_cabinet(nudge * NUDGE_DV_PER_TICK);
         }
         self.update_switches(tick);
 
@@ -169,6 +230,15 @@ impl Simulation {
 
         // 6. Snapshot.
         self.publish_snapshot();
+    }
+
+    /// Applies a cabinet velocity change `dv` (m/s, solver frame) to
+    /// everything that feels it: the mech set (tilt bob, free and captive balls) and the
+    /// sprung mounts. Nudge axes, the bot and recorded bot games all come
+    /// through here. Non-finite input is ignored.
+    pub(crate) fn nudge_cabinet(&mut self, dv: Vec3) {
+        self.mechs.nudge(dv);
+        self.springs.nudge(dv);
     }
 
     fn deliver_edges(&mut self) {
@@ -302,7 +372,12 @@ impl Simulation {
         }
     }
 
+    /// Records a haptic impulse of coil `source`, once per tick: a pulse and
+    /// a hold in the same tick, or two flippers on one coil, are one impulse.
     pub(crate) fn push_haptic(&mut self, source: u16) {
+        if self.haptics.iter().any(|h| h.source == source) {
+            return;
+        }
         let e = HapticsTelemetryEvent {
             tick: self.tick,
             source,
@@ -339,12 +414,12 @@ impl Simulation {
                 set_bit(&mut bits, s.index(), g.open);
             }
         }
-        for n in &self.newtons {
+        let cfg = self.solver.config();
+        for n in &mut self.newtons {
             if let Some(s) = n.switch {
                 let chain = self.solver.newton_chain(n.chain);
-                let moving =
-                    (0..chain.len()).any(|i| chain.ball_speed(i).abs() > NEWTON_SWITCH_SPEED);
-                set_bit(&mut bits, s.index(), moving);
+                update_newton_switch(n, chain, cfg.gravity, cfg.rolling_resistance);
+                set_bit(&mut bits, s.index(), n.closed);
             }
         }
         self.phys_bits = bits;
@@ -522,7 +597,7 @@ impl Simulation {
                 (plan.dir * x, IDENTITY_QUAT)
             }
             SlotSource::Spinner => {
-                let a = self.mechs.spinner_state(index).map_or(0.0, |(a, _)| a);
+                let a = self.mechs.spinner_pose_angle(index).unwrap_or(0.0);
                 (plan.position, axis_angle_quat(plan.axis, a))
             }
             SlotSource::Gate(g) => {
@@ -960,6 +1035,49 @@ hit_switch = "wall_hit"
         ] {
             std::fs::write(&path, invalid).unwrap();
             assert!(Simulation::load(&b.0, crate::SimConfig::default()).is_err());
+        }
+    }
+
+    /// The drawn flap turns by `ω·dt` a tick however many turns it has
+    /// made: the unwrapped angle no longer resolves that step in an `f32`.
+    #[cfg(feature = "native-backends")]
+    #[test]
+    fn spinner_slot_turns_smoothly_after_very_many_turns() {
+        let b = bundle();
+        let path = b.0.join("table.toml");
+        let mut manifest = std::fs::read_to_string(&path).unwrap();
+        manifest.push_str(
+            r#"
+[[mechs]]
+id = "flap"
+kind = "spinner"
+position = [300.0, 600.0, 0.0]
+"#,
+        );
+        std::fs::write(path, manifest).unwrap();
+        let mut sim = Simulation::load(&b.0, crate::SimConfig::default()).unwrap();
+        let i = (0..sim.mechs.len())
+            .rfind(|&i| sim.mechs.kind(i) == Some(pin_core::schema::table::MechKind::Spinner))
+            .unwrap();
+        let axis = sim.mechs.spinner_pivot_axis(i).unwrap().1;
+        let mut out = Box::new(FrameStateSnapshot::default());
+        let mut tick = 0;
+        while sim.mechs.spinner_state(i).unwrap().0 < 2.0e5 * core::f32::consts::TAU {
+            tick += 1;
+            sim.mechs.set_spinner_speed(i, 60_000.0);
+            sim.step_1ms(tick, &[], &mut out);
+        }
+        let mut prev = None;
+        for _ in 0..50 {
+            tick += 1;
+            sim.mechs.set_spinner_speed(i, 10.0);
+            sim.step_1ms(tick, &[], &mut out);
+            let a = recovered_angle(out.dynamic_meshes[i].orientation, axis);
+            if let Some(p) = prev {
+                let step = wrap(a - p);
+                assert!((step - 0.010).abs() < 1e-3, "tick {tick}: step {step}");
+            }
+            prev = Some(a);
         }
     }
 

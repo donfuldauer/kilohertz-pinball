@@ -382,6 +382,7 @@ fn run_loopback(last: u64, quiet_after: u64) -> (TelemetryReport, Vec<u64>, usiz
     let mut mirror = Mirror::new();
     let mut full_ticks = Vec::new();
     let mut silent_ticks = 0usize;
+    let mut last_sent = 0;
     let mut buf = [0u8; 2048];
     for t in 0..=last {
         scene(t.min(quiet_after), &mut snap, &mut src);
@@ -391,6 +392,8 @@ fn run_loopback(last: u64, quiet_after: u64) -> (TelemetryReport, Vec<u64>, usiz
         let want = model.tick(t, &cur, &[]);
         if want.is_empty() {
             silent_ticks += 1;
+        } else {
+            last_sent = t;
         }
         if want.first().is_some_and(|d| d.full) {
             full_ticks.push(t);
@@ -420,6 +423,21 @@ fn run_loopback(last: u64, quiet_after: u64) -> (TelemetryReport, Vec<u64>, usiz
         );
     }
     let report = link.stop();
+    // The stop turns every coil (kind 1) and magnet (kind 4) off, stamped
+    // with the last tick that sent anything.
+    let off: Vec<Entry> = (0..2)
+        .flat_map(|_| {
+            let n = listener.recv(&mut buf).expect("the off state of the stop");
+            let (tick, full, es) = check_wire(&buf[..n]);
+            assert_eq!((tick, full), (last_sent, false));
+            es
+        })
+        .collect();
+    let all_off: Vec<Entry> = (0..256)
+        .map(|id| (1, id, 0))
+        .chain((0..32).map(|id| (4, id, 0)))
+        .collect();
+    assert_eq!(off, all_off);
     // Nothing more arrives after the final flush.
     listener
         .set_read_timeout(Some(Duration::from_millis(200)))
@@ -482,6 +500,11 @@ fn kp006_report_sent_equals_listener_count() {
         }
     }
     let report = link.stop();
+    // The off state of the stop.
+    for _ in 0..2 {
+        listener.recv(&mut buf).expect("datagram");
+        received += 1;
+    }
     assert_eq!(report.sent, received);
     assert_eq!((report.send_errors, report.ring_dropped), (0, 0));
     assert!(received >= 5);

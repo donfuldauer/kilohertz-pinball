@@ -12,7 +12,10 @@ use pin_sim::autoplay::{
     GameSummary, ModeCount, NudgeConfig, ReactionDraw, ShotCount, SkillLevel, SoakConfig,
     SoakReport, SwitchCount, Timing, run_soak,
 };
-use pin_sim::cli::{CliError, SOAK_JSON, SOAK_MARKDOWN, main_with_args, parse_soak_args};
+use pin_sim::cli::{
+    CliError, RECORDED_GAMES_TSV, SOAK_JSON, SOAK_MARKDOWN, main_with_args, parse_soak_args,
+    record_file_name,
+};
 use proptest::prelude::*;
 use serde_json::Value;
 use std::process::Command;
@@ -810,12 +813,12 @@ fn bundles_that_do_not_load_are_errors() {
     assert!(matches!(e, pin_sim::SimError::Asset(_)), "{e:?}");
 }
 
-/// fix-a2-longball: LongBall is the 11th kind, right after EndlessBall; it
+/// fix-a2-longball: LongBall is one of the 12 kinds, right after EndlessBall; it
 /// serialises by name, is counted in findings_by_kind and the Markdown, does
 /// not fail the soak and is not a failing Gate A1 check.
 #[test]
 fn long_ball_is_a_reported_kind() {
-    assert_eq!(FindingKind::ALL.len(), 11);
+    assert_eq!(FindingKind::ALL.len(), 12);
     assert_eq!(FindingKind::ALL[1], FindingKind::EndlessBall);
     assert_eq!(FindingKind::ALL[2], FindingKind::LongBall);
     assert_eq!(FindingKind::LongBall.name(), "LongBall");
@@ -1013,4 +1016,77 @@ fn long_ball_evidence_uses_the_last_live_tick_and_the_selected_limit() {
         ));
         assert!(!report.continuations_valid_with_limit(threshold));
     }
+}
+
+/// Outputs that cannot be written are refused before any game is played.
+/// The bundle is missing, so a soak that started would fail with "soak:".
+#[test]
+fn unusable_outputs_are_refused_before_the_soak() {
+    let root = scratch("unusable_outputs");
+    let file = root.join("file");
+    std::fs::write(&file, b"x").unwrap();
+    let folder = |p: std::path::PathBuf| {
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    };
+    folder(root.join("json").join(SOAK_JSON));
+    folder(root.join("markdown").join(SOAK_MARKDOWN));
+    folder(root.join("rec").join(record_file_name(0)));
+    folder(root.join("tsv").join(RECORDED_GAMES_TSV));
+    let run = |out: &std::path::Path, rec: Option<&std::path::Path>| {
+        let mut a = args(&["soak", "/no/such/bundle", "--games", "1", "--out"]);
+        a.push(out.to_str().unwrap().to_owned());
+        if let Some(dir) = rec {
+            a.extend(args(&["--record-games", "0", "--record-dir"]));
+            a.push(dir.to_str().unwrap().to_owned());
+        }
+        match main_with_args(&a) {
+            Err(CliError::Failed(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    let ok = root.join("new").join("out");
+    for (m, want) in [
+        (run(&file, None), "cannot create"),
+        (run(&file.join("below"), None), "cannot create"),
+        (run(&root.join("json"), None), "cannot write"),
+        (run(&root.join("markdown"), None), "cannot write"),
+        (run(&ok, Some(&file)), "cannot create"),
+        (run(&ok, Some(&root.join("rec"))), "cannot write"),
+        (run(&ok, Some(&root.join("tsv"))), "cannot write"),
+        // Usable outputs that do not exist yet: the soak starts.
+        (run(&ok, Some(&root.join("new").join("rec"))), "soak:"),
+    ] {
+        assert!(m.contains(want), "{want}: {m}");
+        assert_eq!(m.contains("soak:"), want == "soak:", "{m}");
+    }
+    assert!(!root.join("new").exists(), "the check creates nothing");
+}
+
+/// A flag directly after a flag that takes a path is a missing value, not
+/// a file or folder of that name.
+#[test]
+fn a_flag_is_not_taken_as_a_path_value() {
+    for bad in [
+        &["soak", "b", "--out", "--no-tick-budget"][..],
+        &[
+            "soak",
+            "b",
+            "--out",
+            "o",
+            "--record-games",
+            "0",
+            "--record-dir",
+            "--no-tick-budget",
+        ],
+        &["b", "--ticks", "1", "--record-inputs", "--idle"],
+        &["b", "--replay-inputs", "--idle"],
+        &["b", "--replay-game", "--idle"],
+    ] {
+        let e = main_with_args(&args(bad)).unwrap_err();
+        assert_eq!(e.exit_code(), 2, "{bad:?}: {e}");
+        assert!(e.to_string().contains("needs a value"), "{bad:?}: {e}");
+    }
+    let a = parse_soak_args(&args(&["b", "--out", "./--odd"])).unwrap();
+    assert_eq!(a.out.to_str(), Some("./--odd"));
 }

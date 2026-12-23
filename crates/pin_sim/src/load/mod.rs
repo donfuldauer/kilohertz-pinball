@@ -485,8 +485,13 @@ fn layer_geometry(
                 "{LAYOUT}: window slope must oppose the mounted pitch"
             )));
         }
+        // The generator accepts an outline that repeats its first point last.
+        let mut outline = d.outline.as_slice();
+        if outline.len() == 5 && outline[0] == outline[4] {
+            outline = &outline[..4];
+        }
         let bounds = |k: usize| {
-            let values = d.outline.iter().map(|p| p[k]);
+            let values = outline.iter().map(|p| p[k]);
             (
                 values.clone().fold(f32::INFINITY, min_f32),
                 values.fold(f32::NEG_INFINITY, max_f32),
@@ -496,19 +501,19 @@ fn layer_geometry(
         let (y0, y1) = bounds(1);
         // A bounding box cannot represent a notch, a skew or a repeated
         // corner. Require four alternating nonzero axis-aligned edges.
-        if d.outline.len() != 4
+        if outline.len() != 4
             || !(x0 > 0.0
                 && x1 < layout.playfield.width
                 && y0 > 0.0
                 && y1 < layout.playfield.length)
             || x1 - x0 < 30.0
             || y1 - y0 < 30.0
-            || d.outline.iter().enumerate().any(|(i, &[x, y])| {
-                let [nx, ny] = d.outline[(i + 1) % 4];
+            || outline.iter().enumerate().any(|(i, &[x, y])| {
+                let [nx, ny] = outline[(i + 1) % 4];
                 !x.is_finite()
                     || !y.is_finite()
                     || (x == nx) == (y == ny)
-                    || (x == nx) == (x == d.outline[(i + 3) % 4][0])
+                    || (x == nx) == (x == outline[(i + 3) % 4][0])
             })
         {
             return Err(build_err(format!(
@@ -521,7 +526,7 @@ fn layer_geometry(
         let m = &cabinet.mount;
         let mp = f64::from(m.pitch_deg).to_radians();
         let mr = f64::from(m.roll_deg).to_radians();
-        for &[x, y] in &d.outline {
+        for &[x, y] in outline {
             let z = d.z + d.slope_y * (y - y0);
             let depth = f64::from(m.height)
                 + f64::from(x) * libm::sin(mr)
@@ -1316,7 +1321,10 @@ impl Simulation {
                 MechKind::NewtonBall => {
                     let angle = def.angle_deg.unwrap_or(90.0).to_radians();
                     let dir = Vec3::new(libm::cosf(angle), libm::sinf(angle), 0.0);
-                    let len = def.length.unwrap_or(DEFAULT_NEWTON_PATH_MM) * 1.0e-3;
+                    let len_mm = def.length.unwrap_or(DEFAULT_NEWTON_PATH_MM);
+                    pin_assets::validate::check_newton_path_mm(len_mm)
+                        .map_err(|e| build_err(format!("newton_ball {}: {e}", mech.name)))?;
+                    let len = len_mm * 1.0e-3;
                     let r = builtin_profile("standard_steel").map_or(0.0135, |p| p.radius_m());
                     let start = spec.position + Vec3::Z * r;
                     let path = CubicSpline::interpolate(&[start, start + dir * len])
@@ -1332,6 +1340,11 @@ impl Simulation {
                         chain: index,
                         switch: mech.switch,
                         layer: def.layer.unwrap_or(0),
+                        closed: false,
+                        slow_ticks: 0,
+                        speed: 0.0,
+                        // Rolling home from the load position is no strike.
+                        reach: f32::INFINITY,
                     });
                 }
                 _ => {}
@@ -1532,6 +1545,7 @@ impl Simulation {
             snapshot: FrameStateSnapshot::default(),
             events: BallEvents::new(),
             haptics: ArrayVec::new(),
+            held_coils: vec![0; crate::sim::HELD_COIL_WORDS],
             out_scenes: ArrayVec::new(),
             out_sounds: ArrayVec::new(),
             out_scores: ArrayVec::new(),

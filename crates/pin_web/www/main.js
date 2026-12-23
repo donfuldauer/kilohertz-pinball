@@ -1,5 +1,5 @@
 import {backend, supportsGL, playerBytes, preferences, viewIndex, showDisplays, tables, cameras, qualities} from './loader.js';
-import {inputs, standardPad, cabinetControl, sideGuide} from './input.js';
+import {inputs, standardPad, padDefaults, cabinetControl, sideGuide} from './input.js';
 import {audio} from './sound.js';
 
 const $=id=>document.getElementById(id);
@@ -76,9 +76,19 @@ observer.observe($('stage'));
 
 async function keepAwake(){
   if(!navigator.wakeLock) return;
-  if(!active||paused()){await wake?.release().catch(()=>{});wake=null;return;}
+  if(!active||paused()){
+    const held=wake;
+    wake=null;
+    await held?.release().catch(()=>{});
+    return;
+  }
   if(!wake || wake.released){
-    try {wake=await navigator.wakeLock.request('screen');} catch { /* Optional on low battery. */ }
+    try {
+      const lock=await navigator.wakeLock.request('screen');
+      // Play may have stopped, or another call may have stored its lock.
+      if(!active||paused()||(wake&&!wake.released)) await lock.release();
+      else wake=lock;
+    } catch { /* Optional on low battery. */ }
   }
 }
 function sync(){
@@ -89,8 +99,13 @@ function sync(){
   update();
   keepAwake();
 }
+// The browser can refuse to start sound: a touch grants activation when it
+// ends, not when it begins. Every later gesture tries again.
 function unlock(){
-  if(unlocked) return;
+  if(unlocked){
+    if(!paused())sound.resume();
+    return;
+  }
   unlocked=true;
   sound.setMuted(config.muted,game);
 }
@@ -111,8 +126,11 @@ function safe(action){
   try{return action();}
   catch(error){failure(error);}
 }
+// The engine reports contained faults, such as a trap in a table's own rules,
+// as plain strings. Their text is the table's, so never match on it.
 function trap(error){
-  return error instanceof WebAssembly.RuntimeError || /Module terminated|unreachable|recursive use of an object/.test(String(error));
+  return error instanceof WebAssembly.RuntimeError ||
+    error instanceof Error&&/Module terminated|recursive use of an object/.test(error.message);
 }
 function failure(error){
   if(trap(error)) {recover(error);return;}
@@ -279,8 +297,10 @@ function fatal(e){
   loading=false;
   recovering=false;
   game=null;
+  active=false;
   message(String(e));
   update();
+  keepAwake();
 }
 let recoveredAt=-Infinity;
 async function recover(e){
@@ -294,6 +314,7 @@ async function recover(e){
   overlay=false;
   sound.load(null);
   controls.clear(performance.now());
+  keepAwake();
   message('The engine stopped. Restoring the table…');
   $('loading').hidden=false;
   const replacement=canvas.cloneNode(false);
@@ -315,20 +336,29 @@ function openMenu(){
   sync();
 }
 for(const name of cameras)$('preset').add(new Option(name));
-for(const [name,defaultButton] of Object.entries(standardPad)){
+const padInputs=new Map();
+// An empty field shows the button that works the action now, if any.
+function showPadDefaults(){
+  const defaults=padDefaults(config.pad);
+  for(const [name,input] of padInputs)input.placeholder=String(defaults[name]??'None');
+}
+for(const name of Object.keys(standardPad)){
   const label=document.createElement('label');
   label.textContent=name.replaceAll('_',' ');
   const input=document.createElement('input');
-  input.type='number';input.min='0';input.max='63';input.placeholder=String(defaultButton);
+  input.type='number';input.min='0';input.max='63';
   input.value=config.pad[name]??'';
   input.onchange=()=>{
     if(!input.checkValidity())return;
     if(input.value==='')delete config.pad[name];else config.pad[name]=input.valueAsNumber;
+    showPadDefaults();
     save();
   };
+  padInputs.set(name,input);
   label.append(input);
   $('mappings').append(label);
 }
+showPadDefaults();
 $('open').onclick=()=>{dialog.close();$('file').click();};
 $('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)choose(null,f);};
 function readCards() {
@@ -393,7 +423,7 @@ for(const [id,key] of [['quality','quality'],['profile','profile']])
 $('touch').onchange=e=>{config.touch=e.target.checked;save();};
 $('pip').onchange=e=>{config.pip=e.target.checked;config.autoPip=false;save();};
 document.addEventListener('visibilitychange',sync);
-for(const event of ['pointerdown','keydown','touchend'])document.addEventListener(event,unlock,true);
+for(const event of ['pointerdown','keydown','pointerup','touchend'])document.addEventListener(event,unlock,true);
 window.addEventListener('resize',resize);
 window.addEventListener('dragover',e=>{e.preventDefault();$('drop').hidden=false;});
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').hidden=true;});

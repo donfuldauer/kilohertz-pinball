@@ -424,6 +424,7 @@ end
 
 local function end_ball()
   end_overdrive()
+  local was_ready = od_ready
   set_ready(false)
   save_until, skill_until = -1, -1
   action_light()
@@ -460,14 +461,21 @@ local function end_ball()
   -- Match the hundreds digit (switch awards are multiples of 100).
   local digit = (ticks + 7 * games) % 10
   pinball.persist_set(k.match_digit, digit)
-  if score > 0 and (score // 100) % 10 == digit then
+  local matched = score > 0 and (score // 100) % 10 == digit
+  if matched then
     replays = replays + 1
     pinball.persist_set(k.replays, replays)
     pinball.play_sound(fx.callout_replay, 1)
   end
   record = score > high
   if record then high = score end
-  close_bridge()
+  if was_ready and matched and bridge_until >= 0 then
+    -- This tick already writes eight persistent values, all the command
+    -- queue holds: on_tick closes the bridge in the next tick.
+    bridge_until = ticks + 1
+  else
+    close_bridge()
+  end
   pinball.set_gi_tint(1, 1, 1, 1)
   pinball.persist_set(k_games, games)
   pinball.persist_set(k_high, high)

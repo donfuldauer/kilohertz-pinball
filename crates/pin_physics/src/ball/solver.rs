@@ -4,7 +4,9 @@
 //!
 //! * every ball has its own number of sub-steps, chosen from its own speed
 //!   and radius at the start of the tick, so a ball's trajectory does not
-//!   depend on balls it does not touch;
+//!   depend on balls it does not touch (a large ball near a body that is
+//!   struck and a ball that another ball, a captive ball or a moving body
+//!   strikes near a wireform get a finer grid for the rest of the tick);
 //! * at each sub-step boundary of a ball its contacts are gathered,
 //!   penetrations are projected out, forces are integrated (gravity, magnets,
 //!   external hooks) and the touching contacts are solved at velocity level;
@@ -96,6 +98,12 @@ const WARM_COS: f32 = 0.99;
 /// sub-step boundary instead of raising an impact (they sink by at most a
 /// micrometre per millisecond, which the position correction removes).
 const REST_SLOP_SPEED: f32 = 1.0e-3;
+/// Centres of two spheres closer than this (m) have no line of centres to
+/// take a contact normal from.
+const COINCIDENT: f32 = 1.0e-9;
+/// Penetration (m) into a wireform or moving body that does not count when
+/// two balls at one point look for a free way apart.
+const PARTING_SLACK: f32 = 2.0e-5;
 /// Travel per sub-step as a fraction of the ball radius.
 const TRAVEL_FRACTION: f32 = 0.25;
 /// Balls up to this radius (m, the 27 mm standard ball) keep their
@@ -104,6 +112,9 @@ const TRAVEL_FRACTION: f32 = 0.25;
 const REFINE_MIN_RADIUS: f32 = 0.0135;
 /// Same, while the ball is near a wireform (rails have no sphere cast).
 const RAIL_TRAVEL_FRACTION: f32 = 1.0 / 16.0;
+/// Force durations (s) up to this are rounding of a refined grid, not a
+/// remainder to integrate.
+const PREPAID_EPS: f32 = 1.0e-9;
 /// Capacity of `StaticWorld::sphere_contacts` (not re-exported by `world`).
 const MAX_SPHERE_CONTACTS: usize = 16;
 const MAX_TOUCH: usize = 8;
@@ -152,6 +163,42 @@ fn sphere_toi_resting(p: Vec3, w: Vec3, radius_sum: f32, window: f32) -> Option<
         return None;
     }
     sphere_toi(p, w, radius_sum, window)
+}
+
+/// How far, up to `reach`, a sphere at `from` can be put along the unit
+/// vector `dir` without sinking more than [`PARTING_SLACK`] into something
+/// that has no cast for a displacement at one instant, or deeper than it
+/// already is. `distance` gives the distance of a point from its surface.
+fn free_way(
+    from: Vec3,
+    dir: Vec3,
+    radius: f32,
+    reach: f32,
+    distance: impl Fn(Vec3) -> Option<f32>,
+) -> f32 {
+    let gap_at = |s: f32| distance(from + dir * s).map(|d| d - radius);
+    let Some(mut gap) = gap_at(0.0) else {
+        return reach;
+    };
+    let floor = min_f32(gap, 0.0) - PARTING_SLACK;
+    // The gap shrinks no faster than the sphere moves. The least step only
+    // matters along a touching surface; it also bounds the loop.
+    let least = max_f32(radius * RAIL_TRAVEL_FRACTION, reach / 64.0);
+    let mut s = 0.0f32;
+    while s < reach {
+        let next = min_f32(s + max_f32(gap - floor, least), reach);
+        let Some(g) = gap_at(next) else {
+            return reach;
+        };
+        if g < floor {
+            return s + (next - s) * ((gap - floor) / (gap - g));
+        }
+        if g.is_nan() || next <= s {
+            return reach;
+        }
+        (s, gap) = (next, g);
+    }
+    reach
 }
 
 fn spline_aabb(s: &CubicSpline) -> Aabb {
@@ -274,6 +321,13 @@ struct Scratch {
     /// Start of the sub-step grid: boundary `k` is at `t0 + k·h` (0 unless
     /// the grid was refined mid-tick, see `refine_substeps`).
     t0: f32,
+    /// How far past the end of the current sub-step the forces are already
+    /// integrated (negative: how far short of it). 0 unless the grid was
+    /// refined mid-tick (see `refine_substeps`); the next boundaries make up for it.
+    prepaid: f32,
+    /// Another ball (free or captive) or a moving body gave this one an
+    /// impulse since the event loop last looked (see `BallSolver::refine_on_rails`).
+    struck: bool,
     events: u8,
     frozen: bool,
     /// Captive balls (chain, ball, path speed bits) whose cast this ball
@@ -305,6 +359,8 @@ impl Scratch {
         k: 0,
         h: 0.0,
         t0: 0.0,
+        prepaid: 0.0,
+        struck: false,
         events: 0,
         frozen: false,
         passed: [(0, 0, 0); MAX_PASSED_CAPTIVES],
@@ -447,7 +503,8 @@ pub struct BallSolver {
     /// small advances of a tick do not accumulate rounding.
     carry: [Vec3; MAX_BALLS],
     /// Position at the end of the last step; a ball moved from outside
-    /// (teleport) drops its compensation term.
+    /// (teleport) drops its compensation term and, beyond its radius, its
+    /// support directions and contact impulses.
     last_position: [Vec3; MAX_BALLS],
     collider_materials: Vec<Material>,
     collider_response: Vec<(Option<SwitchId>, Option<f32>)>,
@@ -1448,6 +1505,7 @@ impl BallSolver {
             }
         }
 
+        let mut coincident = false;
         for j in 0..MAX_BALLS {
             let Some(other) = self.slots[j] else {
                 continue;
@@ -1458,7 +1516,8 @@ impl BallSolver {
             let other_pos = self.position_at(&other, &sc[j], sc[i].t);
             let d = pos.distance(other_pos);
             let gap = d - r - sc[j].body.radius;
-            if gap <= TOUCH_TOL && d > 1.0e-9 {
+            coincident |= d <= COINCIDENT;
+            if gap <= TOUCH_TOL && d > COINCIDENT {
                 let normal = (pos - other_pos) / d;
                 add(Contact {
                     normal,
@@ -1483,7 +1542,8 @@ impl BallSolver {
                 let center = chain.ball_position(bi);
                 let d = pos.distance(center);
                 let gap = d - r - rc;
-                if gap <= TOUCH_TOL && d > 1.0e-9 {
+                coincident |= d <= COINCIDENT;
+                if gap <= TOUCH_TOL && d > COINCIDENT {
                     let normal = (pos - center) / d;
                     add(Contact {
                         normal,
@@ -1499,7 +1559,221 @@ impl BallSolver {
                 }
             }
         }
+        if coincident {
+            self.gather_coincident(geo, bounds, bodies, i, sc, &mut out);
+        }
         out
+    }
+
+    /// Adds the contacts of ball `i` with the balls, free or captive, at the
+    /// very same point (e.g. spawned at one exit in one tick) to `out`, which
+    /// holds all its other contacts. The position correction of the boundary
+    /// then parts the pair (a captive ball stays, the free one goes all the
+    /// way), so every later solve finds a line of centres again.
+    #[cold]
+    fn gather_coincident(
+        &self,
+        geo: &Geometry<'_>,
+        bounds: &Bounds,
+        bodies: &Bodies<'_, '_>,
+        i: usize,
+        sc: &[Scratch; MAX_BALLS],
+        out: &mut ContactList,
+    ) {
+        let Some(ball) = self.slots[i] else {
+            return;
+        };
+        for j in 0..MAX_BALLS {
+            let Some(other) = self.slots[j] else {
+                continue;
+            };
+            if j == i || !sc[j].active || other.layer != ball.layer {
+                continue;
+            }
+            let other_pos = self.position_at(&other, &sc[j], sc[i].t);
+            let d = ball.position.distance(other_pos);
+            if d > COINCIDENT {
+                continue;
+            }
+            // The lower handle goes along the direction, the higher against.
+            let (lo, hi) = (sc[i.min(j)].body, sc[i.max(j)].body);
+            // The position correction shares the way by mass.
+            let way = (lo.radius + hi.radius) / (lo.mass + hi.mass);
+            let (lo, hi) = ((lo.radius, way * hi.mass), (hi.radius, way * lo.mass));
+            let along =
+                self.parting_direction(geo, bounds, bodies, sc[i].t, &ball, lo, Some(hi), out);
+            let normal = if i < j { along } else { -along };
+            let _ = out.try_push(Contact {
+                normal,
+                point: other_pos + normal * sc[j].body.radius,
+                depth: sc[i].body.radius + sc[j].body.radius - d,
+                active_eps: TOUCH_TOL,
+                kind: ContactKind::Ball(j),
+                persistent: false,
+                target: 0.0,
+                acc: ContactImpulse::default(),
+                body: BodyContactState::NEW,
+            });
+        }
+        for (ci, chain) in self.chains.iter().enumerate() {
+            let rc = chain.ball_radius();
+            if chain.layer_mask() & layers::layer_bit(ball.layer) == 0 || rc.is_nan() || rc <= 0.0 {
+                continue;
+            }
+            for bi in 0..chain.len() {
+                let center = chain.ball_position(bi);
+                let d = ball.position.distance(center);
+                if d.is_nan() || d > COINCIDENT {
+                    continue;
+                }
+                let reach = sc[i].body.radius + rc;
+                let own = (sc[i].body.radius, reach);
+                let normal =
+                    self.parting_direction(geo, bounds, bodies, sc[i].t, &ball, own, None, out);
+                let _ = out.try_push(Contact {
+                    normal,
+                    point: center + normal * rc,
+                    depth: reach - d,
+                    active_eps: TOUCH_TOL,
+                    kind: ContactKind::Chain(ci, bi),
+                    persistent: false,
+                    target: 0.0,
+                    acc: ContactImpulse::default(),
+                    body: BodyContactState::NEW,
+                });
+            }
+        }
+    }
+
+    /// The direction in which two balls at the position of `ball` part, one
+    /// along it and the other against it, each given by its radius and the
+    /// way it goes: the first of a fixed list (up the table first, as lanes
+    /// run, vertical last) along which both have a free way to their new
+    /// places and which runs along everything in `contacts`, else the one
+    /// that comes closest to that. Without an `against`, one ball leaves a
+    /// captive one: the opposite directions count too, and it may also move
+    /// away from its contacts. The way is free when nothing stands in it at
+    /// `time`: the static world, guides, wireforms, moving bodies and captive
+    /// balls (other free balls are parted from in turn).
+    #[allow(clippy::too_many_arguments)]
+    fn parting_direction(
+        &self,
+        geo: &Geometry<'_>,
+        bounds: &Bounds,
+        bodies: &Bodies<'_, '_>,
+        time: f32,
+        ball: &Ball,
+        along: (f32, f32),
+        against: Option<(f32, f32)>,
+        contacts: &ContactList,
+    ) -> Vec3 {
+        const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        const DIRECTIONS: [Vec3; 5] = [
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(S, S, 0.0),
+            Vec3::new(S, -S, 0.0),
+            Vec3::Z,
+        ];
+        const ONE_WAY: [Vec3; 10] = [
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(S, S, 0.0),
+            Vec3::new(S, -S, 0.0),
+            Vec3::NEG_Y,
+            Vec3::NEG_X,
+            Vec3::new(-S, -S, 0.0),
+            Vec3::new(-S, S, 0.0),
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ];
+        let directions = match against {
+            Some(_) => &DIRECTIONS[..],
+            None => &ONE_WAY[..],
+        };
+        let mask = layers::layer_bit(ball.layer);
+        // The free part of the way `reach` of a sphere along `dir`.
+        let free = |(radius, reach): (f32, f32), dir: Vec3| {
+            let mut limit = reach;
+            if let Some(hit) = geo
+                .world
+                .cast_sphere(ball.position, radius, dir, limit, mask)
+            {
+                limit = min_f32(limit, hit.time);
+            }
+            for (gi, guide) in geo.guides.iter().enumerate() {
+                if self.guide_mask(gi) & mask != 0
+                    && let Some(
+                        GuideCast::Contact(GuideHit { time, .. }) | GuideCast::Advance { time },
+                    ) = guide.cast_sphere(ball.position, radius, dir, limit, None)
+                {
+                    limit = min_f32(limit, time);
+                }
+            }
+            for chain in &self.chains {
+                let rc = chain.ball_radius();
+                if chain.layer_mask() & mask == 0 || rc.is_nan() || rc <= 0.0 {
+                    continue;
+                }
+                for bi in 0..chain.len() {
+                    let p = ball.position - chain.ball_position(bi);
+                    // The captive ball it is being parted from is no obstacle.
+                    if p.length() > COINCIDENT
+                        && let Some(t) = sphere_toi(p, dir, radius + rc, limit)
+                    {
+                        limit = min_f32(limit, t);
+                    }
+                }
+            }
+            let end = ball.position + dir * reach;
+            for (wi, wire) in geo.wireforms.iter().enumerate() {
+                if self.wireform_mask(wi) & mask == 0
+                    || !near(bounds.wires.get(wi), ball.position, end, radius)
+                {
+                    continue;
+                }
+                for rail in 0..2 {
+                    limit = free_way(ball.position, dir, radius, limit, |p| {
+                        Some(wire.closest_on_rails(p, None)[rail].distance)
+                    });
+                }
+            }
+            for set in bodies.sets.iter() {
+                for b in 0..set.body_count() {
+                    if set.layer_mask(b) & mask != 0
+                        && near(Some(&set.swept_bounds(b)), ball.position, end, radius)
+                    {
+                        limit = free_way(ball.position, dir, radius, limit, |p| {
+                            set.closest_point(b, time, p).map(|c| c.distance)
+                        });
+                    }
+                }
+            }
+            limit / reach
+        };
+        let mut best = (directions[0], f32::NEG_INFINITY);
+        for &dir in directions {
+            let mut score = free(along, dir);
+            if let Some(against) = against {
+                score = min_f32(score, free(against, -dir));
+            }
+            for c in contacts {
+                let along_normal = c.normal.dot(dir);
+                let into = if against.is_some() {
+                    along_normal.abs()
+                } else {
+                    -along_normal
+                };
+                score = min_f32(score, 1.0 - into);
+            }
+            if score > best.1 {
+                best = (dir, score);
+            }
+            if score > 0.999 {
+                break;
+            }
+        }
+        best.0
     }
 
     /// First half of a sub-step boundary of ball `i`: gather its contacts,
@@ -1579,7 +1853,17 @@ impl BallSolver {
         // Forces: gravity, then magnets and external hooks. Terms that do
         // not act on this ball are skipped entirely, so they cannot perturb
         // it even by rounding.
-        let h = me.h;
+        // `h` is the sub-step, less what was integrated before the grid was
+        // refined: over a tick the durations always add up to `dt`.
+        let mut h = me.h;
+        if me.prepaid != 0.0 {
+            h = max_f32(me.h - me.prepaid, 0.0);
+            sc[i].prepaid = max_f32(me.prepaid - me.h, 0.0);
+            if h <= PREPAID_EPS {
+                self.slots[i] = Some(ball);
+                return contacts;
+            }
+        }
         // Read once, so the gravity added here and the one the hooks see in
         // `ForceContext::gravity` cannot diverge.
         let gravity = self.cfg.gravity;
@@ -1649,20 +1933,23 @@ impl BallSolver {
             }
             match c.kind {
                 ContactKind::Surface(target, material) => {
-                    self.surface_hit(
+                    let hit = self.surface_hit(
                         i, &me, c.normal, c.point, target, material, false, min, bodies, events,
                     );
+                    sc[i].struck |= hit && matches!(target, ImpactTarget::Body { .. });
                 }
                 ContactKind::Ball(j) => {
                     // A pair of two members is handled once, by the lower.
                     if !(members[j] && j < i) && self.pair_hit(i, j, sc, false, min, events) {
+                        sc[i].struck = true;
+                        sc[j].struck = true;
                         // `j` need not have a boundary now: its passes are stale.
                         sc[j].cache = Cache::Dirty;
                         sc[j].clear_passes();
                     }
                 }
                 ContactKind::Chain(ci, bi) => {
-                    self.chain_hit(i, &me, ci, bi, c.normal, false, min, events);
+                    sc[i].struck |= self.chain_hit(i, &me, ci, bi, c.normal, false, min, events);
                 }
             }
         }
@@ -2149,6 +2436,15 @@ impl BallSolver {
                     });
                 if partners[j] {
                     self.advance_ball(j, me.t, sc);
+                    // The solve sweeps the partner's list too: the balls in
+                    // it also change velocity now.
+                    for c in &lists[j] {
+                        if let ContactKind::Ball(k) = c.kind
+                            && c.depth >= -c.active_eps
+                        {
+                            self.advance_ball(k, me.t, sc);
+                        }
+                    }
                 }
             }
         }
@@ -2199,6 +2495,7 @@ impl BallSolver {
                 sc[j].cache = Cache::Dirty;
                 // Ball `i`'s own records are handled by `static_event`.
                 if moved[j] {
+                    sc[j].struck = true;
                     sc[j].clear_passes();
                 }
             }
@@ -2269,6 +2566,7 @@ impl BallSolver {
                     i, normal, point, target, material, sc, lists, bodies, events,
                 );
                 impulse = applied;
+                sc[i].struck |= applied;
             }
             StaticEvent::Chain(ci, bi) => {
                 if let Some(ball) = self.slots[i] {
@@ -2279,6 +2577,7 @@ impl BallSolver {
                         let persistent = rests_on(&self.touch[i], normal);
                         applied = self.chain_hit(i, &me, ci, bi, normal, persistent, 0.0, events);
                         impulse = applied;
+                        sc[i].struck |= applied;
                         add_touch(&mut self.touch[i], normal, true);
                         // Nothing to apply: the captive moves away at least as
                         // fast as the ball follows. If it still has the speed
@@ -2296,7 +2595,9 @@ impl BallSolver {
                             }
                         }
                         if !applied {
-                            let wait = sc[i].horizon(self.tick_dt) - me.t;
+                            // `prepaid < 0`: the last part is not integrated.
+                            let wait =
+                                sc[i].horizon(self.tick_dt) - me.t + min_f32(me.prepaid, 0.0);
                             if wait > 0.0
                                 && let Some(b) = self.slots[i].as_mut()
                             {
@@ -2343,6 +2644,8 @@ impl BallSolver {
         if applied {
             sc[i].clear_passes();
             sc[j].clear_passes();
+            sc[i].struck = true;
+            sc[j].struck = true;
         }
         sc[i].count_event();
         sc[j].count_event();
@@ -2411,10 +2714,37 @@ impl BallSolver {
                 continue;
             };
             if std::mem::take(&mut self.guided[i]) {
+                // The guide moves the ball, so no force acts on it, but the
+                // hooks still see the tick: their per-ball state goes on.
+                if let Some(profile) = self.profiles.get(ball.profile.index()) {
+                    let ctx = ForceContext {
+                        magnets: &self.magnets,
+                        step_index: self.steps,
+                        tick_dt: dt,
+                        tick_time: 0.0,
+                        sim_time: self.elapsed,
+                        substep: 0,
+                        substeps: 1,
+                        gravity: self.cfg.gravity,
+                    };
+                    for hook in &mut self.hooks {
+                        let _ = hook.force_in(&ctx, BallHandle(i as u8), ball, profile, dt);
+                    }
+                }
                 continue;
             }
             if ball.position != self.last_position[i] {
                 self.carry[i] = Vec3::ZERO;
+                // Further than a ball radius: a teleport. What supported the
+                // ball before does not support it here. (A mechanism that
+                // holds a ball in place writes smaller corrections when
+                // another ball pushes it.)
+                let r = self.pdata.get(ball.profile.index());
+                let r = r.map_or(0.0, |p| p.body.radius);
+                if ball.position.distance_squared(self.last_position[i]) > r * r {
+                    self.touch[i].clear();
+                    self.warm[i].clear();
+                }
             }
             let Some(pd) = self.pdata.get(ball.profile.index()).filter(|p| p.valid) else {
                 continue;
@@ -2677,6 +3007,15 @@ impl BallSolver {
                     }
                 }
             }
+            if !geo.wireforms.is_empty() {
+                for j in 0..MAX_BALLS {
+                    if std::mem::take(&mut sc[j].struck) {
+                        let added = self.refine_on_rails(geo, bounds, j, now, dt, sc);
+                        budget = budget
+                            .saturating_add(added * (2 * u32::from(MAX_EVENTS_PER_SUBSTEP) + 4));
+                    }
+                }
+            }
             budget = budget.saturating_sub(1);
             if budget == 0 {
                 break;
@@ -2757,11 +3096,72 @@ impl BallSolver {
             return 0;
         }
         // Boundaries at now + h, now + 2h, ..., the last interval ends at dt.
+        // The forces are integrated up to the old grid's next boundary (or
+        // beyond, after an earlier refinement).
+        sc[i].prepaid += s.horizon(dt) - (now + h);
         sc[i].t0 = now;
         sc[i].h = h;
         sc[i].k = 1;
         sc[i].n_sub = n;
         n - left
+    }
+
+    /// After another ball (free or captive) or a moving body struck ball `i`
+    /// at `now`: near a wireform it gets a finer sub-step grid for the rest
+    /// of the tick when it now travels more than `RAIL_TRAVEL_FRACTION · r`
+    /// between the boundaries of the grid planned from its speed at the
+    /// start of the tick. Rails have no cast, so a ball at rest that is
+    /// struck would otherwise move freely into or through them until its
+    /// next boundary. The new grid starts with a boundary at `now`, which
+    /// solves the rails the ball touches before it moves. Returns the number
+    /// of boundaries added.
+    fn refine_on_rails(
+        &self,
+        geo: &Geometry<'_>,
+        bounds: &Bounds,
+        i: usize,
+        now: f32,
+        dt: f32,
+        sc: &mut [Scratch; MAX_BALLS],
+    ) -> u32 {
+        let s = sc[i];
+        let remaining = dt - now;
+        let (Some(ball), false) = (self.slots[i], s.frozen) else {
+            return 0;
+        };
+        if remaining.is_nan() || remaining <= 0.0 {
+            return 0;
+        }
+        let r = s.body.radius;
+        let mask = layers::layer_bit(ball.layer);
+        let end = ball.position + ball.velocity * remaining;
+        let on_rails = (0..geo.wireforms.len()).any(|wi| {
+            self.wireform_mask(wi) & mask != 0
+                && near(bounds.wires.get(wi), ball.position, end, 2.0 * r)
+        });
+        if !on_rails {
+            return 0;
+        }
+        let speed = ball.velocity.length() + self.cfg.gravity.length() * remaining;
+        let wanted = libm::ceilf(speed * remaining / (RAIL_TRAVEL_FRACTION * r));
+        let left = s.n_sub.saturating_sub(s.k) + 1;
+        let cap = self.cfg.max_substeps.max(1);
+        if !wanted.is_finite() || wanted <= left as f32 || s.n_sub >= cap {
+            return 0;
+        }
+        let n = (wanted as u32).min(cap - s.n_sub + left);
+        let h = remaining / n as f32;
+        if n <= left || h.is_nan() || h <= 0.0 || h >= s.h {
+            return 0;
+        }
+        // Boundaries at now, now + h, ..., the last interval ends at dt.
+        sc[i].prepaid += s.horizon(dt) - now;
+        sc[i].t0 = now;
+        sc[i].h = h;
+        sc[i].k = 0;
+        sc[i].n_sub = n;
+        sc[i].cache = Cache::Dirty;
+        n + 1 - left
     }
 
     fn update_sensors(&mut self, events: &mut BallEvents) {

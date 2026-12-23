@@ -18,6 +18,7 @@
 #   test_fetch.sh         AC3   fetch_tools.sh verify/extract/cache/quarantine
 #   test_check_module.sh  AC6   check_module.sh on generated modules
 #   test_portability.sh   AC2   dash / bash --posix / busybox sh, ShellCheck; AC1 exit 3
+#   test_build_work_dir.sh      build_web.sh replaces only its own <out>.work (stub tools)
 #   serve.test.cjs        AC7   serve.cjs over real sockets (node --test)
 #   test_build.sh         AC1   clean-checkout build, SHA256SUMS, checks; AC9 Node checks
 #   repro_paths.sh        AC5   remap reproducibility, same-host --no-remap
@@ -58,6 +59,7 @@ run test_wasm_env sh "$here/test_wasm_env.sh"
 run test_tools_lock sh "$here/test_tools_lock.sh"
 run test_fetch sh "$here/test_fetch.sh"
 run test_check_module sh "$here/test_check_module.sh"
+run test_build_work_dir sh "$here/test_build_work_dir.sh"
 if command -v bash > /dev/null 2>&1; then
   run test_portability bash "$here/test_portability.sh"
 elif [ "${KHZ_WEB_REQUIRE_NETWORK:-0}" = 1 ]; then
