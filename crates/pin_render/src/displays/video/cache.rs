@@ -5,6 +5,11 @@
 use super::{Clip, SLOTS, VideoFrame};
 use std::sync::{Arc, Mutex, atomic::AtomicU32};
 
+/// Clip time (ms) one forward step of playback skips at most, exclusive: a
+/// presentation rate down to about 10 Hz still plays on.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_SKIP_MS: u64 = 100;
+
 #[derive(Clone)]
 struct Request {
     clip: Arc<Clip>,
@@ -14,6 +19,24 @@ struct Request {
 impl Request {
     fn matches(&self, other: &Self) -> bool {
         self.index == other.index && Arc::ptr_eq(&self.clip, &other.clip)
+    }
+
+    /// Whether playback that last asked for `self` reaches `index` of `clip`
+    /// by playing on, not by a seek: the same frame, the next one, or a step
+    /// that skips less than [`MAX_SKIP_MS`] of the clip.
+    ///
+    /// Presentation slower than the clip skips frames on every sample, so
+    /// the bound is clip time and not a frame count: three frames are 50 ms
+    /// at 60 fps but a visible jump at 10 fps. A step backwards is always a
+    /// seek, also when a repeating scene wraps to the clip's start: the last
+    /// picture must not flash over the new pass.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn plays_on_to(&self, clip: &Arc<Clip>, index: usize) -> bool {
+        Arc::ptr_eq(&self.clip, clip)
+            && index.checked_sub(self.index).is_some_and(|step| {
+                let skipped = step.saturating_sub(1) as u64;
+                skipped * 1000 * u64::from(clip.data.den) < MAX_SKIP_MS * u64::from(clip.data.num)
+            })
     }
 
     fn decode(self) -> Sample {
@@ -59,8 +82,9 @@ impl Slot {
         self.latest.as_ref().is_some_and(|r| r.matches(request))
     }
 
-    /// Whether playback asked for `request` and has only moved forward frame
-    /// by frame since, so its late result is still worth showing.
+    /// Whether `request` lies in the current run: playback has only moved
+    /// forward since ([`Request::plays_on_to`]), so its late result is still
+    /// worth showing.
     fn in_run(&self, request: &Request) -> bool {
         self.latest.as_ref().is_some_and(|r| {
             Arc::ptr_eq(&r.clip, &request.clip)
@@ -122,10 +146,10 @@ impl Cache {
         #[cfg(not(target_arch = "wasm32"))]
         {
             // Even a hit supersedes queued work and any decode outside the lock.
-            let continues = state.latest.as_ref().is_some_and(|r| {
-                Arc::ptr_eq(&r.clip, clip)
-                    && (r.index == index || r.index.checked_add(1) == Some(index))
-            });
+            let continues = state
+                .latest
+                .as_ref()
+                .is_some_and(|r| r.plays_on_to(clip, index));
             if !continues {
                 state.run_start = index;
             }
@@ -285,11 +309,16 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     fn stream() -> Arc<Clip> {
+        stream_at(10, 11)
+    }
+
+    /// `count` frames at `fps`; the red channel of frame `i` is `i`.
+    fn stream_at(fps: u32, count: u8) -> Arc<Clip> {
         let mut data = b"KPV1".to_vec();
-        for v in [4u32, 4, 10, 1, 11] {
+        for v in [4u32, 4, fps, 1, u32::from(count)] {
             data.extend(v.to_le_bytes());
         }
-        for i in 0..11 {
+        for i in 0..count {
             let bytes = super::super::tests::picture([i, 0, 0], false);
             data.extend((bytes.len() as u32).to_le_bytes());
             data.extend(bytes);
@@ -449,5 +478,76 @@ mod tests {
             request.decode()
         });
         assert_eq!(cache.sample(0, &clip, 2).unwrap(), original);
+    }
+
+    fn empty() -> Cache {
+        Cache {
+            slots: Slots::default(),
+            revision: Arc::default(),
+            wake: std::sync::mpsc::sync_channel(1).0,
+        }
+    }
+
+    /// Presentation slower than the clip skips frames on every sample. That
+    /// is still playback, whether a decode ends before the next sample
+    /// (`late` = false) or only after it.
+    #[test]
+    fn video_playback_that_skips_frames_stays_visible() {
+        for (fps, step) in [(60, 2), (60, 3), (60, 6), (30, 2), (30, 3)] {
+            for late in [false, true] {
+                let clip = stream_at(fps, 40);
+                let cache = empty();
+                let label = format!("{fps} fps, step {step}, late {late}");
+                assert!(cache.sample(0, &clip, 0).is_none());
+                let mut last = 0;
+                let mut index = step;
+                let mut cold = late;
+                while index < 40 {
+                    let mut seen = None;
+                    if late {
+                        let mut sampled = false;
+                        run(&cache, |request| {
+                            if !std::mem::replace(&mut sampled, true) {
+                                seen = cache.sample(0, &clip, index);
+                            }
+                            request.decode()
+                        });
+                    } else {
+                        run(&cache, Request::decode);
+                        seen = cache.sample(0, &clip, index);
+                    }
+                    // Only the first cold decode has nothing to show.
+                    if !std::mem::take(&mut cold) {
+                        let seen = seen.unwrap_or_else(|| panic!("{label}: blank at {index}"));
+                        let picture = usize::from(seen.image().pixel(0, 0)[0]);
+                        assert!((last..=index).contains(&picture), "{label}: {picture}");
+                        // Never older than the last two samples.
+                        assert!(picture + 2 * step >= index, "{label}: {picture} at {index}");
+                        last = picture;
+                    }
+                    index += step;
+                }
+                assert!(last > 0, "{label}: froze");
+            }
+        }
+    }
+
+    #[test]
+    fn video_jump_beyond_a_skipped_frame_shows_nothing_until_decoded() {
+        // (fps, from, to): a long step, a small step back, the loop end.
+        for (fps, from, to) in [(60, 2, 9), (30, 2, 6), (10, 2, 5), (60, 9, 7), (60, 39, 2)] {
+            let clip = stream_at(fps, 40);
+            let cache = empty();
+            assert!(cache.sample(0, &clip, from).is_none());
+            run(&cache, Request::decode);
+            assert!(cache.sample(0, &clip, from).is_some());
+            assert!(
+                cache.sample(0, &clip, to).is_none(),
+                "{fps} fps: {from} -> {to}"
+            );
+            run(&cache, Request::decode);
+            let shown = cache.sample(0, &clip, to).unwrap();
+            assert_eq!(usize::from(shown.image().pixel(0, 0)[0]), to);
+        }
     }
 }
