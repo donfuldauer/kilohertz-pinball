@@ -78,8 +78,8 @@ Start a free three-ball game with **1**. Press **Space** or **Enter** to
 launch and use **Left Shift** and **Right Shift** for the lower flippers.
 In the menu, press **I** or choose **Rules & pricing** to read the cards
 under the front glass. The left card lists scoring values and the right
-card explains the objectives. Press **Esc** to return to the menu. During
-play, **T** triggers tilt.
+card explains the objectives. Press **Esc** to return to the menu. The
+**T** key closes the tilt switch, but this table has no tilt penalty.
 
 Use **Left Ctrl** for the vertical flipper on the backbox mini-playfield.
 Press **A** to cycle through five modes. Shoot the highlighted lane to

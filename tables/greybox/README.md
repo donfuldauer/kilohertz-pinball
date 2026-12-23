@@ -82,7 +82,8 @@ cargo run -p pin_app -- --headless-ticks 10000 --table target/greybox-bundle
 ```
 
 Keys (generic keyboard profile): Left/Right Shift flippers, Left Ctrl upper
-flipper, 1 start, Space or Return launch, T tilt.
+flipper, 1 start, Space or Return launch, T tilt switch (this table has no
+tilt penalty).
 
 ## Rules
 
