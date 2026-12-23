@@ -245,6 +245,25 @@ fn restriking_a_moving_captive_ball_stays_one_closure() {
     });
 }
 
+/// A hard strike rebounds for well over a second; the switch opens before
+/// that, and a new strike during the last rebounds counts.
+#[test]
+fn a_later_strike_counts_while_the_captive_ball_still_rebounds() {
+    let b = pitched("mech_newton_later", 6.5);
+    on_sim_thread(move || {
+        for v in [0.5f32, 1.2, 2.0, 3.0] {
+            let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+            sim.advance(50);
+            strike_captive(&mut sim, v);
+            sim.advance(700);
+            assert_eq!(sim.switch_closed("newton_sw"), Some(false), "striker {v}");
+            strike_captive(&mut sim, 3.0);
+            sim.advance(3000);
+            assert_eq!(sim.switch_hits("newton_sw"), Some(2), "striker {v}");
+        }
+    });
+}
+
 /// Nothing rolls the captive ball back on a level table: its switch opens
 /// where the ball slows down, and the next strike counts.
 #[test]
