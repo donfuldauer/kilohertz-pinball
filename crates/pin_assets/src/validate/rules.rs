@@ -56,8 +56,8 @@ const MAX_SPLINE_COORD_M: f32 = 10.0;
 /// limits alone let a manifest within its size limit hold thousands of
 /// near-maximum splines (R11). Shipped tables have under 5 m and about 100
 /// points in all.
-const MAX_TOTAL_SPLINE_LENGTH_M: f32 = 200.0;
-const MAX_TOTAL_SPLINE_POINTS: usize = 16_384;
+pub(super) const MAX_TOTAL_SPLINE_LENGTH_M: f32 = 200.0;
+pub(super) const MAX_TOTAL_SPLINE_POINTS: usize = 16_384;
 /// Through-point spacing ratio above which a spline gets a warning.
 const SPACING_RATIO_WARN: f32 = 3.0;
 /// Score display sizes the renderer can build. They restate the bounds of

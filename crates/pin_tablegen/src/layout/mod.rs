@@ -75,7 +75,9 @@
 //! over `pin_assets::validate::MAX_MANIFEST_BYTES` is an error naming the
 //! kind with the most generated entries (`lanes`: two rail splines each;
 //! `ramps`: one entry transition each; `table.toml` when the hand-written
-//! base alone is too big). A `playfield.glb` over a default
+//! base alone is too big). Splines (hand-written and generated together)
+//! over the loader's table-wide length or through-point total are an error
+//! naming the lane, or the base's `splines[i]`, that passes it. A `playfield.glb` over a default
 //! [`GltfLimits`] budget is an error naming the element (nodes, vertices,
 //! indices, geometry bytes) or, for its JSON chunk, the kind with the most
 //! nodes (`walls`, `inserts`, ...).
@@ -95,7 +97,10 @@ pub use cli::{CliError, run_cli};
 use core::fmt;
 use glam::Vec3;
 use pin_assets::GltfLimits;
-use pin_assets::validate::{MAX_MANIFEST_BYTES, MAX_SPLINE_LENGTH_M, MAX_SPLINE_POINTS};
+use pin_assets::validate::{
+    MAX_MANIFEST_BYTES, MAX_SPLINE_LENGTH_M, MAX_SPLINE_POINTS, MAX_TOTAL_SPLINE_LENGTH_M,
+    MAX_TOTAL_SPLINE_POINTS, spline_length_m,
+};
 use pin_core::Material;
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::LayoutManifest;
@@ -508,7 +513,7 @@ fn most_common_kind<'a>(
 /// `base` or starts vertically, a ramp entry zone overlapping a transition
 /// from the ramp's layer to layer 0, an insert whose lamp is not in
 /// `base`, a guide or ramp spline of `base` over the loader's point or
-/// length limit, or outputs over the loader's budgets (see the
+/// length limit, splines over the loader's table-wide totals, or outputs over the loader's budgets (see the
 /// [module docs](self)).
 pub fn generate(layout: &LayoutManifest, base: &TableManifest) -> Result<GeneratedTable, GenError> {
     generate_with_limits(layout, base, GltfLimits::default())
@@ -1546,6 +1551,7 @@ impl Builder<'_> {
             };
             return Err(GenError::new(kind, message));
         }
+        check_spline_totals(&table.splines)?;
         let mut warnings = entry::layer_exit_warnings(&table, &self.nodes);
         warnings.extend(self.sweep_warnings);
         let art = self.art.then(|| glb::PlayfieldArt {
@@ -1620,6 +1626,51 @@ fn check_spline_size(s: &SplineDef) -> Result<(), String> {
     if chords > MAX_SPLINE_LENGTH_M {
         return Err(format!(
             "is {chords:.1} m long; a spline may be at most {MAX_SPLINE_LENGTH_M} m long"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses splines over the loader's table-wide totals, summed as the loader
+/// does: in order, over the splines that construct within the per-spline
+/// limits (`load_table` reports the others).
+fn check_spline_totals(splines: &[SplineDef]) -> Result<(), GenError> {
+    let mut length_m = 0.0f32;
+    let mut count = 0usize;
+    for (i, s) in splines.iter().enumerate() {
+        let (points, closed) = loader_points(s);
+        if check_spline_size(s).is_err() || points.iter().any(|p| !p.is_finite()) {
+            continue;
+        }
+        let built = if closed {
+            CubicSpline::interpolate_closed(&points)
+        } else {
+            CubicSpline::interpolate(&points)
+        };
+        let Ok(spline) = built else {
+            continue;
+        };
+        length_m += spline_length_m(&spline);
+        count += points.len();
+        let what = if length_m > MAX_TOTAL_SPLINE_LENGTH_M {
+            format!("{MAX_TOTAL_SPLINE_LENGTH_M} m of splines")
+        } else if count > MAX_TOTAL_SPLINE_POINTS {
+            format!("{MAX_TOTAL_SPLINE_POINTS} spline through-points")
+        } else {
+            continue;
+        };
+        let element = if s.id.starts_with(GENERATED_PREFIX) {
+            element_of(&s.id).to_owned()
+        } else {
+            format!("splines[{i}]")
+        };
+        return Err(GenError::new(
+            element,
+            format!(
+                "a table may have at most {what} in all; spline {:?} goes past that \
+                 ({length_m:.1} m, {count} points so far); use fewer or shorter lanes and splines",
+                s.id
+            ),
         ));
     }
     Ok(())

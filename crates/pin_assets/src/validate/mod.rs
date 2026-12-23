@@ -396,6 +396,17 @@ pub fn load_table(vfs: &Vfs) -> Result<LoadedTable, AssetError> {
 pub const MAX_SPLINE_LENGTH_M: f32 = guide_lint::MAX_SPLINE_LENGTH_M;
 /// Most through-points per spline the loader accepts.
 pub const MAX_SPLINE_POINTS: usize = rules::MAX_SPLINE_POINTS;
+/// Most spline length in a whole table the loader accepts, m: the sum of
+/// [`spline_length_m`] over its `[[splines]]`.
+pub const MAX_TOTAL_SPLINE_LENGTH_M: f32 = rules::MAX_TOTAL_SPLINE_LENGTH_M;
+/// Most through-points of all splines of a table the loader accepts.
+pub const MAX_TOTAL_SPLINE_POINTS: usize = rules::MAX_TOTAL_SPLINE_POINTS;
+
+/// Length of `spline` (m) as the loader estimates it for
+/// [`MAX_SPLINE_LENGTH_M`] and [`MAX_TOTAL_SPLINE_LENGTH_M`].
+pub fn spline_length_m(spline: &pin_physics::world::CubicSpline) -> f32 {
+    guide_lint::segment_lengths(spline).iter().sum()
+}
 
 /// Checks one `table.toml` `[[splines]]` entry exactly as [`load_table`]
 /// does (construction rules, coordinate and length bounds, spacing and guide
