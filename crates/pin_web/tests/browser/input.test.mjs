@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HID,profiles,zone,switches,cabinetControl,sideGuide,inputs} from '../../www/input.js';
+import {HID,profiles,zone,switches,cabinetControl,sideGuide,padDefaults,standardPad,inputs} from '../../www/input.js';
 
 test('pre-flipper cabinet nudges and action',()=>{
   for(const side of ['left','right']){
@@ -265,4 +265,29 @@ test('actions without a saved button keep the standard default',t=>{
   set(4,true);
   poll();
   assert.deepEqual(sent,[['left_flipper',true]]);
+});
+
+test('a saved button displaces the default of another action',t=>{
+  const {sent,set,poll}=gamepad(t,{saved:{launch:4}});
+  set(4,true);
+  poll();
+  set(4,false);
+  poll();
+  set(5,true);
+  poll();
+  assert.deepEqual(sent,[['launch',true],['launch',false],['right_flipper',true]]);
+});
+
+test('actions saved on the same button all fire',t=>{
+  const {sent,set,poll}=gamepad(t,{saved:{left_flipper:4,left_upper:4}});
+  set(4,true);
+  poll();
+  assert.deepEqual(sent.sort(),[['left_flipper',true],['left_upper',true]]);
+});
+
+test('the defaults offered on the settings page leave out displaced ones',()=>{
+  assert.deepEqual(padDefaults({}),standardPad);
+  const {left_flipper,...rest}=standardPad;
+  assert.equal(left_flipper,4);
+  assert.deepEqual(padDefaults({launch:4}),rest);
 });

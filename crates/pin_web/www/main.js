@@ -1,5 +1,5 @@
 import {backend, supportsGL, playerBytes, preferences, viewIndex, showDisplays, tables, cameras, qualities} from './loader.js';
-import {inputs, standardPad, cabinetControl, sideGuide} from './input.js';
+import {inputs, standardPad, padDefaults, cabinetControl, sideGuide} from './input.js';
 import {audio} from './sound.js';
 
 const $=id=>document.getElementById(id);
@@ -336,20 +336,29 @@ function openMenu(){
   sync();
 }
 for(const name of cameras)$('preset').add(new Option(name));
-for(const [name,defaultButton] of Object.entries(standardPad)){
+const padInputs=new Map();
+// An empty field shows the button that works the action now, if any.
+function showPadDefaults(){
+  const defaults=padDefaults(config.pad);
+  for(const [name,input] of padInputs)input.placeholder=String(defaults[name]??'None');
+}
+for(const name of Object.keys(standardPad)){
   const label=document.createElement('label');
   label.textContent=name.replaceAll('_',' ');
   const input=document.createElement('input');
-  input.type='number';input.min='0';input.max='63';input.placeholder=String(defaultButton);
+  input.type='number';input.min='0';input.max='63';
   input.value=config.pad[name]??'';
   input.onchange=()=>{
     if(!input.checkValidity())return;
     if(input.value==='')delete config.pad[name];else config.pad[name]=input.valueAsNumber;
+    showPadDefaults();
     save();
   };
+  padInputs.set(name,input);
   label.append(input);
   $('mappings').append(label);
 }
+showPadDefaults();
 $('open').onclick=()=>{dialog.close();$('file').click();};
 $('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)choose(null,f);};
 function readCards() {
