@@ -21,9 +21,8 @@
 //! to the simulation. Keyboard `P` and `Pause` ([`is_pause_key`]) and the
 //! gamepad View / Back button ([`is_pause_button`]) toggle the pause; the
 //! [`EventForwarder`](super::EventForwarder) consumes them before the input
-//! router. Back was the gamepad tilt before; tilt moved to D-pad down (the
-//! forwarder hands a closed-menu D-pad down to the device profiles as the
-//! profiles' tilt button, [`TILT_PROFILE_BUTTON`]).
+//! router. Both shipped gamepad profiles bind Tilt directly to D-pad down
+//! ([`TILT_PROFILE_BUTTON`]).
 //!
 //! | Key / button | Host action |
 //! |---|---|
@@ -83,10 +82,8 @@ pub const PAUSE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Bac
 /// while the menu is open; while it is closed it tilts.
 pub const TILT_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::DpadDown;
 
-/// The button the shipped gamepad profiles bind to tilt (`button:back`):
-/// the forwarder routes a [`TILT_BUTTON`] event to the profiles as this
-/// button, so every profile's tilt follows the move without editing it.
-pub const TILT_PROFILE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Back;
+/// The shipped gamepad profiles use the same [`TILT_BUTTON`] as the default keymap.
+pub const TILT_PROFILE_BUTTON: pin_input::GamepadButton = TILT_BUTTON;
 
 /// A host action of a key or button (never a cabinet input, never sent to
 /// the simulation).

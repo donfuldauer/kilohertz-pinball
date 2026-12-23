@@ -77,20 +77,20 @@ fn kp237_graphics_tab_is_the_only_new_visible_panel() {
     assert_eq!(Panel::COUNT, 6);
 }
 
-/// Gamepad: from the tab bar, Down walks the five rows in order and stops
-/// at the last; Back returns to the tab bar.
+/// Gamepad: Down walks the five trail rows before the quality controls.
+/// Back returns to the tab bar.
 #[test]
 fn kp237_rows_reachable_by_gamepad_in_order() {
     let mut m = on_graphics();
     assert_eq!(m.focus(), 0);
-    assert_eq!(m.row_count(), 6);
+    assert!(m.row_count() > 6);
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..6 {
         m.apply(MenuInput::Down);
         seen.push(m.focused_setting().unwrap());
     }
     assert_eq!(&seen[..5], &ROWS);
-    assert!(seen[5..].iter().all(|r| *r == SettingRow::TrailsFade));
+    assert_eq!(seen[5], SettingRow::RenderQuality);
     m.apply(MenuInput::Back);
     assert_eq!((m.panel(), m.focus()), (Panel::Graphics, 0));
 }

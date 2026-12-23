@@ -48,59 +48,12 @@ fn steps() -> Vec<Yaml> {
 }
 
 #[test]
-fn triggers_are_exactly_pull_request_push_and_workflow_dispatch() {
-    let mut t = windowed().triggers();
-    t.sort();
-    assert_eq!(t, ["pull_request", "push", "workflow_dispatch"]);
-}
-
-#[test]
-fn pull_request_paths_cover_every_crate_the_lockfile_the_tables_the_scripts_and_the_workflow() {
-    let paths = windowed()
-        .trigger_paths("pull_request")
-        .expect("pull_request has a paths filter");
-    assert_eq!(
-        paths,
-        [
-            "crates/**",
-            "Cargo.toml",
-            "Cargo.lock",
-            "tables/**",
-            "scripts/windowed/**",
-            ".github/workflows/windowed.yml",
-        ]
-    );
-    // pin_app is built from the other crates, so a change deep in one of them
-    // (here the simulation loader) must match a listed glob.
-    let matches = |file: &str| {
-        paths.iter().any(|g| match g.strip_suffix("/**") {
-            Some(prefix) => file.starts_with(&format!("{prefix}/")),
-            None => file == g,
-        })
-    };
-    assert!(matches("crates/pin_sim/src/load/mod.rs"));
-    assert!(matches("Cargo.lock"));
-    assert!(matches("scripts/windowed/run.sh"));
-    assert!(!matches("docs/AUTHORING.md"));
-}
-
-#[test]
-fn push_runs_on_main_without_a_path_filter() {
-    let wf = windowed();
-    assert_eq!(wf.trigger_branches("push"), Some(vec!["main".to_owned()]));
-    assert_eq!(wf.trigger_paths("push"), None, "push to main is unfiltered");
-}
-
-#[test]
-fn concurrency_is_per_ref_per_event_and_cancels_only_pull_requests() {
+fn concurrency_is_per_ref_per_event_and_keeps_running_jobs() {
     let wf = windowed();
     let c = wf.concurrency().expect("workflow-level concurrency");
     assert!(c.is_per_ref(), "group `{}` is not per ref", c.group);
     assert!(c.is_per_event(), "group `{}` is not per event", c.group);
-    assert_eq!(
-        wf.concurrency_cancel_raw().as_deref(),
-        Some("${{ github.event_name == 'pull_request' }}")
-    );
+    assert!(!c.cancel_in_progress);
 }
 
 #[test]
@@ -265,7 +218,10 @@ fn kp238_runs_pacing_after_the_builds_and_uploads_the_captures() {
     let all = steps();
     let info = job().step_infos();
     let runs = |step: &StepInfo, command: &str| step.run.lines().any(|line| line == command);
-    for event in ["pull_request", "push", "workflow_dispatch"] {
+    let mut events = windowed().triggers();
+    events.sort();
+    assert_eq!(events, ["schedule", "workflow_dispatch"]);
+    for event in &events {
         let active = |step: &StepInfo| match step.condition.as_deref() {
             Some("true") => true,
             Some("false") => false,

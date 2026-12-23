@@ -43,7 +43,11 @@ use super::scan::TableEntry;
 use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
+use pin_render::post::{AaCapabilities, RenderQuality};
 use std::path::{Path, PathBuf};
+
+mod quality;
+pub use quality::QualityRow;
 
 /// SDL scancode of `Esc` (`SDL_SCANCODE_ESCAPE`), which toggles the menu.
 pub const MENU_TOGGLE_SCANCODE: u32 = 41;
@@ -168,6 +172,8 @@ pub enum SettingRow {
     ShowPip,
     /// Scene quality preset or adapter default.
     RenderQuality,
+    /// One individual graphics quality setting.
+    Quality(QualityRow),
     /// [`AppConfig::backglass_pip`] corner.
     BackglassPipCorner,
     /// [`AppConfig::backglass_pip`] width.
@@ -337,6 +343,7 @@ impl SettingRow {
             SettingRow::ScoreDisplayMonitor => "Score display monitor",
             SettingRow::ShowPip => "Picture-in-picture",
             SettingRow::RenderQuality => "Render quality",
+            SettingRow::Quality(row) => row.label(),
             SettingRow::BackglassPipCorner => "Backglass PiP corner",
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
@@ -511,9 +518,10 @@ impl SettingRow {
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
+            SettingRow::Quality(row) => row.text(c.render_quality.unwrap_or_default().settings()),
             SettingRow::RenderQuality => c
                 .render_quality
-                .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
+                .map_or_else(|| "Automatic".to_owned(), |q| q.label().to_owned()),
             SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
             SettingRow::TrailsEnabled => if c.graphics.trails.enabled {
                 "On"
@@ -984,6 +992,8 @@ pub struct MenuState {
     /// Indices into `tables` passing the filter.
     visible: Vec<usize>,
     config: AppConfig,
+    automatic_quality: RenderQuality,
+    pub(crate) aa_caps: AaCapabilities,
     profiles: Vec<String>,
     display_count: u32,
     load: TableLoadState,
@@ -1040,6 +1050,8 @@ impl MenuState {
             filter: String::new(),
             visible: Vec::new(),
             config,
+            automatic_quality: RenderQuality::default(),
+            aa_caps: AaCapabilities::from_sample_counts(&[2, 4, 8]),
             profiles: default_profile_choices(),
             display_count: 1,
             load: TableLoadState::Idle,
@@ -1158,6 +1170,13 @@ impl MenuState {
     /// The value text of `row` as the menu shows it
     /// ([`SettingRow::value_text_for`] with the current table).
     pub fn setting_text(&self, row: SettingRow) -> String {
+        if let SettingRow::Quality(q) = row {
+            let mut settings = self.quality_settings();
+            if q == QualityRow::Aa {
+                settings.post.aa = self.aa_caps.resolve(settings.post.aa).mode;
+            }
+            return q.text(settings);
+        }
         let text = row.value_text_for(&self.config, self.current_table.as_deref());
         match (row, self.pacing_note.as_deref()) {
             (SettingRow::Vsync, Some(note)) => format!("{text} ({note})"),
@@ -1602,113 +1621,116 @@ impl MenuState {
         let c = &self.config;
         let n = self.display_count;
         let monitors: Vec<Option<u32>> = std::iter::once(None).chain((0..n).map(Some)).collect();
-        let change =
-            if let Some(r) = row.range() {
-                let v = step_value(row.number(c).unwrap_or(r.min), dir, r);
-                SettingChange::number(row, v)
-            } else {
-                match row {
-                    SettingRow::DisplayMode => Some(SettingChange::DisplayMode(cycle(
-                        &[DisplayMode::Single, DisplayMode::Multi],
-                        c.display_mode,
-                        dir,
-                    ))),
-                    SettingRow::PlayfieldDisplay => {
-                        let all: Vec<u32> = (0..n).collect();
-                        let cur = c.playfield_display.min(n - 1);
-                        Some(SettingChange::PlayfieldDisplay(cycle(&all, cur, dir)))
-                    }
-                    SettingRow::BackglassDisplay => Some(SettingChange::BackglassDisplay(cycle(
-                        &monitors,
-                        c.backglass_display.filter(|i| *i < n),
-                        dir,
-                    ))),
-                    SettingRow::ScoreDisplayMonitor => Some(SettingChange::ScoreDisplayMonitor(
-                        cycle(&monitors, c.score_display_monitor.filter(|i| *i < n), dir),
-                    )),
-                    SettingRow::BackglassPipCorner => Some(SettingChange::BackglassPipCorner(
-                        cycle(&PipCorner::ALL, c.backglass_pip.corner, dir),
-                    )),
-                    SettingRow::ScorePipCorner => Some(SettingChange::ScorePipCorner(cycle(
-                        &PipCorner::ALL,
-                        c.score_pip.corner,
-                        dir,
-                    ))),
-                    SettingRow::CameraPreset => Some(SettingChange::CameraPreset(cycle(
-                        &CameraPreset::ALL,
-                        c.camera_preset,
-                        dir,
-                    ))),
-                    SettingRow::TableCameraPreset => {
-                        // "Global" (no override), then the fourteen presets.
-                        let choices: [Option<CameraPreset>; 15] =
-                            std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
-                        let cur = self
-                            .current_table
-                            .as_deref()
-                            .and_then(|id| c.camera_overrides.get(id).copied());
-                        Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
-                    }
-                    SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
-                        &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
-                        c.score_display,
-                        dir,
-                    ))),
-                    SettingRow::InputProfile => {
-                        let len = self.profiles.len() as i64;
-                        let i = self
-                            .profiles
-                            .iter()
-                            .position(|p| *p == c.input_profile)
-                            .map(|i| i as i64)
-                            // An unlisted profile: Right goes to the first, Left to the last.
-                            .unwrap_or(if dir > 0 { -1 } else { 0 });
-                        let next = (i + i64::from(dir.signum())).rem_euclid(len) as usize;
-                        Some(SettingChange::InputProfile(self.profiles[next].clone()))
-                    }
-                    SettingRow::StagingMode => Some(SettingChange::StagingMode(cycle(
-                        &StagingMode::ALL,
-                        c.staging_mode,
-                        dir,
-                    ))),
-                    SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
-                    SettingRow::RenderQuality => {
-                        let [low, medium, high] = pin_render::post::RenderQuality::ALL.map(Some);
-                        Some(SettingChange::RenderQuality(cycle(
-                            &[None, low, medium, high],
-                            c.render_quality,
-                            dir,
-                        )))
-                    }
-                    SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
-                    SettingRow::TrailsEnabled => {
-                        Some(SettingChange::TrailsEnabled(!c.graphics.trails.enabled))
-                    }
-                    SettingRow::TrailsColor => Some(SettingChange::TrailsColor(cycle(
-                        &trail_color_choices(),
-                        c.graphics.trails.color,
-                        dir,
-                    ))),
-                    SettingRow::PauseOnMenu => {
-                        Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu))
-                    }
-                    SettingRow::PauseOnFocusLoss => {
-                        Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
-                    }
-                    SettingRow::Vsync => Some(SettingChange::Vsync(cycle(
-                        &VsyncMode::ALL,
-                        c.display_pacing.vsync,
-                        dir,
-                    ))),
-                    SettingRow::Vrr => Some(SettingChange::Vrr(!c.display_pacing.vrr)),
-                    SettingRow::FrameLimit => Some(SettingChange::FrameLimit(step_frame_limit(
-                        c.display_pacing.frame_limit_hz,
-                        dir,
-                    ))),
-                    SettingRow::ShowFps => Some(SettingChange::ShowFps(!c.display_pacing.show_fps)),
-                    _ => None,
+        let change = if let Some(r) = row.range() {
+            let v = step_value(row.number(c).unwrap_or(r.min), dir, r);
+            SettingChange::number(row, v)
+        } else {
+            match row {
+                SettingRow::DisplayMode => Some(SettingChange::DisplayMode(cycle(
+                    &[DisplayMode::Single, DisplayMode::Multi],
+                    c.display_mode,
+                    dir,
+                ))),
+                SettingRow::PlayfieldDisplay => {
+                    let all: Vec<u32> = (0..n).collect();
+                    let cur = c.playfield_display.min(n - 1);
+                    Some(SettingChange::PlayfieldDisplay(cycle(&all, cur, dir)))
                 }
-            };
+                SettingRow::BackglassDisplay => Some(SettingChange::BackglassDisplay(cycle(
+                    &monitors,
+                    c.backglass_display.filter(|i| *i < n),
+                    dir,
+                ))),
+                SettingRow::ScoreDisplayMonitor => Some(SettingChange::ScoreDisplayMonitor(cycle(
+                    &monitors,
+                    c.score_display_monitor.filter(|i| *i < n),
+                    dir,
+                ))),
+                SettingRow::BackglassPipCorner => Some(SettingChange::BackglassPipCorner(cycle(
+                    &PipCorner::ALL,
+                    c.backglass_pip.corner,
+                    dir,
+                ))),
+                SettingRow::ScorePipCorner => Some(SettingChange::ScorePipCorner(cycle(
+                    &PipCorner::ALL,
+                    c.score_pip.corner,
+                    dir,
+                ))),
+                SettingRow::CameraPreset => Some(SettingChange::CameraPreset(cycle(
+                    &CameraPreset::ALL,
+                    c.camera_preset,
+                    dir,
+                ))),
+                SettingRow::TableCameraPreset => {
+                    // "Global" (no override), then the fourteen presets.
+                    let choices: [Option<CameraPreset>; 15] =
+                        std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
+                    let cur = self
+                        .current_table
+                        .as_deref()
+                        .and_then(|id| c.camera_overrides.get(id).copied());
+                    Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
+                }
+                SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
+                    &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
+                    c.score_display,
+                    dir,
+                ))),
+                SettingRow::InputProfile => {
+                    let len = self.profiles.len() as i64;
+                    let i = self
+                        .profiles
+                        .iter()
+                        .position(|p| *p == c.input_profile)
+                        .map(|i| i as i64)
+                        // An unlisted profile: Right goes to the first, Left to the last.
+                        .unwrap_or(if dir > 0 { -1 } else { 0 });
+                    let next = (i + i64::from(dir.signum())).rem_euclid(len) as usize;
+                    Some(SettingChange::InputProfile(self.profiles[next].clone()))
+                }
+                SettingRow::StagingMode => Some(SettingChange::StagingMode(cycle(
+                    &StagingMode::ALL,
+                    c.staging_mode,
+                    dir,
+                ))),
+                SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
+                SettingRow::RenderQuality => {
+                    let [minimum, low, medium, high, ultra] = RenderQuality::ALL.map(Some);
+                    let custom = Some(RenderQuality::Custom(self.quality_settings()));
+                    Some(SettingChange::RenderQuality(cycle(
+                        &[None, minimum, low, medium, high, ultra, custom],
+                        c.render_quality,
+                        dir,
+                    )))
+                }
+                SettingRow::Quality(q) => Some(q.step(self.quality_settings(), dir, &self.aa_caps)),
+                SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
+                SettingRow::TrailsEnabled => {
+                    Some(SettingChange::TrailsEnabled(!c.graphics.trails.enabled))
+                }
+                SettingRow::TrailsColor => Some(SettingChange::TrailsColor(cycle(
+                    &trail_color_choices(),
+                    c.graphics.trails.color,
+                    dir,
+                ))),
+                SettingRow::PauseOnMenu => Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu)),
+                SettingRow::PauseOnFocusLoss => {
+                    Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
+                }
+                SettingRow::Vsync => Some(SettingChange::Vsync(cycle(
+                    &VsyncMode::ALL,
+                    c.display_pacing.vsync,
+                    dir,
+                ))),
+                SettingRow::Vrr => Some(SettingChange::Vrr(!c.display_pacing.vrr)),
+                SettingRow::FrameLimit => Some(SettingChange::FrameLimit(step_frame_limit(
+                    c.display_pacing.frame_limit_hz,
+                    dir,
+                ))),
+                SettingRow::ShowFps => Some(SettingChange::ShowFps(!c.display_pacing.show_fps)),
+                _ => None,
+            }
+        };
         if let Some(ch) = change {
             self.set(ch);
         }
@@ -2152,13 +2174,12 @@ mod tests {
         }
     }
 
-    /// #246 / PR #197 thread r4713880943: the
-    /// rescan key and button are their own inputs: not the toggle, not a
-    /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
-    /// any shipped profile (as a button or a nudge), so taking them while
-    /// the menu is open never steals a cabinet input.
+    /// #246 / PR #197 thread r4713880943 and KP-262. Rescan stays separate
+    /// from menu toggle, camera and nudge controls. R is unbound in every
+    /// shipped profile. Only the two gamepads share D-pad down with Tilt,
+    /// which applies when the menu is closed.
     #[test]
-    fn spec_4_4_rescan_inputs_are_unbound_by_shipped_profiles() {
+    fn spec_4_4_rescan_inputs_only_share_dpad_down_with_tilt() {
         use pin_input::RawInput;
         assert!(is_menu_rescan_key(MENU_RESCAN_SCANCODE));
         assert!(is_menu_rescan_button(MENU_RESCAN_BUTTON));
@@ -2178,17 +2199,27 @@ mod tests {
         for camera in [GamepadButton::DpadLeft, GamepadButton::DpadRight] {
             assert!(!is_menu_rescan_button(camera));
         }
+        let mut dpad_down = Vec::new();
         for p in pin_input::builtin_profiles() {
-            let raws = p
-                .buttons
-                .iter()
-                .map(|(r, _)| *r)
-                .chain(p.nudge_buttons.iter().map(|(r, _)| *r));
-            for raw in raws {
+            for &(raw, input) in &p.buttons {
+                assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
+                if raw == RawInput::Button(MENU_RESCAN_BUTTON) {
+                    dpad_down.push((p.id.as_str(), input));
+                }
+            }
+            for &(raw, _) in &p.nudge_buttons {
                 assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
                 assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
             }
         }
+        dpad_down.sort_unstable();
+        assert_eq!(
+            dpad_down,
+            [
+                ("generic_gamepad", CabinetInput::Tilt),
+                ("xarcade_gamepad", CabinetInput::Tilt),
+            ]
+        );
     }
 
     #[test]
@@ -2198,14 +2229,22 @@ mod tests {
         assert_eq!(m.setting_text(row), "Automatic");
         for preset in pin_render::post::RenderQuality::ALL {
             m.step(row, 1);
-            assert_eq!(m.setting_text(row), format!("{preset:?}"));
+            assert_eq!(m.setting_text(row), preset.label());
             let saved = toml::to_string(m.config()).unwrap();
             let result = AppConfig::from_toml_str(&saved);
             assert!(result.warnings.is_empty());
             assert_eq!(result.config.render_quality, Some(preset));
         }
         m.step(row, 1);
+        assert_eq!(m.setting_text(row), "Custom");
+        assert_eq!(m.quality_settings(), RenderQuality::Ultra.settings());
+        m.step(row, 1);
         assert!(m.config().render_quality.is_none());
+        m.step(row, -1);
+        assert_eq!(m.setting_text(row), "Custom");
+        assert_eq!(m.quality_settings(), RenderQuality::Medium.settings());
+        m.step(row, -1);
+        assert_eq!(m.config().render_quality, Some(RenderQuality::Ultra));
     }
 
     /// #115 KP-034: the "Picture-in-picture" row sits right

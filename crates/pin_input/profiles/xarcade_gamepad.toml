@@ -18,7 +18,7 @@ right_upper = [ "button:north" ]
 launch = [ "button:south" ]
 action = [ "button:east" ]
 start = [ "button:start" ]
-tilt = [ "button:back" ]
+tilt = [ "button:dpad_down" ]
 
 # The digital stick (d-pad) up nudges forward. D-pad left/right are the
 # camera's (no shipped profile binds a camera input; #101 KP-021: D-pad

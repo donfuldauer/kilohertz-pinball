@@ -14,22 +14,24 @@
 //! no bot running. Same binary and machine gives the same final
 //! [`state_hash`](Simulation::state_hash) and score as the bot game.
 //!
-//! The format is a sibling of the [`Recording`](super::Recording) file
-//! (which is unchanged): its own magic, the same header layout, checksum
-//! trailer and [`MAX_TICKS`] bound.
+//! This format shares the [input recording header](super), including
+//! the 40-byte v2 session extension, checksum and [`super::MAX_TICKS`] bound.
+//! Version 1 omits the extension, defaults the session and starts operations
+//! at byte 44. Writers always emit v2, preserving operation bits.
 //!
-//! # File format (version 1, little-endian)
+//! # File format (version 2, little-endian)
 //!
 //! | offset | size | field |
 //! |---|---|---|
 //! | 0 | 8 | magic `b"KHZGAME\0"` |
-//! | 8 | 4 | version `u32` = 1 |
+//! | 8 | 4 | version `u32` = 2 |
 //! | 12 | 8 | seed `u64` |
 //! | 20 | 8 | table hash `u64` |
 //! | 28 | 8 | ticks `u64` |
 //! | 36 | 8 | operation count `n` `u64` |
-//! | 44 | 24·n | operations |
-//! | 44 + 24·n | 8 | FNV-1a 64 of every byte before it |
+//! | 44 | 40 | [session settings](super) |
+//! | 84 | 24·n | operations |
+//! | 84 + 24·n | 8 | FNV-1a 64 of every byte before it |
 //!
 //! An operation is 24 bytes: tick `u64` (the tick the operation is applied
 //! before, 1-based, non-decreasing, at most `ticks`), kind `u8`, code `u8`,
@@ -48,23 +50,30 @@
 
 use core::fmt;
 use glam::Vec3;
+use pin_core::SessionSettings;
 use pin_core::input::CabinetInput;
 use std::path::Path;
 
-use super::{MAX_TICKS, ReplayError, read_capped, u32_at, u64_at};
+#[cfg(test)]
+use super::MAX_TICKS;
+use super::{
+    ReplayError, check_playback, checked_config, header::Header, read_capped, u32_at, u64_at,
+};
+#[cfg(test)]
+use crate::SimConfig;
 use crate::hash::fnv1a64;
-use crate::{SimConfig, SimError, Simulation};
+use crate::{SimError, Simulation};
 
 /// File magic of a [`GameRecording`] (distinct from [`super::MAGIC`]).
 pub const GAME_MAGIC: [u8; 8] = *b"KHZGAME\0";
 /// Current [`GameRecording`] format version.
-pub const GAME_VERSION: u32 = 1;
+pub const GAME_VERSION: u32 = super::VERSION;
 /// Header size, bytes.
-pub const GAME_HEADER_BYTES: usize = 44;
+pub const GAME_HEADER_BYTES: usize = super::HEADER_BYTES;
 /// Size of one operation, bytes.
-pub const GAME_OP_BYTES: usize = 24;
+pub const GAME_OP_BYTES: usize = super::EVENT_BYTES;
 /// Size of the checksum trailer, bytes.
-pub const GAME_TRAILER_BYTES: usize = 8;
+pub const GAME_TRAILER_BYTES: usize = super::TRAILER_BYTES;
 /// File-name extension of a recorded game.
 pub const GAME_EXTENSION: &str = "khzrec";
 /// Largest file [`GameRecording::load`] reads, bytes (1 GiB).
@@ -117,10 +126,12 @@ impl GameOpSink for GameRecording {
 /// A recorded bot game (see the [module documentation](self)).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct GameRecording {
-    /// Simulation seed of the game ([`SimConfig::seed`]).
+    /// Simulation seed of the game ([`crate::SimConfig::seed`]).
     pub seed: u64,
     /// [`Simulation::table_hash`] of the bundle.
     pub table_hash: u64,
+    /// Game-start settings. Version 1 recordings use [`SessionSettings::default`].
+    pub session: SessionSettings,
     /// Number of ticks the game ran.
     pub ticks: u64,
     /// `(tick, operation)` in application order (ticks non-decreasing).
@@ -151,29 +162,28 @@ impl fmt::Display for GameReplay {
 }
 
 impl GameRecording {
-    /// An empty recording for `seed` and `table_hash`.
+    /// An empty recording for `seed` and `table_hash` with the default session.
     #[must_use]
     pub fn new(seed: u64, table_hash: u64) -> Self {
         Self {
             seed,
             table_hash,
+            session: SessionSettings::default(),
             ticks: 0,
             ops: Vec::new(),
         }
     }
 
-    /// The file bytes (format in the [module documentation](self)).
+    /// The version 2 file bytes (format in the [module documentation](self)).
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            GAME_HEADER_BYTES + GAME_OP_BYTES * self.ops.len() + GAME_TRAILER_BYTES,
-        );
-        out.extend_from_slice(&GAME_MAGIC);
-        out.extend_from_slice(&GAME_VERSION.to_le_bytes());
-        out.extend_from_slice(&self.seed.to_le_bytes());
-        out.extend_from_slice(&self.table_hash.to_le_bytes());
-        out.extend_from_slice(&self.ticks.to_le_bytes());
-        out.extend_from_slice(&(self.ops.len() as u64).to_le_bytes());
+        let mut out = Header {
+            seed: self.seed,
+            table_hash: self.table_hash,
+            ticks: self.ticks,
+            session: self.session,
+        }
+        .encode(&GAME_MAGIC, self.ops.len());
         for (tick, op) in &self.ops {
             out.extend_from_slice(&tick.to_le_bytes());
             let mut payload = [0u32; 3];
@@ -198,75 +208,44 @@ impl GameRecording {
         out
     }
 
-    /// Parses file bytes. Never panics; the only allocation is the
+    /// Parses v1 (default session) or v2 (validated session) bytes. Never panics; the only allocation is the
     /// operation vector, sized from a count already checked against
     /// `bytes.len()`.
     ///
     /// # Errors
     /// [`ReplayError::BadMagic`], [`ReplayError::BadLength`],
     /// [`ReplayError::UnsupportedVersion`], [`ReplayError::Checksum`],
-    /// [`ReplayError::TooManyTicks`], and [`ReplayError::BadEvent`] for a
+    /// [`ReplayError::TooManyTicks`], [`ReplayError::BadSettings`], and [`ReplayError::BadEvent`] for a
     /// malformed operation (unknown kind or code, nonzero padding, a
     /// switch value other than 0/1, a non-finite nudge, a tick of 0, above
     /// `ticks` or decreasing).
     pub fn from_bytes(bytes: &[u8]) -> Result<GameRecording, ReplayError> {
-        if bytes.len() < GAME_MAGIC.len() || bytes[..GAME_MAGIC.len()] != GAME_MAGIC {
-            return Err(ReplayError::BadMagic);
-        }
-        if bytes.len() < GAME_HEADER_BYTES + GAME_TRAILER_BYTES {
-            return Err(ReplayError::BadLength {
-                expected: (GAME_HEADER_BYTES + GAME_TRAILER_BYTES) as u64,
-                actual: bytes.len() as u64,
-            });
-        }
-        let version = u32_at(bytes, 8);
-        if version != GAME_VERSION {
-            return Err(ReplayError::UnsupportedVersion(version));
-        }
-        let seed = u64_at(bytes, 12);
-        let table_hash = u64_at(bytes, 20);
-        let ticks = u64_at(bytes, 28);
-        let count = u64_at(bytes, 36);
-        let expected = count
-            .saturating_mul(GAME_OP_BYTES as u64)
-            .saturating_add((GAME_HEADER_BYTES + GAME_TRAILER_BYTES) as u64);
-        if expected != bytes.len() as u64 {
-            return Err(ReplayError::BadLength {
-                expected,
-                actual: bytes.len() as u64,
-            });
-        }
-        let body = bytes.len() - GAME_TRAILER_BYTES;
-        if fnv1a64(&bytes[..body]) != u64_at(bytes, body) {
-            return Err(ReplayError::Checksum);
-        }
-        if ticks > MAX_TICKS {
-            return Err(ReplayError::TooManyTicks(ticks));
-        }
-        // `count` operations fit in `bytes`, so this capacity is bounded by
-        // the input length.
-        let n = (body - GAME_HEADER_BYTES) / GAME_OP_BYTES;
-        let mut ops = Vec::with_capacity(n);
+        let (
+            Header {
+                seed,
+                table_hash,
+                ticks,
+                session,
+            },
+            payload,
+        ) = Header::parse(bytes, &GAME_MAGIC)?;
+        let records = payload.chunks_exact(GAME_OP_BYTES);
+        let mut ops = Vec::with_capacity(records.len());
         let mut last_tick = 0u64;
-        for index in 0..n {
-            let at = GAME_HEADER_BYTES + index * GAME_OP_BYTES;
+        for (index, bytes) in records.enumerate() {
             let bad = || ReplayError::BadEvent {
                 index: index as u64,
             };
-            let tick = u64_at(bytes, at);
+            let tick = u64_at(bytes, 0);
             if tick == 0 || tick > ticks || tick < last_tick {
                 return Err(bad());
             }
             last_tick = tick;
-            let (kind, code) = (bytes[at + 8], usize::from(bytes[at + 9]));
-            if bytes[at + 10] != 0 || bytes[at + 11] != 0 {
+            let (kind, code) = (bytes[8], usize::from(bytes[9]));
+            if bytes[10] != 0 || bytes[11] != 0 {
                 return Err(bad());
             }
-            let p = [
-                u32_at(bytes, at + 12),
-                u32_at(bytes, at + 16),
-                u32_at(bytes, at + 20),
-            ];
+            let p = [u32_at(bytes, 12), u32_at(bytes, 16), u32_at(bytes, 20)];
             let op = match kind {
                 0 | 1 => {
                     let input = *CabinetInput::ALL.get(code).ok_or_else(bad)?;
@@ -302,6 +281,7 @@ impl GameRecording {
         Ok(GameRecording {
             seed,
             table_hash,
+            session,
             ticks,
             ops,
         })
@@ -327,14 +307,17 @@ impl GameRecording {
     }
 
     /// Applies `rec`'s operations to `sim` (normally freshly loaded with
-    /// `rec.seed` and [`SimConfig::default`]'s limits) and advances it to
+    /// `rec.seed` and [`crate::SimConfig::default`]'s limits) and advances it to
     /// `rec.ticks`: before each tick `t` it applies the operations recorded
     /// for `t`, in order, then calls `sim.advance(1)`; returns the result.
     ///
     /// # Errors
+    /// [`ReplayError::TooManyTicks`], [`ReplayError::TableMismatch`] or
+    /// [`ReplayError::SettingsMismatch`] before any operation, even on a continuation.
     /// [`ReplayError::BadEvent`] when an operation cannot be applied (its
     /// cabinet switch does not exist on this table).
     pub fn play(sim: &mut Simulation, rec: &GameRecording) -> Result<GameReplay, ReplayError> {
+        check_playback(sim, rec.table_hash, rec.session, rec.ticks)?;
         let mut next = 0usize;
         while sim.tick() < rec.ticks {
             let now = sim.tick() + 1;
@@ -382,8 +365,8 @@ fn apply(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
 }
 
 /// Checks the bundle's table hash against `rec` (before building anything or
-/// running `on_init`), loads it with the recorded seed and
-/// [`SimConfig::default`]'s script limits, replays the recorded bot
+/// running `on_init`), loads it with the recorded seed, session and
+/// [`crate::SimConfig::default`]'s script limits, replays the recorded bot
 /// operations with no bot ([`GameRecording::play`]) and returns the final
 /// state hash, score and tick.
 ///
@@ -391,38 +374,29 @@ fn apply(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
 /// [`Simulation`]).
 ///
 /// # Errors
-/// [`ReplayError::TooManyTicks`] above [`MAX_TICKS`];
+/// [`ReplayError::TooManyTicks`] above [`super::MAX_TICKS`];
 /// [`ReplayError::Sim`] when the bundle cannot be opened or read;
 /// [`ReplayError::TableMismatch`] when it is not the recorded table;
 /// [`ReplayError::Sim`] when the recorded table does not load;
 /// [`ReplayError::BadEvent`] when an operation cannot be applied.
 pub fn replay_game(bundle: &Path, rec: &GameRecording) -> Result<GameReplay, ReplayError> {
-    if rec.ticks > MAX_TICKS {
-        return Err(ReplayError::TooManyTicks(rec.ticks));
-    }
-    let vfs = pin_assets::Vfs::open(bundle).map_err(SimError::from)?;
-    let bundle_hash = crate::load::bundle_hash(&vfs)?;
-    drop(vfs);
-    if bundle_hash != rec.table_hash {
-        return Err(ReplayError::TableMismatch {
-            recorded: rec.table_hash,
-            bundle: bundle_hash,
-        });
-    }
-    let mut sim = Simulation::load(
-        bundle,
-        SimConfig {
-            seed: rec.seed,
-            ..SimConfig::default()
-        },
-    )?;
-    if sim.table_hash() != rec.table_hash {
-        return Err(ReplayError::TableMismatch {
-            recorded: rec.table_hash,
-            bundle: sim.table_hash(),
-        });
-    }
+    let config = checked_config(bundle, rec.seed, rec.table_hash, rec.session, rec.ticks)?;
+    let mut sim = Simulation::load(bundle, config)?;
     GameRecording::play(&mut sim, rec)
+}
+
+/// Replay a bot game only if the complete recorded session matches `expected`.
+///
+/// # Errors
+/// [`ReplayError::SettingsMismatch`] before opening the bundle or initializing
+/// scripts, otherwise the same errors as [`replay_game`].
+pub fn replay_game_with_settings(
+    bundle: &Path,
+    rec: &GameRecording,
+    expected: SessionSettings,
+) -> Result<GameReplay, ReplayError> {
+    super::check_settings(rec.session, expected)?;
+    replay_game(bundle, rec)
 }
 
 #[cfg(test)]
@@ -433,6 +407,7 @@ mod tests {
     fn sample() -> GameRecording {
         GameRecording {
             seed: 7,
+            session: SessionSettings::default(),
             table_hash: 0xABCD,
             ticks: 100,
             ops: vec![
@@ -551,10 +526,10 @@ mod tests {
             Err(ReplayError::BadLength { .. })
         ));
         let mut b = good;
-        b[8] = 2;
+        b[8] = 3;
         assert_eq!(
             GameRecording::from_bytes(&b),
-            Err(ReplayError::UnsupportedVersion(2))
+            Err(ReplayError::UnsupportedVersion(3))
         );
     }
 
@@ -592,7 +567,7 @@ mod tests {
         ) {
             ops.sort_by_key(|(t, _)| *t);
             let ticks = ops.last().map_or(0, |(t, _)| *t);
-            let r = GameRecording { seed, table_hash, ticks, ops };
+            let r = GameRecording { seed, table_hash, session: SessionSettings::default(), ticks, ops };
             prop_assert_eq!(GameRecording::from_bytes(&r.to_bytes()), Ok(r));
         }
 

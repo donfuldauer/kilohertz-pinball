@@ -9,16 +9,20 @@
 //! * [`menu`]: panels, focus, settings edits, table-switch lifecycle, the
 //!   command stream and cabinet-input routing while the menu is open;
 //! * [`panels`]: one module per menu panel behind the [`panels::Panel`]
-//!   trait (title, visibility, gamepad row order, drawing); the Game,
+//!   trait (title, visibility, gamepad row order, drawing). The Game panel
+//!   shows three settings for pausing when the menu opens, pausing on
+//!   focus loss and choosing the resume countdown (KP-223). The
 //!   Physics, Audio, Controls and Cabinet panels are registered there but
 //!   hidden until the M3 unit that owns each fills its file (the Graphics
 //!   panel is shown since #534 KP-237: the ball trails);
 //! * [`scan`]: the table directory scan ([`scan_tables`]);
 //! * [`config`]: the typed `config.toml` model ([`AppConfig`]) with
 //!   [`AppConfig::load`] / [`AppConfig::save`], one module per section
-//!   (`config/<section>.rs`; the M3 sections `game`, `physics`, `graphics`,
-//!   `controls` and `cabinet` are registered empty and never written until
-//!   a unit fills them) plus the generic per-table override helper;
+//!   (`config/<section>.rs`) and the generic per-table override helper.
+//!   The `[game]` section stores `pause_on_menu`, `pause_on_focus_loss` and
+//!   `resume_countdown_s`. The M3 sections `physics`, `graphics`, `controls`
+//!   and `cabinet` are registered empty and never written until a unit
+//!   fills them;
 //! * [`live`]: live input readings for the calibration display, OR-ing the
 //!   input sources per cabinet input (3.2 review N5);
 //! * [`view`]: builds the egui widgets of one menu frame from a

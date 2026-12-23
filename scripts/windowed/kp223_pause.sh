@@ -42,9 +42,9 @@
 #      appended to $GITHUB_STEP_SUMMARY when that is set.
 # The app's stderr, configs and traces stay in <out_dir>/kp223/. Every check
 # that fails makes the script exit non-zero; no capture may be one flat
-# colour. Keys go through xdotool when it is installed, else through XTest
-# from a python3 ctypes helper (libXtst); captures through xwd + convert,
-# else ImageMagick import (the helpers follow kp115_backbox.sh).
+# colour. Keys always go through the shared XTest helper (xtest_keys.sh / xtest_keys.py, one
+# keycode per event, never xdotool); xdotool is optional and only finds and activates
+# the app window; captures through xwd + convert, else ImageMagick import (the helpers follow kp115_backbox.sh).
 # Environment: CARGO_TARGET_DIR (default <repo>/target), KP_GREYBOX_BUNDLE
 # (default <target>/greybox), LP_NUM_THREADS (default 2).
 set -eu
@@ -53,6 +53,7 @@ if [ "$#" -ne 1 ]; then
   exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
+KP_WINDOWED_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -111,7 +112,6 @@ app_pid=
 cleanup() {
   if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || :; fi
   if [ -n "$xvfb_pid" ]; then kill "$xvfb_pid" 2>/dev/null || :; fi
-  if [ -n "${xtest_py:-}" ]; then rm -f "$xtest_py" || :; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -152,50 +152,9 @@ DISPLAY=:$(tr -d '\n' <"$dispfile")
 export DISPLAY
 rm -f "$dispfile"
 
-# The XTest helper used without xdotool: `xtest.py <down|up|tap> <key>`, key
-# an X keysym name (Escape, p, Shift_L).
-xtest_py=$(mktemp)
-cat >"$xtest_py" <<'PY'
-import ctypes, sys, time
-x11 = ctypes.CDLL("libX11.so.6")
-xt = ctypes.CDLL("libXtst.so.6")
-x11.XOpenDisplay.restype = ctypes.c_void_p
-x11.XStringToKeysym.restype = ctypes.c_ulong
-x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
-x11.XFlush.argtypes = [ctypes.c_void_p]
-x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-d = x11.XOpenDisplay(None)
-if not d:
-    sys.exit("cannot open the X display")
-action, key = sys.argv[1], sys.argv[2]
-code = x11.XKeysymToKeycode(d, x11.XStringToKeysym(key.encode()))
-if code == 0:
-    sys.exit("unknown key " + key)
-xt.XTestFakeMotionEvent(d, -1, 640, 360, 0)
-if action in ("down", "tap"):
-    xt.XTestFakeKeyEvent(d, code, 1, 0)
-    x11.XFlush(d)
-if action == "tap":
-    time.sleep(0.1)
-if action in ("up", "tap"):
-    xt.XTestFakeKeyEvent(d, code, 0, 0)
-x11.XFlush(d)
-x11.XCloseDisplay(d)
-PY
-# key <down|up|tap> <keysym>: one synthetic key event (xdotool or XTest).
-key() {
-  if [ "$have_xdotool" = 1 ]; then
-    case $1 in
-      down) xdotool keydown "$2" ;;
-      up) xdotool keyup "$2" ;;
-      tap) xdotool key "$2" ;;
-    esac
-  else
-    python3 -I "$xtest_py" "$1" "$2"
-  fi
-}
+# key <down|up|tap> <key>: the shared XTest sender (xtest_keys.sh).
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
+. "$KP_WINDOWED_DIR/xtest_keys.sh"
 
 # capture <file>: the X root as PNG; fails on a blank (single-colour) image.
 capture() {

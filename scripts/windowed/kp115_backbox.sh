@@ -27,9 +27,9 @@
 # a (a draws no PiP, b draws both); the score PiP rectangle of e differs from
 # a's (the fallback PiP is drawn); the display-quad box of d_game differs
 # from d_attract's; the multi-mode app is still running when captured.
-# Keys go through xdotool when it is installed, else through XTest from a
-# python3 ctypes helper (libXtst); captures through xwd + convert, else
-# ImageMagick import. (The Xvfb, key and capture helpers are copied from
+# Keys always go through the shared XTest helper (xtest_keys.sh / xtest_keys.py, one
+# keycode per event, never xdotool); xdotool is optional and only finds and activates
+# the app window; captures through xwd + convert, else ImageMagick import. (The Xvfb, key and capture helpers are copied from
 # kp033_presets.sh.)
 # Environment: CARGO_TARGET_DIR (default <repo>/target), KP_GREYBOX_BUNDLE
 # (default <target>/greybox), LP_NUM_THREADS (default 2), KP115_SETTLE_S
@@ -42,6 +42,7 @@ if [ "$#" -ne 1 ]; then
   exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
+KP_WINDOWED_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -69,12 +70,10 @@ have_xdotool=0
 command -v xdotool >/dev/null 2>&1 && have_xdotool=1
 have_xwd=0
 command -v xwd >/dev/null 2>&1 && have_xwd=1
-if [ "$have_xdotool" = 0 ]; then
-  command -v python3 >/dev/null 2>&1 || {
-    echo "kp115_backbox.sh: neither xdotool nor python3 found" >&2
-    exit 2
-  }
-fi
+command -v python3 >/dev/null 2>&1 || {
+  echo "kp115_backbox.sh: python3 not found (the XTest key helper)" >&2
+  exit 2
+}
 if [ "$have_xwd" = 0 ]; then
   command -v import >/dev/null 2>&1 || {
     echo "kp115_backbox.sh: neither xwd nor ImageMagick import found" >&2
@@ -92,9 +91,8 @@ export SDL_AUDIO_DRIVER=dummy
 xvfb_pid=
 app_pid=
 cleanup() {
-  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || :
-  [ -n "$xvfb_pid" ] && kill "$xvfb_pid" 2>/dev/null || :
-  [ -n "${xtest_py:-}" ] && rm -f "$xtest_py" || :
+  if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || :; fi
+  if [ -n "$xvfb_pid" ]; then kill "$xvfb_pid" 2>/dev/null || :; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -126,53 +124,9 @@ $display_line
 EOF
 echo "display quad box (Standard, 1280x720): x $dx0..$dx1, y $dy0..$dy1"
 
-# The XTest helper used without xdotool: `xtest.py <down|up|tap> <key>`, key
-# an X keysym name (F1, space) or `code:<n>` for a raw keycode.
-xtest_py=$(mktemp)
-cat >"$xtest_py" <<'PY'
-import ctypes, sys, time
-x11 = ctypes.CDLL("libX11.so.6")
-xt = ctypes.CDLL("libXtst.so.6")
-x11.XOpenDisplay.restype = ctypes.c_void_p
-x11.XStringToKeysym.restype = ctypes.c_ulong
-x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
-x11.XFlush.argtypes = [ctypes.c_void_p]
-x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-d = x11.XOpenDisplay(None)
-if not d:
-    sys.exit("cannot open the X display")
-action, key = sys.argv[1], sys.argv[2]
-if key.startswith("code:"):
-    code = int(key[5:])
-else:
-    code = x11.XKeysymToKeycode(d, x11.XStringToKeysym(key.encode()))
-if code == 0:
-    sys.exit("unknown key " + key)
-xt.XTestFakeMotionEvent(d, -1, 640, 360, 0)
-if action in ("down", "tap"):
-    xt.XTestFakeKeyEvent(d, code, 1, 0)
-    x11.XFlush(d)
-if action == "tap":
-    time.sleep(0.15)
-if action in ("up", "tap"):
-    xt.XTestFakeKeyEvent(d, code, 0, 0)
-x11.XFlush(d)
-x11.XCloseDisplay(d)
-PY
-# key <down|up|tap> <key>: one synthetic key event (xdotool or XTest).
-key() {
-  if [ "$have_xdotool" = 1 ]; then
-    case $1 in
-      down) xdotool keydown "${2#code:}" ;;
-      up) xdotool keyup "${2#code:}" ;;
-      tap) xdotool key "${2#code:}" ;;
-    esac
-  else
-    python3 -I "$xtest_py" "$1" "$2"
-  fi
-}
+# key <down|up|tap> <key>: the shared XTest sender (xtest_keys.sh).
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
+. "$KP_WINDOWED_DIR/xtest_keys.sh"
 
 # capture <file>: the X root as PNG; fails on a blank (single-colour) image.
 capture() {
@@ -208,7 +162,7 @@ start_app() {
   done
   if [ "$have_xdotool" = 1 ]; then
     win=$(xdotool search --sync --onlyvisible --pid "$app_pid" 2>/dev/null | head -n 1 || :)
-    [ -n "$win" ] && xdotool windowactivate "$win" 2>/dev/null || :
+    if [ -n "$win" ]; then xdotool windowactivate "$win" 2>/dev/null || :; fi
   fi
   sleep "$settle"
 }

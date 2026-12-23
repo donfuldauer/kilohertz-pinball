@@ -200,6 +200,19 @@ fn slot_surface_config(
     }
 }
 
+pub(super) const CPU_QUALITY: RenderQuality = RenderQuality::Minimum;
+
+fn software_warning(preference: Option<RenderQuality>, fallback: &str) -> String {
+    match preference {
+        Some(q) => format!(
+            "software graphics adapter, using configured {} quality (Automatic selects {})",
+            q.label(),
+            CPU_QUALITY.label(),
+        ),
+        None => fallback.to_owned(),
+    }
+}
+
 /// `render` as the app starts it on `info`: lean on a CPU adapter (one call
 /// of `warn`), unchanged otherwise.
 fn render_options_for_adapter(
@@ -209,7 +222,7 @@ fn render_options_for_adapter(
 ) -> TableRenderOptions {
     match lean_quality_for(info, warn) {
         Some(q) => TableRenderOptions {
-            quality: Some(RenderQuality::Low),
+            quality: Some(CPU_QUALITY),
             post: q.apply_to_post(render.post),
             ..render
         },
@@ -824,12 +837,7 @@ impl AppSurfaces {
                 quality: None,
                 ..render
             },
-            &mut |m| match render.quality {
-                Some(q) => eprintln!(
-                    "pin_app: warning: software graphics adapter, using configured {q:?} quality (Automatic selects Low)"
-                ),
-                None => eprintln!("pin_app: warning: {m}"),
-            },
+            &mut |m| eprintln!("pin_app: warning: {}", software_warning(render.quality, m)),
         );
         let adapter_quality = automatic.quality.unwrap_or_default();
         let quality = render.quality.unwrap_or(adapter_quality);
@@ -1533,7 +1541,10 @@ impl AppSurfaces {
             ) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("pin_app: could not apply {quality:?} render quality: {e}");
+                    eprintln!(
+                        "pin_app: could not apply {} render quality: {e}",
+                        quality.label()
+                    );
                     return;
                 }
             };
@@ -3517,11 +3528,28 @@ mod tests {
         let out =
             render_options_for_adapter(&test_info(wgpu::DeviceType::Cpu), input, &mut |_| n += 1);
         assert_eq!(n, 1);
-        assert_eq!(out.quality, Some(RenderQuality::Low));
+        assert_eq!(out.quality, Some(RenderQuality::Minimum));
         assert_eq!(out.post.aa, pin_render::post::AaMode::Off);
         assert!(!out.post.bloom.enabled && !out.post.motion_blur.enabled);
         assert!(out.debug_overlay && out.profiler_hud);
         assert_eq!(out.post.exposure, input.post.exposure);
+    }
+
+    #[test]
+    fn software_warning_distinguishes_preference_from_automatic() {
+        assert_eq!(software_warning(None, "lean"), "lean");
+        for q in [
+            RenderQuality::Low,
+            RenderQuality::Custom(RenderQuality::High.settings()),
+        ] {
+            assert_eq!(
+                software_warning(Some(q), "lean"),
+                format!(
+                    "software graphics adapter, using configured {} quality (Automatic selects Minimum)",
+                    q.label()
+                )
+            );
+        }
     }
 
     /// A non-CPU adapter leaves the options as they were.

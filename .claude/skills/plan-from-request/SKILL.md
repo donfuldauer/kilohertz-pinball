@@ -7,8 +7,8 @@ description: "Turns the owner's request (a tracking issue, an issue comment or a
 
 The plan turns the owner's request into units of work the agents in `.claude/agents/` (forwarded
 by `.agents/agents/` for Gemini / Antigravity) can execute under `docs/PROCESS.md`. **The plan is
-GitHub issues, never a repository file**: each `work-unit` issue is one unit, sized as one
-reviewable PR, and its body is the unit's whole specification. No repository document holds
+GitHub issues, never a repository file**: each `work-unit` issue is one coherent change with one
+PR, and its body is the unit's whole specification. No repository document holds
 requirements and nothing tracks them separately, so every issue states its own requirements,
 deliverables and acceptance criteria in full. Every later brief is built from an issue, so issues
 must be concrete: owned paths, deliverables, acceptance criteria.
@@ -42,9 +42,10 @@ entry.
 Before creating anything, write the breakdown out (in the session's scratch space, not the
 repository) and check it.
 
-**Sizing.** One unit is one PR a person would review in one sitting: one coherent change in one
-area, usually under about 800 changed lines excluding generated files and fixtures. Split
-anything larger.
+**Scope.** Plan one coherent outcome per work unit, with its own acceptance criteria. Keep
+each requested implementation and cumulative review PR intact regardless of line count, file
+count, change size or reviewer limits. Plan genuinely independent work and real prerequisites
+as distinct issues.
 
 **Dependencies.** Only real prerequisites (code the unit calls, a contract it implements against,
 a tool it runs), so independent units can run in parallel. The graph must be acyclic, and units
@@ -82,8 +83,8 @@ release, process, web; `phase:NN-name`; `tier:T1` / `tier:T2` (expected; T3 is n
 `review:gate` only on an issue that should carry a gate review although it may not be the last of
 its phase (for example a cohesive end-of-milestone review such as `#153` KP-064). Units get no
 per-PR review label: CodeRabbit reviews only at the completion of each phase and milestone
-(`docs/PROCESS.md` P6 "Gate reviews"), so keep phases small enough that one phase's cumulative
-diff is reviewable in one pass.
+(`docs/PROCESS.md` P6 "Gate reviews") on one cumulative review-only PR. Choose phase boundaries
+by their exit criteria.
 
 **Milestones** are tracking issues (label `tracking`): #79 M1 — Play experience, #80 M2 — Backlog,
 or a new one whose body states the goal and scope (no Plan ID line) and which closes with its
@@ -108,14 +109,23 @@ cabinet, art) → tables → automated gates → cohesive gate review → accept
 ## 4. Create the issues
 
 0. List the existing `work-unit` issues, open and closed (label search, explicit paging), and
-   match each drafted unit to one by its `Plan ID`. Leave unaffected units alone. Edit a changed
-   unit in place (`issue_write`, method `update`: body, labels) only while it is open, with a
-   comment saying what changed and why. Never edit a closed (completed) unit to carry new work:
-   `work-issue` stops on a closed issue. When a new request affects a completed unit, create a
-   follow-up unit instead (next free `KP-NNN`) that depends on the completed one and references
-   it. Create only units with no match, using the next free `KP-NNN` numbers. Close units dropped
-   from the breakdown as "not planned" (`issue_write`, `state_reason` `not_planned`), with a
-   comment naming what replaced them.
+   match each drafted unit to one by its `Plan ID`. Leave unaffected units alone. Immediately
+   before changing scope, dependencies, acceptance criteria or owned paths, or dropping a unit,
+   re-read its state, status, labels, linked PRs and all pages of claim comments. Apply
+   `work-issue` §1 step 4 to identify the governing claim. Preserve any `status:blocked-failure`
+   hold (P7).
+   - An open unit is active if it has a live governing claim (even at Todo), status In progress
+     or In review, or an open linked PR. Coordinate through the governing session. It rechecks
+     dependencies and path reservations (`work-issue` §1 steps 2 and 4.3), updates the open
+     issue with an explanatory comment, reissues affected executor and verifier briefs and
+     verifies the revised scope under P5 before completion. If coordination is unavailable,
+     leave the active unit intact and plan a follow-up for the new work as below.
+   - Correct an inactive open unit in place (`issue_write`, method `update`, body and labels),
+     commenting what changed and why. Close dropped units as "not planned" (`issue_write`,
+     `state_reason` `not_planned`) with a comment naming what replaced them.
+   - Never edit a closed unit to carry new work. For completed units and the follow-ups
+     above, create a new unit that references and depends on the original. Create only unmatched
+     units, including these follow-ups, with the next free `KP-NNN` numbers.
 1. Ensure every label and tracking issue exists before the first unit that uses it is created
    (a missing label the session cannot create is a `human` issue labelled `p8:setting`).
 2. Open the new issues in plan order (`issue_write`, method `create`), so every "Depends on" entry
@@ -128,6 +138,6 @@ cabinet, art) → tables → automated gates → cohesive gate review → accept
    call (`status` in `gh api -X POST repos/donfuldauer/kilohertz-pinball/issues`) or right after
    it with `python3 scripts/issue_status.py <n> <Todo|Backlog> --if none`. An open dependency, or
    one closed as not planned without a qualifying replacement, is not complete.
-4. Re-read the created issues against §3 and fix any gap with an issue edit.
+4. Re-read the created issues against §3. Apply step 0 again before correcting any gap.
 5. Nothing is committed for the plan itself. Then: "Start work on issue X" (`work-issue`) or
    `run-plan`.

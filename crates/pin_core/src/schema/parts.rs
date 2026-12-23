@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+pub use super::adjust::{MAX_PART_ADJUST, PartAdjustDef, PlacementVariant};
+
 /// The built-in material library, as TOML text (`schema_version = 1`, then `[[materials]]`).
 pub const MATERIALS_TOML: &str = include_str!("../../data/materials.toml");
 
@@ -70,7 +72,7 @@ pub const MAX_MOTIF_LEN: usize = 32;
 /// The motif of a table without `theme.motif`.
 pub const DEFAULT_MOTIF: &str = "geometric";
 
-fn invalid(msg: String) -> SchemaError {
+pub(super) fn invalid(msg: String) -> SchemaError {
     SchemaError::Invalid(msg)
 }
 
@@ -114,7 +116,7 @@ fn check_color(what: &str, s: &str) -> Result<(), SchemaError> {
     }
 }
 
-fn check_range(what: &str, v: f32, lo: f32, hi: f32) -> Result<(), SchemaError> {
+pub(super) fn check_range(what: &str, v: f32, lo: f32, hi: f32) -> Result<(), SchemaError> {
     if v.is_finite() && v >= lo && v <= hi {
         Ok(())
     } else {
@@ -123,7 +125,7 @@ fn check_range(what: &str, v: f32, lo: f32, hi: f32) -> Result<(), SchemaError> 
 }
 
 /// Shortens untrusted text quoted in an error message.
-fn truncate(s: &str) -> String {
+pub(super) fn truncate(s: &str) -> String {
     s.chars().take(MAX_ID_LEN).collect()
 }
 
@@ -1276,7 +1278,7 @@ impl PartLibrary {
     /// [`Self::resolve`]; with `defer_physical` a ball-touchable part need not have a
     /// physical material yet (a part bound to a `layout.toml` wall, post or deck, whose
     /// element supplies it when the layout is resolved).
-    fn resolve_part(
+    pub(super) fn resolve_part(
         &self,
         part: &PartDef,
         position: [f32; 3],

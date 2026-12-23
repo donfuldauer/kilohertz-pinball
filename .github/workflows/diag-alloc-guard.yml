@@ -151,7 +151,9 @@ jobs:
           DIAG_EXE: ${{ steps.build.outputs.exe }}
           DIAG_RUNS: ${{ steps.runs.outputs.runs }}
         run: |
-          set -uo pipefail
+          # errexit stays off (GitHub's bash default is -e): a failing test binary or an empty
+          # grep must not abort the step before the log and summary are written.
+          set +e -uo pipefail
           logs="$RUNNER_TEMP/diag-logs"
           mkdir -p "$logs"
           pass=0; fail=0; first_fail=""; fails=""
