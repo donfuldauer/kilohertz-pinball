@@ -207,6 +207,17 @@ configured to send telemetry (KP-006). It is not part of the wire contract.
   engine prints `pin_app: telemetry: <sent> datagrams sent to <addr>
   (<dropped> dropped, <send errors> send errors, <forced> full states
   forced)`, or `pin_app: telemetry: disabled`.
+- **Pause.** While the game is paused, or counting down to resume, no tick
+  runs. The sender then sends every coil and magnet as off, so nothing stays
+  energised for the length of a pause: at once, and again every second of
+  wall time in case a datagram was lost. These are ordinary non-full-state
+  datagrams (2, with 256 coil and 32 magnet entries) stamped with the last
+  tick (and v2 session) sent, so the §3 and §6 rules apply them as that
+  tick's latest values and the next tick replaces them. Lamps, GI and
+  switches keep their values. The first tick after the resume is a full
+  state, so the outputs match the simulation again (a coil still energised
+  comes back on). The simulation, its tick numbers and recordings are not
+  affected. A pause before the first tick sends nothing.
 - **Ids.** Switch, coil and lamp ids on the wire are the elements' `number`s
   in `table.toml` (0..=255); a lamp with `kind = "gi"` is GI string `number`
   (0..=31) and is not also sent as a lamp; magnet ids are the magnets'

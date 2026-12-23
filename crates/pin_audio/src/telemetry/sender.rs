@@ -1,17 +1,59 @@
 //! Datagram ring (sim thread → telemetry thread) and the UDP sender.
 
-use super::{Datagram, DatagramBatch, MAX_DATAGRAMS_PER_TICK};
+use super::{
+    COIL_COUNT, Datagram, DatagramBatch, MAGNET_COUNT, MAX_DATAGRAMS_PER_TICK,
+    MAX_ENTRIES_PER_DATAGRAM, TelemetryEntry, TelemetryKind,
+};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use pin_core::spsc::{SpscConsumer, SpscProducer, channel};
+use pin_core::telemetry::{HEADER_LEN, HEADER_LEN_V2, VERSION_V2};
 use std::io::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 /// Default ring capacity in datagrams (≈ 93 KB; more than ten full-state
 /// ticks, or 64 ms of single-datagram ticks).
 pub const DEFAULT_TELEMETRY_RING_CAPACITY: usize = 64;
+
+/// How often the sender repeats the off state while the simulation is held
+/// (wall time), so a lost datagram is made good as by the periodic full
+/// state of a running simulation.
+pub const HOLD_REPEAT: Duration = Duration::from_secs(1);
+
+/// Whether the simulation is held (paused), shared by the sim thread, which
+/// writes it, and the sender thread, which turns the driven outputs off
+/// while it is set. One atomic: no allocation, lock or I/O.
+#[derive(Clone, Debug, Default)]
+pub struct TelemetryHold {
+    /// Changes of the held state so far: odd while held.
+    epoch: Arc<AtomicU64>,
+}
+
+impl TelemetryHold {
+    /// Sets the held state. Sim thread only, `true` after the last push
+    /// before the hold and `false` before the first one after it.
+    pub fn set(&self, held: bool) {
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        if is_held(epoch) != held {
+            self.epoch.store(epoch.wrapping_add(1), Ordering::Release);
+        }
+    }
+
+    /// The number of changes of the held state so far. A producer that
+    /// finds it changed must send a full state with its next tick: the
+    /// listeners' coils and magnets are off.
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+}
+
+/// Whether `epoch` ([`TelemetryHold::epoch`]) is one of a hold.
+fn is_held(epoch: u64) -> bool {
+    epoch % 2 == 1
+}
 
 /// Creates the datagram ring. This is the ring's only allocation.
 ///
@@ -48,12 +90,14 @@ pub fn telemetry_channel(capacity: usize) -> (TelemetryTx, TelemetryReceiver) {
 pub fn telemetry_channel_unclamped(capacity: usize) -> (TelemetryTx, TelemetryReceiver) {
     let (tx, rx) = channel(capacity.max(1));
     let dropped = Arc::new(AtomicU64::new(0));
+    let hold = TelemetryHold::default();
     (
         TelemetryTx {
             tx,
             dropped: Arc::clone(&dropped),
+            hold: hold.clone(),
         },
-        TelemetryReceiver { rx, dropped },
+        TelemetryReceiver { rx, dropped, hold },
     )
 }
 
@@ -61,6 +105,7 @@ pub fn telemetry_channel_unclamped(capacity: usize) -> (TelemetryTx, TelemetryRe
 pub struct TelemetryTx {
     tx: SpscProducer<Datagram>,
     dropped: Arc<AtomicU64>,
+    hold: TelemetryHold,
 }
 
 impl TelemetryTx {
@@ -98,6 +143,11 @@ impl TelemetryTx {
         all
     }
 
+    /// The held state the receiving [`TelemetrySender`] follows.
+    pub fn hold(&self) -> &TelemetryHold {
+        &self.hold
+    }
+
     /// Datagrams dropped because the ring was full.
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
@@ -108,6 +158,7 @@ impl TelemetryTx {
 pub struct TelemetryReceiver {
     rx: SpscConsumer<Datagram>,
     dropped: Arc<AtomicU64>,
+    hold: TelemetryHold,
 }
 
 impl TelemetryReceiver {
@@ -130,6 +181,22 @@ pub struct TelemetrySender {
     dest: SocketAddr,
     sent: u64,
     errors: u64,
+    /// `(session, tick)` of the newest datagram taken from the ring.
+    last: Option<(Option<u64>, u64)>,
+    /// The hold the off state was last sent for, and when.
+    off_sent: Option<(u64, Instant)>,
+}
+
+/// `(session, tick)` of an encoded datagram (`None` if it has no header).
+fn stamp(d: &Datagram) -> Option<(Option<u64>, u64)> {
+    let b = d.as_bytes();
+    let word = |r: core::ops::Range<usize>| Some(u64::from_le_bytes(b.get(r)?.try_into().ok()?));
+    let session = if *b.get(4)? == VERSION_V2 {
+        Some(word(HEADER_LEN..HEADER_LEN_V2)?)
+    } else {
+        None
+    };
+    Some((session, word(8..HEADER_LEN)?))
 }
 
 impl TelemetrySender {
@@ -156,6 +223,8 @@ impl TelemetrySender {
             dest,
             sent: 0,
             errors: 0,
+            last: None,
+            off_sent: None,
         }
     }
 
@@ -170,13 +239,62 @@ impl TelemetrySender {
         while n < limit
             && let Some(d) = self.rx.pop()
         {
-            match self.socket.send_to(d.as_bytes(), self.dest) {
-                Ok(_) => self.sent += 1,
-                Err(_) => self.errors += 1,
-            }
+            self.last = stamp(&d).or(self.last);
+            self.send(&d);
             n += 1;
         }
         n
+    }
+
+    fn send(&mut self, d: &Datagram) {
+        match self.socket.send_to(d.as_bytes(), self.dest) {
+            Ok(_) => self.sent += 1,
+            Err(_) => self.errors += 1,
+        }
+    }
+
+    /// [`pump`](Self::pump); then, if the simulation is held and the ring
+    /// was empty, every coil and magnet as off, once per hold and again
+    /// every [`HOLD_REPEAT`]. Nothing drives them while no tick runs, and a
+    /// coil left energised for a whole pause overheats. The entries are
+    /// ordinary changes stamped with the last tick sent, so a listener
+    /// applies them over that tick's and takes the next tick over them.
+    /// Before the first tick there is nothing to turn off.
+    fn pump_or_hold(&mut self, now: Instant) -> usize {
+        // Read before the pump: an empty ring then holds nothing pushed
+        // before the hold, and an unchanged epoch after it means nothing
+        // was pushed since.
+        let epoch = self.rx.hold.epoch();
+        let n = self.pump();
+        if n > 0 || !is_held(epoch) || self.rx.hold.epoch() != epoch {
+            return n;
+        }
+        let due = self
+            .off_sent
+            .is_none_or(|(e, at)| e != epoch || now.saturating_duration_since(at) >= HOLD_REPEAT);
+        if let Some((session, tick)) = self.last
+            && due
+        {
+            let off = |kind, count: usize| {
+                (0..count as u16).map(move |id| TelemetryEntry {
+                    kind,
+                    id,
+                    value: 0.0,
+                })
+            };
+            let entries: Vec<_> = off(TelemetryKind::Coil, COIL_COUNT)
+                .chain(off(TelemetryKind::Magnet, MAGNET_COUNT))
+                .collect();
+            let mut batch = DatagramBatch::new();
+            for chunk in entries.chunks(MAX_ENTRIES_PER_DATAGRAM) {
+                batch.push_encoded(session, tick, 0, chunk);
+            }
+            for d in batch.datagrams() {
+                self.send(d);
+            }
+            self.off_sent = Some((epoch, now));
+        }
+        0
     }
 
     /// Datagrams sent.
@@ -205,7 +323,9 @@ impl TelemetrySender {
     }
 
     /// Moves the sender to its own thread ("pin-telemetry"), which pumps the
-    /// ring and parks for up to `poll` whenever it is empty. On stop it does
+    /// ring and parks for up to `poll` whenever it is empty. While the
+    /// simulation is held ([`TelemetryHold`]) it sends every coil and magnet
+    /// as off, at once and every [`HOLD_REPEAT`]. On stop it does
     /// one final bounded [`pump`](Self::pump), so a producer that keeps
     /// pushing cannot delay shutdown. A datagram can
     /// therefore leave up to `poll` after the sim pushed it: use
@@ -217,7 +337,7 @@ impl TelemetrySender {
             .name("pin-telemetry".into())
             .spawn(move || {
                 while !flag.load(Ordering::Acquire) {
-                    if self.pump() == 0 {
+                    if self.pump_or_hold(Instant::now()) == 0 {
                         std::thread::park_timeout(poll);
                     }
                 }
@@ -382,6 +502,77 @@ mod tests {
         assert!(h.stop().is_some());
         run.store(false, Ordering::Relaxed);
         producer.join().unwrap();
+    }
+
+    /// Each hold turns every coil and magnet off after the last tick's
+    /// datagrams, with that tick (and v2 session), once and again every
+    /// [`HOLD_REPEAT`]; also a second hold without a tick in between.
+    #[test]
+    fn a_hold_sends_coils_and_magnets_off_once_per_repeat() {
+        use super::super::decode_datagram_v2;
+        for session in [None, Some(7)] {
+            let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+            listener
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let (mut tx, rx) = telemetry_channel(64);
+            let hold = tx.hold().clone();
+            let mut s = TelemetrySender::new(rx, listener.local_addr().unwrap()).unwrap();
+            let t0 = Instant::now();
+            // Held before the first tick: nothing to turn off yet.
+            hold.set(true);
+            assert_eq!((s.pump_or_hold(t0), s.sent()), (0, 0));
+            hold.set(false);
+
+            let mut enc = session.map_or_else(TelemetryEncoder::new, |id| {
+                TelemetryEncoder::with_session_id(id)
+            });
+            let mut batch = DatagramBatch::new();
+            let mut st = TelemetryState::new();
+            st.coils[3] = true;
+            st.magnets[1] = 0.5;
+            enc.encode_tick(9, &st, &[], &mut batch);
+            assert!(tx.push_batch(&batch));
+            hold.set(true);
+            // The last tick leaves first.
+            assert_eq!(s.pump_or_hold(t0), batch.len());
+            assert_eq!(s.sent(), 5);
+            let mut buf = [0u8; 2048];
+            for _ in 0..5 {
+                listener.recv(&mut buf).unwrap();
+            }
+            let mut off = |s: &mut TelemetrySender, now: Instant| {
+                let before = s.sent();
+                assert_eq!(s.pump_or_hold(now), 0);
+                let mut got = Vec::new();
+                for _ in before..s.sent() {
+                    let n = listener.recv(&mut buf).unwrap();
+                    let (h, e) = match session {
+                        None => decode_datagram(&buf[..n]).unwrap(),
+                        Some(id) => {
+                            let (h, e) = decode_datagram_v2(&buf[..n]).unwrap();
+                            assert_eq!(h.session_id, id);
+                            (h.header, e.to_vec())
+                        }
+                    };
+                    assert_eq!((h.tick, h.is_full_state()), (9, false));
+                    assert!(e.iter().all(|e| e.value == 0.0));
+                    got.extend(e.iter().map(|e| (e.kind, usize::from(e.id))));
+                }
+                got
+            };
+            let all: Vec<_> = (0..COIL_COUNT)
+                .map(|i| (TelemetryKind::Coil, i))
+                .chain((0..MAGNET_COUNT).map(|i| (TelemetryKind::Magnet, i)))
+                .collect();
+            assert_eq!(off(&mut s, t0), all);
+            assert!(off(&mut s, t0 + HOLD_REPEAT / 2).is_empty());
+            assert_eq!(off(&mut s, t0 + HOLD_REPEAT), all);
+            hold.set(false);
+            assert!(off(&mut s, t0 + 3 * HOLD_REPEAT).is_empty());
+            hold.set(true);
+            assert_eq!(off(&mut s, t0 + HOLD_REPEAT), all);
+        }
     }
 
     #[test]

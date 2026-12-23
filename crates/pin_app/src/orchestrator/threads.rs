@@ -56,6 +56,7 @@ use crate::profiler::{
 };
 use pin_audio::mixer::{MixerConfig, SoundReceiver};
 use pin_audio::ssf::{CHANNELS, SsfConfig};
+use pin_audio::telemetry::TelemetryHold;
 use pin_core::haptics::HapticEvent;
 use pin_core::input::HapticsTelemetryEvent;
 use pin_core::spsc::SpscConsumer;
@@ -516,6 +517,12 @@ pub struct ThreadsConfig {
     /// [`MenuShare::pause`](crate::ui::MenuShare::pause). `None` (default):
     /// never paused.
     pub pause: Option<Arc<PauseState>>,
+    /// The hold of the simulation's telemetry
+    /// ([`TelemetryFeed::hold`](super::TelemetryFeed::hold)): the sim thread
+    /// sets it while it is held by [`pause`](Self::pause), so the sender
+    /// thread turns the cabinet's coils and magnets off for the pause.
+    /// `None` (default): no telemetry.
+    pub telemetry_hold: Option<TelemetryHold>,
 }
 
 impl ThreadsConfig {
@@ -539,6 +546,7 @@ impl ThreadsConfig {
             loop_profiler: None,
             latency_trace: None,
             pause: None,
+            telemetry_hold: None,
         }
     }
 
@@ -1001,6 +1009,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         latency_trace,
         timed_nudges,
         pause,
+        telemetry_hold,
     } = cfg;
 
     let spawn = |threads: &mut Threads, name: &'static str, f: Box<dyn FnOnce() + Send>| {
@@ -1034,7 +1043,17 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         "sim",
         Box::new(move || {
             let pause = sim_pause.as_deref();
-            sim_thread(sim_loop, now_ns, timer, loop_profiler, pause, &sd, &st);
+            let hold = telemetry_hold.as_ref();
+            sim_thread(
+                sim_loop,
+                now_ns,
+                timer,
+                loop_profiler,
+                pause,
+                hold,
+                &sd,
+                &st,
+            );
         }),
     );
     let (sd, st) = (Arc::clone(&shutdown), Arc::clone(&stats));
@@ -1262,16 +1281,19 @@ pub(super) fn publish_input_overflow<S: SimStep>(
 /// Pause (KP-223): each wake first reads `pause` ([`PauseGate`]). While held
 /// no tick runs, the clock is not advanced and the thread waits at most
 /// [`PAUSE_POLL_NS`] before looking again (it acknowledges the hold with
-/// [`PauseState::set_sim_held`]). On resume it rebases the clock
+/// [`PauseState::set_sim_held`], and on `telemetry_hold`, where the
+/// telemetry sender sees it). On resume it rebases the clock
 /// ([`SimClock::rebase`]) and the loop's epoch ([`SimLoop::rebase_epoch_to`])
 /// to the present: no catch-up burst, no dropped ticks, the tick numbers
 /// continue, and the stats count no tick for the paused interval.
+#[allow(clippy::too_many_arguments)]
 fn sim_thread<S: SimStep>(
     mut sim_loop: SimLoop<S>,
     now_ns: fn() -> u64,
     timer: HybridTimer,
     mut loop_profiler: Option<LoopProfiler>,
     pause: Option<&PauseState>,
+    telemetry_hold: Option<&TelemetryHold>,
     shutdown: &AtomicBool,
     stats: &OrchestratorStats,
 ) {
@@ -1289,6 +1311,9 @@ fn sim_thread<S: SimStep>(
             match gate.observe(p.is_held()) {
                 GateStep::Hold => {
                     if !p.sim_held() {
+                        if let Some(h) = telemetry_hold {
+                            h.set(true);
+                        }
                         p.set_sim_held(true, sim_loop.tick());
                     }
                     p.count_hold_wake();
@@ -1299,6 +1324,9 @@ fn sim_thread<S: SimStep>(
                     let now = now_ns();
                     clock.rebase(now);
                     sim_loop.rebase_epoch_to(now);
+                    if let Some(h) = telemetry_hold {
+                        h.set(false);
+                    }
                     p.set_sim_held(false, sim_loop.tick());
                 }
                 GateStep::Run => {}
