@@ -479,3 +479,66 @@ fn huge_nudges_in_one_tick_leave_the_captive_ball_and_tilt_bob_finite() {
         }
     });
 }
+
+/// `(tick, source)` of every haptic event of the first `ticks` ticks.
+fn haptic_sources(tag: &str, rules: &str, ticks: usize) -> Vec<(u64, u16)> {
+    let b = bundle(tag, rules);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..ticks {
+            sim.advance(1);
+            seen.extend(sim.haptic_events().iter().map(|h| (h.tick, h.source)));
+        }
+        assert!(!sim.script_faulted(), "{:?}", sim.script_error());
+        seen
+    })
+}
+
+// `left_flipper_coil` is coil 1, `gate_coil` coil 4.
+
+#[test]
+fn commanded_flip_is_one_haptic_event() {
+    for (tag, call) in [
+        ("flip_pulse", "pinball.pulse_coil(c, 40)"),
+        ("flip_hold", "pinball.hold_coil(c, true)"),
+    ] {
+        let rules = format!(
+            "function on_tick()\n  local c = pinball.coil.left_flipper_coil\n  \
+             if pinball.tick() == 5 then {call} end\nend\n"
+        );
+        assert_eq!(haptic_sources(tag, &rules, 100), [(5, 1)], "{call}");
+    }
+}
+
+#[test]
+fn holding_a_held_coil_is_no_haptic_event_until_it_was_released() {
+    let rules = r#"
+function on_tick()
+  local t, c = pinball.tick(), pinball.coil.gate_coil
+  if t == 10 then
+    pinball.hold_coil(c, false)
+  elseif t == 15 then
+    -- Released and held again before the physics: the coil never went off.
+    pinball.hold_coil(c, false)
+    pinball.hold_coil(c, true)
+  else
+    pinball.hold_coil(c, true)
+  end
+end
+"#;
+    assert_eq!(haptic_sources("rehold", rules, 20), [(1, 4), (11, 4)]);
+}
+
+#[test]
+fn pulse_and_hold_of_a_coil_in_one_tick_is_one_haptic_event() {
+    let rules = r#"
+function on_tick()
+  if pinball.tick() == 3 then
+    pinball.pulse_coil(pinball.coil.gate_coil, 30)
+    pinball.hold_coil(pinball.coil.gate_coil, true)
+  end
+end
+"#;
+    assert_eq!(haptic_sources("pulse_hold", rules, 50), [(3, 4)]);
+}

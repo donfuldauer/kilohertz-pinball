@@ -1537,6 +1537,7 @@ impl Simulation {
             snapshot: FrameStateSnapshot::default(),
             events: BallEvents::new(),
             haptics: ArrayVec::new(),
+            held_coils: vec![0; crate::sim::HELD_COIL_WORDS],
             out_scenes: ArrayVec::new(),
             out_sounds: ArrayVec::new(),
             out_scores: ArrayVec::new(),

@@ -464,6 +464,10 @@ pub struct Simulation {
     pub(crate) snapshot: FrameStateSnapshot,
     pub(crate) events: BallEvents,
     pub(crate) haptics: ArrayVec<HapticsTelemetryEvent, HAPTICS_CAPACITY>,
+    /// Coils the script holds, one bit per possible [`CoilId`](pin_core::CoilId)
+    /// ([`HELD_COIL_WORDS`] words, allocated at load). Only tells a new hold
+    /// from a repeated one for the haptic events; not in `state_hash`.
+    pub(crate) held_coils: Vec<u64>,
     /// The last applied command queue's `display_scenes` (output only:
     /// never read by the simulation, not in `state_hash`).
     pub(crate) out_scenes: ArrayVec<SceneId, SCENES_CAPACITY>,
@@ -476,6 +480,9 @@ pub struct Simulation {
     pub(crate) tick: u64,
     pub(crate) counters: SimCounters,
 }
+
+/// Words of [`Simulation::held_coils`]: every `u16` coil number has a bit.
+pub(crate) const HELD_COIL_WORDS: usize = (u16::MAX as usize + 1) / 64;
 
 pub(crate) fn bit(bits: &[u64; 4], n: usize) -> bool {
     n < MAX_SWITCHES && bits[n / 64] & (1u64 << (n % 64)) != 0
@@ -732,7 +739,7 @@ impl Simulation {
     }
 
     /// Haptic impulses of the last tick (coil fires and flipper energise
-    /// edges; `source` = coil id, strength 1). Subphase 6.0 drains them to
+    /// edges; `source` = coil id, strength 1), at most one per coil. Subphase 6.0 drains them to
     /// the haptics bus.
     #[must_use]
     pub fn haptic_events(&self) -> &[HapticsTelemetryEvent] {

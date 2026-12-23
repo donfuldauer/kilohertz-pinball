@@ -372,7 +372,12 @@ impl Simulation {
         }
     }
 
+    /// Records a haptic impulse of coil `source`, once per tick: a pulse and
+    /// a hold in the same tick, or two flippers on one coil, are one impulse.
     pub(crate) fn push_haptic(&mut self, source: u16) {
+        if self.haptics.iter().any(|h| h.source == source) {
+            return;
+        }
         let e = HapticsTelemetryEvent {
             tick: self.tick,
             source,
