@@ -1226,10 +1226,12 @@ fn engine_config(
         .map_or_else(FlipperBindings::new, |t| t.bindings);
     let mut cfg = match table {
         Some(t) => {
+            let telemetry_hold = t.sim.telemetry().map(TelemetryFeed::hold);
             // The ProfiledSim's clock is the sim loop's: SDL's event
             // timestamp clock, which the input latencies are measured on.
             let (mut cfg, reader) =
                 ThreadsConfig::with_profiled_sim(t.sim, input, sdl_now_ns, Profiler::new());
+            cfg.telemetry_hold = telemetry_hold;
             render.present_profiler = cfg.render.present_profiler.take();
             render.hud = o.profiler_hud.then(|| reader.clone());
             profiler = Some(reader);

@@ -24,6 +24,10 @@
 //! * [`PauseLog`]: the stderr lines the windowed pause harness
 //!   (`scripts/windowed/kp223_pause.sh`) reads.
 //!
+//! Cabinet outputs: while held the telemetry sender turns every coil and
+//! magnet off ([`TelemetryHold`](pin_audio::telemetry::TelemetryHold)); the
+//! first tick after the resume sends the full state.
+//!
 //! Timers: pause is a wall-clock phenomenon outside the simulation. The
 //! sim thread's [`SimClock`](super::SimClock) is the only wall-clock user on
 //! the sim path and it is rebased on resume; every game timer counts
