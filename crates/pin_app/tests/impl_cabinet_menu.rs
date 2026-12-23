@@ -17,6 +17,7 @@ use pin_app::ui::{
 };
 use pin_core::input::{CabinetInput, InputEvent};
 use pin_render::topology::{Rect, RoleTransform, Rotation, SurfaceRole};
+use proptest::{prop_assert_eq, proptest};
 use std::path::{Path, PathBuf};
 
 /// Three mocked displays: a portrait playfield with its size, a
@@ -391,6 +392,44 @@ fn impl_cabinet_numeric_rows() {
     assert_eq!(m.config().cabinet.eye_x_m, -10.0);
     m.apply(MenuInput::Set(SettingChange::CabinetEyeY(f32::INFINITY)));
     assert_eq!(m.config().cabinet.eye_y_m, CabinetConfig::default().eye_y_m);
+}
+
+fn expected_menu_mm(mm: f32) -> f32 {
+    if !mm.is_finite() || mm < 50.0 {
+        return 0.0;
+    }
+    // Add half in f64 so the f32 just below a tie stays below it.
+    (f64::from(mm.min(5000.0)) + 0.5).floor() as f32
+}
+
+proptest! {
+    #[test]
+    fn impl_cabinet_menu_rounds_each_panel_dimension(
+        width in -100.0f32..=5200.0,
+        height in -100.0f32..=5200.0,
+    ) {
+        let mut menu = cabinet_menu();
+        let stored = |m: &MenuState| {
+            let c = &m.config().cabinet;
+            [c.panel_width_mm, c.panel_height_mm]
+        };
+        let probes = [
+            f32::MIN, 0.0, 49.5, 50.0f32.next_down(), 50.0, 50.0f32.next_up(),
+            50.5f32.next_down(), 50.5, 50.5f32.next_up(),
+            4999.5f32.next_down(), 4999.5, 4999.5f32.next_up(),
+            5000.0f32.next_down(), 5000.0, 5000.0f32.next_up(), f32::MAX,
+            f32::NAN, f32::NEG_INFINITY, f32::INFINITY,
+        ];
+        // Probe each side from a nonzero value so ignoring an edit cannot mimic auto.
+        let edges = probes.into_iter().flat_map(|v| [[530.0, 940.0], [v, 940.0], [530.0, v]]);
+        for [w, h] in [[width, height]].into_iter().chain(edges) {
+            let old_height = stored(&menu)[1];
+            menu.apply(MenuInput::Set(SettingChange::CabinetPanelWidth(w)));
+            prop_assert_eq!(stored(&menu), [expected_menu_mm(w), old_height], "width {}", w);
+            menu.apply(MenuInput::Set(SettingChange::CabinetPanelHeight(h)));
+            prop_assert_eq!(stored(&menu), [expected_menu_mm(w), expected_menu_mm(h)], "height {}", h);
+        }
+    }
 }
 
 fn scratch(name: &str) -> PathBuf {

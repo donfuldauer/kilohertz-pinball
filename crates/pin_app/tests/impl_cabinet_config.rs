@@ -260,6 +260,48 @@ fn impl_cabinet_camera_helpers() {
     assert!(rig.cabinet_mirror());
 }
 
+proptest! {
+    #[test]
+    fn impl_cabinet_camera_converts_both_panel_dimensions_from_mm(
+        width in 50.0f32..=5000.0,
+        height in 50.0f32..=5000.0,
+        too_small in -5000.0f32..50.0,
+        too_large in 5000.0f32.next_up()..=10000.0,
+    ) {
+        use pin_app::orchestrator::CabinetPanel;
+
+        let probes = [
+            too_small, -1.0, 0.0, 50.0f32.next_down(), 50.0, 50.0f32.next_up(),
+            5000.0f32.next_down(), 5000.0, 5000.0f32.next_up(), too_large,
+            f32::NAN, f32::NEG_INFINITY, f32::INFINITY,
+        ];
+        // Keep the opposite side valid when probing either boundary.
+        let edges = probes.into_iter().flat_map(|v| [[v, height], [width, v]]);
+        let pairs = [[width, height], [530.25, 940.75], [too_small, too_large]];
+        for mm in pairs.into_iter().chain(edges) {
+            let valid = mm.iter().all(|v| (50.0..=5000.0).contains(v));
+            for (source, panel) in [
+                ("CabinetPanel", CabinetPanel::from_mm(mm)),
+                ("CameraRig", CameraRig::panel_from_mm(mm)),
+            ] {
+                prop_assert_eq!(panel.is_some(), valid, "{} with {:?} mm", source, mm);
+                if let Some(p) = panel {
+                    for (metres, side) in [p.width_m, p.height_m].into_iter().zip(mm) {
+                        prop_assert!((0.05..=5.0).contains(&metres), "{} gave {} m", source, metres);
+                        // Conversion back to mm is exact in f64. One f32 epsilon
+                        // covers rounding the reciprocal and the product.
+                        let error = (f64::from(metres) * 1000.0 - f64::from(side)).abs();
+                        prop_assert!(
+                            error <= f64::from(f32::EPSILON) * f64::from(side),
+                            "{} with {:?} mm converted {} mm to {} m", source, mm, side, metres
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Requirement 7: transforms per role and the preset / suggestion writers.
 #[test]
 fn impl_cabinet_transforms_presets_and_suggestion() {
