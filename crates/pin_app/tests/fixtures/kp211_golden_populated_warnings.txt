@@ -1,4 +1,4 @@
-config.toml: render_quality: "High" is not valid here (unknown variant `High`, expected one of `low`, `medium`, `high`
+config.toml: render_quality: "High" is not valid here (unknown variant `High`, expected one of `minimum`, `low`, `medium`, `high`, `ultra`, `custom`
 in `render_quality`); using the default
 config.toml: unknown key future_section (kept)
 config.toml: unknown key future_top (kept)

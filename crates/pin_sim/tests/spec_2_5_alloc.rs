@@ -616,6 +616,7 @@ fn reseal(bytes: &mut [u8]) {
 fn from_bytes_allocation_is_bounded_by_the_input_length() {
     let events = input_script(600, 1);
     let good = Recording {
+        session: Default::default(),
         seed: 1,
         table_hash: 2,
         ticks: 600,
@@ -690,4 +691,93 @@ fn from_bytes_allocation_is_bounded_by_the_input_length() {
         "from_bytes: worst case {worst} bytes allocated for a {}-byte input",
         good.len()
     );
+}
+
+/// KP-214 D1–D2. TripleBuffer may allocate at setup. Normalising options,
+/// publishing a populated frame and copying it back must all stay inline.
+#[test]
+fn session_validation_and_snapshot_publication_do_not_allocate() {
+    use pin_core::session::{GameMode, PowerUp, SessionOptions};
+    use pin_core::{SessionSettings, SessionState, TripleBuffer};
+
+    let initial = FrameStateSnapshot::default();
+    let (mut writer, mut reader) = TripleBuffer::new(initial);
+    let before = allocs();
+    for tick in 1..=128 {
+        let (settings, changed) = SessionSettings::new(SessionOptions {
+            players: std::hint::black_box(5),
+            mode: GameMode::Arcade,
+            ..SessionOptions::default()
+        });
+        assert!(changed);
+        let frame = FrameStateSnapshot {
+            tick,
+            session: SessionState {
+                settings,
+                game_active: true,
+                scores: [1, 20, 300, 4000],
+                player_count: 4,
+                player_up: 3,
+                charges: PowerUp::ALL.map(Some),
+                ..SessionState::default()
+            },
+            ..initial
+        };
+        writer.publish(frame);
+        assert_eq!(*reader.read(), frame);
+    }
+    assert_eq!(allocs(), before);
+}
+
+/// KP-214 D4. Both readers reserve at most one payload vector. Neither an
+/// empty recording nor an untrusted count may allocate storage for entries.
+#[test]
+fn both_versions_and_record_kinds_bound_allocations_before_reserving() {
+    use pin_sim::replay::{GameOp, GameRecording};
+
+    let mut inputs = Recording::new(1, 2);
+    inputs.ticks = 1;
+    let mut game = GameRecording::new(1, 2);
+    game.ticks = 1;
+    for count in [0, 1, 256] {
+        inputs
+            .events
+            .resize(count, (1, button(1, pin_core::CabinetInput::Start, true)));
+        game.ops.resize(
+            count,
+            (
+                1,
+                GameOp::Nudge {
+                    dv: [0.125, -0.25, 0.0],
+                },
+            ),
+        );
+        for (is_game, v2) in [(false, inputs.to_bytes()), (true, game.to_bytes())] {
+            let mut v1 = v2.clone();
+            v1[8..12].copy_from_slice(&1u32.to_le_bytes());
+            v1.drain(44..84);
+            reseal(&mut v1);
+            for mut data in [v1, v2] {
+                let read = |data: &[u8]| {
+                    let before = allocs();
+                    let result = if is_game {
+                        GameRecording::from_bytes(data).map(|g| g.ops.len())
+                    } else {
+                        Recording::from_bytes(data).map(|r| r.events.len())
+                    };
+                    (result, allocs() - before)
+                };
+                let (decoded, used) = read(&data);
+                assert_eq!(decoded.unwrap(), count);
+                assert!(used <= u64::from(count != 0), "allocated {used} times");
+                for bad_count in [1u64 << 32, 1 << 61, u64::MAX] {
+                    data[36..44].copy_from_slice(&bad_count.to_le_bytes());
+                    reseal(&mut data);
+                    let (result, used) = read(&data);
+                    assert!(result.is_err());
+                    assert_eq!(used, 0, "count {bad_count} allocated before length check");
+                }
+            }
+        }
+    }
 }

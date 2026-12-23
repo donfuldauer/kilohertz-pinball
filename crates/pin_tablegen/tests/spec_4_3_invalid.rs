@@ -10,6 +10,7 @@ use pin_core::Material;
 use pin_core::schema::layout::{
     Deck, Insert, InsertShape, Lane, LaneKind, LayoutManifest, Post, Ramp, Wall,
 };
+use pin_core::schema::table::{SplineDef, SplineKind};
 use pin_tablegen::layout::generate;
 use proptest::prelude::*;
 use support::*;
@@ -732,4 +733,61 @@ fn huge_sizes_fail_or_validate() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ------------------------------------------- base splines over the loader's limits
+
+/// The plain layout on a base whose only spline is a guide through
+/// `points`, with a ramp on it when `ramp` is set.
+fn guide_err(points: Vec<[f32; 3]>, ramp: bool) -> String {
+    let mut base = base_table();
+    base.layer_transitions.clear();
+    base.splines = vec![SplineDef {
+        id: "long_guide".to_owned(),
+        kind: SplineKind::Guide,
+        layer: 0,
+        gauge: None,
+        points,
+        roll_deg: None,
+    }];
+    let mut layout = plain();
+    if ramp {
+        layout.ramps.push(Ramp {
+            spline: "long_guide".to_owned(),
+            entry_width: 50.0,
+        });
+    }
+    gen_err(&layout, &base)
+}
+
+#[test]
+fn base_spline_over_the_length_limit_is_refused() {
+    // 100 points zigzagging over kilometres: every segment would be sampled
+    // at the per-segment maximum.
+    let zigzag: Vec<[f32; 3]> = (0..100)
+        .map(|i| {
+            [
+                i as f32 * 1.0e6,
+                if i % 2 == 0 { 1.0e9 } else { -1.0e9 },
+                0.0,
+            ]
+        })
+        .collect();
+    for (ramp, element) in [(false, "splines[0]"), (true, "ramps[0]")] {
+        let err = guide_err(zigzag.clone(), ramp);
+        assert_names(&err, element);
+        assert_names(&err, "long_guide");
+        assert!(err.contains("at most 65 m long"), "{err}");
+    }
+}
+
+#[test]
+fn base_spline_over_the_point_limit_is_refused() {
+    let points: Vec<[f32; 3]> = (0..4097).map(|i| [i as f32 * 0.1, 500.0, 0.0]).collect();
+    for (ramp, element) in [(false, "splines[0]"), (true, "ramps[0]")] {
+        let err = guide_err(points.clone(), ramp);
+        assert_names(&err, element);
+        assert_names(&err, "long_guide");
+        assert!(err.contains("at most 4096"), "{err}");
+    }
 }

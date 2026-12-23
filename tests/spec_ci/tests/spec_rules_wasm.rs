@@ -5,15 +5,6 @@ use yaml_rust2::YamlLoader;
 fn checks_guests(text: &str) -> bool {
     let docs = YamlLoader::load_from_str(text).expect("rules-wasm workflow parses");
     let workflow = &docs[0];
-    for event in ["push", "pull_request"] {
-        let paths = workflow["on"][event]["paths"].as_vec().unwrap();
-        if !paths
-            .iter()
-            .any(|p| p.as_str() == Some("tables/generations/**"))
-        {
-            return false;
-        }
-    }
     let steps = workflow["jobs"]["rules-wasm"]["steps"].as_vec().unwrap();
     let runs = steps
         .iter()

@@ -85,6 +85,19 @@ pub struct TiltBob {
     closed: bool,
 }
 
+/// Largest component of a cabinet velocity change, m/s: far above any real
+/// nudge, and small enough that no product or square of it overflows.
+const MAX_NUDGE_M_S: f32 = 1.0e6;
+
+/// `sum + dv` for finite `sum` and `dv`, each component limited to
+/// ±[`MAX_NUDGE_M_S`]. Every finite nudge is accepted (recorded games hold
+/// arbitrary ones), so a plain sum could overflow.
+pub(super) fn add_nudge(sum: Vec3, dv: Vec3) -> Vec3 {
+    let limit = |v: f32| v.clamp(-MAX_NUDGE_M_S, MAX_NUDGE_M_S);
+    let v = sum + dv;
+    Vec3::new(limit(v.x), limit(v.y), limit(v.z))
+}
+
 impl TiltBob {
     /// A bob at rest. Invalid parameters ([`TiltBobParams::is_valid`]) are
     /// replaced by the built-in defaults (with the given gravity if usable).
@@ -123,12 +136,13 @@ impl TiltBob {
 
     /// Cabinet velocity change `Δv` (m/s): the bob's velocity relative to
     /// the cabinet changes by `−Δv` (radial part removed by the rod).
-    /// Non-finite input is ignored.
+    /// Non-finite input is ignored; each component of the changed velocity
+    /// is limited to 1000 km/s, so that nudges cannot add up to infinity.
     pub fn nudge(&mut self, cabinet_dv: Vec3) {
         if !cabinet_dv.is_finite() {
             return;
         }
-        self.v -= cabinet_dv;
+        self.v = add_nudge(self.v, -cabinet_dv);
         let n = self.r / self.params.length;
         self.v -= n * self.v.dot(n);
     }
@@ -269,6 +283,20 @@ mod tests {
         bob.nudge(Vec3::NAN);
         bob.step(f32::NAN);
         assert!(!bob.closed());
+    }
+
+    #[test]
+    fn huge_nudges_between_steps_stay_finite() {
+        for dv in [Vec3::new(f32::MAX, 0.0, 0.0), Vec3::splat(-f32::MAX)] {
+            let mut bob = TiltBob::new(TiltBobParams::default());
+            for _ in 0..3 {
+                bob.nudge(dv);
+                bob.nudge(dv);
+                assert!(bob.velocity().is_finite(), "{:?}", bob.velocity());
+                bob.step(1e-3);
+                assert!(bob.offset().is_finite() && bob.velocity().is_finite());
+            }
+        }
     }
 
     #[test]

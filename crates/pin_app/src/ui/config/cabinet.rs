@@ -1,24 +1,87 @@
-//! `[cabinet]` section of `config.toml`: cabinet options.
+//! `[cabinet]` section of `config.toml`: home-cabinet display layout (#539
+//! KP-242).
 //!
-//! Registered but empty: no setting exists yet, the section is never written
-//! (see [`CabinetConfig::is_empty`]) and an empty `[cabinet]` table loads without a
-//! warning. The unit that adds its settings edits only this file (fields,
-//! `KEYS`, `F32_KEYS` and the sanitize hook).
+//! The monitors and the mode stay in the top-level keys (`display_mode`,
+//! `playfield_display`, `backglass_display`, `score_display_monitor`);
+//! `[cabinet]` holds the layout label, each role's rotation and mirror, the
+//! playfield panel's physical size and the viewer's eye point. A section at
+//! its defaults is never written (see [`CabinetConfig::is_empty`]), so
+//! existing files and the default save stay byte-identical; an empty
+//! `[cabinet]` table loads without a warning. Cabinet settings are
+//! presentation only: they never reach the simulation or a recording.
 
 use super::*;
+use crate::orchestrator::{CabinetCameraParams, CameraRig, ScreenRotation};
+use pin_render::topology::{
+    DisplayInfo, LAYOUT_PRESETS, LayoutSuggestion, RoleAssignment, RoleTransform, Rotation,
+    SurfaceRole, TopologyError, TopologyPlan, plan_assignments, plan_topology, preset_by_id,
+};
 
 /// Known keys of `[cabinet]`; a key not listed is preserved and reported as
-/// `cabinet.<key>`. Empty until the unit that owns this section adds settings.
-pub(super) const KEYS: &[&str] = &[];
+/// `cabinet.<key>`.
+pub(super) const KEYS: &[&str] = &[
+    "layout",
+    "playfield_rotation",
+    "backglass_rotation",
+    "score_rotation",
+    "playfield_mirror",
+    "backglass_mirror",
+    "score_mirror",
+    "panel_width_mm",
+    "panel_height_mm",
+    "eye_x_m",
+    "eye_y_m",
+    "eye_z_m",
+];
 
 /// Dotted paths of the `f32` settings of `[cabinet]` (written as shortest
-/// round-trip decimals). Empty until a setting needs it.
-pub(super) const F32_KEYS: &[&[&str]] = &[];
+/// round-trip decimals).
+pub(super) const F32_KEYS: &[&[&str]] = &[
+    &["cabinet", "panel_width_mm"],
+    &["cabinet", "panel_height_mm"],
+    &["cabinet", "eye_x_m"],
+    &["cabinet", "eye_y_m"],
+    &["cabinet", "eye_z_m"],
+];
 
-/// Settings of `[cabinet]`: filled by the M3 cabinet units (outputs, feedback devices, display layout).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// The settings of `[cabinet]` (#539 KP-242). Every rotation, mirror and
+/// eye change applies live (the render thread's camera rig and the
+/// backglass / score windows); the monitors (top-level keys) apply at the
+/// next start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CabinetConfig {
+    /// The layout preset id the roles came from
+    /// ([`LAYOUT_PRESETS`](pin_render::topology::LAYOUT_PRESETS)) or
+    /// [`CabinetConfig::CUSTOM_LAYOUT`] (default). Informational: it never
+    /// changes behaviour by itself.
+    pub layout: String,
+    /// Playfield rotation, degrees clockwise (0, 90, 180 or 270): the
+    /// Cabinet camera's screen rotation.
+    pub playfield_rotation: u16,
+    /// Backglass rotation on its own display (0, 90, 180 or 270).
+    pub backglass_rotation: u16,
+    /// Score display rotation on its own display (0, 90, 180 or 270).
+    pub score_rotation: u16,
+    /// Mirror the Cabinet camera's picture horizontally.
+    pub playfield_mirror: bool,
+    /// Mirror the backglass on its own display.
+    pub backglass_mirror: bool,
+    /// Mirror the score display on its own display.
+    pub score_mirror: bool,
+    /// Playfield panel active-area width (mm, along the screen's x as the
+    /// OS presents it): 0 uses the reported size; else `50..=5000`.
+    pub panel_width_mm: f32,
+    /// Playfield panel active-area height (mm): 0 uses the reported size;
+    /// else `50..=5000`.
+    pub panel_height_mm: f32,
+    /// Viewer's eye, table x (m, across the playfield; `-10..=10`).
+    pub eye_x_m: f32,
+    /// Viewer's eye, table y (m, up the playfield; negative in front of
+    /// it; `-10..=10`).
+    pub eye_y_m: f32,
+    /// Viewer's eye height above the playfield plane (m, `0.05..=10`).
+    pub eye_z_m: f32,
     /// Keys of `[cabinet]` this build does not know, preserved verbatim and
     /// written back by [`AppConfig::save`]. Not a serde field: filled when
     /// the file is loaded.
@@ -26,7 +89,56 @@ pub struct CabinetConfig {
     pub extra: toml::Table,
 }
 
+impl Default for CabinetConfig {
+    fn default() -> Self {
+        let [eye_x_m, eye_y_m, eye_z_m] = CabinetCameraParams::default().eye_table_m;
+        CabinetConfig {
+            layout: Self::CUSTOM_LAYOUT.to_owned(),
+            playfield_rotation: 0,
+            backglass_rotation: 0,
+            score_rotation: 0,
+            playfield_mirror: false,
+            backglass_mirror: false,
+            score_mirror: false,
+            panel_width_mm: 0.0,
+            panel_height_mm: 0.0,
+            eye_x_m,
+            eye_y_m,
+            eye_z_m,
+            extra: toml::Table::new(),
+        }
+    }
+}
+
+/// Whether `v` is a valid panel side: 0 or finite within
+/// `MIN_PANEL_MM..=MAX_PANEL_MM`.
+fn panel_mm_ok(v: f32) -> bool {
+    v == 0.0
+        || (v.is_finite()
+            && (CabinetConfig::MIN_PANEL_MM..=CabinetConfig::MAX_PANEL_MM).contains(&v))
+}
+
+/// The roles, in menu order.
+const ROLES: [SurfaceRole; 3] = [
+    SurfaceRole::Playfield,
+    SurfaceRole::Backglass,
+    SurfaceRole::Score,
+];
+
 impl CabinetConfig {
+    /// The `layout` value of a layout that matches no preset.
+    pub const CUSTOM_LAYOUT: &'static str = "custom";
+    /// Smallest panel side accepted (mm; 0 means "use the reported size").
+    pub const MIN_PANEL_MM: f32 = 50.0;
+    /// Largest panel side accepted (mm).
+    pub const MAX_PANEL_MM: f32 = 5000.0;
+    /// Largest eye x / y magnitude (m).
+    pub const MAX_EYE_COORD_M: f32 = 10.0;
+    /// Lowest eye height above the playfield plane (m).
+    pub const MIN_EYE_Z_M: f32 = 0.05;
+    /// Largest eye height (m).
+    pub const MAX_EYE_Z_M: f32 = 10.0;
+
     /// Whether the section holds nothing worth writing: every setting at its
     /// default and no preserved unknown keys. An empty section is left out of
     /// the saved file.
@@ -35,6 +147,250 @@ impl CabinetConfig {
     }
 
     /// Resets out-of-range values of this section to their defaults, one
-    /// [`ConfigWarning::InvalidValue`] each. Nothing to check yet.
-    pub(super) fn sanitize(&mut self, _w: &mut Vec<ConfigWarning>) {}
+    /// [`ConfigWarning::InvalidValue`] each (`cabinet.<key>`): a layout that
+    /// is neither a preset id nor `"custom"`, a rotation other than
+    /// 0/90/180/270, a panel side that is not 0 or within `50..=5000` mm, an
+    /// eye coordinate that is not finite or outside ±10 m (height
+    /// `0.05..=10` m).
+    pub(super) fn sanitize(&mut self, w: &mut Vec<ConfigWarning>) {
+        let d = CabinetConfig::default();
+        if self.layout != Self::CUSTOM_LAYOUT && preset_by_id(&self.layout).is_none() {
+            bad(
+                w,
+                "cabinet.layout",
+                format!("{:?} is not a layout preset or \"custom\"", self.layout),
+            );
+            self.layout = d.layout.clone();
+        }
+        for (key, v) in [
+            ("cabinet.playfield_rotation", &mut self.playfield_rotation),
+            ("cabinet.backglass_rotation", &mut self.backglass_rotation),
+            ("cabinet.score_rotation", &mut self.score_rotation),
+        ] {
+            if Rotation::from_degrees(*v).is_none() {
+                bad(w, key, format!("{v} is not 0, 90, 180 or 270"));
+                *v = 0;
+            }
+        }
+        for (key, v) in [
+            ("cabinet.panel_width_mm", &mut self.panel_width_mm),
+            ("cabinet.panel_height_mm", &mut self.panel_height_mm),
+        ] {
+            if !panel_mm_ok(*v) {
+                bad(
+                    w,
+                    key,
+                    format!(
+                        "{v} mm is not 0 or within {}..={}",
+                        Self::MIN_PANEL_MM,
+                        Self::MAX_PANEL_MM
+                    ),
+                );
+                *v = 0.0;
+            }
+        }
+        let xy = (-Self::MAX_EYE_COORD_M, Self::MAX_EYE_COORD_M);
+        let z = (Self::MIN_EYE_Z_M, Self::MAX_EYE_Z_M);
+        for (key, v, (lo, hi), def) in [
+            ("cabinet.eye_x_m", &mut self.eye_x_m, xy, d.eye_x_m),
+            ("cabinet.eye_y_m", &mut self.eye_y_m, xy, d.eye_y_m),
+            ("cabinet.eye_z_m", &mut self.eye_z_m, z, d.eye_z_m),
+        ] {
+            if !(v.is_finite() && (lo..=hi).contains(v)) {
+                bad(w, key, format!("{v} m is outside {lo}..={hi}"));
+                *v = def;
+            }
+        }
+    }
+
+    /// The rotation of `role` (an invalid stored value reads as 0°).
+    pub fn rotation(&self, role: SurfaceRole) -> Rotation {
+        let d = match role {
+            SurfaceRole::Playfield => self.playfield_rotation,
+            SurfaceRole::Backglass => self.backglass_rotation,
+            SurfaceRole::Score => self.score_rotation,
+        };
+        Rotation::from_degrees(d).unwrap_or_default()
+    }
+
+    /// Whether `role` is mirrored.
+    pub fn mirror(&self, role: SurfaceRole) -> bool {
+        match role {
+            SurfaceRole::Playfield => self.playfield_mirror,
+            SurfaceRole::Backglass => self.backglass_mirror,
+            SurfaceRole::Score => self.score_mirror,
+        }
+    }
+
+    /// The transform of `role` ([`rotation`](Self::rotation) and
+    /// [`mirror`](Self::mirror)).
+    pub fn transform(&self, role: SurfaceRole) -> RoleTransform {
+        RoleTransform {
+            rotation: self.rotation(role),
+            mirror: self.mirror(role),
+        }
+    }
+
+    /// Sets the transform of `role`.
+    pub fn set_transform(&mut self, role: SurfaceRole, t: RoleTransform) {
+        let deg = t.rotation.degrees();
+        match role {
+            SurfaceRole::Playfield => {
+                self.playfield_rotation = deg;
+                self.playfield_mirror = t.mirror;
+            }
+            SurfaceRole::Backglass => {
+                self.backglass_rotation = deg;
+                self.backglass_mirror = t.mirror;
+            }
+            SurfaceRole::Score => {
+                self.score_rotation = deg;
+                self.score_mirror = t.mirror;
+            }
+        }
+    }
+
+    /// The Cabinet camera's parameters: the eye point (table frame, m) and
+    /// the playfield rotation, sanitised
+    /// ([`CabinetCameraParams::sanitized`]).
+    pub fn camera_params(&self) -> CabinetCameraParams {
+        CabinetCameraParams {
+            eye_table_m: [self.eye_x_m, self.eye_y_m, self.eye_z_m],
+            rotation: ScreenRotation::from(self.rotation(SurfaceRole::Playfield)),
+        }
+        .sanitized()
+    }
+
+    /// The entered panel size `[width, height]` in mm, when both sides are
+    /// set (non-zero and valid).
+    pub fn entered_panel_mm(&self) -> Option<[f32; 2]> {
+        let [w, h] = [self.panel_width_mm, self.panel_height_mm];
+        (w != 0.0 && h != 0.0 && panel_mm_ok(w) && panel_mm_ok(h)).then_some([w, h])
+    }
+
+    /// The playfield panel size in mm used for true scale (physical size
+    /// order: entered, then `reported` by the platform when both its sides
+    /// are within `50..=5000` mm, then `None`: the Cabinet camera fits the
+    /// playfield to the frame).
+    pub fn panel_mm(&self, reported: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        self.entered_panel_mm()
+            .or_else(|| reported.filter(|r| r.iter().all(|v| *v != 0.0 && panel_mm_ok(*v))))
+    }
+
+    /// Applies the Cabinet camera settings to `rig` at once: eye and
+    /// rotation ([`camera_params`](Self::camera_params)), the panel of
+    /// [`panel_mm`](Self::panel_mm) with the platform's `reported` playfield
+    /// panel size, and the playfield mirror.
+    pub fn apply_to_rig(&self, rig: &mut CameraRig, reported: Option<[f32; 2]>) {
+        rig.set_cabinet(self.camera_params());
+        rig.set_cabinet_panel(self.panel_mm(reported).and_then(CameraRig::panel_from_mm));
+        rig.set_cabinet_mirror(self.playfield_mirror);
+    }
+
+    /// The camera preset in effect for the display mode and the chosen
+    /// preset (#539 KP-242): multi-monitor (cabinet) mode with the default
+    /// [`CameraPreset::Standard`] chosen gives [`CameraPreset::Cabinet`];
+    /// any other choice wins.
+    pub fn effective_camera_preset(mode: DisplayMode, chosen: CameraPreset) -> CameraPreset {
+        if mode == DisplayMode::Multi && chosen == CameraPreset::Standard {
+            CameraPreset::Cabinet
+        } else {
+            chosen
+        }
+    }
+
+    /// The role assignments of `config` in cabinet mode: the playfield,
+    /// backglass and score monitors of the top-level keys with this
+    /// section's transforms (a role without a monitor is left out: it
+    /// becomes a PiP).
+    pub fn assignments(config: &AppConfig) -> Vec<RoleAssignment> {
+        let c = &config.cabinet;
+        let mut out = vec![RoleAssignment {
+            role: SurfaceRole::Playfield,
+            display: config.playfield_display as usize,
+            transform: c.transform(SurfaceRole::Playfield),
+        }];
+        for (role, d) in [
+            (SurfaceRole::Backglass, config.backglass_display),
+            (SurfaceRole::Score, config.score_display_monitor),
+        ] {
+            if let Some(d) = d {
+                out.push(RoleAssignment {
+                    role,
+                    display: d as usize,
+                    transform: c.transform(role),
+                });
+            }
+        }
+        out
+    }
+
+    /// The topology plan of `config` on `displays`: in multi-monitor mode
+    /// [`plan_assignments`] of [`assignments`](Self::assignments) (each
+    /// window carries its role transform; the windows and viewports equal
+    /// those of [`AppConfig::topology_mode`]), else the single-monitor plan.
+    ///
+    /// # Errors
+    /// The planner's.
+    pub fn plan(
+        config: &AppConfig,
+        displays: &[DisplayInfo],
+    ) -> Result<TopologyPlan, TopologyError> {
+        match config.display_mode {
+            DisplayMode::Multi => plan_assignments(displays, &Self::assignments(config)),
+            DisplayMode::Single => plan_topology(displays, &config.topology_mode()),
+        }
+    }
+
+    /// Writes `suggestion` into `config` ("Suggest layout"): `display_mode`
+    /// (single for the `"single"` preset, else multi), the three monitor
+    /// keys, `[cabinet] layout` and every role's rotation and mirror (a
+    /// role without a display gets no transform).
+    pub fn apply_suggestion(config: &mut AppConfig, suggestion: &LayoutSuggestion) {
+        let monitor = |role| {
+            suggestion
+                .display_of(role)
+                .map(|d| u32::try_from(d).unwrap_or(u32::MAX).min(MAX_DISPLAY_INDEX))
+        };
+        config.display_mode = if suggestion.preset.id == "single" {
+            DisplayMode::Single
+        } else {
+            DisplayMode::Multi
+        };
+        config.playfield_display = monitor(SurfaceRole::Playfield).unwrap_or(0);
+        config.backglass_display = monitor(SurfaceRole::Backglass);
+        config.score_display_monitor = monitor(SurfaceRole::Score);
+        config.cabinet.layout = suggestion.preset.id.to_owned();
+        for role in ROLES {
+            let t = suggestion
+                .assignments
+                .iter()
+                .find(|a| a.role == role)
+                .map_or(RoleTransform::NONE, |a| a.transform);
+            config.cabinet.set_transform(role, t);
+        }
+    }
+
+    /// The layout choices the menu cycles: every preset id, then `"custom"`.
+    pub fn layout_choices() -> [&'static str; LAYOUT_PRESETS.len() + 1] {
+        core::array::from_fn(|i| LAYOUT_PRESETS.get(i).map_or(Self::CUSTOM_LAYOUT, |p| p.id))
+    }
+
+    /// Applies preset `id` to the roles' transforms (its playfield
+    /// rotation, no mirrors) and records it as the layout; `"custom"` only
+    /// records the label. Monitors are not changed ("Suggest layout" sets
+    /// them). An unknown id changes nothing.
+    pub fn apply_preset(&mut self, id: &str) {
+        if id == Self::CUSTOM_LAYOUT {
+            self.layout = Self::CUSTOM_LAYOUT.to_owned();
+            return;
+        }
+        let Some(p) = preset_by_id(id) else {
+            return;
+        };
+        self.layout = p.id.to_owned();
+        for role in ROLES {
+            self.set_transform(role, p.default_transform(role));
+        }
+    }
 }

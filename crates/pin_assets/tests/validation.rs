@@ -713,6 +713,32 @@ fn flipper_stage_hints() {
     );
 }
 
+/// The simulation has room for 16 flippers and refuses a table with more.
+#[test]
+fn more_flippers_than_the_simulation_supports_are_refused() {
+    let text = table_text();
+    let start = text.find("[[flippers]]").unwrap();
+    let end = start + 1 + text[start + 1..].find("\n[[").unwrap();
+    let flipper = &text[start..end];
+    let with_flippers = |n: usize| {
+        let mut t = text.clone();
+        for i in text.matches("[[flippers]]").count()..n {
+            let id = format!("id = \"extra_{i}\"");
+            t.push('\n');
+            t.push_str(&flipper.replacen("id = \"lower_left\"", &id, 1));
+        }
+        t
+    };
+    let loaded = load(&with_flippers(16), &backglass_text()).unwrap();
+    assert_eq!(loaded.manifest.flippers.len(), 16);
+    expect_one(
+        &errors(&with_flippers(17), &backglass_text()),
+        "table.toml",
+        "flippers",
+        "too many flipper entries: 17 (max 16)",
+    );
+}
+
 #[test]
 fn diverters_and_persist_overflow() {
     let mut t = table_text();
@@ -745,5 +771,73 @@ fn backglass_backbox_layer_is_4_to_7() {
     for ok in 4..=7 {
         let bg = bg_with(&[("collision_layer = 4", &format!("collision_layer = {ok}"))]);
         load(&table_text(), &bg).unwrap();
+    }
+}
+
+#[test]
+fn score_display_sizes_the_renderer_cannot_build_are_refused() {
+    for (table, from, field, bad, ok) in [
+        ("dmd", "width = 128", "width", [0, 15, 513], [16, 512]),
+        ("dmd", "height = 32", "height", [0, 7, 257], [8, 256]),
+        ("lcd", "width = 1920", "width", [0, 15, 8193], [16, 8192]),
+        ("lcd", "height = 1080", "height", [0, 15, 8193], [16, 8192]),
+    ] {
+        for v in bad {
+            bg_err(
+                &[(from, &format!("{field} = {v}"))],
+                &format!("score_display.{table}.{field}"),
+                &format!("got {v}"),
+            );
+        }
+        for v in ok {
+            let bg = bg_with(&[(from, &format!("{field} = {v}"))]);
+            load(&table_text(), &bg).unwrap();
+        }
+    }
+}
+
+#[test]
+fn degenerate_backbox_cameras_are_refused() {
+    for bad in ["0.0", "-35.0", "180.0", "720.0"] {
+        bg_err(
+            &[("fov_deg = 35.0", &format!("fov_deg = {bad}"))],
+            "backbox.camera.fov_deg",
+            "between 0 and 180",
+        );
+    }
+    for ok in ["1.0", "179.0"] {
+        let bg = bg_with(&[("fov_deg = 35.0", &format!("fov_deg = {ok}"))]);
+        load(&table_text(), &bg).unwrap();
+    }
+    bg_err(
+        &[(
+            "look_at = [0.0, 0.0, 300.0]",
+            "look_at = [0.0, -600.0, 300.0]",
+        )],
+        "backbox.camera.look_at",
+        "must differ from position",
+    );
+}
+
+#[test]
+fn newton_ball_path_length_must_be_positive_and_at_most_5_m() {
+    let with = |length: &str| {
+        table_text()
+            + &format!(
+                "\n[[mechs]]\nid = \"captive\"\nkind = \"newton_ball\"\n\
+                 position = [257.0, 300.0, 0.0]\nlength = {length}\n"
+            )
+    };
+    let index = table_text().matches("\n[[mechs]]").count();
+    for length in ["0.0", "-50.0", "5000.1", "1.0e30"] {
+        expect_one(
+            &errors(&with(length), &backglass_text()),
+            "table.toml",
+            &format!("mechs[{index}].length"),
+            "greater than 0 and at most 5000 mm",
+        );
+    }
+    for length in ["0.1", "50.0", "5000.0"] {
+        load(&with(length), &backglass_text()).unwrap();
     }
 }

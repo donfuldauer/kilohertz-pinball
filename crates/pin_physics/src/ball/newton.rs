@@ -163,6 +163,28 @@ impl NewtonChain {
         self.path.point(self.t[i])
     }
 
+    /// What gravity can still do to ball `i`: its acceleration down the path
+    /// (m/s², rolling resistance taken off, 0 when that holds the ball) and
+    /// the length of path (m, measured straight) left to its resting place
+    /// at the lower end, clear of the balls below it. A ball at speed `u`
+    /// left alone gets no faster than `sqrt(u² + 2·a·d)` (exact on a
+    /// straight path). Panics if `i` is out of range.
+    #[must_use]
+    pub fn ball_descent(&self, i: usize, gravity: Vec3, rolling_resistance: f32) -> (f32, f32) {
+        let tan = self.tangent(i);
+        let along = gravity.dot(tan);
+        let across = (gravity - tan * along).length();
+        let a = (5.0 / 7.0) * (along.abs() - max_f32(rolling_resistance, 0.0) * across);
+        let (end, below) = if along > 0.0 {
+            (self.path.max_t(), self.len() - 1 - i)
+        } else {
+            (0.0, i)
+        };
+        let d =
+            self.ball_position(i).distance(self.path.point(end)) - 2.0 * self.radius * below as f32;
+        (max_f32(a, 0.0), max_f32(d, 0.0))
+    }
+
     /// Sets the path speed of ball `i` (a coil or script strike). Unknown
     /// indices and non-finite speeds are ignored. The impulse travels
     /// through touching neighbours during the next solver step.

@@ -33,9 +33,8 @@ fn last_config(m: &mut MenuState) -> Option<AppConfig> {
 }
 
 /// Settings rule "every option is in the in-game menu": the Graphics tab is
-/// shown (fifth, after Game, which KP-223 #520 shows after Input; registry
-/// order) and is the only panel this unit newly shows; the other four M3
-/// panels stay hidden.
+/// sixth after Frame pacing, followed by Cabinet (#539 KP-242). Three
+/// registered panels remain hidden.
 #[test]
 fn kp237_graphics_tab_is_the_only_new_visible_panel() {
     assert_eq!(
@@ -45,40 +44,56 @@ fn kp237_graphics_tab_is_the_only_new_visible_panel() {
             Panel::Display,
             Panel::Input,
             Panel::Game,
-            Panel::Graphics
+            Panel::Pacing,
+            Panel::Graphics,
+            Panel::Cabinet
         ]
     );
     assert_eq!(Panel::Graphics.label(), "Graphics");
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Game", "Graphics"]);
+    assert_eq!(
+        shown,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics",
+            "Cabinet"
+        ]
+    );
     let hidden: Vec<_> = ALL_PANELS
         .iter()
         .filter(|p| !p.visible())
         .map(|p| p.title())
         .collect();
-    assert_eq!(hidden, ["Physics", "Audio", "Controls", "Cabinet"]);
+    assert_eq!(hidden, ["Physics", "Audio", "Controls"]);
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Graphics);
-    assert_eq!(Panel::Graphics.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Graphics);
-    assert_eq!(Panel::Graphics.prev(), Panel::Game);
-    assert_eq!(Panel::COUNT, 5);
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.prev(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.prev(), Panel::Pacing);
+    assert_eq!(Panel::COUNT, 7);
 }
 
-/// Gamepad: from the tab bar, Down walks the five rows in order and stops
-/// at the last; Back returns to the tab bar.
+/// Gamepad: Down walks the five trail rows before the quality controls.
+/// Back returns to the tab bar.
 #[test]
 fn kp237_rows_reachable_by_gamepad_in_order() {
     let mut m = on_graphics();
     assert_eq!(m.focus(), 0);
-    assert_eq!(m.row_count(), 6);
+    assert!(m.row_count() > 6);
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..6 {
         m.apply(MenuInput::Down);
         seen.push(m.focused_setting().unwrap());
     }
     assert_eq!(&seen[..5], &ROWS);
-    assert!(seen[5..].iter().all(|r| *r == SettingRow::TrailsFade));
+    assert_eq!(seen[5], SettingRow::RenderQuality);
     m.apply(MenuInput::Back);
     assert_eq!((m.panel(), m.focus()), (Panel::Graphics, 0));
 }
@@ -209,7 +224,7 @@ fn kp237_direct_edits_are_clamped() {
     }
 }
 
-/// The drawn Graphics panel shows the four tabs, its "Ball trails" heading
+/// The drawn Graphics panel shows the seven tabs, its "Ball trails" heading
 /// and the five row labels.
 #[test]
 fn kp237_graphics_panel_draws_its_rows() {
@@ -243,7 +258,10 @@ fn kp237_graphics_panel_draws_its_rows() {
         "Tables",
         "Display",
         "Input",
+        "Game",
+        "Frame pacing",
         "Graphics",
+        "Cabinet",
         "Ball trails",
         "Trail length (ms)",
         "Trail opacity",

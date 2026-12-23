@@ -182,10 +182,22 @@ pub trait BatShape {
     /// The default is conservative advancement evaluated in the bat frame:
     /// the gap cannot close faster than the sphere's speed plus the pivot's
     /// speed plus the largest `|ω|·reach` of the window, so stepping by gap / that bound never steps
-    /// over a contact, whatever the speeds. Same reporting rules as
-    /// [`conservative_cast`](crate::ball::conservative_cast): a sphere that
-    /// touches at `s = 0` without closing faster than
-    /// [`BODY_REST_SPEED`] is not a hit.
+    /// over a contact, whatever the speeds.
+    ///
+    /// A sphere within [`BODY_SKIN`] at `s = 0` that does not close in faster
+    /// than [`BODY_REST_SPEED`] gives `None` for the whole window, whether it
+    /// rests or separates. This differs from
+    /// [`conservative_cast`](crate::ball::conservative_cast), which marches
+    /// on from a separating contact because the body may turn back into the
+    /// sphere: with an accelerating `motion` (or a sphere that the turning
+    /// bat catches up with) a contact later in the window is not reported.
+    /// That is safe with the motion a
+    /// [`FlipperSet`](crate::flipper::FlipperSet) passes: each piece has
+    /// constant angular and pivot velocity, so the bat never reverses towards
+    /// the sphere within a cast; an impulse on the bat starts a new piece and
+    /// the solver then casts every ball again, and it does so at every
+    /// sub-step boundary in any case, where contacts within the skin are
+    /// also solved.
     fn cast_sphere(
         &self,
         motion: &BatMotion,

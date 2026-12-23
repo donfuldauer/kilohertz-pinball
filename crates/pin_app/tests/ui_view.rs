@@ -234,9 +234,26 @@ fn layout_inside(size: [u32; 2], ppp: f32) {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
+            // KP-238: the Frame pacing tab shows its four rows.
+            Panel::Pacing => {
+                for t in [
+                    "VSync",
+                    "Variable refresh rate",
+                    "Frame limit",
+                    "FPS counter",
+                ] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
             // KP-237 (#534) enables the Graphics panel: the trail rows.
             Panel::Graphics => {
                 for t in ["Ball trails", "Trail length (ms)", "Trail colour"] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
+            // #539 KP-242: the Cabinet tab shows its layout rows.
+            Panel::Cabinet => {
+                for t in ["Suggest layout", "Layout preset", "Playfield rotation"] {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
@@ -514,4 +531,66 @@ fn footer_hint_contrast() {
     let (l1, l2) = (lum(hint), lum(panel));
     let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
     assert!(ratio >= 4.5, "contrast {ratio:.2}");
+}
+
+/// A rescan that finds another preview for a listed table replaces the
+/// uploaded texture, and the byte count follows; unchanged art is not
+/// uploaded again.
+#[test]
+fn a_changed_preview_replaces_the_uploaded_texture() {
+    let ctx = egui::Context::default();
+    overlay_style(&ctx);
+    let mut view = MenuView::new();
+    let art = |w: u32, h: u32, v: u8| {
+        let mut e = entries();
+        e.truncate(1);
+        let TableStatus::Ready(info) = &mut e[0].status else {
+            panic!("the first fixture table is ready");
+        };
+        info.preview = Some(PreviewArt {
+            file: "preview.png".into(),
+            width: w,
+            height: h,
+            rgba: vec![v; (w * h * 4) as usize].into(),
+        });
+        e
+    };
+    let mut m = MenuState::default();
+    m.set_tables(art(64, 64, 10));
+    m.apply(MenuInput::Toggle);
+    m.apply(MenuInput::FocusTable(0));
+    let mut t = 0.0;
+    // Runs two frames; returns how many preview-sized textures they uploaded.
+    let mut uploads = |m: &mut MenuState, view: &mut MenuView, size: [usize; 2]| {
+        let mut n = 0;
+        for _ in 0..2 {
+            t += 1.0 / 60.0;
+            let raw = raw_input([1280, 800], 1.0, Vec::new(), Some(t));
+            let (mut out, _) = view.run_frame(&ctx, raw, m);
+            n += out
+                .textures_delta
+                .set
+                .values()
+                .flatten()
+                .filter(|d| d.pos.is_none() && d.image.size() == size)
+                .count();
+            out.textures_delta.clear();
+        }
+        n
+    };
+    assert_eq!(uploads(&mut m, &mut view, [64, 64]), 1);
+    assert_eq!(view.preview_texture_bytes(), 64 * 64 * 4);
+    // Same size, other pixels.
+    m.set_tables(art(64, 64, 200));
+    assert_eq!(uploads(&mut m, &mut view, [64, 64]), 1);
+    assert_eq!(view.preview_texture_bytes(), 64 * 64 * 4);
+    // Another size.
+    m.set_tables(art(128, 64, 200));
+    assert_eq!(uploads(&mut m, &mut view, [128, 64]), 1);
+    assert_eq!(view.preview_texture_bytes(), 128 * 64 * 4);
+    assert_eq!(view.preview_texture_count(), 1);
+    // The same pixels scanned again.
+    m.set_tables(art(128, 64, 200));
+    assert_eq!(uploads(&mut m, &mut view, [128, 64]), 0);
+    assert_eq!(view.preview_texture_bytes(), 128 * 64 * 4);
 }

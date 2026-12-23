@@ -425,7 +425,10 @@ cargo test -p pin_sim --test assembly_contacts --test contact_surfaces --test ti
 
 Use a fresh output directory if removing `tuning.toml`. Its size limit
 is 64 KiB. The build stages the file together with the generated geometry
-and rejects a stale settings file in the destination.
+and rejects a stale settings file in the destination. `pin_tablegen build`
+also rejects a `cabinet.toml` or `display/*.toml` scene in the destination
+that the source folder no longer has. A rejected or failed build leaves the
+previous bundle unchanged.
 
 For a new target, repeat a straight shot with a miss and an off-centre
 shot on each side. Disable powered kicks while measuring passive rebound.

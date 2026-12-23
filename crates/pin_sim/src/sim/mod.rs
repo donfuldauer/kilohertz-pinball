@@ -17,7 +17,7 @@ use pin_core::input::HapticsTelemetryEvent;
 use pin_core::profiles::BUILTIN_PROFILE_NAMES;
 use pin_core::script::MAX_SWITCHES;
 use pin_core::snapshot::{BallState, FrameStateSnapshot, MAX_BALLS, MAX_FLIPPERS};
-use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, ScriptError, SwitchEdge};
+use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, ScriptError, SessionSettings, SwitchEdge};
 use pin_input::{FlipperStagingRouter, InputIngest};
 use pin_physics::ball::{BallEvents, BallSolver};
 use pin_physics::ball_ext::Remanence;
@@ -64,6 +64,8 @@ pub struct SimConfig {
     /// Seed of the sim-owned [`Pcg32`] the script draws from (recorded in
     /// replays).
     pub seed: u64,
+    /// Immutable game-start settings recorded alongside the seed.
+    pub session: SessionSettings,
     /// Lua limits; default [`LuaConfig::engine`] (100 000 instructions,
     /// 2 MiB per callback).
     pub lua: LuaConfig,
@@ -75,6 +77,7 @@ impl Default for SimConfig {
     fn default() -> Self {
         Self {
             seed: DEFAULT_SEED,
+            session: SessionSettings::default(),
             lua: LuaConfig::engine(),
             wasm: WasmConfig::engine(),
         }
@@ -295,6 +298,15 @@ pub(crate) struct NewtonBinding {
     /// Collision layer of the captive ball (the mech's `layer`, default 0),
     /// published with it in the snapshot.
     pub layer: u8,
+    /// The switch: closed by a strike, until the ball is home or settled.
+    pub closed: bool,
+    /// Consecutive ticks the ball has been slow while `closed`.
+    pub slow_ticks: u32,
+    /// Path speed (m/s) of the ball at the last tick.
+    pub speed: f32,
+    /// Least speed (m/s) the ball could still reach by itself since the
+    /// switch opened; a strike takes it past this.
+    pub reach: f32,
 }
 
 /// What a dynamic mesh slot reads each tick (see [`SlotPlan`]).
@@ -452,6 +464,10 @@ pub struct Simulation {
     pub(crate) snapshot: FrameStateSnapshot,
     pub(crate) events: BallEvents,
     pub(crate) haptics: ArrayVec<HapticsTelemetryEvent, HAPTICS_CAPACITY>,
+    /// Coils the script holds, one bit per possible [`CoilId`](pin_core::CoilId)
+    /// ([`HELD_COIL_WORDS`] words, allocated at load). Only tells a new hold
+    /// from a repeated one for the haptic events; not in `state_hash`.
+    pub(crate) held_coils: Vec<u64>,
     /// The last applied command queue's `display_scenes` (output only:
     /// never read by the simulation, not in `state_hash`).
     pub(crate) out_scenes: ArrayVec<SceneId, SCENES_CAPACITY>,
@@ -464,6 +480,9 @@ pub struct Simulation {
     pub(crate) tick: u64,
     pub(crate) counters: SimCounters,
 }
+
+/// Words of [`Simulation::held_coils`]: every `u16` coil number has a bit.
+pub(crate) const HELD_COIL_WORDS: usize = (u16::MAX as usize + 1) / 64;
 
 pub(crate) fn bit(bits: &[u64; 4], n: usize) -> bool {
     n < MAX_SWITCHES && bits[n / 64] & (1u64 << (n % 64)) != 0
@@ -587,7 +606,8 @@ impl Simulation {
 
     /// Overwrites the full state of ball `h` (position, orientation,
     /// velocities, profile, layer). Returns `false` for a stale handle or an
-    /// invalid state (non-finite, unknown profile, layer above 7).
+    /// invalid state (non-finite, zero-length orientation, unknown profile,
+    /// layer above 7).
     pub fn set_ball_state(&mut self, h: BallHandle, state: &BallState) -> bool {
         match self.physics_handle(h) {
             Some(ph) => {
@@ -719,7 +739,7 @@ impl Simulation {
     }
 
     /// Haptic impulses of the last tick (coil fires and flipper energise
-    /// edges; `source` = coil id, strength 1). Subphase 6.0 drains them to
+    /// edges; `source` = coil id, strength 1), at most one per coil. Subphase 6.0 drains them to
     /// the haptics bus.
     #[must_use]
     pub fn haptic_events(&self) -> &[HapticsTelemetryEvent] {

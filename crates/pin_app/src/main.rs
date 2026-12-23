@@ -48,8 +48,15 @@
 //!   reached` and exits non-zero (as does asking for frames when nothing
 //!   renders). `--run-ms T` alone quits silently after T ms, as before.
 //!   After the shutdown line (`pin_app: N sim ticks (D dropped), F frames,
-//!   ...`) a render diagnostics line follows (`pin_app: render: gpu ready
-//!   after X ms, first frame after Y ms, ...`).
+//!   ...`) the pacing line follows (KP-238: `pin_app: pacing:
+//!   present_mode=<mode> frame_latency=<n> limit_hz=<n|off> presented=<n>
+//!   window_ms=<n> fps=<f>`, the playfield's presents after a 1 s warm-up),
+//!   then a render diagnostics line (`pin_app: render: gpu ready after X
+//!   ms, first frame after Y ms, ...`).
+//! * Frame pacing (KP-238): `[display_pacing]` in `config.toml` (and the
+//!   menu's Frame pacing tab) sets the playfield's VSync (On / Off /
+//!   Adaptive), variable refresh rate (ORed with `--vrr`), a frame-rate
+//!   limit and the FPS counter; `F` toggles the counter for the session.
 //! * `--latency-trace <file>`: records every delivered button
 //!   event's SDL timestamp, applying tick, first bat-move tick, the first
 //!   frame that drew it and that frame's present time, plus the presented
@@ -114,10 +121,11 @@ use pin_app::orchestrator::trace::{
 };
 use pin_app::orchestrator::{
     AudioConfig, AudioSink, AudioStats, CameraShare, ClosePolicy, DeviceStream, DropMonitor,
-    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits,
-    StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink,
-    TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget, open_telemetry,
-    parse_telemetry_endpoint, run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
+    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RenderPacing,
+    RunExit, RunLimits, StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats,
+    TelemetryLink, TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget,
+    open_telemetry, pacing_line, parse_telemetry_endpoint, run_headless, run_headless_table,
+    spawn_threads, ssf_playfield_mm,
 };
 use pin_app::platform::rumble::{RumbleCommand, RumbleDriver, RumbleOutput};
 use pin_app::platform::{
@@ -125,6 +133,7 @@ use pin_app::platform::{
     Platform, PlatformConfig, WINDOW_RING_CAPACITY, WindowGuard,
 };
 use pin_app::profiler::{Profiler, ProfilerReader, hud_lines};
+use pin_app::ui::config::{CabinetConfig, DisplayMode};
 use pin_app::ui::{
     AppConfig, AppSetting, MenuController, MenuShare, TableLoadState, browser_dir,
     changed_settings, config_path_arg, default_config_path, keyboard_router,
@@ -139,8 +148,7 @@ use pin_render::gpu::{
     GpuOptions, PRESENTER_JOIN_TIMEOUT, SurfaceOptions, SurfaceSource, create_instance,
     create_surface,
 };
-use pin_render::topology::WindowEvent;
-use pin_render::topology::{DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, TopologyMode};
+use pin_render::topology::{TopologyError, TopologyPlan, WindowEvent};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -614,9 +622,9 @@ fn unanswered_selection(menu: &MenuController) -> Option<&Path> {
 /// directory entry on a case-insensitive volume), which the start-up
 /// comparison ([`config_alias`]) cannot know. Then the trace is not
 /// published either: `--latency-trace: <dest> is the configuration file:
-/// the trace was not published`. The configuration's recovery copy
-/// ([`AppConfig::recovery_path`], which a malformed configuration's load
-/// makes) is compared the same way (gate 163 round 14, review comment
+/// the trace was not published`. The configuration's recovery copies
+/// ([`AppConfig::recovery_paths`], which a malformed configuration's load
+/// makes) are compared the same way (gate 163 round 14, review comment
 /// 4713880930): `... is the configuration recovery copy: the trace was not
 /// published`.
 ///
@@ -672,24 +680,24 @@ fn finish_trace(
 /// gives `--latency-trace: <dest> is the configuration file`; distinct
 /// files, or either path missing (or unreadable), give `None`.
 ///
-/// The configuration's recovery copy ([`AppConfig::recovery_path`]) is
+/// The configuration's recovery copies ([`AppConfig::recovery_paths`]) are
 /// compared the same way (gate 163 round 14, review comment 4713880930):
 /// the same file gives `--latency-trace: <dest> is the configuration
 /// recovery copy`.
 fn config_identity_alias(dest: &Path, config: &Path) -> Option<String> {
     let dm = std::fs::metadata(dest).ok()?;
-    let backup = AppConfig::recovery_path(config);
-    [
-        (Some(config), "the configuration file"),
-        (backup.as_deref(), "the configuration recovery copy"),
-    ]
-    .into_iter()
-    .find_map(|(p, what)| {
-        let p = p?;
-        let pm = std::fs::metadata(p).ok()?;
-        same_file(&dm, dest, &pm, p)
-            .then(|| format!("--latency-trace: {} is {what}", dest.display()))
-    })
+    let backups = AppConfig::recovery_paths(config);
+    std::iter::once((config, "the configuration file"))
+        .chain(
+            backups
+                .iter()
+                .map(|b| (b.as_path(), "the configuration recovery copy")),
+        )
+        .find_map(|(p, what)| {
+            let pm = std::fs::metadata(p).ok()?;
+            same_file(&dm, dest, &pm, p)
+                .then(|| format!("--latency-trace: {} is {what}", dest.display()))
+        })
 }
 
 /// The `config.toml` path of this run: the `--config <file>`
@@ -798,8 +806,8 @@ fn same_entry_ignoring_case(a: &Path, b: &Path) -> bool {
 /// save is protected too), or `config` is one of the trace's sibling
 /// temp-file names (`.kp-trace.<pid>.<n>.part` beside `dest`, which the
 /// commit would move away). The text is `--latency-trace: <dest> is the
-/// configuration file`. A `dest` that is the configuration's recovery copy
-/// ([`AppConfig::recovery_path`], the same [`is_config_path`] test; gate
+/// configuration file`. A `dest` that is a recovery copy of the configuration
+/// ([`AppConfig::recovery_paths`], the same [`is_config_path`] test; gate
 /// 163 round 14, review comment 4713880930) gives `--latency-trace: <dest>
 /// is the configuration recovery copy`. `None` for a separate destination.
 fn config_alias(
@@ -816,9 +824,12 @@ fn config_alias(
     if is_config_path(dest, dest_meta, config) {
         return refuse();
     }
-    // The recovery copy a malformed configuration's load makes (gate 163
+    // The recovery copies a malformed configuration's load makes (gate 163
     // round 14, review comment 4713880930).
-    if AppConfig::recovery_path(config).is_some_and(|b| is_config_path(dest, dest_meta, &b)) {
+    if AppConfig::recovery_paths(config)
+        .iter()
+        .any(|b| is_config_path(dest, dest_meta, b))
+    {
         return Some(format!(
             "--latency-trace: {} is the configuration recovery copy",
             dest.display()
@@ -1022,6 +1033,23 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
     })))
 }
 
+/// Seed a new render thread at startup or after joining the old thread
+/// during a table swap. Both slots are consumed, so the preset alone
+/// would lose the cabinet transforms and physical calibration on reload.
+fn select_table_camera(
+    camera: &CameraShare,
+    preset: pin_app::orchestrator::CameraPreset,
+    menu: Option<&MenuController>,
+    playfield_mm: Option<[f32; 2]>,
+) {
+    if let Some(menu) = menu {
+        camera.select_with_custom(preset, menu.config().custom_camera());
+        camera.set_cabinet(&menu.config().cabinet, playfield_mm);
+    } else {
+        camera.select(preset);
+    }
+}
+
 /// Applies a settings change from the menu (issue #84): live where the app
 /// can (the input profile replaces the keyboard router, first releasing
 /// everything the old one holds at the current SDL time; the camera preset
@@ -1032,18 +1060,27 @@ fn apply_config_change(
     platform: &Platform,
     forwarder: &mut EventForwarder,
     camera: &CameraShare,
+    running_mode: DisplayMode,
+    playfield_mm: Option<[f32; 2]>,
     applied: &mut AppConfig,
     new: AppConfig,
 ) {
     for s in changed_settings(applied, &new) {
         if s == AppSetting::CameraPreset {
             // The menu's settings are `new`; its current table picks the
-            // override.
-            let effective = forwarder
+            // override. In cabinet mode the default preset is the Cabinet
+            // camera (#539 KP-242).
+            let chosen = forwarder
                 .menu()
                 .and_then(MenuController::current_table)
                 .map_or(new.camera_preset, |id| new.camera_for(id));
+            let effective = CabinetConfig::effective_camera_preset(running_mode, chosen);
             camera.select_with_custom(effective.to_view(), new.custom_camera());
+        }
+        if s == AppSetting::Cabinet {
+            // #539 KP-242: the Cabinet camera and the backglass / score
+            // windows follow at once.
+            camera.set_cabinet(&new.cabinet, playfield_mm);
         }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
@@ -1084,7 +1121,8 @@ struct EngineOptions {
     /// multi-monitor cabinet mode, whose displays have their own windows.
     backbox_displays: bool,
     shadows: bool,
-    /// Only the automatically fitted landscape gutter may change per table.
+    /// Only the automatically fitted landscape gutter (chosen at the first
+    /// start and kept by later ones) may change per table.
     fresh_gutter: bool,
 }
 
@@ -1223,10 +1261,12 @@ fn engine_config(
         .map_or_else(FlipperBindings::new, |t| t.bindings);
     let mut cfg = match table {
         Some(t) => {
+            let telemetry_hold = t.sim.telemetry().map(TelemetryFeed::hold);
             // The ProfiledSim's clock is the sim loop's: SDL's event
             // timestamp clock, which the input latencies are measured on.
             let (mut cfg, reader) =
                 ThreadsConfig::with_profiled_sim(t.sim, input, sdl_now_ns, Profiler::new());
+            cfg.telemetry_hold = telemetry_hold;
             render.present_profiler = cfg.render.present_profiler.take();
             render.hud = o.profiler_hud.then(|| reader.clone());
             profiler = Some(reader);
@@ -1380,8 +1420,9 @@ impl Cabinet {
     }
 
     /// Starts the DOF bridge for `app` when `[dof] enabled`, the table has
-    /// `[dof]`, telemetry runs, the OS is supported and the bridge is
-    /// installed; otherwise one line says why not. Errors never fail the run.
+    /// `[dof]`, telemetry runs and goes to a loopback address, the OS is
+    /// supported and the bridge is installed; otherwise one line says why
+    /// not. Errors never fail the run.
     fn start_dof(&mut self, app: &LoadedApp) {
         if !self.dof_enabled || app.manifest.dof.is_none() {
             return;
@@ -1396,6 +1437,13 @@ impl Cabinet {
         }
         let Some(cfg) = DofLaunchConfig::for_app(addr.port()) else {
             eprintln!("pin_app: dof: not started: {BRIDGE_EXE_NAME} not found next to the engine");
+            return;
+        };
+        let Some(cfg) = cfg.listening_on(addr.ip()) else {
+            eprintln!(
+                "pin_app: dof: not started: the bridge listens on loopback only, and telemetry \
+                 goes to {addr}"
+            );
             return;
         };
         match DofBridge::start_for_table(&app.manifest, &cfg) {
@@ -1473,7 +1521,12 @@ struct SwapContext<'a> {
     guards: &'a [WindowGuard],
     menu_share: &'a MenuShare,
     camera_share: &'a CameraShare,
+    /// Size of the panel that owns the existing playfield window.
+    playfield_mm: Option<[f32; 2]>,
     pause: &'a Arc<PauseState>,
+    /// Frame pacing (KP-238): the FPS counter flag and the pacing share
+    /// carry over to the new engine.
+    pacing: &'a RenderPacing,
     headless: bool,
     options: &'a EngineOptions,
 }
@@ -1550,17 +1603,20 @@ fn swap_table(
     let (input_tx, input_rx) = pin_core::spsc::channel(INPUT_RING_CAPACITY);
     let (window_tx, window_rx) = pin_core::spsc::channel(WINDOW_RING_CAPACITY);
     forwarder.replace_channels(input_tx, window_tx);
-    let gpu = render_gpu(cx.platform, cx.guards, cx.options.vrr)?;
+    // The current `[display_pacing]` settings (KP-238).
+    let pacing_settings = forwarder
+        .menu()
+        .map(|m| m.config().display_pacing.clone())
+        .unwrap_or_else(|| cx.pacing.settings.clone());
+    let gpu = render_gpu(
+        cx.platform,
+        cx.guards,
+        cx.options.vrr || pacing_settings.vrr,
+    )?;
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
     // The old render thread is joined: the new one takes this first.
-    cx.camera_share.select_with_custom(
-        camera,
-        forwarder
-            .menu()
-            .map(|m| m.config().custom_camera())
-            .unwrap_or_default(),
-    );
+    select_table_camera(cx.camera_share, camera, forwarder.menu(), cx.playfield_mm);
     let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
@@ -1575,6 +1631,10 @@ fn swap_table(
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
     cfg.pause = Some(Arc::clone(cx.pause));
+    cfg.render.pacing = Some(RenderPacing {
+        settings: pacing_settings,
+        ..cx.pacing.clone()
+    });
     attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
 }
@@ -1683,6 +1743,40 @@ fn submit_scan(worker: &IoWorker, dir: &Path) {
     }
 }
 
+/// Whether the main loop ends the run now: a `quit` event, a window close,
+/// or an engine thread that died (without it the run could only go on
+/// broken; the shutdown's join reports the panic as the run's failure).
+fn run_ended(quit: bool, running: &Threads) -> bool {
+    quit || running.close_requested() || running.thread_exited()
+}
+
+/// Keep the automatic desktop layout when available. Both strict and fitted
+/// cabinet plans carry the primary roles' transforms, never those of insets.
+fn startup_window_plan(
+    manager: &DisplayTopologyManager,
+    applied: &AppConfig,
+    first_plan: Option<TopologyPlan>,
+) -> Result<TopologyPlan, TopologyError> {
+    if let Some(plan) = first_plan {
+        return Ok(plan);
+    }
+    let mut plan = match manager.plan_or_fit(&applied.topology_mode()) {
+        Ok(plan) => plan,
+        Err(e) => {
+            eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
+            return manager.plan_one_window();
+        }
+    };
+    if applied.display_mode == DisplayMode::Multi {
+        for window in &mut plan.windows {
+            if let Some(role) = window.primary_role() {
+                window.transform = applied.cabinet.transform(role);
+            }
+        }
+    }
+    Ok(plan)
+}
+
 fn run_app(args: &[String]) -> Result<(), String> {
     reject_table_equals(args)?;
     // config.toml first: its settings shape the windows.
@@ -1741,7 +1835,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     });
 
     let mut platform = Platform::init(PlatformConfig { headless }).map_err(|e| e.to_string())?;
-    let manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
+    let mut manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
     let first_plan = if headless {
         None
     } else {
@@ -1749,20 +1843,34 @@ fn run_app(args: &[String]) -> Result<(), String> {
     };
     applied = menu.config().clone();
     options.fresh_gutter = first_plan.is_some();
-    let plan = first_plan
-        .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
-        .or_else(|e| {
-            eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
-            manager.plan(&TopologyMode::SingleMonitor {
-                display: manager.displays().first().map_or(0, |d| d.index),
-                backglass: DEFAULT_BACKGLASS_PIP,
-                score: DEFAULT_SCORE_PIP,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-    menu.set_display_count(u32::try_from(manager.displays().len()).unwrap_or(u32::MAX));
+    let plan = startup_window_plan(&manager, &applied, first_plan).map_err(|e| e.to_string())?;
+    // The displays with their reported physical sizes (#539 KP-242; also
+    // the monitor count).
+    menu.set_display_reports(manager.reports());
+    // The display mode the windows were created for: the cabinet-mode
+    // default camera follows it, not a mode edited in the menu since.
+    let running_mode = applied.display_mode;
+    // Even if the menu chooses a new monitor for the next start, scale
+    // this run's camera to the panel carrying the playfield window.
+    let playfield = plan.windows[0].display;
     let created = DisplayTopologyManager::create_windows(platform.video(), &plan)
         .map_err(|e| e.to_string())?;
+    // One line per window (#539 KP-242: the windowed cabinet evidence reads
+    // the bounds and role transforms).
+    for (i, w) in plan.windows.iter().enumerate() {
+        let b = w.bounds;
+        eprintln!(
+            "pin_app: window {i}: {:?} at {},{} {}x{} rotation={} mirror={}",
+            w.primary_role()
+                .unwrap_or(pin_render::topology::SurfaceRole::Playfield),
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            w.transform.rotation.degrees(),
+            w.transform.mirror
+        );
+    }
     let ids: Vec<u32> = created.iter().map(|w| w.id()).collect();
     // The platform's keeper owns the windows from here on; the guards keep
     // each one alive while this function or a surface (or presenter thread)
@@ -1789,6 +1897,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let pause = Arc::new(PauseState::new());
     menu.set_pause(Arc::clone(&pause));
     forwarder.set_pause(Arc::clone(&pause));
+    // Frame pacing (KP-238): the `[display_pacing]` settings and `--vrr`
+    // for the render thread; the FPS counter key toggles the session flag
+    // (seeded from `show_fps`, never written to config.toml).
+    let pacing = RenderPacing::new(applied.display_pacing.clone(), options.vrr);
+    forwarder.set_fps_counter(Arc::clone(&pacing.show_fps));
     if limits.is_bounded() {
         // A scripted run (--run-frames/--run-ticks/--run-ms) must end by
         // itself: focus loss never pauses it (KP-223).
@@ -1801,9 +1914,14 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // thread takes the preset in effect before its first frame.
     menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
     let camera_share = CameraShare::new();
-    camera_share.select_with_custom(
-        menu.effective_camera().to_view(),
-        menu.config().custom_camera(),
+    let start_camera =
+        CabinetConfig::effective_camera_preset(running_mode, menu.effective_camera());
+    eprintln!("pin_app: camera: {}", start_camera.label());
+    select_table_camera(
+        &camera_share,
+        start_camera.to_view(),
+        Some(&menu),
+        manager.physical_mm(playfield),
     );
     menu.set_share(menu_share.clone());
     if browser.is_some() {
@@ -1825,7 +1943,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
     if let Some(t) = table.as_mut() {
         cabinet.attach(t);
     }
-    let gpu = render_gpu(&platform, &guards, options.vrr)?;
+    let gpu = render_gpu(
+        &platform,
+        &guards,
+        options.vrr || applied.display_pacing.vrr,
+    )?;
     // Declared before `threads`: dropped after the audio thread was joined.
     let (mut audio_device, sink) = audio_output(&platform, headless, options.mixer);
     let (
@@ -1849,6 +1971,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
     cfg.pause = Some(Arc::clone(&pause));
+    cfg.render.pacing = Some(pacing.clone());
     attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
@@ -1862,7 +1985,24 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // window close pending (`Swap::Closed`).
     let mut stopped_report: Option<EngineReport> = None;
     while let Some(running) = threads.as_ref() {
+        if let Some(menu) = forwarder.menu_mut() {
+            menu.refresh_quality_adapter();
+        }
         let outcome = platform.pump(&mut forwarder, PUMP_TIMEOUT);
+        if outcome.displays_changed
+            && let Some(menu) = forwarder.menu_mut()
+        {
+            // Update the suggestion and calibration, leaving the player's
+            // assignments and the open windows alone until the next start.
+            match manager.refresh(platform.video()) {
+                Ok(()) => {
+                    menu.set_display_reports(manager.reports());
+                    camera_share
+                        .set_cabinet(&menu.config().cabinet, manager.physical_mm(playfield));
+                }
+                Err(e) => eprintln!("pin_app: could not refresh displays: {e}"),
+            }
+        }
         if let Some(new) = forwarder
             .menu_mut()
             .and_then(MenuController::take_config_change)
@@ -1871,7 +2011,15 @@ fn run_app(args: &[String]) -> Result<(), String> {
             if let Some((_, worker)) = &browser {
                 worker.set_decoded_budget_bytes(new.audio.decoded_budget_bytes());
             }
-            apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
+            apply_config_change(
+                &platform,
+                &mut forwarder,
+                &camera_share,
+                running_mode,
+                manager.physical_mm(playfield),
+                &mut applied,
+                new,
+            );
         }
         camera_share.publish_buttons(forwarder.router().map(|r| r.held()));
         // The pause lines the windowed pause harness reads (KP-223).
@@ -1886,7 +2034,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                 input_drops.total()
             );
         }
-        if outcome.quit || running.close_requested() {
+        if run_ended(outcome.quit, running) {
             break;
         }
         if let Some((dir, worker)) = &browser {
@@ -1924,7 +2072,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
                         let table_id = app.manifest.meta.id.clone();
                         let camera = forwarder.menu().map_or_else(
                             || pin_app::ui::CameraPreset::default().to_view(),
-                            |m| m.config().camera_for(&table_id).to_view(),
+                            |m| {
+                                CabinetConfig::effective_camera_preset(
+                                    running_mode,
+                                    m.config().camera_for(&table_id),
+                                )
+                                .to_view()
+                            },
                         );
                         let name = path.file_name().map_or_else(
                             || path.display().to_string(),
@@ -1937,7 +2091,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             guards: &guards,
                             menu_share: &menu_share,
                             camera_share: &camera_share,
+                            playfield_mm: manager.physical_mm(playfield),
                             pause: &pause,
+                            pacing: &pacing,
                             headless,
                             options: &options,
                         };
@@ -2102,6 +2258,8 @@ fn run_app(args: &[String]) -> Result<(), String> {
             forwarder.stats().input_dropped,
             audio.haptic_events
         );
+        // KP-238: the playfield's pacing, right after the shutdown line.
+        eprintln!("{}", pacing_line(&pacing.share.summary()));
         eprintln!("{}", stats.render_diagnostics());
         if let Some(reader) = profiler.as_ref().filter(|_| options.profiler_hud) {
             for line in hud_lines(&reader.snapshot()) {
@@ -2141,6 +2299,170 @@ mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// KP-242: fitting an inset must keep both assigned monitors and their
+    /// distinct transforms. Only unusable settings get one recovery window.
+    #[test]
+    fn impl_cabinet_startup_keeps_primary_transforms_when_fitting_insets() {
+        use super::{
+            AppConfig, CabinetConfig, DisplayMode, DisplayTopologyManager, startup_window_plan,
+        };
+        use pin_render::topology::SurfaceRole::{Backglass, Playfield, Score};
+        use pin_render::topology::{
+            DisplayInfo, DisplayReport, Rect, RoleTransform, Rotation, TopologyError,
+        };
+
+        let report = |index, bounds, mm| DisplayReport {
+            info: DisplayInfo {
+                index,
+                bounds,
+                refresh_hz: 60.0,
+                content_scale: 1.0,
+            },
+            physical_mm: Some(mm),
+        };
+        let secondary = Rect::new(-1280, 0, 1280, 720);
+        // At 7680 the default 4:3 backglass is too tall. The 4:1 score
+        // needs a still wider playfield before it too requires fitting.
+        for (width, own, inset, pip) in [
+            (1920, Score, Backglass, Rect::new(1440, 0, 480, 360)),
+            (7680, Score, Backglass, Rect::new(7032, 0, 648, 486)),
+            (18432, Backglass, Score, Rect::new(17784, 918, 648, 162)),
+        ] {
+            let screen = Rect::new(0, -100, width, 1080);
+            let manager = DisplayTopologyManager::from_reports(&[
+                report(4, secondary, [400.0, 225.0]),
+                report(7, screen, [960.0, 540.0]),
+            ]);
+            let mut config = AppConfig {
+                display_mode: DisplayMode::Multi,
+                playfield_display: 7,
+                backglass_display: (own == Backglass).then_some(4),
+                score_display_monitor: (own == Score).then_some(4),
+                cabinet: CabinetConfig {
+                    playfield_rotation: 90,
+                    playfield_mirror: true,
+                    backglass_rotation: 180,
+                    score_rotation: 270,
+                    score_mirror: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let strict = CabinetConfig::plan(&config, manager.displays());
+            let plan = startup_window_plan(&manager, &config, None).unwrap();
+            if width == 1920 {
+                assert_eq!(strict, Ok(plan.clone()));
+            } else {
+                assert_eq!(strict, Err(TopologyError::InvalidPip(inset)));
+            }
+            assert_eq!(plan.windows.len(), 2);
+            let pf = &plan.windows[0];
+            let other = &plan.windows[1];
+            assert_eq!((pf.display, pf.bounds), (7, screen));
+            assert_eq!(manager.physical_mm(pf.display), Some([960.0, 540.0]));
+            assert_eq!((other.display, other.bounds), (4, secondary));
+            assert!(pf.borderless_fullscreen && other.borderless_fullscreen);
+            assert_eq!(
+                pf.viewports.as_slice(),
+                &[(Playfield, Rect::new(0, 0, width, 1080)), (inset, pip)]
+            );
+            assert_eq!(
+                other.viewports.as_slice(),
+                &[(own, Rect::new(0, 0, 1280, 720))]
+            );
+            assert_eq!(
+                (pf.transform.rotation, pf.transform.mirror),
+                (Rotation::Deg90, true)
+            );
+            let expected = if own == Backglass {
+                (Rotation::Deg180, false)
+            } else {
+                (Rotation::Deg270, true)
+            };
+            assert_eq!((other.transform.rotation, other.transform.mirror), expected);
+            // Inset settings cannot alter either window or its viewports.
+            config.cabinet.set_transform(inset, RoleTransform::NONE);
+            assert_eq!(startup_window_plan(&manager, &config, None), Ok(plan));
+
+            // An invalid assignment recovers on the first reported display,
+            // without applying the rejected cabinet's primary transform.
+            config.backglass_display = Some(7);
+            let recovery = startup_window_plan(&manager, &config, None).unwrap();
+            assert_eq!(recovery.windows[0].display, 4);
+            assert_eq!(recovery.windows[0].transform, RoleTransform::NONE);
+            assert_eq!(manager.plan_one_window(), Ok(recovery));
+
+            config.display_mode = DisplayMode::Single;
+            let single = startup_window_plan(&manager, &config, None).unwrap();
+            assert_eq!(single.windows[0].transform, RoleTransform::NONE);
+            if width == 1920 {
+                assert_eq!(manager.plan(&config.topology_mode()), Ok(single));
+            } else {
+                assert_eq!(single.windows[0].display, 4);
+                assert_eq!(manager.plan_one_window(), Ok(single));
+            }
+        }
+    }
+
+    /// KP-242: a browser swap starts a new render thread after the last
+    /// one has consumed both camera slots. Pending monitor edits apply on
+    /// restart, while presentation changes and new scale reports apply now.
+    #[test]
+    fn impl_cabinet_table_swap_republishes_the_active_panel_and_transforms() {
+        use pin_app::orchestrator::{CameraPreset, CameraShare};
+        use pin_app::platform::DisplayTopologyManager;
+        use pin_app::ui::{MenuController, MenuInput, SettingChange};
+        use pin_render::topology::SurfaceRole;
+
+        let dir = fresh_dir("cabinet_swap");
+        let mut menu = MenuController::load(dir.join("config.toml")).0;
+        let share = CameraShare::new();
+        let manager =
+            DisplayTopologyManager::from_mock("1080x1920+0+0/530x940,1280x720+1080+0/400x225")
+                .unwrap();
+        menu.set_display_reports(manager.reports());
+        let active = menu.config().playfield_display as usize;
+        super::select_table_camera(
+            &share,
+            CameraPreset::Cabinet,
+            Some(&menu),
+            manager.physical_mm(active),
+        );
+        assert_eq!(share.take(), Some(CameraPreset::Cabinet));
+        assert_eq!(share.take_cabinet().unwrap().1, Some([530.0, 940.0]));
+        assert!(share.take_cabinet().is_none());
+
+        menu.toggle(1, &mut |_| {});
+        for change in [
+            SettingChange::PlayfieldDisplay(1),
+            SettingChange::CabinetRotation(SurfaceRole::Playfield, 90),
+            SettingChange::CabinetRotation(SurfaceRole::Backglass, 180),
+            SettingChange::CabinetMirror(SurfaceRole::Score, true),
+            SettingChange::CabinetEyeZ(0.8),
+        ] {
+            menu.apply(MenuInput::Set(change), 2, &mut |_| {});
+        }
+        assert_eq!(menu.reported_playfield_mm(), Some([400.0, 225.0]));
+        let refreshed =
+            DisplayTopologyManager::from_mock("1080x1920+0+0/540x960,1280x720+1080+0/400x225")
+                .unwrap();
+        menu.set_display_reports(refreshed.reports());
+        super::select_table_camera(
+            &share,
+            CameraPreset::TopDown,
+            Some(&menu),
+            refreshed.physical_mm(active),
+        );
+        assert_eq!(share.take(), Some(CameraPreset::TopDown));
+        let (cabinet, mm) = share.take_cabinet().unwrap();
+        assert_eq!(mm, Some([540.0, 960.0]));
+        assert_eq!(cabinet.playfield_rotation, 90);
+        assert_eq!(cabinet.backglass_rotation, 180);
+        assert!(cabinet.score_mirror);
+        assert_eq!(cabinet.eye_z_m, 0.8);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn fresh_score_tracks_lcd_aspect_without_changing_dmd_or_saved_layouts() {
@@ -3482,6 +3804,56 @@ mod tests {
         assert!(run(&[]).is_none());
     }
 
+    /// The main loop ends the run when an engine thread died, whichever it
+    /// is, and the shutdown then fails the run naming it; a quit ends it
+    /// too, and nothing else does.
+    #[test]
+    fn a_dead_engine_thread_ends_the_run() {
+        use super::run_ended;
+        use pin_app::orchestrator::{AudioSink, ThreadsConfig, spawn_threads};
+        use pin_core::{FrameStateSnapshot, InputEvent, SimStep};
+        use std::time::{Duration, Instant};
+        struct Dies;
+        impl SimStep for Dies {
+            fn step_1ms(&mut self, _: u64, _: &[InputEvent], _: &mut FrameStateSnapshot) {
+                panic!("sim failure (expected by the test)");
+            }
+        }
+        impl AudioSink for Dies {
+            fn name(&self) -> &'static str {
+                "dies"
+            }
+            fn write(&mut self, _: &[f32], _: usize) {
+                panic!("audio failure (expected by the test)");
+            }
+        }
+        let config = || {
+            let (_, input_rx) = pin_core::spsc::channel(8);
+            ThreadsConfig::idle(input_rx)
+        };
+        let mut dead_sim = config();
+        dead_sim.sim = Box::new(Dies);
+        let mut dead_audio = config();
+        dead_audio.audio.sink = Some(Box::new(Dies));
+        for (name, cfg) in [("sim", dead_sim), ("audio", dead_audio)] {
+            let threads = spawn_threads(cfg).unwrap();
+            let t0 = Instant::now();
+            while !run_ended(false, &threads) {
+                assert!(
+                    t0.elapsed() < Duration::from_secs(60),
+                    "the run goes on without its {name} thread"
+                );
+                std::thread::yield_now();
+            }
+            let error = threads.shutdown_with_audio().unwrap_err();
+            assert_eq!(error, format!("thread(s) panicked: {name}"));
+        }
+        let threads = spawn_threads(config()).unwrap();
+        assert!(!run_ended(false, &threads));
+        assert!(run_ended(true, &threads));
+        threads.shutdown().unwrap();
+    }
+
     /// One engine's trace collector with `frames` presented frames (snapshot
     /// tick 0, present times from `base_ns`).
     fn engine_trace(frames: u64, base_ns: u64) -> pin_app::orchestrator::trace::TraceCollector {
@@ -4167,6 +4539,35 @@ mod tests {
         assert_eq!(std::fs::read(&other).unwrap(), b"csv,trace\n");
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "wireframe = [\n");
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "wireframe = [\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second recovery name, and the recovery names next to the file a
+    /// symlinked configuration points to, are refused like `<config>.bak`.
+    #[test]
+    fn every_config_recovery_copy_is_refused_as_the_trace_destination() {
+        let dir = fresh_dir("recovery_names");
+        let cfg = dir.join("session.toml");
+        let refused = |config: &std::path::Path, trace: &std::path::Path| {
+            let (c, t) = (config.to_str().unwrap(), trace.to_str().unwrap());
+            assert_eq!(
+                open_latency_trace(&args(&["--config", c, "--latency-trace", t]))
+                    .expect_err("refused"),
+                format!("--latency-trace: {t} is the configuration recovery copy")
+            );
+        };
+        let bak2 = dir.join("session.toml.bak2");
+        refused(&cfg, &bak2);
+        std::fs::write(&bak2, "mine = [").unwrap();
+        refused(&cfg, &bak2);
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.toml");
+            std::os::unix::fs::symlink("session.toml", &link).unwrap();
+            for name in ["link.toml.bak2", "session.toml.bak", "session.toml.bak2"] {
+                refused(&link, &dir.join(name));
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

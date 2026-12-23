@@ -1125,8 +1125,14 @@ pub fn generate_backbox(
         match &outline {
             None => {
                 // The box is convex: the bat body is inside iff both end
-                // discs are, checked at rest, mid-stroke and end of stroke.
-                for deg in [rest, rest + 0.5 * sweep, rest + sweep] {
+                // discs are, checked at rest, mid-stroke and end of stroke
+                // and with the bat level, where it reaches furthest
+                // sideways (every stroke passes through level).
+                let level = match f.side {
+                    FlipperSide::Left => 0.0,
+                    FlipperSide::Right => 180.0,
+                };
+                for deg in [rest, rest + 0.5 * sweep, rest + sweep, level] {
                     let tip = tip_at(deg);
                     for (q, r) in [(f.position, rb), (tip, rt)] {
                         if q[0] - r < -half_w || q[0] + r > half_w || q[1] - r < 0.0 || q[1] + r > h

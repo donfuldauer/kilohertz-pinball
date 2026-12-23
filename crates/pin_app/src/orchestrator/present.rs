@@ -76,6 +76,7 @@ use super::gpu_timer::GpuFrameTimer;
 use super::handoff::{
     HANDOFF_SLOTS, Handoff, HandoffStats, JoinClock, PresenterThread, RealClock, TakeFree,
 };
+use super::hud_fps::FpsOverlay;
 use super::presenter::{
     CopyPath, HandBack, PresenterTarget, configure_surface, lock_gpu, offscreen_frame_texture,
     run_presenter,
@@ -85,10 +86,11 @@ use super::view::{
     CameraPreset, CameraRig, TableRenderOptions, TableRenderer, TableVisuals, filter_pip_routes,
     routes_for_window,
 };
-use crate::ui::{MenuOverlay, MenuState};
+use crate::ui::{MenuOverlay, MenuState, VsyncMode};
 use arrayvec::ArrayVec;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::triple_buffer::TripleReader;
+use pin_render::displays::TransformBlit;
 use pin_render::displays::{DisplayRoute, MAX_PERSIST_KEYS, MAX_PLAYERS};
 use pin_render::gpu::{
     GpuContext, LayerCompositor, LayerTarget, PRESENTER_JOIN_TIMEOUT, SurfaceOptions,
@@ -96,7 +98,7 @@ use pin_render::gpu::{
     lean_quality_for, wgpu,
 };
 use pin_render::post::RenderQuality;
-use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
+use pin_render::topology::{Rect, RoleTransform, SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -199,6 +201,19 @@ fn slot_surface_config(
     }
 }
 
+pub(super) const CPU_QUALITY: RenderQuality = RenderQuality::Minimum;
+
+fn software_warning(preference: Option<RenderQuality>, fallback: &str) -> String {
+    match preference {
+        Some(q) => format!(
+            "software graphics adapter, using configured {} quality (Automatic selects {})",
+            q.label(),
+            CPU_QUALITY.label(),
+        ),
+        None => fallback.to_owned(),
+    }
+}
+
 /// `render` as the app starts it on `info`: lean on a CPU adapter (one call
 /// of `warn`), unchanged otherwise.
 fn render_options_for_adapter(
@@ -208,7 +223,7 @@ fn render_options_for_adapter(
 ) -> TableRenderOptions {
     match lean_quality_for(info, warn) {
         Some(q) => TableRenderOptions {
-            quality: Some(RenderQuality::Low),
+            quality: Some(CPU_QUALITY),
             post: q.apply_to_post(render.post),
             ..render
         },
@@ -417,6 +432,9 @@ struct Direct {
     /// kept for the slot's lifetime).
     layers: LayerCompositor,
     config: wgpu::SurfaceConfiguration,
+    /// The present modes the surface offers (KP-238: the playfield's mode
+    /// can be re-selected live from these).
+    present_modes: Vec<wgpu::PresentMode>,
     surface: wgpu::Surface<'static>,
     /// Dropped after `surface` (field order).
     _keep_alive: Option<WindowGuard>,
@@ -464,6 +482,84 @@ struct Slot {
     route_size: (u32, u32),
     renderer: TableRenderer,
     kind: SlotKind,
+    /// The role transform of a dedicated backglass / score window (#539
+    /// KP-242; identity for the playfield, whose rotation is the Cabinet
+    /// camera's): its renderer is laid out at
+    /// [`RoleTransform::layout_size`] and its frames go through `layout`.
+    transform: RoleTransform,
+    /// The layout texture and blit of a transformed frame (a mirrored
+    /// Cabinet playfield or a transformed secondary window); created on the
+    /// first transformed frame and again only when its size changes.
+    layout: Option<Box<LayoutTarget>>,
+}
+
+/// A frame drawn untransformed into `texture` and copied onto the window by
+/// `blit` (#539 KP-242).
+struct LayoutTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    blit: TransformBlit,
+}
+
+impl LayoutTarget {
+    /// A layout texture of `size` and `format` (with the frame's layer view
+    /// formats and usages, sampled by the blit) and a blit into `format`.
+    fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        layers: LayerTarget,
+        size: (u32, u32),
+    ) -> LayoutTarget {
+        let view_formats = layers.view_formats();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("role layout frame"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | layers.extra_usages(),
+            view_formats: &view_formats,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut blit = TransformBlit::new(device, format);
+        blit.set_source(device, &view);
+        LayoutTarget {
+            texture,
+            view,
+            blit,
+        }
+    }
+
+    /// `slot` (an existing target, kept when its size and format match) or
+    /// a new one.
+    fn ensure<'a>(
+        slot: &'a mut Option<Box<LayoutTarget>>,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        layers: LayerTarget,
+        size: (u32, u32),
+    ) -> &'a mut LayoutTarget {
+        let want = wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        };
+        let stale = slot
+            .as_ref()
+            .is_none_or(|t| t.texture.size() != want || t.texture.format() != format);
+        if stale {
+            *slot = Some(Box::new(LayoutTarget::new(device, format, layers, size)));
+        }
+        slot.as_deref_mut().expect("layout target just set")
+    }
 }
 
 /// The routes a slot draws (#115 KP-034): the routes of its
@@ -524,6 +620,12 @@ pub struct AppSurfaces {
     /// Draw the PiPs of displays shown on the 3D backbox too (`config.toml`
     /// `show_pip`, #115 KP-034; default off).
     show_pip: bool,
+    /// A cabinet presentation was applied ([`set_cabinet`](Self::set_cabinet)).
+    cabinet_applied: bool,
+    /// The FPS counter (KP-238), painted over the playfield before the
+    /// menu while `fps_visible`.
+    fps: Option<Box<FpsOverlay>>,
+    fps_visible: bool,
 }
 
 /// A camera rig driving the first playfield slot's renderer
@@ -550,14 +652,34 @@ impl PlayfieldCamera {
             self.size = size;
         }
         self.rig.update(snap.tick, renderer.camera_balls(snap));
+        // A mirrored Cabinet view (#539 KP-242) is rendered unmirrored (a
+        // mirrored projection would reverse the triangle winding and cull
+        // the wrong faces) and flipped afterwards by the slot's
+        // role-transform blit ([`PlayfieldCamera::frame_transform`]).
+        let mut camera = self.rig.camera();
+        if CameraRig::camera_is_mirrored(&camera) {
+            CameraRig::mirror_camera_x(&mut camera);
+        }
         if std::mem::take(&mut self.cut) {
-            renderer.set_camera(self.rig.camera());
+            renderer.set_camera(camera);
         } else {
-            renderer.advance_camera(self.rig.camera());
+            renderer.advance_camera(camera);
         }
         if let Some(buttons) = &self.buttons {
             let (start, action) = buttons.read();
             renderer.set_cabinet_buttons(start, action);
+        }
+    }
+}
+
+impl PlayfieldCamera {
+    /// The transform of the playfield frame (#539 KP-242): a horizontal
+    /// mirror while the rig shows a mirrored Cabinet view, else none (the
+    /// Cabinet camera's rotation is in its projection).
+    fn frame_transform(&self) -> RoleTransform {
+        RoleTransform {
+            mirror: self.rig.mirrored(),
+            ..RoleTransform::NONE
         }
     }
 }
@@ -816,12 +938,7 @@ impl AppSurfaces {
                 quality: None,
                 ..render
             },
-            &mut |m| match render.quality {
-                Some(q) => eprintln!(
-                    "pin_app: warning: software graphics adapter, using configured {q:?} quality (Automatic selects Low)"
-                ),
-                None => eprintln!("pin_app: warning: {m}"),
-            },
+            &mut |m| eprintln!("pin_app: warning: {}", software_warning(render.quality, m)),
         );
         let adapter_quality = automatic.quality.unwrap_or_default();
         let quality = render.quality.unwrap_or(adapter_quality);
@@ -844,6 +961,9 @@ impl AppSurfaces {
             displays: Box::default(),
             camera: None,
             show_pip: false,
+            cabinet_applied: false,
+            fps: None,
+            fps_visible: false,
         };
         let mut rest = sources.into_iter();
         while let Some(src) = rest.next() {
@@ -1006,6 +1126,7 @@ impl AppSurfaces {
                     needs_configure: false,
                     layers: LayerCompositor::new(layers),
                     config,
+                    present_modes: caps.present_modes.clone(),
                     surface: src.surface,
                     _keep_alive: src.keep_alive,
                 })
@@ -1021,6 +1142,8 @@ impl AppSurfaces {
                 route_size: (w, h),
                 renderer,
                 kind,
+                transform: RoleTransform::NONE,
+                layout: None,
             });
         }
         Ok(())
@@ -1300,18 +1423,21 @@ impl AppSurfaces {
                             t.presenter.handoff().set_size((w, h));
                         }
                     }
-                    if let Err(e) = s.renderer.resize(w, h) {
+                    // A transformed secondary window is laid out at the
+                    // rotated size (#539 KP-242).
+                    let (lw, lh) = s.transform.layout_size((w, h));
+                    if let Err(e) = s.renderer.resize(lw, lh) {
                         eprintln!("pin_app: resize window {}: {e}", s.window);
                     }
                     s.routes = slot_routes(
                         s.window,
                         &s.planned,
                         s.planned_size,
-                        (w, h),
+                        (lw, lh),
                         self.show_pip,
                         &s.renderer,
                     );
-                    s.route_size = (w, h);
+                    s.route_size = (lw, lh);
                 }
             }
             WindowEventKind::Minimized | WindowEventKind::Hidden => s.minimized = true,
@@ -1367,6 +1493,113 @@ impl AppSurfaces {
         self.menu.as_deref()
     }
 
+    /// Paints `fps` (KP-238) over every playfield frame from now on while
+    /// [`set_fps_visible`](Self::set_fps_visible) is on, before the menu
+    /// (build it for [`playfield_format`](Self::playfield_format)).
+    pub fn set_fps_overlay(&mut self, fps: FpsOverlay) {
+        self.fps = Some(Box::new(fps));
+    }
+
+    /// The render quality the renderers use now (the adapter's automatic
+    /// choice, `Minimum` on a software adapter, unless the menu picked one).
+    pub fn quality(&self) -> RenderQuality {
+        self.quality
+    }
+
+    /// The FPS counter overlay, if one was set.
+    pub fn fps_overlay(&self) -> Option<&FpsOverlay> {
+        self.fps.as_deref()
+    }
+
+    /// Shows `text` in the FPS counter overlay (no effect without one).
+    pub fn set_fps_text(&mut self, text: &str) {
+        if let Some(f) = &mut self.fps {
+            f.set_text(text);
+        }
+    }
+
+    /// Shows or hides the FPS counter (KP-238). Hidden (the default), no
+    /// pass is recorded and frames are unchanged.
+    pub fn set_fps_visible(&mut self, visible: bool) {
+        self.fps_visible = visible;
+    }
+
+    /// The present modes the first playfield surface offers (KP-238); empty
+    /// without a directly presented playfield.
+    pub fn playfield_present_modes(&self) -> Vec<wgpu::PresentMode> {
+        self.playfield_direct()
+            .map(|d| d.present_modes.clone())
+            .unwrap_or_default()
+    }
+
+    /// The configured present mode and `desired_maximum_frame_latency` of
+    /// the first playfield surface (KP-238); `None` without one.
+    pub fn playfield_present(&self) -> Option<(wgpu::PresentMode, u32)> {
+        self.playfield_direct().map(|d| {
+            (
+                d.config.present_mode,
+                d.config.desired_maximum_frame_latency,
+            )
+        })
+    }
+
+    fn playfield_direct(&self) -> Option<&Direct> {
+        self.slots
+            .iter()
+            .filter(|s| s.role == SurfaceRole::Playfield)
+            .find_map(|s| match &s.kind {
+                SlotKind::Direct(d) => Some(d),
+                SlotKind::Threaded(_) => None,
+            })
+    }
+
+    /// Re-configures every playfield surface with present `mode` (KP-238),
+    /// keeping its size, format, view formats and frame latency (the
+    /// playfield's, [`frame_latency_for`]: 1); the backglass and score
+    /// surfaces are untouched. A mode the surface does not offer is refused
+    /// (`Fifo` is always accepted). A failed configure keeps the new
+    /// configuration and is retried before the next draw.
+    ///
+    /// # Errors
+    /// No playfield surface, a mode not offered, or a failed configure (the
+    /// reason).
+    pub fn set_playfield_present_mode(&mut self, mode: wgpu::PresentMode) -> Result<(), String> {
+        let mut found = false;
+        let mut failed = None;
+        for s in &mut self.slots {
+            if s.role != SurfaceRole::Playfield {
+                continue;
+            }
+            let SlotKind::Direct(d) = &mut s.kind else {
+                continue;
+            };
+            found = true;
+            if mode != wgpu::PresentMode::Fifo && !d.present_modes.contains(&mode) {
+                return Err(format!(
+                    "window {}: present mode {mode:?} is not offered",
+                    s.window
+                ));
+            }
+            if d.config.present_mode == mode && !d.needs_configure {
+                continue;
+            }
+            d.config.present_mode = mode;
+            d.config.desired_maximum_frame_latency = frame_latency_for(SurfaceRole::Playfield);
+            d.needs_configure =
+                !configure_surface(&self.device, &d.surface, &d.config, &self.gpu_lock);
+            if d.needs_configure {
+                failed = Some(format!(
+                    "window {}: configure with {mode:?} failed; retrying",
+                    s.window
+                ));
+            }
+        }
+        if !found {
+            return Err("no playfield surface".to_owned());
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
     /// Shows `state` in the menu overlay (no effect on the overlay without
     /// one) and applies its `show_pip` setting
     /// ([`set_show_pip`](Self::set_show_pip), #115 KP-034) and its ball
@@ -1415,7 +1648,10 @@ impl AppSurfaces {
             ) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("pin_app: could not apply {quality:?} render quality: {e}");
+                    eprintln!(
+                        "pin_app: could not apply {} render quality: {e}",
+                        quality.label()
+                    );
                     return;
                 }
             };
@@ -1452,6 +1688,89 @@ impl AppSurfaces {
                 &s.renderer,
             );
         }
+    }
+
+    /// Applies the cabinet presentation (#539 KP-242): the Cabinet camera's
+    /// eye, rotation, playfield panel (the entered size, else
+    /// `reported_playfield_mm`) and mirror go to the camera rig at once
+    /// ([`CabinetConfig::apply_to_rig`](crate::ui::config::CabinetConfig::apply_to_rig)),
+    /// and every dedicated backglass / score window takes its role's
+    /// transform: its renderer and routes are laid out at
+    /// [`RoleTransform::layout_size`] and its frames are rotated and
+    /// mirrored onto the window. PiPs are never transformed. Allocates
+    /// nothing per frame.
+    pub fn set_cabinet(
+        &mut self,
+        cabinet: &crate::ui::config::CabinetConfig,
+        reported_playfield_mm: Option<[f32; 2]>,
+    ) {
+        if let Some(c) = &mut self.camera {
+            let before = (
+                c.rig.cabinet(),
+                c.rig.cabinet_panel(),
+                c.rig.cabinet_mirror(),
+            );
+            cabinet.apply_to_rig(&mut c.rig, reported_playfield_mm);
+            let after = (
+                c.rig.cabinet(),
+                c.rig.cabinet_panel(),
+                c.rig.cabinet_mirror(),
+            );
+            c.cut |= c.rig.preset() == CameraPreset::Cabinet && before != after;
+        }
+        for s in &mut self.slots {
+            if s.role == SurfaceRole::Playfield {
+                continue;
+            }
+            let t = cabinet.transform(s.role);
+            if t == s.transform {
+                continue;
+            }
+            s.transform = t;
+            let window = (s.pixel_size.0.max(1), s.pixel_size.1.max(1));
+            let (lw, lh) = t.layout_size(window);
+            if let Err(e) = s.renderer.resize(lw, lh) {
+                eprintln!("pin_app: lay out window {}: {e}", s.window);
+            }
+            s.routes = slot_routes(
+                s.window,
+                &s.planned,
+                s.planned_size,
+                (lw, lh),
+                self.show_pip,
+                &s.renderer,
+            );
+            s.route_size = (lw, lh);
+            if t.is_identity() {
+                s.layout = None;
+            }
+        }
+        self.cabinet_applied = true;
+    }
+
+    /// Whether a cabinet presentation was applied
+    /// ([`set_cabinet`](Self::set_cabinet)).
+    pub fn cabinet_applied(&self) -> bool {
+        self.cabinet_applied
+    }
+
+    /// The role transform of each retained window, in slot order:
+    /// `(window, role, transform)` (#539 KP-242; the playfield's is the
+    /// Cabinet camera's mirror).
+    pub fn slot_transforms(&self) -> Vec<(usize, SurfaceRole, RoleTransform)> {
+        self.slots
+            .iter()
+            .map(|s| {
+                let t = if s.role == SurfaceRole::Playfield {
+                    self.camera
+                        .as_deref()
+                        .map_or(RoleTransform::NONE, PlayfieldCamera::frame_transform)
+                } else {
+                    s.transform
+                };
+                (s.window, s.role, t)
+            })
+            .collect()
     }
 
     /// Whether PiPs of displays on the backbox are drawn
@@ -1646,6 +1965,7 @@ impl AppSurfaces {
                     &mut *latch,
                     when,
                     self.menu.as_deref_mut(),
+                    self.fps.as_deref_mut().filter(|_| self.fps_visible),
                     camera,
                     &mut || hook.presented(),
                 );
@@ -1664,6 +1984,7 @@ impl AppSurfaces {
                     s,
                     &mut *latch,
                     when,
+                    None,
                     None,
                     None,
                     &mut || {},
@@ -1702,6 +2023,7 @@ impl AppSurfaces {
         latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
         when: SlotLatch,
         menu: Option<&mut MenuOverlay>,
+        fps: Option<&mut FpsOverlay>,
         camera: Option<&mut PlayfieldCamera>,
         on_present: &mut dyn FnMut(),
     ) -> SurfaceStatus {
@@ -1717,6 +2039,17 @@ impl AppSurfaces {
             window: s.window,
             routes: &s.routes,
         };
+        // #539 KP-242: a transformed frame is drawn into the slot's layout
+        // texture and blitted onto the window.
+        let transform = match &camera {
+            Some(c) if s.role == SurfaceRole::Playfield => c.frame_transform(),
+            _ if s.role == SurfaceRole::Playfield => RoleTransform::NONE,
+            _ => s.transform,
+        };
+        let shape = FrameShape {
+            transform,
+            layout: &mut s.layout,
+        };
         match &mut s.kind {
             SlotKind::Direct(d) => render_direct(
                 device,
@@ -1729,8 +2062,10 @@ impl AppSurfaces {
                 latch,
                 when,
                 menu,
+                fps,
                 camera,
                 on_present,
+                shape,
             ),
             SlotKind::Threaded(t) => {
                 let st = render_threaded(
@@ -1745,6 +2080,7 @@ impl AppSurfaces {
                     when,
                     menu,
                     camera,
+                    shape,
                 );
                 if t.dead {
                     eprintln!(
@@ -1878,6 +2214,86 @@ fn encode_frame(
     );
 }
 
+/// How a slot's frame is shaped (#539 KP-242): its role transform and the
+/// slot's layout target.
+struct FrameShape<'a> {
+    transform: RoleTransform,
+    layout: &'a mut Option<Box<LayoutTarget>>,
+}
+
+/// [`encode_frame`] into `frame` (texture and view), through the slot's
+/// layout texture when `shape` has a transform (#539 KP-242): the frame is
+/// drawn untransformed at the renderer's size into the layout texture and
+/// blitted onto `frame` rotated and mirrored. A transformed playfield
+/// (the mirrored Cabinet view) draws its PiPs afterwards, straight onto
+/// `frame`, so a PiP is never transformed. The identity transform draws
+/// straight into `frame`, exactly as before.
+#[allow(clippy::too_many_arguments)]
+fn encode_shaped_frame(
+    timer: Option<&mut GpuFrameTimer>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    gpu_lock: &Mutex<()>,
+    encoder: &mut wgpu::CommandEncoder,
+    (frame, view): (&wgpu::Texture, &wgpu::TextureView),
+    layers: &mut LayerCompositor,
+    renderer: &mut TableRenderer,
+    target: FrameTarget<'_>,
+    snap: &FrameStateSnapshot,
+    shape: FrameShape<'_>,
+) {
+    if shape.transform.is_identity() {
+        *shape.layout = None;
+        encode_frame(
+            timer, device, queue, gpu_lock, encoder, frame, view, layers, renderer, target, snap,
+        );
+        return;
+    }
+    let size = frame.size();
+    let window = (size.width, size.height);
+    let lt = LayoutTarget::ensure(
+        shape.layout,
+        device,
+        frame.format(),
+        layers.target(),
+        renderer.size(),
+    );
+    let playfield = target.role == SurfaceRole::Playfield;
+    let first = FrameTarget {
+        routes: if playfield { &[] } else { target.routes },
+        ..target
+    };
+    encode_frame(
+        timer,
+        device,
+        queue,
+        gpu_lock,
+        encoder,
+        &lt.texture,
+        &lt.view,
+        layers,
+        renderer,
+        first,
+        snap,
+    );
+    lt.blit
+        .encode(queue, encoder, view, window, shape.transform);
+    if playfield && target.routes.iter().any(|r| r.window == target.window) {
+        renderer.encode_composited(
+            device,
+            queue,
+            encoder,
+            frame,
+            view,
+            layers,
+            false,
+            target.window,
+            target.routes,
+            snap,
+        );
+    }
+}
+
 /// The format a menu overlay paints a direct frame of `layers` in: the
 /// non-sRGB twin when the frame has a twin view ([`LayerTarget::TwinView`];
 /// egui blends in display-encoded space, like the display layers), else
@@ -1915,6 +2331,36 @@ fn paint_menu(
             ..Default::default()
         });
         m.paint(queue, encoder, &twin_view, size);
+    }
+}
+
+/// Paints the FPS counter (KP-238) into `frame` like [`paint_menu`]
+/// paints the menu (through the twin view of a [`LayerTarget::TwinView`]
+/// frame when the overlay was built for the twin), before the menu.
+/// Nothing without an overlay.
+fn paint_fps(
+    queue: &wgpu::Queue,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &wgpu::Texture,
+    view: &wgpu::TextureView,
+    layers: LayerTarget,
+    fps: Option<&mut FpsOverlay>,
+) {
+    let Some(f) = fps else {
+        return;
+    };
+    let size = (frame.width(), frame.height());
+    if f.format() == frame.format() {
+        f.paint(queue, encoder, view, size);
+    } else if let LayerTarget::TwinView { twin, .. } = layers
+        && f.format() == twin
+    {
+        let twin_view = frame.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("fps overlay (twin view)"),
+            format: Some(twin),
+            ..Default::default()
+        });
+        f.paint(queue, encoder, &twin_view, size);
     }
 }
 
@@ -2239,8 +2685,10 @@ fn render_direct(
     latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
+    fps: Option<&mut FpsOverlay>,
     camera: Option<&mut PlayfieldCamera>,
     on_present: &mut dyn FnMut(),
+    shape: FrameShape<'_>,
 ) -> SurfaceStatus {
     if d.needs_configure {
         if !configure_surface(device, &d.surface, &d.config, gpu_lock) {
@@ -2270,18 +2718,26 @@ fn render_direct(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("table frame"),
     });
-    encode_frame(
+    encode_shaped_frame(
         timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
         &mut encoder,
-        &frame.texture,
-        &view,
+        (&frame.texture, &view),
         &mut d.layers,
         renderer,
         target,
         snap,
+        shape,
+    );
+    paint_fps(
+        queue,
+        &mut encoder,
+        &frame.texture,
+        &view,
+        d.layers.target(),
+        fps,
     );
     paint_menu(
         queue,
@@ -2322,6 +2778,7 @@ fn render_threaded(
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
     camera: Option<&mut PlayfieldCamera>,
+    shape: FrameShape<'_>,
 ) -> SurfaceStatus {
     let handoff = t.presenter.handoff();
     let mut frame = match handoff.try_take_free() {
@@ -2332,7 +2789,9 @@ fn render_threaded(
             return SurfaceStatus::Skipped;
         }
     };
-    let size = renderer.size();
+    // The window's size: the renderer's, unrotated for a transformed
+    // window (#539 KP-242; `layout_size` is its own inverse).
+    let size = shape.transform.layout_size(renderer.size());
     if frame.size() != size || frame.payload().is_none() {
         // A stale-size (or new) slot: a texture of the current size.
         frame.set_payload(offscreen_frame_texture(device, t.draw_format, size), size);
@@ -2349,18 +2808,18 @@ fn render_threaded(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("presenter-thread frame"),
     });
-    encode_frame(
+    encode_shaped_frame(
         timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
         &mut encoder,
-        tex,
-        &view,
+        (tex, &view),
         &mut t.layers,
         renderer,
         target,
         snap,
+        shape,
     );
     paint_menu(queue, &mut encoder, tex, &view, t.layers.target(), menu);
     // Submitted before the post: the presenter's copy, submitted later on
@@ -2371,6 +2830,480 @@ fn render_threaded(
     } else {
         t.dead = true;
         SurfaceStatus::Skipped
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frame pacing of the playfield (KP-238).
+
+/// The playfield present mode [`select_playfield_present_mode`] picked, and
+/// why it differs from the request when it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresentSelection {
+    /// The mode to configure the playfield surface with: always one of the
+    /// offered modes (or `Fifo` for an empty list).
+    pub mode: wgpu::PresentMode,
+    /// `Some(reason)` when the setting could not be honoured as asked (a
+    /// mode not offered, or variable refresh rate ignored with VSync Off).
+    /// The text is non-empty and names the requested mode.
+    pub fallback: Option<String>,
+}
+
+/// The playfield present mode for the VSync setting `vsync` with variable
+/// refresh rate `vrr` on a surface offering `offered` (pure, KP-238).
+///
+/// An empty `offered` is treated as `[Fifo]`; `AutoVsync` / `AutoNoVsync`
+/// in it are ignored (wgpu aliases, not modes a surface reports).
+///
+/// * [`VsyncMode::On`]: `FifoRelaxed` when `vrr` and offered, else `Fifo`
+///   (a fallback reason when `vrr` was asked for without `FifoRelaxed`).
+///   With `vrr` off this is exactly the playfield policy of
+///   [`choose_present_mode`], so the default reproduces today's mode.
+/// * [`VsyncMode::Off`]: `Mailbox` when offered, else `Immediate`, else
+///   `Fifo` with a reason. When requested, `vrr` is ignored and the same
+///   note explains both the ignored request and any mode fallback.
+/// * [`VsyncMode::Adaptive`]: `FifoRelaxed` when offered, else `Fifo` with
+///   a reason.
+///
+/// The mode is always offered: on a list without `Fifo` (never seen on a
+/// real surface) the nearest offered mode is used with a reason (On:
+/// `FifoRelaxed`, `Mailbox`, `Immediate`; Off: `Fifo`, `FifoRelaxed`;
+/// Adaptive: `Fifo`, `Mailbox`, `Immediate`).
+pub fn select_playfield_present_mode(
+    vsync: VsyncMode,
+    vrr: bool,
+    offered: &[wgpu::PresentMode],
+) -> PresentSelection {
+    use wgpu::PresentMode as M;
+    let has = |m: M| {
+        if offered
+            .iter()
+            .all(|o| matches!(o, M::AutoVsync | M::AutoNoVsync))
+        {
+            m == M::Fifo
+        } else {
+            offered.contains(&m)
+        }
+    };
+    // The first offered mode of `prefs` (every list ends in all four
+    // modes, so a non-empty real list always yields one; Fifo otherwise).
+    let first = |prefs: &[M]| prefs.iter().copied().find(|m| has(*m)).unwrap_or(M::Fifo);
+    let pick = |mode: M, fallback: Option<String>| PresentSelection { mode, fallback };
+    match vsync {
+        VsyncMode::On => {
+            if vrr && has(M::FifoRelaxed) {
+                pick(M::FifoRelaxed, None)
+            } else if has(M::Fifo) && !vrr {
+                pick(M::Fifo, None)
+            } else {
+                let mode = first(&[M::Fifo, M::FifoRelaxed, M::Mailbox, M::Immediate]);
+                let why = if vrr {
+                    "VSync On with variable refresh rate wants FifoRelaxed, which is not offered"
+                } else {
+                    "VSync On wants Fifo, which is not offered"
+                };
+                pick(mode, Some(format!("{why}; using {mode:?}")))
+            }
+        }
+        VsyncMode::Off => {
+            let (mode, mut fallback) = if has(M::Mailbox) {
+                (M::Mailbox, None)
+            } else if has(M::Immediate) {
+                (M::Immediate, None)
+            } else {
+                let mode = first(&[M::Fifo, M::FifoRelaxed]);
+                let why = if vrr {
+                    "VSync Off ignores variable refresh rate; neither Mailbox nor Immediate \
+                     is offered"
+                } else {
+                    "VSync Off wants Mailbox or Immediate, neither is offered"
+                };
+                (mode, Some(format!("{why}; using {mode:?}")))
+            };
+            if vrr && fallback.is_none() {
+                fallback = Some(format!(
+                    "VSync Off ignores variable refresh rate; using {mode:?}"
+                ));
+            }
+            pick(mode, fallback)
+        }
+        VsyncMode::Adaptive => {
+            if has(M::FifoRelaxed) {
+                pick(M::FifoRelaxed, None)
+            } else {
+                let mode = first(&[M::Fifo, M::Mailbox, M::Immediate]);
+                pick(
+                    mode,
+                    Some(format!(
+                        "VSync Adaptive wants FifoRelaxed, which is not offered; using {mode:?}"
+                    )),
+                )
+            }
+        }
+    }
+}
+
+/// Longest busy-wait of the [`FrameLimiter`] before a frame deadline,
+/// nanoseconds (1 ms): the rest of the wait is an OS sleep.
+pub const MAX_SPIN_NS: u64 = 1_000_000;
+
+/// How long the render thread waits before its next frame
+/// ([`FrameLimiter::next_wait`]): an OS sleep, then a spin of at most
+/// [`MAX_SPIN_NS`]. `sleep_ns + spin_ns` is the time to the deadline.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameWait {
+    /// OS sleep, nanoseconds.
+    pub sleep_ns: u64,
+    /// Busy-wait after the sleep, nanoseconds (at most [`MAX_SPIN_NS`]).
+    pub spin_ns: u64,
+}
+
+impl FrameWait {
+    /// The whole wait, nanoseconds (saturating).
+    #[must_use]
+    pub const fn total_ns(self) -> u64 {
+        self.sleep_ns.saturating_add(self.spin_ns)
+    }
+}
+
+const NS_PER_S: u128 = 1_000_000_000;
+
+/// The render thread's frame-rate limit (KP-238; pure, driven by an
+/// injected monotonic clock).
+///
+/// Frame deadlines are `anchor + n · 1e9 / limit` nanoseconds (computed
+/// exactly in integers, `u128`, so the rate never drifts); the anchor is
+/// placed so the first deadline is one [`period_ns`](Self::period_ns)
+/// (rounded to the nearest nanosecond) after the anchoring call.
+/// The render thread calls [`next_wait`](Self::next_wait) once per frame
+/// when the frame's work, the present included, has finished, and holds
+/// the next frame's start for the returned wait (where the frame then
+/// reads the freshest snapshot): no frame is queued by the limit.
+#[derive(Clone, Debug)]
+pub struct FrameLimiter {
+    limit_hz: u32,
+    /// The schedule's anchor (`None` until the first call after `new` or
+    /// `set_limit_hz`).
+    anchor_ns: Option<u64>,
+    /// Index of the next deadline (`anchor + next · period`).
+    next: u64,
+    /// The `now_ns` of the last call that advanced the schedule.
+    last_ns: u64,
+}
+
+impl FrameLimiter {
+    /// A limiter at `limit_hz` frames per second: `0` is off, `1..=29`
+    /// clamps to 30 and anything above 500 to 500.
+    #[must_use]
+    pub fn new(limit_hz: u32) -> FrameLimiter {
+        FrameLimiter {
+            limit_hz: crate::ui::clamp_frame_limit(limit_hz),
+            anchor_ns: None,
+            next: 0,
+            last_ns: 0,
+        }
+    }
+
+    /// The limit, frames per second (clamped; `0` when off).
+    #[must_use]
+    pub fn limit_hz(&self) -> u32 {
+        self.limit_hz
+    }
+
+    /// Sets the limit (clamped as in [`new`](Self::new)) and re-anchors the
+    /// schedule at the next [`next_wait`](Self::next_wait).
+    pub fn set_limit_hz(&mut self, limit_hz: u32) {
+        self.limit_hz = crate::ui::clamp_frame_limit(limit_hz);
+        self.anchor_ns = None;
+        self.next = 0;
+    }
+
+    /// One frame period, nanoseconds: `1e9 / limit` rounded to the nearest
+    /// nanosecond; `0` when off.
+    #[must_use]
+    pub fn period_ns(&self) -> u64 {
+        if self.limit_hz == 0 {
+            return 0;
+        }
+        let hz = u64::from(self.limit_hz);
+        (1_000_000_000 + hz / 2) / hz
+    }
+
+    /// `n · 1e9 / limit` in whole nanoseconds (exact integer division,
+    /// saturating); `0` when off.
+    fn offset_ns(&self, n: u64) -> u64 {
+        if self.limit_hz == 0 {
+            return 0;
+        }
+        let v = u128::from(n) * NS_PER_S / u128::from(self.limit_hz);
+        u64::try_from(v).unwrap_or(u64::MAX)
+    }
+
+    /// Starts a schedule at `now_ns`: the next deadline (`n = 1`) is
+    /// `now_ns` plus one period.
+    fn anchor_at(&mut self, now_ns: u64) {
+        // `period - floor(1e9 / limit)` is 0 or 1 ns.
+        let shift = self.period_ns() - self.offset_ns(1);
+        self.anchor_ns = Some(now_ns.saturating_add(shift));
+        self.next = 1;
+    }
+
+    /// The wait before the next frame, for a frame whose work finished at
+    /// `now_ns` (see the type docs). Zero when off and on the first call
+    /// after [`new`](Self::new) / [`set_limit_hz`](Self::set_limit_hz)
+    /// (which anchors the schedule: the next deadline is `now_ns` plus one
+    /// period). Before the deadline the wait reaches it exactly (`spin_ns`
+    /// is its last [`MAX_SPIN_NS`] at most). At or after the deadline the
+    /// wait is zero; a frame late by a full period or more re-anchors the
+    /// schedule at `now_ns` (no catch-up burst). A `now_ns` earlier than
+    /// the previous call's is a zero wait that keeps the schedule. Never
+    /// panics.
+    pub fn next_wait(&mut self, now_ns: u64) -> FrameWait {
+        if self.limit_hz == 0 {
+            return FrameWait::default();
+        }
+        let Some(anchor) = self.anchor_ns else {
+            self.anchor_at(now_ns);
+            self.last_ns = now_ns;
+            return FrameWait::default();
+        };
+        if now_ns < self.last_ns {
+            return FrameWait::default();
+        }
+        self.last_ns = now_ns;
+        let deadline = anchor.saturating_add(self.offset_ns(self.next));
+        if now_ns < deadline {
+            let total = deadline - now_ns;
+            let spin_ns = total.min(MAX_SPIN_NS);
+            self.next = self.next.saturating_add(1);
+            return FrameWait {
+                sleep_ns: total - spin_ns,
+                spin_ns,
+            };
+        }
+        if now_ns - deadline >= self.period_ns() {
+            // Late by a period or more: start a new schedule here.
+            self.anchor_at(now_ns);
+        } else {
+            self.next = self.next.saturating_add(1);
+        }
+        FrameWait::default()
+    }
+}
+
+/// Holds the render thread for `wait` ([`FrameLimiter::next_wait`],
+/// KP-238): an OS sleep of `sleep_ns`, then a spin until the deadline that
+/// never lasts longer than [`MAX_SPIN_NS`]. `now` reads the monotonic
+/// clock (nanoseconds) and `sleep` sleeps; both are injected so the hold
+/// is testable on a simulated clock. Returns early when `stop` reads true
+/// (shutdown or a table swap), checked before the sleep and on every spin
+/// iteration.
+pub fn hold_frame(
+    wait: FrameWait,
+    stop: &dyn Fn() -> bool,
+    now: &mut dyn FnMut() -> u64,
+    sleep: &mut dyn FnMut(std::time::Duration),
+) {
+    if wait == FrameWait::default() || stop() {
+        return;
+    }
+    let start = now();
+    let deadline = start.saturating_add(wait.total_ns());
+    if wait.sleep_ns > 0 {
+        sleep(Duration::from_nanos(wait.sleep_ns));
+    }
+    let spin_start = now();
+    let spin_end = deadline.min(spin_start.saturating_add(MAX_SPIN_NS));
+    while !stop() && now() < spin_end {
+        std::hint::spin_loop();
+    }
+}
+
+/// Warm-up excluded from the pacing line's frame rate (KP-238), ns.
+pub const PACING_WARMUP_NS: u64 = 1_000_000_000;
+
+/// Shortest run after the warm-up for which the pacing line reports a
+/// frame rate (KP-238), ns.
+pub const PACING_MIN_WINDOW_NS: u64 = 500_000_000;
+
+/// Counts the playfield presents for the pacing line (KP-238; pure): the
+/// first present at or after [`PACING_WARMUP_NS`] from the start of
+/// rendering opens the window, every later present is counted and moves
+/// its end.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PacingMeter {
+    start_ns: Option<u64>,
+    window_start_ns: Option<u64>,
+    last_ns: u64,
+    presented: u64,
+}
+
+impl PacingMeter {
+    /// A meter whose rendering started at `start_ns`.
+    #[must_use]
+    pub fn new(start_ns: u64) -> PacingMeter {
+        PacingMeter {
+            start_ns: Some(start_ns),
+            ..PacingMeter::default()
+        }
+    }
+
+    /// Records a playfield present at `now_ns`.
+    pub fn presented(&mut self, now_ns: u64) {
+        let start = *self.start_ns.get_or_insert(now_ns);
+        match self.window_start_ns {
+            None if now_ns >= start.saturating_add(PACING_WARMUP_NS) => {
+                self.window_start_ns = Some(now_ns);
+                self.last_ns = now_ns;
+            }
+            None => {}
+            Some(_) if now_ns > self.last_ns => {
+                self.presented += 1;
+                self.last_ns = now_ns;
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// `(presented, window_ms)`: the presents after the window opened and
+    /// the window's length in whole milliseconds (rounded to nearest);
+    /// `(0, 0)` while the run since the start of rendering is shorter than
+    /// the warm-up plus [`PACING_MIN_WINDOW_NS`].
+    #[must_use]
+    pub fn summary(&self) -> (u64, u64) {
+        match (self.start_ns, self.window_start_ns) {
+            (Some(start), Some(w))
+                if self.last_ns.saturating_sub(start)
+                    >= PACING_WARMUP_NS + PACING_MIN_WINDOW_NS =>
+            {
+                let ms = (self.last_ns - w + 500_000) / 1_000_000;
+                if ms == 0 {
+                    (0, 0)
+                } else {
+                    (self.presented, ms)
+                }
+            }
+            _ => (0, 0),
+        }
+    }
+}
+
+/// The values of the pacing line ([`pacing_line`], KP-238).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct PacingSummary {
+    /// The playfield's present mode when the run ended.
+    pub present_mode: wgpu::PresentMode,
+    /// The playfield's `desired_maximum_frame_latency` when the run ended.
+    pub frame_latency: u32,
+    /// The frame-rate limit when the run ended (`0`: off).
+    pub limit_hz: u32,
+    /// Presents counted after the warm-up ([`PacingMeter::summary`]).
+    pub presented: u64,
+    /// The counting window, whole milliseconds.
+    pub window_ms: u64,
+}
+
+/// The line the app prints after its shutdown line (KP-238): `pin_app:
+/// pacing: present_mode=<mode> frame_latency=<n> limit_hz=<n|off>
+/// presented=<n> window_ms=<n> fps=<presented·1000/window_ms, 2
+/// decimals>`; `fps=0.00` when `window_ms` is 0.
+#[must_use]
+pub fn pacing_line(s: &PacingSummary) -> String {
+    let limit = if s.limit_hz == 0 {
+        "off".to_owned()
+    } else {
+        s.limit_hz.to_string()
+    };
+    let fps = if s.window_ms == 0 {
+        0.0
+    } else {
+        s.presented as f64 * 1000.0 / s.window_ms as f64
+    };
+    format!(
+        "pin_app: pacing: present_mode={:?} frame_latency={} limit_hz={limit} presented={} \
+         window_ms={} fps={fps:.2}",
+        s.present_mode, s.frame_latency, s.presented, s.window_ms
+    )
+}
+
+/// The render thread's pacing results, shared with the main thread for
+/// the pacing line (KP-238). Atomics only: the render thread updates it
+/// on every presented frame without allocating or locking.
+#[derive(Debug)]
+pub struct PacingShare {
+    mode: std::sync::atomic::AtomicU8,
+    frame_latency: std::sync::atomic::AtomicU32,
+    limit_hz: std::sync::atomic::AtomicU32,
+    presented: std::sync::atomic::AtomicU64,
+    window_ms: std::sync::atomic::AtomicU64,
+}
+
+impl Default for PacingShare {
+    fn default() -> Self {
+        PacingShare {
+            mode: std::sync::atomic::AtomicU8::new(present_mode_code(wgpu::PresentMode::Fifo)),
+            frame_latency: std::sync::atomic::AtomicU32::new(frame_latency_for(
+                SurfaceRole::Playfield,
+            )),
+            limit_hz: std::sync::atomic::AtomicU32::new(0),
+            presented: std::sync::atomic::AtomicU64::new(0),
+            window_ms: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
+
+const PRESENT_MODES: [wgpu::PresentMode; 6] = [
+    wgpu::PresentMode::Fifo,
+    wgpu::PresentMode::FifoRelaxed,
+    wgpu::PresentMode::Mailbox,
+    wgpu::PresentMode::Immediate,
+    wgpu::PresentMode::AutoVsync,
+    wgpu::PresentMode::AutoNoVsync,
+];
+
+fn present_mode_code(mode: wgpu::PresentMode) -> u8 {
+    PRESENT_MODES.iter().position(|m| *m == mode).unwrap_or(0) as u8
+}
+
+impl PacingShare {
+    /// A share reporting `Fifo`, latency 1, no limit and nothing presented.
+    #[must_use]
+    pub fn new() -> PacingShare {
+        PacingShare::default()
+    }
+
+    /// Records the playfield's configured mode and frame latency.
+    pub fn set_surface(&self, mode: wgpu::PresentMode, frame_latency: u32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.mode.store(present_mode_code(mode), Relaxed);
+        self.frame_latency.store(frame_latency, Relaxed);
+    }
+
+    /// Records the frame-rate limit (`0`: off).
+    pub fn set_limit_hz(&self, limit_hz: u32) {
+        self.limit_hz
+            .store(limit_hz, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Records the meter's current [`PacingMeter::summary`].
+    pub fn set_counts(&self, meter: &PacingMeter) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (presented, window_ms) = meter.summary();
+        self.presented.store(presented, Relaxed);
+        self.window_ms.store(window_ms, Relaxed);
+    }
+
+    /// The values recorded so far.
+    #[must_use]
+    pub fn summary(&self) -> PacingSummary {
+        use std::sync::atomic::Ordering::Relaxed;
+        PacingSummary {
+            present_mode: PRESENT_MODES[usize::from(self.mode.load(Relaxed)) % PRESENT_MODES.len()],
+            frame_latency: self.frame_latency.load(Relaxed),
+            limit_hz: self.limit_hz.load(Relaxed),
+            presented: self.presented.load(Relaxed),
+            window_ms: self.window_ms.load(Relaxed),
+        }
     }
 }
 
@@ -2883,11 +3816,28 @@ mod tests {
         let out =
             render_options_for_adapter(&test_info(wgpu::DeviceType::Cpu), input, &mut |_| n += 1);
         assert_eq!(n, 1);
-        assert_eq!(out.quality, Some(RenderQuality::Low));
+        assert_eq!(out.quality, Some(RenderQuality::Minimum));
         assert_eq!(out.post.aa, pin_render::post::AaMode::Off);
         assert!(!out.post.bloom.enabled && !out.post.motion_blur.enabled);
         assert!(out.debug_overlay && out.profiler_hud);
         assert_eq!(out.post.exposure, input.post.exposure);
+    }
+
+    #[test]
+    fn software_warning_distinguishes_preference_from_automatic() {
+        assert_eq!(software_warning(None, "lean"), "lean");
+        for q in [
+            RenderQuality::Low,
+            RenderQuality::Custom(RenderQuality::High.settings()),
+        ] {
+            assert_eq!(
+                software_warning(Some(q), "lean"),
+                format!(
+                    "software graphics adapter, using configured {} quality (Automatic selects Minimum)",
+                    q.label()
+                )
+            );
+        }
     }
 
     /// A non-CPU adapter leaves the options as they were.

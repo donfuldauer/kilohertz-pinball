@@ -14,12 +14,25 @@
 //!   [`DEFAULT_SCORE_PIP`]).
 //!
 //! Display numbers in [`TopologyMode`] refer to [`DisplayInfo::index`].
+//!
+//! Home-cabinet layouts (#539 KP-242, `layout.rs`): named
+//! [`LAYOUT_PRESETS`], [`suggest_layout`] from the connected
+//! [`DisplayReport`]s, per-role [`RoleTransform`]s (rotation and mirror)
+//! planned by [`plan_assignments`], the EDID size reader
+//! [`edid_physical_size_mm`] and the `PIN_MOCK_DISPLAYS` parser
+//! [`parse_mock_displays`].
 
 use arrayvec::ArrayVec;
 use core::fmt;
 
+mod layout;
 mod window_event;
 
+pub use layout::{
+    DisplayReport, LAYOUT_PRESETS, LayoutPreset, LayoutSuggestion, MAX_MOCK_DISPLAYS,
+    MAX_MOCK_DISPLAYS_LEN, RoleAssignment, RoleTransform, Rotation, edid_physical_size_mm,
+    parse_mock_displays, plan_assignments, preset_by_id, suggest_layout,
+};
 pub use window_event::{WindowEvent, WindowEventKind};
 
 /// An axis-aligned rectangle in pixels. `x`/`y` is the top-left corner.
@@ -174,6 +187,10 @@ pub struct WindowPlan {
     /// Viewports in window-local coordinates. The first entry is the window's
     /// own role covering the full window; PiPs follow.
     pub viewports: ArrayVec<(SurfaceRole, Rect), 3>,
+    /// How the window's primary role is turned onto the display (#539
+    /// KP-242; [`plan_assignments`]). PiPs are never transformed.
+    /// [`plan_topology`] leaves it at the default (none).
+    pub transform: RoleTransform,
 }
 
 impl WindowPlan {
@@ -316,6 +333,7 @@ fn playfield_window(
         bounds: b,
         borderless_fullscreen: true,
         viewports,
+        transform: RoleTransform::NONE,
     })
 }
 
@@ -327,6 +345,7 @@ fn role_window(display: &DisplayInfo, role: SurfaceRole) -> WindowPlan {
         bounds: display.bounds,
         borderless_fullscreen: true,
         viewports,
+        transform: RoleTransform::NONE,
     }
 }
 

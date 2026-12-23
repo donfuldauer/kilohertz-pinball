@@ -930,7 +930,8 @@ impl FlipperSet {
     /// A switch changed at tick `tick`. A closing edge of a Thing Flip
     /// flipper's trigger switch schedules its flip: energised for the ticks
     /// `tick + delay` up to, not including, `tick + delay + hold`. Edges
-    /// that arrive while a schedule is waiting or running are ignored.
+    /// that arrive while a schedule is waiting or running are ignored; one
+    /// on the first released tick (`tick + delay + hold`) starts a new flip.
     pub fn on_switch_edge(&mut self, switch: SwitchId, closed: bool, tick: u64) {
         if !closed {
             return;
@@ -938,7 +939,7 @@ impl FlipperSet {
         for f in &mut self.flippers {
             if let Some(auto) = &mut f.auto
                 && auto.trigger == switch
-                && auto.pending.is_none()
+                && auto.pending.is_none_or(|(_, stop)| tick >= stop)
             {
                 let start = tick.saturating_add(auto.delay_ticks);
                 auto.pending = Some((start, start.saturating_add(auto.hold_ticks)));

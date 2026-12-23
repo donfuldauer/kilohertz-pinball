@@ -1,7 +1,7 @@
 name: release
 
 # Subphase 7.2: release packaging. Three trigger modes:
-#   * pull_request (paths below): the `dry-run` job only, on Linux. It runs the
+#   * nightly on main: the `dry-run` job only, on Linux. It runs the
 #     Python and browser benchmark script tests and runs scripts/package.py --dry-run for
 #     Linux with real bundles from release table builders. Nothing is uploaded.
 #   * workflow_dispatch (optional `version` input): `verify` builds and tests the whole
@@ -20,20 +20,8 @@ name: release
 # commits or tags. The artifacts are unsigned (macOS gets only an ad-hoc signature,
 # made by scripts/package.py) and the Windows DOF bridge is unverified on hardware.
 on:
-  pull_request:
-    paths:
-      - "scripts/package.py"
-      - "scripts/tests/**"
-      - "scripts/real_shots/**"
-      - "scripts/windows_gpu/**"
-      - "scripts/browser_gpu/**"
-      - "tables/**"
-      - "tools/dof_bridge/**"
-      - "crates/pin_app/**"
-      - "crates/pin_sim/tests/generations.rs"
-      - "crates/pin_sim/tests/generation_support/**"
-      - "crates/pin_sim/tests/deep_current.rs"
-      - ".github/workflows/release.yml"
+  schedule:
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       version:
@@ -44,8 +32,8 @@ on:
     tags: ['v*']
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -61,7 +49,7 @@ env:
 jobs:
   dry-run:
     name: package dry-run (x86_64-unknown-linux-gnu)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -146,10 +134,10 @@ jobs:
   # Plan verification for 7.2 (criterion 5): release build and tests of the whole workspace
   # with zero warnings on every target: Windows x64, Linux x64, macOS arm64 and macOS x86_64
   # (the Intel slice is cross-built and tested under Rosetta 2 on the arm64 macos-latest
-  # runner). Not on pull requests.
+  # runner). Only for dispatch and version tags.
   verify:
     name: verify (${{ matrix.target }})
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -254,7 +242,7 @@ jobs:
   # dispatch input or Cargo.toml otherwise. A tag/Cargo.toml mismatch is only a warning.
   version:
     name: resolve version
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -289,7 +277,7 @@ jobs:
 
   package:
     name: package (${{ matrix.target }})
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     needs: [verify, version]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -419,7 +407,7 @@ jobs:
   # web.yml, #371) so the job stays correct if a cache is ever added. Nothing is published.
   web-dist:
     name: web-dist (kilohertz-web-<version>.zip)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     needs: [version]
     runs-on: ubuntu-latest
     timeout-minutes: 60

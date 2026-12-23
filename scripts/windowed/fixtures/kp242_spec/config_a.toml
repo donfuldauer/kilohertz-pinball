@@ -1,0 +1,6 @@
+# #539 KP-242 spec windowed run A: three mocked displays in cabinet mode,
+# every [cabinet] key at its default (no rotation, no mirror).
+display_mode = "multi"
+playfield_display = 0
+backglass_display = 1
+score_display_monitor = 2

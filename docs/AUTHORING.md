@@ -76,12 +76,133 @@ loader) before shipping.
 - At most **4096 through-points per spline**; split longer rails.
 - Every through-point within **10 m** of the origin, and a spline at most
   **65 m** long (errors).
+- All splines of a table together: at most **200 m** and **16 384
+  through-points** (one error at `splines`).
 - Keep the through-point spacing below the smallest radius of curvature
   and roughly even (ratio ≤ 3), or the loader warns.
 - Guides whose ends are within 1 µm are snapped closed; a closed guide needs
   4 points (3 distinct). Sloped guides need a plan view with no bend under
   ~22 mm (~30 mm for a plain arc) and no stretch within ~44 mm of another;
   helical ramps must be wireforms.
+
+## `table.toml` `[game]` and part adjustments
+
+Contract CR-029. Full examples: `crates/pin_core/fixtures/table_game.toml` and its layout
+`crates/pin_core/fixtures/layout_adjust.toml`.
+
+### `[game]`: engine game flow
+
+A table opts into engine game flow with a `[game]` section. The engine then owns game
+start, players, the ball in play and the ball count, end of ball, extra balls, ball save,
+tilt end of ball and game over. The table's rules keep scoring, features and modes. A
+table without `[game]` keeps its script-driven game flow unchanged. The game modes that
+need engine flow are then unavailable, and mode selection shows why.
+
+| Key | Range | Default | Meaning |
+|---|---|---|---|
+| `balls_per_game` | 1–10 | 3 | Balls per game. |
+| `trough_switches` | 1–8 ids | required | Trough switches (`[[switches]]` ids). |
+| `shooter_switch` | id | required | Shooter-lane switch. |
+| `outlane_switches` | 0–8 ids | `[]` | Outlane switches. |
+| `drain_switch` | id | required | The drain zone between the flippers. |
+| `serve_coil` | id | required | `[[coils]]` coil that serves a ball from the trough to the shooter lane. |
+| `launch` | id | none | `[[coils]]` coil the engine auto-launches with. Without it the player launches (launch button or plunger). |
+| `max_players` | 1–4 | 4 | Players per game. |
+| `ball_save_default_ms` | 0–60000 | 0 | Default ball save, ms (0 = none). |
+| `extra_ball_value` | 0–1000000000 | 100000 | Points when an extra ball is converted (Tournament converts extra balls to points). |
+| `modes` | no repeats | all | Game modes the table supports: `standard`, `practice`, `arcade`, `one_ball`, `time`, `flips`, `distance`, `tournament`. |
+
+```toml
+[game]
+balls_per_game = 3
+trough_switches = ["trough_1", "trough_2", "trough_3"]
+shooter_switch = "shooter_lane"
+outlane_switches = ["left_outlane", "right_outlane"]
+drain_switch = "drain"
+serve_coil = "trough_eject"
+launch = "auto_launch"
+max_players = 4
+ball_save_default_ms = 8000
+extra_ball_value = 250000
+modes = ["standard", "practice", "arcade", "one_ball", "tournament"]
+```
+
+- Every switch named here is the `id` of a `[[switches]]` entry and every coil the
+  `id` of a `[[coils]]` entry. A switch has one role: a name may not repeat within a
+  list or across the four switch keys.
+- `max_players` is the number of players the engine runs, and each player's score is
+  shown. Older reel and tally tables get the same four-player score display as any
+  other table. `meta.players_max` is not used for engine flow.
+- Two balls that drain on the same or on consecutive ticks close a trough or drain
+  switch only once. Count balls with `pinball.balls_in_play()`, never by counting
+  the closings of these switches.
+- Slow motion: once armed, the Arcade Super Slow-Motion power-up also triggers when a
+  live ball closes an outlane switch or enters the drain zone (`drain_switch`) moving
+  down-table. Name the outlane and drain switches for it to work.
+- Unknown keys and every out-of-range value are errors that name the key
+  (`game.balls_per_game`, `game.trough_switches[1]`, `game.modes[2]`).
+
+### `[[part_adjust]]`: Easy, Normal and Hard placements
+
+Operators adjust real machines by moving outlane posts and changing rubbers. A table
+declares the same alternatives: Easy and Hard placements of any part. Normal is the base
+placement in `[[parts]]` or `layout.toml` and has no key. Standard, Practice, Arcade and
+the challenges use the player's chosen difficulty (default Normal). Tournament uses
+Hard. Every table in the game list declares at least a harder outlane post or rubber
+position.
+
+```toml
+[[part_adjust]]
+part = "posts[0]"                 # a layout.toml post
+[part_adjust.easy]
+position = [56.0, 352.0, 0.0]
+[part_adjust.hard]
+position = [64.0, 346.0, 0.0]
+[part_adjust.hard.overrides]
+diameter = 12.0
+
+[[part_adjust]]
+part = "upper_ring"               # a [[parts]] id
+[part_adjust.easy.overrides]
+ring_size = "ring_32"
+[part_adjust.hard]
+position = [257.0, 610.0, 0.0]
+rotation_deg = [0.0, 0.0, 15.0]
+```
+
+- `part` is a `[[parts]]` id or a `layout.toml` post `posts[N]`. A part bound to a
+  layout element is adjusted through that element (`posts[N]`). At most one entry per
+  part and 256 entries per table.
+- Each entry gives `easy`, `hard` or both. Each variant sets at least one of
+  `position` (mm), `rotation_deg` (degrees) and `overrides`. Every field it gives
+  replaces the base value.
+- `overrides` may set only `ring_size`, `inner_diameter`, `section` and `diameter`, each
+  only where it applies to the part's kind, with the same ranges as the base field. A
+  variant `ring_size` also supplies its own ring numbers. A part that takes its position
+  from a bound element (a mech, lamp or switch with a position) can change size and
+  rotation but not position.
+- A `posts[N]` target accepts only `position` (its x and y; a post sits on the
+  playfield, so z is not used) and `overrides.diameter` (the post radius becomes
+  diameter / 2).
+- The override is a placement, not a second part: the visual and the collider come from
+  the same placement, so they move together.
+
+What is checked where:
+
+- **At parse** (`pin_core`): the rules above, with errors that name the key path
+  (`part_adjust[0].hard.overrides.height`) and the part, and every variant resolved like
+  its base part (style, ring size, ranges).
+- **Per difficulty** (`TableManifest::check_adjustments`, `pin_core`): Easy, Normal and
+  Hard each pass the same checks. Posts, walls and guides are as tall as their style or
+  `playfield.wall_height` says. Every part lies inside the playfield. A variant moves no
+  post or rubber ring into a layout wall or another post or ring (a contact the Normal
+  placement already has, such as a post on a wall's end, is the design). No part rises above the glass, and
+  the cabinet contains the playfield, glass and tallest part. Errors name the difficulty
+  (`easy`, `normal`, `hard`) and the part.
+- **By the loader and validators** (KP-226): `TableManifest::at_difficulty` gives the
+  table and layout as authored at one difficulty. The table generator's visual/collider
+  agreement (0.5 mm) and clearance checks (one ball diameter around walls, ramps clear
+  the walls they pass over by one ball diameter) run on it once per difficulty.
 
 ## Rules scripts (Lua)
 
@@ -104,6 +225,12 @@ Rules run under the sandbox and budgets below.
 - **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
   instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
   stays at 1 M instructions and 16 MiB.
+- **A coil release beats a pulse in the same tick.** `hold_coil(coil, false)`
+  also ends the coil's pulse. Each tick applies all `pulse_coil` calls first
+  and all `hold_coil` calls after them, whatever order the script made them
+  in. A release therefore cancels a pulse of the same coil queued in the same
+  tick, even one queued after it. To pulse a coil you have just released, wait
+  for the next tick. Lua and Wasm rules behave the same.
 - **Strings over 64 KiB.** Creating a string longer than 64 KiB raises a Lua
   error (a `Runtime` fault, not a memory abort). The cap bounds the cost of
   `..`, `==`, `string.rep`, `upper`, `find` and every other per-byte operation.
@@ -130,14 +257,18 @@ Rules run under the sandbox and budgets below.
 
 ## Rules modules (Wasm)
 
-Both WAT text (`.wat`) and binary rules (`.wasm`) run on the web under
-wasmi and on desktop under wasmtime. For browser play, package the table
-as a single zip of at most 32 MiB. Include the manifest at its root.
+In a table bundle, `meta.script_entry` must end in `.lua` or `.wasm`
+(case-insensitive). Compile WAT source (`.wat`) to a `.wasm` binary before
+packaging. Wasm rules run under wasmi on the web and wasmtime on desktop.
+For browser play, package the table as a single zip of at most 32 MiB.
+Include the manifest at its root.
 The web loader allows 64 MiB total uncompressed, 32 MiB per entry, a
 maximum compression ratio of 100 and up to 10 000 entries.
 
-A `.wasm` or `.wat` module named by `meta.script_entry` is checked before it
-is compiled; a module over any limit is a load error naming the limit.
+The native Wasm backend and the portable loader can also read WAT text.
+Bundle validation still requires a `.wasm` filename for Wasm rules.
+The loader checks the module before compilation. If the module exceeds a
+limit, the load error names that limit.
 
 - **Build guests in release.** Rules must be built in release. The headroom
   figures below were measured on a release and an `opt-level=s` build of a
@@ -150,10 +281,11 @@ is compiled; a module over any limit is a load error naming the limit.
   (`call_indirect` table-index encoding) by default, so both stay enabled.
 - **Compile-cost limits.** Each operator is charged by cost class (weight 1
   for plain operators, 8 for calls, 64 for `call_indirect`, table access, bulk
-  and library operators). Limits: `MAX_OPERATOR_COST` 131 072 (sum of
-  weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29 (per function, the
-  sum of the squares of the weights inside loops), `MAX_NESTING` 512 nested
-  blocks, loops nested at most 32 deep.
+  and library operators). The limits are `MAX_OPERATOR_COST` 131 072 (sum of
+  weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29, `MAX_NESTING` 512
+  nested blocks and loops nested at most 32 deep. To compute loop work,
+  sum the weights of all operators inside loops in each function, square
+  each function's total and add the squares across the module.
 - **Other size limits.** Binary at most 1 MiB; WAT text at most 4 MiB; at most
   2 048 functions; function body at most 256 KiB; locals 1 024 per function and
   65 536 in all; operators 65 536 per function; 4 096 blocks, loops and ifs in
@@ -219,6 +351,13 @@ inside. The player does not need the build scripts.
   { "collider": true, "collision_layer": 2, "material": "rubber" }
   ```
 
+- **Meshes are triangle lists, strips or fans.** Strips and fans are expanded
+  to triangle lists on load, and the 24 M index budget counts the expanded
+  list. Point and line primitives are neither drawn nor solid.
+- **One UV set per material.** All textures of a glTF material must use the
+  same `texCoord`, and a primitive with UVs must have that set. Otherwise
+  the load error names the material. A primitive without any UV set loads
+  without texture coordinates.
 - **Generated tables already agree.** `pin_tablegen` writes each collider's
   extras `material` equal to its glTF material name (`Material::name()`), so
   the extra and the name rule give the same material and generated tables load
@@ -330,6 +469,11 @@ and slider force are gameplay parameters. Compare ball travel over the
 same time interval using the calibration notes in
 [bumper observations](bumper-observations.tsv) and
 [sling observations](sling-observations.tsv).
+
+## Flipper count
+
+A table may have at most **16 flippers**. More `[[flippers]]` entries are a
+load error at `flippers`.
 
 ## Linking an upper flipper
 
@@ -964,8 +1108,14 @@ the separate calibration fixture.
 In the player, choose the title from the table list. Press **1** to start and
 **Space** to launch. Use the two Shift keys for flippers where fitted. On the web
 the same actions are available through **Start game**, **Launch** and the two
-flipper pads. With a gamepad, use the left stick to pull the plunger and the
-right stick to nudge. The apron cards give the local rules and price.
+flipper pads. In the desktop player, a gamepad's left stick pulls the plunger and
+its right stick nudges. The web player reads gamepad buttons only, not the sticks:
+the lower-face button launches, the shoulder buttons work the flippers (or nudge a
+table without bats) and the triggers the upper flippers. The right-face button is
+the table action, Start starts, Back tilts, the upper-face button opens the quick
+menu and left or right on the D-pad changes the camera. Change the buttons under
+**Map gamepad buttons** in the menu; a button you assign there no longer does its
+standard job. The apron cards give the local rules and price.
 
 Build and play a source example from the repository root with dependencies
 fetched. The builder copies the committed guest into each game. After editing
@@ -1074,6 +1224,10 @@ per millimetre of Y. Choose a front height from −200 to −30 mm. Keep the rea
 height at or above −200 mm and allow at least 20 mm for backing below the floor
 inside the cabinet. For the ball to roll toward the rear, use a slope more
 negative than `-tan(pitch)`. At 6.5° this requires a value below about −0.114.
+The pitch is the one the cabinet's legs and mount give, for the generator as
+for the simulation. Without a `cabinet.toml` it is the default cabinet's 6.5°;
+`meta.pitch_deg` is not used. When the source folder has a `cabinet.toml`, the
+depth its mount gives replaces the −200 mm limit at the rear.
 
 Place lower hardware using `z + slope_y * (y - min_y)`. At Y = 700 mm, the
 example gives −117.1 mm. For a bat there, set `collision_layer = 1`, put its

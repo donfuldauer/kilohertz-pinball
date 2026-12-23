@@ -3,7 +3,7 @@
 Run: python3 -I -m unittest discover -s scripts/windowed/tests -p '*_test.py'
 
 The workflow is read as text (no YAML module: standard library only). The
-checks: the triggers and their paths, read-only permissions, the exact Rust
+checks: the nightly and manual triggers, read-only permissions, the exact Rust
 version check, the LP_NUM_THREADS cap, the forced fallback adapter, the
 artifact upload on every outcome, and that ci.yml's pr-checks job does not
 depend on it. RunShPathsTest runs scripts/windowed/run.sh --print-paths
@@ -58,29 +58,12 @@ class WindowedWorkflowTest(unittest.TestCase):
     def test_name(self):
         self.assertRegex(self.text, r"(?m)^name: windowed$")
 
-    def test_triggers_and_paths(self):
-        on = block(self.text, "on", 0)
-        joined = "\n".join(on)
-        self.assertIn("  pull_request:", joined)
-        self.assertIn("  workflow_dispatch:", joined)
-        paths = [
-            m.group(1)
-            for m in re.finditer(r'^\s+- "([^"]+)"$', "\n".join(block(joined, "pull_request", 2)), re.M)
-        ]
-        self.assertEqual(
-            paths,
-            [
-                "crates/**",
-                "Cargo.toml",
-                "Cargo.lock",
-                "tables/**",
-                "scripts/windowed/**",
-                ".github/workflows/windowed.yml",
-            ],
-        )
-        push = "\n".join(block(joined, "push", 2))
-        self.assertIn("branches: [main]", push)
-        self.assertNotIn("paths", push, "push to main has no path filter")
+    def test_nightly_and_manual_triggers(self):
+        on = "\n".join(block(self.text, "on", 0))
+        self.assertIn("  schedule:", on)
+        self.assertIn("  workflow_dispatch:", on)
+        self.assertNotIn("  pull_request:", on)
+        self.assertNotIn("  push:", on)
 
     def test_permissions_read_only(self):
         self.assertEqual(
@@ -88,10 +71,10 @@ class WindowedWorkflowTest(unittest.TestCase):
             ["contents: read"],
         )
 
-    def test_concurrency_cancels_only_pull_requests(self):
+    def test_concurrency_keeps_running_jobs(self):
         conc = "\n".join(block(self.text, "concurrency", 0))
         self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}", conc)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", conc)
+        self.assertIn("cancel-in-progress: false", conc)
 
     def test_exact_rust_version_check(self):
         self.assertIn('RUST_VERSION: "1.97.0"', self.text)
@@ -168,10 +151,58 @@ class WindowedWorkflowTest(unittest.TestCase):
         self.assertTrue(os.access(ROOT / "scripts" / "windowed" / "kp259_score_devices.sh", os.X_OK))
 
     def test_not_in_pr_checks(self):
-        ci = CI.read_text(encoding="utf-8")
-        needs = "\n".join(block("\n".join(block(ci, "pr-checks", 2)), "needs", 4))
-        self.assertNotIn("windowed", needs)
-        self.assertNotIn("windowed", "\n".join(block(ci, "pr-checks", 2)))
+        self.assert_not_in_pr_checks(CI.read_text(encoding="utf-8"))
+
+    def assert_not_in_pr_checks(self, ci):
+        lines = block(ci, "pr-checks", 2)
+        job = "\n".join(lines)
+        fields = [line for line in lines if line.startswith("    needs:")]
+        self.assertEqual(len(fields), 1, "one needs key in pr-checks")
+        inline = re.fullmatch(r"    needs:\s+\[([^\]]*)\]\s*(?:#.*)?", fields[0])
+        if inline:
+            needs = inline.group(1)
+            jobs = [item.strip() for item in needs.split(",")]
+        else:
+            needs = "\n".join(block(job, "needs", 4))
+            jobs = []
+            for line in needs.splitlines():
+                item = line.partition("#")[0].strip()
+                if item:
+                    self.assertTrue(item.startswith("- "), "expected a needs list item")
+                    jobs.append(item[2:].strip())
+        self.assertNotIn("windowed", needs, "windowed dependency")
+        self.assertEqual(sorted(jobs), ["citation-guard", "fmt"], "exact lint dependencies")
+        self.assertNotIn("windowed", job, "windowed reference in pr-checks")
+
+    def test_not_in_pr_checks_valid_needs(self):
+        for first, second in (("fmt", "citation-guard"), ("citation-guard", "fmt")):
+            for value in (f" [{first}, {second}]", f"\n      - {first}\n      - {second}"):
+                with self.subTest(value=value):
+                    self.assert_not_in_pr_checks(
+                        f"  pr-checks:\n    needs:{value}\n  other:\n    needs: [windowed]"
+                    )
+
+    def test_not_in_pr_checks_requires_job_and_needs(self):
+        sibling = "  other:\n    needs: [fmt, citation-guard]"
+        with self.assertRaisesRegex(AssertionError, "no `pr-checks:` at indent 2"):
+            self.assert_not_in_pr_checks(sibling)
+        for body in ("    runs-on: ubuntu-latest", "    # needs: [fmt, citation-guard]",
+                     "    env:\n      needs: [fmt, citation-guard]",
+                     "    needs: [fmt, citation-guard]\n    needs: []"):
+            with self.subTest(body=body), self.assertRaisesRegex(AssertionError, "one needs key"):
+                self.assert_not_in_pr_checks(f"  pr-checks:\n{body}\n{sibling}")
+
+    def test_not_in_pr_checks_rejects_wrong_dependencies(self):
+        for value in ("", " []", " [fmt]", " [citation-guard]", " [fmt, citation-guard, extra]",
+                      "\n      - fmt\n      - citation-guard\n      - fmt"):
+            with self.subTest(value=value), self.assertRaisesRegex(AssertionError, "exact lint dependencies"):
+                self.assert_not_in_pr_checks(f"  pr-checks:\n    needs:{value}")
+
+    def test_not_in_pr_checks_rejects_windowed(self):
+        with self.assertRaisesRegex(AssertionError, "windowed dependency"):
+            self.assert_not_in_pr_checks("  pr-checks:\n    needs: [fmt, citation-guard, windowed]")
+        with self.assertRaisesRegex(AssertionError, "windowed reference in pr-checks"):
+            self.assert_not_in_pr_checks("  pr-checks:\n    needs: [fmt, citation-guard]\n    name: windowed")
 
 
 class RunShPathsTest(unittest.TestCase):

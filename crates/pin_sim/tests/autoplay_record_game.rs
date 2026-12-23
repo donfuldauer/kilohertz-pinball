@@ -8,6 +8,7 @@
 mod support;
 
 use pin_core::input::CabinetInput;
+use pin_core::session::{GameMode, SessionOptions, SessionSettings};
 use pin_sim::alloc_guard::{CountingAlloc, count_allocs_split, is_installed};
 use pin_sim::autoplay::{
     Bot, RecordSoakError, SkillLevel, SoakConfig, SoakReport, run_soak, run_soak_recording,
@@ -16,7 +17,10 @@ use pin_sim::cli::{
     CliError, DEFAULT_RECORD_DIR, RECORDED_GAMES_TSV, SOAK_JSON, SOAK_MARKDOWN, main_with_args,
     parse_record_spec, parse_soak_args, record_file_name, run_replay_game, run_soak_command,
 };
-use pin_sim::replay::{GameOp, GameRecording, ReplayError, replay_game};
+use pin_sim::replay::{
+    GameOp, GameRecording, MAX_TICKS, Recorder, Recording, ReplayError, replay_game,
+    replay_game_with_settings, replay_with_settings,
+};
 use pin_sim::{SimConfig, Simulation};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -404,7 +408,22 @@ fn t2b_corrupt_files_are_errors_not_panics() {
     let bundle = fixture("clean");
     let good = rec.to_bytes();
     let n = good.len();
-    for at in [0usize, 9, 13, 21, 29, 37, 44, 52, n / 2, n - 9, n - 1] {
+    let first = pin_sim::replay::game::GAME_HEADER_BYTES;
+    for at in [
+        0usize,
+        9,
+        13,
+        21,
+        29,
+        37,
+        44,
+        52,
+        first,
+        first + 8,
+        n / 2,
+        n - 9,
+        n - 1,
+    ] {
         let mut b = good.clone();
         b[at] ^= 0x41;
         let path = dir.join(format!("flip_{at}.khzrec"));
@@ -840,4 +859,240 @@ fn t4_recording_never_writes_through_a_symlink() {
         assert!(rec_dir.join(record_file_name(0)).is_file());
         assert!(rec_dir.join(RECORDED_GAMES_TSV).is_file());
     }
+}
+
+#[cfg(unix)]
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &target);
+        } else {
+            std::fs::copy(e.path(), target).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn soak_reports_never_write_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+    let root = Scratch::new("report_symlink");
+    let bundle = root.join("bundle");
+    copy_dir(&fixture("clean"), &bundle);
+    let table = bundle.join("table.toml");
+    let before = std::fs::read(&table).unwrap();
+    let flags = ["--games", "1", "--max-ticks", "300"];
+    for name in [SOAK_JSON, SOAK_MARKDOWN] {
+        let out = root.join(name.replace('.', "_"));
+        std::fs::create_dir_all(&out).unwrap();
+        symlink(&table, out.join(name)).unwrap();
+        // The missing bundle shows that the refusal precedes the soak.
+        for b in [bundle.clone(), root.join("missing")] {
+            let res = main_with_args(&soak_args(&b, &out, &flags));
+            let Err(CliError::Failed(m)) = res else {
+                panic!("{name}: {res:?}")
+            };
+            assert!(m.contains("symbolic link") && m.contains(name), "{m}");
+            assert_eq!(std::fs::read(&table).unwrap(), before, "{name}");
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "{name}");
+        }
+    }
+    // Reruns over regular files still replace them.
+    let out = root.join("rerun");
+    for _ in 0..2 {
+        let res = main_with_args(&soak_args(&bundle, &out, &flags));
+        assert!(matches!(res, Err(CliError::Failed(m)) if !m.contains("symbolic")));
+        for name in [SOAK_JSON, SOAK_MARKDOWN] {
+            assert!(std::fs::metadata(out.join(name)).unwrap().len() > 5);
+            std::fs::write(out.join(name), "stale").unwrap();
+        }
+    }
+}
+
+/// KP-214. Capturing non-default settings leaves the run and its replay identical.
+#[test]
+fn recorder_and_sampled_games_capture_the_loaded_session() {
+    on_sim_thread(|| {
+        let bundle = fixture("clean");
+        let defaults = SimConfig::default();
+        assert_eq!(defaults.seed, 0x4B485A);
+        assert_eq!(defaults.lua, pin_script::lua::LuaConfig::engine());
+        assert_eq!(defaults.wasm, pin_script::wasm::WasmConfig::engine());
+        assert_eq!(defaults.session, SessionSettings::default());
+        let session = SessionSettings::new(SessionOptions {
+            mode: GameMode::Arcade,
+            players: 2,
+            ..Default::default()
+        })
+        .0;
+        let config = SimConfig {
+            seed: 42,
+            session,
+            ..defaults
+        };
+        let sim = Simulation::load(&bundle, config).unwrap();
+        assert_eq!(sim.config(), config);
+        assert_eq!(sim.snapshot().session, pin_core::SessionState::default());
+        let mut recorder = Recorder::new(sim);
+        recorder.step(&[pin_core::InputEvent::button(0, CabinetInput::Start, true)]);
+        assert_eq!(recorder.recording().session, session);
+        let (sim, input) = recorder.finish();
+        assert_eq!(sim.config(), config);
+        assert_eq!(input.seed, 42);
+        assert_eq!(
+            replay_with_settings(&bundle, &input, session),
+            Ok(sim.state_hash())
+        );
+
+        let soak = SoakConfig {
+            sim: config,
+            measure_timing: false,
+            ..cfg(1, 42, 1_000)
+        };
+        let recorded = run_soak_recording(&bundle, &soak, &[0]).unwrap();
+        let game = &recorded.recordings[0].1;
+        assert_eq!(game.session, session);
+        assert_eq!(GameRecording::from_bytes(&game.to_bytes()).unwrap(), *game);
+        let replayed = replay_game_with_settings(&bundle, game, session).unwrap();
+        assert_eq!(replayed.state_hash, recorded.report.game_list[0].state_hash);
+        assert_replays_match(&bundle, &recorded.report, &recorded.recordings);
+        let default_soak = SoakConfig {
+            sim: defaults,
+            ..soak
+        };
+        let baseline = run_soak(&bundle, &default_soak).unwrap();
+        assert_eq!(
+            recorded.report.to_json_deterministic(),
+            baseline.to_json_deterministic()
+        );
+    });
+}
+
+/// KP-214. Both checked players validate even empty and partly played runs
+/// before mutating any state, including immediate switch operations.
+#[test]
+fn mismatches_and_tick_limits_have_no_side_effects() {
+    on_sim_thread(|| {
+        let bundle = fixture("clean");
+        let mut sim = Simulation::load(&bundle, SimConfig::default()).unwrap();
+        let config = sim.config();
+        let mut input = Recording::new(config.seed, sim.table_hash());
+        let mut game = GameRecording::new(config.seed, sim.table_hash());
+        let mut options = config.session.options();
+        options.time.minutes = 14;
+        let edited = SessionSettings::new(options).0;
+        let mismatch = ReplayError::SettingsMismatch {
+            field: "time.minutes",
+        };
+        let missing = bundle.join("no-such-bundle");
+        assert_eq!(
+            replay_with_settings(&missing, &input, edited),
+            Err(mismatch.clone())
+        );
+        assert_eq!(
+            replay_game_with_settings(&missing, &game, edited),
+            Err(mismatch.clone())
+        );
+        for ticks in [0, 1, 2] {
+            let before = (sim.tick(), sim.state_hash(), sim.switch_hits("start"));
+            input.ticks = ticks;
+            game.ticks = ticks;
+            input.session = edited;
+            game.session = edited;
+            assert_eq!(Recorder::try_play(&mut sim, &input), Err(mismatch.clone()));
+            assert_eq!(GameRecording::play(&mut sim, &game), Err(mismatch.clone()));
+            input.session = config.session;
+            game.session = config.session;
+            input.table_hash ^= 1;
+            game.table_hash ^= 1;
+            let wrong_table = ReplayError::TableMismatch {
+                recorded: input.table_hash,
+                bundle: sim.table_hash(),
+            };
+            assert_eq!(
+                Recorder::try_play(&mut sim, &input),
+                Err(wrong_table.clone())
+            );
+            assert_eq!(GameRecording::play(&mut sim, &game), Err(wrong_table));
+            input.table_hash ^= 1;
+            game.table_hash ^= 1;
+            input.ticks = MAX_TICKS + 1;
+            game.ticks = MAX_TICKS + 1;
+            let too_long = ReplayError::TooManyTicks(MAX_TICKS + 1);
+            assert_eq!(Recorder::try_play(&mut sim, &input), Err(too_long.clone()));
+            assert_eq!(GameRecording::play(&mut sim, &game), Err(too_long));
+            assert_eq!(
+                (sim.tick(), sim.state_hash(), sim.switch_hits("start")),
+                before
+            );
+            if ticks == 1 {
+                sim.advance(1);
+            }
+            input.events.push((
+                ticks + 1,
+                pin_core::InputEvent::button(0, CabinetInput::Start, true),
+            ));
+            game.ops.push((
+                ticks + 1,
+                GameOp::SetSwitch {
+                    input: CabinetInput::Start,
+                    closed: true,
+                },
+            ));
+        }
+        input.ticks = 3;
+        input.session = edited;
+        let before = sim.state_hash();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Recorder::play(&mut sim, &input)
+        }));
+        assert!(panic.is_err());
+        assert_eq!(sim.state_hash(), before);
+    });
+}
+
+/// Every game of a soak plays the table the report names, also while the
+/// bundle is being edited.
+#[cfg(unix)]
+#[test]
+fn a_bundle_edited_during_a_soak_does_not_change_its_games() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = Scratch::new("edited_during_soak");
+    let bundle = root.join("bundle");
+    copy_dir(&fixture("clean"), &bundle);
+    let table = bundle.join("table.toml");
+    let text = std::fs::read_to_string(&table).unwrap();
+    let games = 100;
+    let cfg = SoakConfig {
+        max_game_ticks: 20,
+        measure_timing: false,
+        ..cfg(games, 1, 20)
+    };
+    let all: Vec<u32> = (0..games).collect();
+    let done = AtomicBool::new(false);
+    let soak = std::thread::scope(|s| {
+        s.spawn(|| {
+            // An author saving the file again and again (atomic replace).
+            let tmp = root.join("table.tmp");
+            let mut i = 0u32;
+            while !done.load(Ordering::Relaxed) {
+                std::fs::write(&tmp, format!("{text}\n# edit {i}\n")).unwrap();
+                std::fs::rename(&tmp, &table).unwrap();
+                i += 1;
+            }
+        });
+        let r = run_soak_recording(&bundle, &cfg, &all);
+        done.store(true, Ordering::Relaxed);
+        r
+    })
+    .unwrap();
+    let other = soak
+        .recordings
+        .iter()
+        .filter(|(_, g)| g.table_hash != soak.report.table_hash)
+        .count();
+    assert_eq!(other, 0, "games on a table other than the reported one");
 }

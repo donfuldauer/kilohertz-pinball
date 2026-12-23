@@ -9,8 +9,8 @@
 //! toggle key or button and [`MenuController::route`] for every cabinet
 //! event, so the controller sits between the input router and the input ring.
 //! Everything here runs on the main thread (never on the sim or render
-//! thread, R4); the render thread only receives clones of the menu state
-//! through a [`MenuShare`].
+//! thread, R4). Through a [`MenuShare`], the render thread receives menu
+//! snapshots and reports its adapter's graphics options.
 
 use super::config::{AUTO_PROFILE, AppConfig, ConfigLoad, ConfigWarning};
 use super::menu::{InputRoute, MenuInput, MenuState, SettingChange, UiCommand};
@@ -18,6 +18,7 @@ use super::scan::{TableEntry, scan_tables};
 use crate::orchestrator::pause::{PauseReason, PauseState};
 use crate::platform::InputRouter;
 use pin_core::input::{InputEvent, InputEventKind};
+use pin_render::post::{AaCapabilities, RenderQuality};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +41,8 @@ const MAX_REPORTED_ERRORS: usize = 16;
 /// a failed load report, a close; the chain is short and finite).
 const MAX_DRAIN_ROUNDS: usize = 8;
 
+type QualityAdapter = (RenderQuality, AaCapabilities);
+
 /// A latest-value slot that carries the menu state from the main thread to
 /// the render thread (cheap to clone; every clone is the same slot).
 ///
@@ -55,6 +58,8 @@ const MAX_DRAIN_ROUNDS: usize = 8;
 #[derive(Clone, Debug, Default)]
 pub struct MenuShare {
     slot: Arc<Mutex<Option<MenuState>>>,
+    // Reverse direction, updated only on GPU startup and device recovery.
+    adapter: Arc<Mutex<Option<QualityAdapter>>>,
     pause: Option<Arc<PauseState>>,
 }
 
@@ -76,6 +81,10 @@ impl MenuShare {
     #[must_use]
     pub fn pause(&self) -> Option<&Arc<PauseState>> {
         self.pause.as_ref()
+    }
+
+    pub(crate) fn publish_quality_adapter(&self, automatic: RenderQuality, caps: AaCapabilities) {
+        *self.adapter.lock().unwrap_or_else(|e| e.into_inner()) = Some((automatic, caps));
     }
 
     /// Replaces the slot's content with a clone of `state` (an untaken older
@@ -131,6 +140,16 @@ pub enum AppSetting {
     /// `resume_countdown_s`; KP-223): the main thread's pause state follows
     /// them at once.
     Pause,
+    /// Frame pacing of the playfield (`[display_pacing] vsync`, `vrr`,
+    /// `frame_limit_hz`, `show_fps`; KP-238): the render thread re-selects
+    /// the playfield present mode, the frame-rate limit and the FPS counter
+    /// at once.
+    Pacing,
+    /// The cabinet presentation (`[cabinet]`, #539 KP-242: rotations,
+    /// mirrors, playfield panel size, eye point, layout label): the render
+    /// thread's Cabinet camera and the backglass / score windows follow at
+    /// once. (The monitors are [`AppSetting::DisplayMode`].)
+    Cabinet,
 }
 
 /// When a changed [`AppSetting`] takes effect in the app.
@@ -162,7 +181,7 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 10] = [
+    pub const ALL: [AppSetting; 12] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ShowPip,
@@ -173,6 +192,8 @@ impl AppSetting {
         AppSetting::CameraPreset,
         AppSetting::RenderQuality,
         AppSetting::Pause,
+        AppSetting::Pacing,
+        AppSetting::Cabinet,
     ];
 
     /// Name used on stderr.
@@ -189,6 +210,8 @@ impl AppSetting {
             AppSetting::Wireframe => "debug wireframe",
             AppSetting::CameraPreset => "camera preset",
             AppSetting::Pause => "pause settings",
+            AppSetting::Pacing => "frame pacing",
+            AppSetting::Cabinet => "cabinet layout",
         }
     }
 
@@ -201,7 +224,9 @@ impl AppSetting {
             | AppSetting::CameraPreset
             | AppSetting::ShowPip
             | AppSetting::RenderQuality
-            | AppSetting::Pause => ApplyTiming::Live,
+            | AppSetting::Pause
+            | AppSetting::Pacing
+            | AppSetting::Cabinet => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -231,10 +256,24 @@ impl AppSetting {
                     || old.camera_overrides != new.camera_overrides
                     || old.custom_camera() != new.custom_camera()
             }
+            AppSetting::Cabinet => {
+                let strip = |c: &AppConfig| super::config::CabinetConfig {
+                    extra: toml::Table::new(),
+                    ..c.cabinet.clone()
+                };
+                strip(old) != strip(new)
+            }
             AppSetting::Pause => {
                 old.game.pause_on_menu != new.game.pause_on_menu
                     || old.game.pause_on_focus_loss != new.game.pause_on_focus_loss
                     || old.game.resume_countdown_s != new.game.resume_countdown_s
+            }
+            AppSetting::Pacing => {
+                let (o, n) = (&old.display_pacing, &new.display_pacing);
+                o.vsync != n.vsync
+                    || o.vrr != n.vrr
+                    || o.frame_limit_hz != n.frame_limit_hz
+                    || o.show_fps != n.show_fps
             }
         }
     }
@@ -366,20 +405,29 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | display mode (and monitors) | next start | the windows and surfaces are planned and created once at start-up from [`AppConfig::topology_mode`] |
 /// | PiP placement | next start | part of the same start-up topology plan (the PiP viewports are fixed per surface) |
 /// | picture-in-picture (`show_pip`) | live | the render thread receives every menu change ([`MenuShare`]) and re-filters each window's display routes (`AppSurfaces::set_show_pip`); the PiP rectangles stay in the plan |
+/// | render quality | live | the render thread applies the selected preset or custom values when it receives a new menu state |
 /// | score display (DMD / LCD) | no consumer yet | the table's own `backglass.toml` picks the display kind; nothing in the app reads the preference |
 /// | input profile | live | the main thread replaces the keyboard router ([`keyboard_router`]) after releasing everything the old one holds |
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
 /// | debug wireframe | next table load | it is a table-renderer option ORed into `TableRenderOptions::debug_overlay` when the renderer is built for a table (at start-up, and when the table browser swaps in a table) |
 /// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it |
 /// | pause settings (`[game]`: pause on menu, pause on focus loss, resume countdown) | live | the main thread owns the pause state ([`PauseState`]): the menu reason follows `pause_on_menu` at once, the event forwarder re-evaluates the focus reason every pump, and the countdown applies from the next resume |
+/// | cabinet layout (`[cabinet]`: rotations, mirrors, panel size, eye point; #539 KP-242) | live | the main thread hands the cabinet settings and the reported playfield panel size to the render thread (`orchestrator::CameraShare::set_cabinet`): the Cabinet camera and the backglass / score windows' transforms follow at once |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
+///
+/// The plunger calibration (`[calibration.plunger]`) applies live, from the
+/// next plunger reading. The nudge and dual-stage calibration have no
+/// consumer yet.
 #[derive(Debug)]
 pub struct MenuController {
     path: PathBuf,
     menu: MenuState,
     /// The settings last written to (or read from) `path`.
     saved: AppConfig,
+    /// The file at `path` exists but could not be read: the first save keeps
+    /// it under a recovery name.
+    unread: bool,
     change: Option<AppConfig>,
     saves: u64,
     last_save_error: Option<String>,
@@ -399,12 +447,21 @@ pub struct MenuController {
 impl MenuController {
     /// Loads `config_path` ([`AppConfig::load`]: a missing file gives the
     /// defaults and creates nothing) and builds a closed
-    /// [`MenuState::new`] on it. Writes nothing (except the `.bak` copy
+    /// [`MenuState::new`] on it. Writes nothing (except the recovery copy
     /// `AppConfig::load` makes of a file it could not fully use). Returns
     /// the load warnings for the caller to print.
     pub fn load(config_path: impl Into<PathBuf>) -> (MenuController, Vec<ConfigWarning>) {
         let path = config_path.into();
-        let ConfigLoad { config, warnings } = AppConfig::load(&path);
+        let load = AppConfig::load(&path);
+        Self::from_load(path, load)
+    }
+
+    /// The controller of the settings `load` read from `path`.
+    fn from_load(path: PathBuf, load: ConfigLoad) -> (MenuController, Vec<ConfigWarning>) {
+        let ConfigLoad { config, warnings } = load;
+        let unread = warnings
+            .iter()
+            .any(|w| matches!(w, ConfigWarning::Unreadable(_)));
         let menu = MenuState::new(config);
         let saved = menu.config().clone();
         (
@@ -412,6 +469,7 @@ impl MenuController {
                 path,
                 menu,
                 saved,
+                unread,
                 change: None,
                 saves: 0,
                 last_save_error: None,
@@ -462,7 +520,10 @@ impl MenuController {
     /// First window on a fresh desktop install. At landscape aspect the
     /// physical backbox shrinks the playable area, so show the score and
     /// translite in the right gutter beside the full-height player view.
-    /// Leave every saved configuration (including explicit Standard)
+    /// The choice is marked with [`AppConfig::auto_layout`], so a later
+    /// start plans the same viewports again while the saved PiP placements
+    /// are still the automatic ones for this display.
+    /// Leave every other saved configuration (including explicit Standard)
     /// untouched. The initial choice alone causes no file write.
     #[must_use]
     pub fn first_playfield_plan(
@@ -470,7 +531,8 @@ impl MenuController {
         displays: &[pin_render::topology::DisplayInfo],
     ) -> Option<pin_render::topology::TopologyPlan> {
         use pin_render::topology::{SurfaceRole, plan_topology};
-        if !matches!(self.path.try_exists(), Ok(false))
+        let fresh = matches!(self.path.try_exists(), Ok(false));
+        if !(fresh || self.config().auto_layout)
             || self.config().display_mode != super::DisplayMode::Single
         {
             return None;
@@ -491,14 +553,22 @@ impl MenuController {
         let pad = (screen.h / 48).max(1) as i32;
         let width = ((w - 0.78 * h) * 0.5 - pad as f32)
             .min(0.22 * w)
-            .min(0.6 * h);
+            .min(crate::platform::MAX_PIP_WIDTH_PER_HEIGHT * h);
         if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
             return None;
         }
-        c.camera_preset = super::CameraPreset::ClosePlayfield;
-        c.show_pip = true;
+        let saved_pips = (c.backglass_pip, c.score_pip);
+        let d = AppConfig::default();
+        (c.backglass_pip, c.score_pip) = (d.backglass_pip, d.score_pip);
         c.score_pip.width_fraction = width / w;
         c.backglass_pip.width_fraction = width / w;
+        if fresh {
+            c.camera_preset = super::CameraPreset::ClosePlayfield;
+            c.show_pip = true;
+            c.auto_layout = true;
+        } else if saved_pips != (c.backglass_pip, c.score_pip) {
+            return None;
+        }
         let mut plan = plan_topology(displays, &c.topology_mode()).ok()?;
         for (role, r) in &mut plan.windows[0].viewports {
             match role {
@@ -508,8 +578,10 @@ impl MenuController {
             }
             r.x -= pad;
         }
-        self.menu.set_config(c);
-        self.saved = self.config().clone();
+        if fresh {
+            self.menu.set_config(c);
+            self.saved = self.config().clone();
+        }
         Some(plan)
     }
 
@@ -536,6 +608,21 @@ impl MenuController {
     pub fn set_display_count(&mut self, n: u32) {
         self.menu.set_display_count(n);
         self.changed();
+    }
+
+    /// The connected displays and their reported physical sizes (#539
+    /// KP-242; [`MenuState::set_display_reports`], which also sets the
+    /// monitor count). Saves nothing; republishes the menu.
+    pub fn set_display_reports(&mut self, reports: Vec<pin_render::topology::DisplayReport>) {
+        self.menu.set_display_reports(reports);
+        self.changed();
+    }
+
+    /// The reported physical size (mm) of the playfield monitor
+    /// ([`MenuState::reported_playfield_mm`]).
+    #[must_use]
+    pub fn reported_playfield_mm(&self) -> Option<[f32; 2]> {
+        self.menu.reported_playfield_mm()
     }
 
     /// Sets the table being played (its `meta.id`; `None`: no table), whose
@@ -565,6 +652,21 @@ impl MenuController {
     pub fn set_share(&mut self, share: MenuShare) {
         share.publish(&self.menu);
         self.share = Some(share);
+    }
+
+    /// Apply a newly reported GPU's capabilities before processing menu input.
+    /// This changes available choices only, never the saved preference.
+    pub fn refresh_quality_adapter(&mut self) {
+        let Some(share) = &self.share else { return };
+        let update = share
+            .adapter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some((automatic, caps)) = update {
+            self.menu.set_quality_adapter(automatic, caps);
+            self.changed();
+        }
     }
 
     /// Connects the app's pause state (KP-223): from now on the menu sets
@@ -639,6 +741,27 @@ impl MenuController {
                 self.changed();
             }
         }
+    }
+
+    /// Updates the input panel's plunger and nudge readings from the input
+    /// router; an open menu is republished when they changed.
+    pub(crate) fn set_live_readings(&mut self, router: &InputRouter) {
+        let monitor = self.menu.monitor_mut();
+        let before = (monitor.plunger(), monitor.nudge());
+        let (raw, out, rest) = router.plunger_reading();
+        monitor.set_plunger_raw(raw);
+        monitor.set_plunger(out, rest);
+        monitor.set_nudge(router.nudge_reading());
+        if self.menu.is_open()
+            && before != (self.menu.monitor().plunger(), self.menu.monitor().nudge())
+        {
+            self.changed();
+        }
+    }
+
+    /// The menu state, for the event forwarder's resume.
+    pub(crate) fn menu_state_mut(&mut self) -> &mut MenuState {
+        &mut self.menu
     }
 
     /// Applies a menu input that did not come from a cabinet button (what
@@ -803,14 +926,15 @@ impl MenuController {
     /// (always: after a failed save the app may run settings other than the
     /// saved ones, so a revert to them is a change too) and saves it unless
     /// it equals the saved settings, in which case the file already matches
-    /// and any earlier save error no longer applies.
+    /// and any earlier save error no longer applies. A file the load could
+    /// not read is set aside first, not overwritten.
     fn persist(&mut self, cfg: AppConfig) {
         if same_settings(&cfg, &self.saved) {
             self.last_save_error = None;
             self.change = Some(cfg);
             return;
         }
-        match cfg.save(&self.path) {
+        match cfg.save_keeping_unread(&self.path, &mut self.unread) {
             Ok(()) => {
                 self.saves += 1;
                 self.last_save_error = None;
@@ -871,6 +995,97 @@ mod tests {
     }
 
     #[test]
+    fn adapter_change_republishes_menu_once_without_saving() {
+        let path = dir("adapter").join("config.toml");
+        let (mut controller, _) = MenuController::load(&path);
+        let share = MenuShare::new();
+        controller.set_share(share.clone());
+        let initial = share.take().unwrap();
+        share.publish_quality_adapter(
+            RenderQuality::Minimum,
+            AaCapabilities::from_sample_counts(&[4]),
+        );
+        controller.refresh_quality_adapter();
+        let published = share.take().unwrap();
+        assert_eq!(published.config(), initial.config());
+        assert_eq!(
+            published.quality_settings(),
+            RenderQuality::Minimum.settings()
+        );
+        controller.refresh_quality_adapter();
+        assert!(share.take().is_none());
+        assert!(!path.exists());
+    }
+
+    /// A controller whose load of `path` failed to read the file (injected,
+    /// so that it does not depend on the user running the test).
+    fn unread(path: &Path) -> MenuController {
+        MenuController::from_load(
+            path.to_path_buf(),
+            ConfigLoad {
+                config: AppConfig::default(),
+                warnings: vec![ConfigWarning::Unreadable("denied".into())],
+            },
+        )
+        .0
+    }
+
+    fn set_wireframe(c: &mut MenuController, on: bool) {
+        c.toggle(1, &mut |_| {});
+        c.apply(MenuInput::Set(SettingChange::Wireframe(on)), 2, &mut |_| {});
+        c.toggle(3, &mut |_| {});
+    }
+
+    #[test]
+    fn an_unreadable_config_is_set_aside_by_the_first_save_only() {
+        let d = dir("unread");
+        let path = d.join("config.toml");
+        let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+        std::fs::write(&path, "first = 1\n").unwrap();
+        let mut c = unread(&path);
+        assert_eq!(read("config.toml"), "first = 1\n", "a load moves nothing");
+        set_wireframe(&mut c, true);
+        assert_eq!((c.saves(), c.last_save_error()), (1, None));
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert!(AppConfig::load(&path).config.wireframe);
+        // Later saves replace the app's own file: nothing more is kept.
+        set_wireframe(&mut c, false);
+        assert_eq!(c.saves(), 2);
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert!(!d.join("config.toml.bak2").exists());
+        // An existing `.bak` stays; the second name is used.
+        std::fs::write(&path, "second = 2\n").unwrap();
+        set_wireframe(&mut unread(&path), true);
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert_eq!(read("config.toml.bak2"), "second = 2\n");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_first_save_leaves_an_unreadable_config_in_place() {
+        let d = dir("unread_fail");
+        let path = d.join("config.toml");
+        std::fs::write(&path, "mine = 1\n").unwrap();
+        // A directory at the scratch name makes every save fail.
+        let scratch = AppConfig::save_scratch_path(&path).unwrap();
+        std::fs::create_dir(&scratch).unwrap();
+        let mut c = unread(&path);
+        set_wireframe(&mut c, true);
+        assert!(c.last_save_error().is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine = 1\n");
+        // The next save that works still keeps the original.
+        std::fs::remove_dir(&scratch).unwrap();
+        set_wireframe(&mut c, false);
+        set_wireframe(&mut c, true);
+        assert_eq!(c.last_save_error(), None);
+        assert_eq!(
+            std::fs::read_to_string(d.join("config.toml.bak")).unwrap(),
+            "mine = 1\n"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn settings_timing_table() {
         use ApplyTiming::*;
         let t: Vec<_> = AppSetting::ALL.iter().map(|s| s.timing()).collect();
@@ -887,6 +1102,10 @@ mod tests {
                 Live,
                 Live,
                 // KP-223: the pause settings.
+                Live,
+                // KP-238: frame pacing.
+                Live,
+                // #539 KP-242: the cabinet presentation.
                 Live
             ]
         );
@@ -912,6 +1131,10 @@ mod tests {
         b.camera_preset = crate::ui::CameraPreset::FullMachine;
         // KP-223: the pause settings.
         b.game.resume_countdown_s = 2;
+        // KP-238: frame pacing.
+        b.display_pacing.frame_limit_hz = 60;
+        // #539 KP-242: the cabinet presentation.
+        b.cabinet.playfield_rotation = 90;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());
         let mut c = a.clone();
         c.backglass_display = Some(1);
@@ -991,6 +1214,63 @@ mod tests {
             let before = menu.config().clone();
             assert!(menu.first_playfield_plan(&[display(1920, 1080)]).is_none());
             assert_eq!(*menu.config(), before);
+        }
+    }
+
+    #[test]
+    fn automatic_layout_is_kept_at_the_next_start_until_a_pip_changes() {
+        use crate::ui::SettingChange;
+        use pin_render::topology::{DisplayInfo, Rect};
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let path = dir("automatic_layout").join("config.toml");
+            let displays = [DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, w, h),
+                refresh_hz: 60.,
+                content_scale: 1.,
+            }];
+            let mut first = MenuController::load(&path).0;
+            let plan = first.first_playfield_plan(&displays).unwrap();
+            assert!(!path.exists());
+            // An unrelated setting writes the file.
+            first.toggle(1, &mut |_| {});
+            first.apply(
+                MenuInput::Set(SettingChange::Wireframe(true)),
+                2,
+                &mut |_| {},
+            );
+            assert_eq!(first.saves(), 1);
+
+            let (mut second, warnings) = MenuController::load(&path);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let before = second.config().clone();
+            assert_eq!(second.first_playfield_plan(&displays), Some(plan));
+            assert_eq!(*second.config(), before);
+
+            // The player's own PiP choice is an explicit layout.
+            second.toggle(3, &mut |_| {});
+            second.apply(
+                MenuInput::Set(SettingChange::ScorePipWidth(0.1)),
+                4,
+                &mut |_| {},
+            );
+            assert_eq!(second.saves(), 1);
+            let mut third = MenuController::load(&path).0;
+            assert_eq!(third.first_playfield_plan(&displays), None);
+
+            // So is a written layout that happens to have the automatic size.
+            let (bg, score) = (before.backglass_pip, before.score_pip);
+            std::fs::write(
+                &path,
+                format!(
+                    "[backglass_pip]\nwidth_fraction = {}\n[score_pip]\nwidth_fraction = {}\n",
+                    bg.width_fraction, score.width_fraction
+                ),
+            )
+            .unwrap();
+            let mut written = MenuController::load(&path).0;
+            assert_eq!(written.config().backglass_pip, bg);
+            assert_eq!(written.first_playfield_plan(&displays), None);
         }
     }
 

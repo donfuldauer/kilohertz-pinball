@@ -1,7 +1,7 @@
 //! `table.toml`. Lengths mm, masses g, angles degrees;
 //! elements referenced by name.
 
-use super::parts::{MaterialDef, PartDef, PartStyleDef, ThemeDef};
+use super::parts::{MaterialDef, PartAdjustDef, PartDef, PartStyleDef, ThemeDef};
 use super::physics::{PhysicsOverrides, PhysicsParams};
 use super::{Manifest, SchemaError, manifest_io};
 use crate::flipper::{FlipperConfig, FlipperShape, FlipperStagingMode};
@@ -92,6 +92,14 @@ pub struct TableManifest {
     /// `[[parts]]`: placed or bound styled parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartDef>,
+    /// Optional `[game]` (CR-029): the table opts into engine-owned game flow. `None`
+    /// keeps the table's script-driven game flow unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameSection>,
+    /// `[[part_adjust]]` (CR-029): Easy and Hard placements of adjustable parts (Normal is
+    /// the base placement). See [`PartAdjustDef`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_adjust: Vec<PartAdjustDef>,
 }
 
 impl Manifest for TableManifest {
@@ -106,11 +114,283 @@ impl Manifest for TableManifest {
             }
         }
         self.validate_contact_settings()?;
-        self.validate_parts()
+        self.validate_parts()?;
+        if let Some(g) = &self.game {
+            g.validate(self)?;
+        }
+        self.validate_part_adjust()
     }
 }
 
 manifest_io!(TableManifest);
+
+// ---------------------------------------------------------------------------
+// `[game]` (CR-029).
+// ---------------------------------------------------------------------------
+
+/// Default `[game].balls_per_game`.
+pub const DEFAULT_BALLS_PER_GAME: u32 = 3;
+/// Largest `[game].balls_per_game` (the smallest is 1).
+pub const MAX_BALLS_PER_GAME: u32 = 10;
+/// Default and largest `[game].max_players`; equals [`crate::script::MAX_PLAYERS`].
+pub const DEFAULT_GAME_MAX_PLAYERS: u32 = 4;
+/// Largest `[game].ball_save_default_ms`.
+pub const MAX_BALL_SAVE_DEFAULT_MS: u32 = 60_000;
+/// Largest `[game].extra_ball_value`, points.
+pub const MAX_EXTRA_BALL_VALUE: u32 = 1_000_000_000;
+/// Default `[game].extra_ball_value`, points.
+pub const DEFAULT_EXTRA_BALL_VALUE: u32 = 100_000;
+/// Most entries in one `[game]` switch list (`trough_switches`, `outlane_switches`).
+pub const MAX_GAME_SWITCHES: usize = 8;
+
+// The default player count is the engine's player limit (CR-028).
+const _: () = assert!(DEFAULT_GAME_MAX_PLAYERS as usize == crate::script::MAX_PLAYERS);
+
+fn default_balls_per_game() -> u32 {
+    DEFAULT_BALLS_PER_GAME
+}
+
+fn default_game_max_players() -> u32 {
+    DEFAULT_GAME_MAX_PLAYERS
+}
+
+fn default_extra_ball_value() -> u32 {
+    DEFAULT_EXTRA_BALL_VALUE
+}
+
+/// `table.toml` `[game]` (CR-029): the table opts into engine-owned game flow.
+///
+/// The engine's game-flow service then owns game start, players, the ball in play and the
+/// ball count, end of ball, extra balls, ball save, tilt end of ball and game over; the
+/// table's rules keep scoring, features and modes. The switches and coils named here are
+/// `[[switches]]` and `[[coils]]` ids of the same table. A table without `[game]` keeps its
+/// script-driven game flow, and the game modes that need engine flow are unavailable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameSection {
+    /// Balls per game, 1..=[`MAX_BALLS_PER_GAME`] (default [`DEFAULT_BALLS_PER_GAME`]).
+    #[serde(default = "default_balls_per_game")]
+    pub balls_per_game: u32,
+    /// Trough switches, 1..=[`MAX_GAME_SWITCHES`] `[[switches]]` ids.
+    pub trough_switches: Vec<String>,
+    /// Shooter-lane switch (`[[switches]]` id).
+    pub shooter_switch: String,
+    /// Outlane switches, 0..=[`MAX_GAME_SWITCHES`] `[[switches]]` ids (default none). They
+    /// also trigger the armed Arcade Super Slow-Motion power-up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outlane_switches: Vec<String>,
+    /// Drain switch (`[[switches]]` id): the drain zone between the flippers. It also
+    /// triggers the armed Arcade Super Slow-Motion power-up for a ball moving down-table.
+    pub drain_switch: String,
+    /// Coil that serves a ball from the trough to the shooter lane (`[[coils]]` id).
+    pub serve_coil: String,
+    /// Coil that launches the ball from the shooter lane (`[[coils]]` id): the engine
+    /// auto-launches with it. `None` (the default): the player launches (launch input or
+    /// plunger).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<String>,
+    /// Players, 1..=[`DEFAULT_GAME_MAX_PLAYERS`] (default 4). Every table, the older reel and
+    /// tally tables included, shows each player's score.
+    #[serde(default = "default_game_max_players")]
+    pub max_players: u32,
+    /// Default ball save, ms, 0..=[`MAX_BALL_SAVE_DEFAULT_MS`] (default 0: none).
+    #[serde(default)]
+    pub ball_save_default_ms: u32,
+    /// Points awarded when an extra ball is converted, 0..=[`MAX_EXTRA_BALL_VALUE`]
+    /// (default [`DEFAULT_EXTRA_BALL_VALUE`]).
+    #[serde(default = "default_extra_ball_value")]
+    pub extra_ball_value: u32,
+    /// The game modes the table supports, no duplicates; empty (the default) means every
+    /// mode ([`Self::supported_modes`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<GameModeDef>,
+}
+
+/// One `[game].modes` entry: the on-disk name of a [`GameMode`](crate::script::GameMode).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameModeDef {
+    /// `"standard"`.
+    Standard,
+    /// `"practice"`.
+    Practice,
+    /// `"arcade"`.
+    Arcade,
+    /// `"one_ball"`.
+    OneBall,
+    /// `"time"`.
+    Time,
+    /// `"flips"`.
+    Flips,
+    /// `"distance"`.
+    Distance,
+    /// `"tournament"`.
+    Tournament,
+}
+
+impl GameModeDef {
+    /// The runtime game mode.
+    #[must_use]
+    pub fn mode(self) -> crate::script::GameMode {
+        use crate::script::GameMode as M;
+        match self {
+            GameModeDef::Standard => M::Standard,
+            GameModeDef::Practice => M::Practice,
+            GameModeDef::Arcade => M::Arcade,
+            GameModeDef::OneBall => M::OneBall,
+            GameModeDef::Time => M::Time,
+            GameModeDef::Flips => M::Flips,
+            GameModeDef::Distance => M::Distance,
+            GameModeDef::Tournament => M::Tournament,
+        }
+    }
+
+    /// The TOML name (`"one_ball"`, ...).
+    fn name(self) -> &'static str {
+        match self {
+            GameModeDef::Standard => "standard",
+            GameModeDef::Practice => "practice",
+            GameModeDef::Arcade => "arcade",
+            GameModeDef::OneBall => "one_ball",
+            GameModeDef::Time => "time",
+            GameModeDef::Flips => "flips",
+            GameModeDef::Distance => "distance",
+            GameModeDef::Tournament => "tournament",
+        }
+    }
+}
+
+impl From<crate::script::GameMode> for GameModeDef {
+    fn from(m: crate::script::GameMode) -> Self {
+        use crate::script::GameMode as M;
+        match m {
+            M::Standard => GameModeDef::Standard,
+            M::Practice => GameModeDef::Practice,
+            M::Arcade => GameModeDef::Arcade,
+            M::OneBall => GameModeDef::OneBall,
+            M::Time => GameModeDef::Time,
+            M::Flips => GameModeDef::Flips,
+            M::Distance => GameModeDef::Distance,
+            M::Tournament => GameModeDef::Tournament,
+        }
+    }
+}
+
+/// Shortens untrusted text quoted in an error message.
+fn quote(s: &str) -> String {
+    s.chars().take(super::parts::MAX_ID_LEN).collect()
+}
+
+impl GameSection {
+    /// The game modes this table supports, in [`GameMode::index`](crate::script::GameMode::index)
+    /// order without duplicates: every mode when `modes` is empty, else exactly the listed
+    /// ones.
+    #[must_use]
+    pub fn supported_modes(&self) -> Vec<crate::script::GameMode> {
+        crate::script::GameMode::ALL
+            .into_iter()
+            .filter(|&m| self.supports(m))
+            .collect()
+    }
+
+    /// True when the table supports `mode` (always, when `modes` is empty).
+    #[must_use]
+    pub fn supports(&self, mode: crate::script::GameMode) -> bool {
+        self.modes.is_empty() || self.modes.contains(&GameModeDef::from(mode))
+    }
+
+    /// The parse-time checks of `[game]` against `table` (run by
+    /// [`TableManifest::from_toml_str`] and [`TableManifest::to_toml_string`]): ranges of
+    /// `balls_per_game`, `max_players`, `ball_save_default_ms` and `extra_ball_value`;
+    /// switch-list lengths; every switch a `[[switches]]` id and every coil a `[[coils]]`
+    /// id; the switches pairwise distinct across all roles; `modes` without duplicates.
+    /// Every error names the full key path (`game.trough_switches[1]`, ...).
+    pub fn validate(&self, table: &TableManifest) -> Result<(), SchemaError> {
+        let bad = |m: String| Err(SchemaError::Invalid(m));
+        let range = |key: &str, v: u32, lo: u32, hi: u32| {
+            if (lo..=hi).contains(&v) {
+                Ok(())
+            } else {
+                bad(format!("`game.{key}` = {v} is outside {lo}..={hi}"))
+            }
+        };
+        range("balls_per_game", self.balls_per_game, 1, MAX_BALLS_PER_GAME)?;
+        range("max_players", self.max_players, 1, DEFAULT_GAME_MAX_PLAYERS)?;
+        range(
+            "ball_save_default_ms",
+            self.ball_save_default_ms,
+            0,
+            MAX_BALL_SAVE_DEFAULT_MS,
+        )?;
+        range(
+            "extra_ball_value",
+            self.extra_ball_value,
+            0,
+            MAX_EXTRA_BALL_VALUE,
+        )?;
+        if self.trough_switches.is_empty() || self.trough_switches.len() > MAX_GAME_SWITCHES {
+            return bad(format!(
+                "`game.trough_switches` has {} entries (1..={MAX_GAME_SWITCHES})",
+                self.trough_switches.len()
+            ));
+        }
+        if self.outlane_switches.len() > MAX_GAME_SWITCHES {
+            return bad(format!(
+                "`game.outlane_switches` has {} entries (at most {MAX_GAME_SWITCHES})",
+                self.outlane_switches.len()
+            ));
+        }
+        // Every switch role, in a fixed order: (key path, name).
+        let mut roles: Vec<(String, &str)> = Vec::new();
+        for (i, s) in self.trough_switches.iter().enumerate() {
+            roles.push((format!("game.trough_switches[{i}]"), s));
+        }
+        roles.push(("game.shooter_switch".to_owned(), &self.shooter_switch));
+        for (i, s) in self.outlane_switches.iter().enumerate() {
+            roles.push((format!("game.outlane_switches[{i}]"), s));
+        }
+        roles.push(("game.drain_switch".to_owned(), &self.drain_switch));
+        let mut seen: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+        for (key, name) in &roles {
+            if !table.switches.iter().any(|s| s.id == *name) {
+                return bad(format!("`{key}`: unknown switch `{}`", quote(name)));
+            }
+            if let Some(first) = seen.insert(name, key) {
+                return bad(format!(
+                    "`{key}`: switch `{}` is also `{first}` (each game switch has one role)",
+                    quote(name)
+                ));
+            }
+        }
+        let coil = |key: &str, name: &str| {
+            if table.coils.iter().any(|c| c.id == name) {
+                Ok(())
+            } else {
+                bad(format!("`game.{key}`: unknown coil `{}`", quote(name)))
+            }
+        };
+        coil("serve_coil", &self.serve_coil)?;
+        if let Some(l) = &self.launch {
+            coil("launch", l)?;
+        }
+        if self.modes.len() > crate::script::GameMode::ALL.len() {
+            return bad(format!(
+                "`game.modes` has {} entries (at most {})",
+                self.modes.len(),
+                crate::script::GameMode::ALL.len()
+            ));
+        }
+        for (i, m) in self.modes.iter().enumerate() {
+            if let Some(j) = self.modes[..i].iter().position(|o| o == m) {
+                return bad(format!(
+                    "`game.modes[{i}]`: duplicate mode `{}` (also `game.modes[{j}]`)",
+                    m.name()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// `[meta]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1068,6 +1348,50 @@ impl NameResolver for NumberResolver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::script::GameMode;
+
+    fn game(modes: Vec<GameModeDef>) -> GameSection {
+        GameSection {
+            balls_per_game: DEFAULT_BALLS_PER_GAME,
+            trough_switches: vec!["t".into()],
+            shooter_switch: "s".into(),
+            outlane_switches: Vec::new(),
+            drain_switch: "d".into(),
+            serve_coil: "c".into(),
+            launch: None,
+            max_players: DEFAULT_GAME_MAX_PLAYERS,
+            ball_save_default_ms: 0,
+            extra_ball_value: DEFAULT_EXTRA_BALL_VALUE,
+            modes,
+        }
+    }
+
+    /// API A: `supported_modes` is in `GameMode` index order whatever the listed order.
+    #[test]
+    fn supported_modes_in_index_order() {
+        let g = game(vec![
+            GameModeDef::Tournament,
+            GameModeDef::Standard,
+            GameModeDef::Time,
+        ]);
+        assert_eq!(
+            g.supported_modes(),
+            [GameMode::Standard, GameMode::Time, GameMode::Tournament]
+        );
+        assert!(g.supports(GameMode::Time) && !g.supports(GameMode::Arcade));
+        assert_eq!(game(Vec::new()).supported_modes(), GameMode::ALL);
+    }
+
+    /// API A: every `GameModeDef` name is its serde name and maps back to its mode.
+    #[test]
+    fn game_mode_names_match_serde() {
+        for m in GameMode::ALL {
+            let d = GameModeDef::from(m);
+            assert_eq!(d.mode(), m);
+            let v = toml::Value::try_from(d).unwrap();
+            assert_eq!(v.as_str(), Some(d.name()));
+        }
+    }
 
     #[test]
     fn mech_kind_parameters_parse_and_are_optional() {

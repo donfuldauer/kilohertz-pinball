@@ -1,4 +1,7 @@
-RULES (binding)
+The Wave 6 briefs are historical. See Git revision `00f04348` for the original briefs and records.
+For current work, follow `docs/PROCESS.md` P1.
+
+RULES (binding during Wave 6)
  1. Crate and module boundaries. An agent edits only its target crate and module directory. Where two subphases share a crate in one wave, each owns a module directory and the earlier subphase pre-stubs the `mod` declarations. (Here all `mod` lines already exist. Edit only OWNED PATHS; anything else you need is a REQUEST in your report.)
  2. Contract-change protocol. Only Subphase 1.1 writes `pin_core` freely. Any later agent that needs a contract change appends a request to `contracts/CHANGE_REQUESTS.md` and submits it as a separate `pin_core`-only PR. Additive changes merge immediately (PLAN wording; like every PR an additive change still passes the §2.7 merge conditions: CI green, review threads resolved); breaking changes merge only between waves.
  3. GPU-free core tests. `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`, `pin_tablegen` and `pin_sim` pass `cargo test` with no display server and no GPU. Render tests live behind the `gpu-tests` feature and run in their own CI job.
@@ -6,7 +9,7 @@ RULES (binding)
  5. Simulated time in tests. Headless tests never sleep and never assert on wall-clock time.
  6. No test-shaped special cases. Solver code must not branch on named behaviours ("live catch", "powerball"). Tests assert emergent results across parameter sweeps.
  7. Agent roles. Every unit of work is classified by the work-classifier (or, for small items, the triage skill), done by a task-executor (Implementer, Independent Tester or Fixer), checked by the work-verifier, and diagnosed by the issue-investigator when something fails for a non-obvious reason. The model is whatever the classifier picked.
- 8. Never wait on a person. When the brief is ambiguous, choose the option most consistent with the decision log, record it in a new file `the specification<YYYY-MM-DD>-<unit-id>.md` (a `## <id> — <topic>` section with Decision / Rationale / Alternatives), add one line to `the specification<unit-id>.md`, and continue. One file per unit; never edit other units' files.
+ 8. Never wait on a person. When a brief was ambiguous, agents chose the option most consistent with the decision log, recorded the decision, rationale and alternatives in the unit's decision entry, added one line to its queue entry and continued. Each agent edited only its own unit's entries.
  9. No self-review. No agent reviews code for style or design, its own or another agent's. The work-verifier checks objective facts only; code review happens on the pull request by CodeRabbit. The Orchestrator resolves review threads, not you.
 
 DETERMINISM: same binary + same machine => identical replay. No fast-math, no FMA contraction, `libm` for transcendental functions, fixed iteration order (no HashMap iteration), one seeded PCG. UNITS: SI internally; TOML uses mm / g / deg, converted at load.
@@ -31,7 +34,7 @@ GATE / DONE WHEN (the work-verifier re-runs these on the head commit)
  8. Render work: analytic pixel assertions first (region mean colour, luminance ratios, symmetry, energy), a regression snapshot only after those pass, never as sole evidence. The verifier also walks the VISUAL CHECKLIST.
 
 WHEN SOMETHING IS UNCLEAR
- Choose the option most consistent with the decision log (the specification and the frozen), record it in a new the specification<date>-<unit-id>.md, add a line in the specification<unit-id>.md, and continue. Do not wait. Relevant rows: the decision contract changes via CHANGE_REQUESTS only; the decision no alloc/lock/IO on sim thread; the decision simulated time; the decision determinism; the decision SI units; the decision secondary surfaces / presenter threads; the decision GPU tests separate; the decision tables validated by autoplay and gates A1/A2; the decision never wait on a person; the decision image-test policy; the decision placeholder asset kit with stable IDs; the decision ray-query ships OFF by
+ Wave 6 agents followed the decision log, recorded their choice in the unit's decision entry, added a line to its queue entry and continued without waiting. Relevant rows: the decision contract changes via CHANGE_REQUESTS only; the decision no alloc/lock/IO on sim thread; the decision simulated time; the decision determinism; the decision SI units; the decision secondary surfaces / presenter threads; the decision GPU tests separate; the decision tables validated by autoplay and gates A1/A2; the decision never wait on a person; the decision image-test policy; the decision placeholder asset kit with stable IDs; the decision ray-query ships OFF by
  default unless a runner validated it; the decision no self-review, Orchestrator resolves threads.
 
 ROLE-SPECIFIC

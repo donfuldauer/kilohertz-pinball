@@ -21,7 +21,7 @@ pub const MAX_INPUT_SOURCES: u8 = 32;
 /// Live plunger reading.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct PlungerReading {
-    /// Raw normalised axis value.
+    /// Raw normalised axis value, before the plunger filter.
     pub raw: f32,
     /// Filtered position, 0..=1.
     pub position: f32,
@@ -80,7 +80,8 @@ impl InputMonitor {
         let _ = self.held.release_source(source_slot(source));
     }
 
-    /// Records an axis value.
+    /// Records an axis value (for the plunger also as the raw reading, until
+    /// [`set_plunger_raw`](Self::set_plunger_raw)).
     pub fn set_axis(&mut self, axis: CabinetAxis, value: f32) {
         self.axes[axis_slot(axis)] = value;
         if axis == CabinetAxis::Plunger {
@@ -91,6 +92,11 @@ impl InputMonitor {
     /// The latest value of `axis`.
     pub fn axis(&self, axis: CabinetAxis) -> f32 {
         self.axes[axis_slot(axis)]
+    }
+
+    /// Records the plunger reading before the filter.
+    pub fn set_plunger_raw(&mut self, raw: f32) {
+        self.plunger.raw = raw;
     }
 
     /// Records the plunger filter's output for the latest raw reading.
@@ -107,12 +113,12 @@ impl InputMonitor {
         self.plunger
     }
 
-    /// Records the nudge filter's output `[x, y]`.
+    /// Records the nudge `[x, y]` the input router gives.
     pub fn set_nudge(&mut self, nudge: [f32; 2]) {
         self.nudge = nudge;
     }
 
-    /// The latest filtered nudge `[x, y]`.
+    /// The latest nudge `[x, y]`.
     pub fn nudge(&self) -> [f32; 2] {
         self.nudge
     }

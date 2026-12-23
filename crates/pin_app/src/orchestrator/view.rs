@@ -71,8 +71,8 @@ mod mechs;
 mod scene;
 
 pub use camera::{
-    CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
-    MachineFrame, ScreenRotation, table_camera,
+    CabinetCameraParams, CabinetPanel, CameraPreset, CameraRig, CustomCameraParams,
+    FOLLOW_CLOSE_RADIUS_M, MachineFrame, ScreenRotation, table_camera,
 };
 pub use displays::{DisplayAssets, filter_pip_routes, load_scene_images, routes_for_window};
 pub use displays::{load_display_fonts, persist_key_names};

@@ -13,14 +13,17 @@
 //!   the same per frame as a screenful;
 //! * uploaded preview textures are a least-recently-used cache under
 //!   [`PREVIEW_TEXTURE_BUDGET_BYTES`] (the table focused this frame is always
-//!   kept), and textures of tables no longer listed are dropped each frame in
+//!   kept), and textures of tables no longer listed, or whose preview a rescan
+//!   changed, are dropped each frame in
 //!   time linear in the cache and the table count.
 
 use super::menu::{MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MenuInput, MenuState, Panel};
 use super::panels::{self, PanelCtx};
+use super::scan::{PreviewArt, TableStatus};
 use pin_render::ui::{egui, show_overlay};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Most bytes (`width × height × 4`, summed) of preview textures the menu
 /// keeps uploaded: 64 MiB = 256 thumbnails of 256². Older textures are
@@ -66,6 +69,8 @@ fn card_texture(ctx: &egui::Context, image: &pin_assets::ImageData) -> Option<eg
 /// One uploaded preview texture.
 struct CachedPreview {
     tex: egui::TextureHandle,
+    /// The pixels it was uploaded from (shared with the table list).
+    rgba: Arc<[u8]>,
     /// `width × height × 4`.
     bytes: u64,
     /// [`MenuView::frame`] of the last frame that showed it.
@@ -151,7 +156,6 @@ impl MenuView {
         show_overlay(ui, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
             self.header(ui, state, &mut out);
-            ui.separator();
             // Notice line + key hints at their wrapped height for this width.
             let footer_h = footer_height(ui);
             let body_h = (ui.available_height() - footer_h).max(0.0);
@@ -177,16 +181,32 @@ impl MenuView {
         out
     }
 
-    /// Drops the textures of tables that are no longer listed: one pass
-    /// over the tables (a set of their paths) and one over the cache.
+    /// Drops the textures of tables that are no longer listed or whose
+    /// preview changed (a rescan): one pass over the tables (a map from
+    /// their paths) and one over the cache. Pixels are compared only when
+    /// the shared buffer is another one, i.e. once per rescan.
     fn prune_previews(&mut self, state: &MenuState) {
         if self.previews.is_empty() {
             return;
         }
-        let listed: HashSet<&Path> = state.tables().iter().map(|t| t.path.as_path()).collect();
+        let listed: HashMap<&Path, &PreviewArt> = state
+            .tables()
+            .iter()
+            .filter_map(|t| match &t.status {
+                TableStatus::Ready(info) => Some((t.path.as_path(), info.preview.as_ref()?)),
+                _ => None,
+            })
+            .collect();
         let mut freed = 0;
         self.previews.retain(|p, c| {
-            let keep = listed.contains(p.as_path());
+            let keep = listed.get(p.as_path()).is_some_and(|art| {
+                c.tex.size() == [art.width as usize, art.height as usize]
+                    && (Arc::ptr_eq(&c.rgba, &art.rgba) || c.rgba == art.rgba)
+            });
+            if keep && let Some(art) = listed.get(p.as_path()) {
+                // Equal pixels in a new buffer: share it from now on.
+                c.rgba = Arc::clone(&art.rgba);
+            }
             if !keep {
                 freed += c.bytes;
             }
@@ -218,7 +238,7 @@ impl MenuView {
         &mut self,
         ctx: &egui::Context,
         path: &Path,
-        art: &super::scan::PreviewArt,
+        art: &PreviewArt,
     ) -> egui::TextureId {
         let frame = self.frame;
         if let Some(c) = self.previews.get_mut(path) {
@@ -241,6 +261,7 @@ impl MenuView {
             path.to_path_buf(),
             CachedPreview {
                 tex,
+                rgba: Arc::clone(&art.rgba),
                 bytes,
                 last_used: frame,
             },
@@ -292,13 +313,22 @@ impl MenuView {
     }
 
     fn header(&mut self, ui: &mut egui::Ui, state: &MenuState, out: &mut Vec<MenuInput>) {
+        // A second row of tabs costs scarce body height on small landscape screens.
+        // Tighten only the gaps so narrower layouts and apron buttons can still wrap.
+        let size = ui.available_size();
+        let compact = size.x < 700.0 && size.x > size.y;
         ui.horizontal_wrapped(|ui| {
+            if compact {
+                ui.spacing_mut().item_spacing.x = 3.0;
+            }
             ui.label(
                 egui::RichText::new("Kilohertz Pinball")
                     .strong()
                     .color(TITLE_TEXT),
             );
-            ui.add_space(16.0);
+            if !compact {
+                ui.add_space(16.0);
+            }
             let tab_focus = state.focus() == 0;
             for p in Panel::ALL {
                 let selected = state.panel() == p;
@@ -319,6 +349,11 @@ impl MenuView {
                 out.push(MenuInput::Apron);
             }
         });
+        if compact {
+            ui.add(egui::Separator::default().spacing(2.0));
+        } else {
+            ui.separator();
+        }
     }
 }
 
@@ -597,6 +632,142 @@ mod tests {
         }
         assert!(all.contains(&menu_hint_text()), "{all}");
         assert!(all.contains("rescan"));
+    }
+
+    #[test]
+    fn compact_menu_keeps_seven_tabs_and_display_audio_heading_visible() {
+        use crate::ui::SettingRow;
+
+        struct Label {
+            text: String,
+            rect: egui::Rect,
+            clip: egui::Rect,
+            rows: usize,
+        }
+
+        fn collect(shape: &egui::Shape, clip: egui::Rect, labels: &mut Vec<Label>) {
+            match shape {
+                egui::Shape::Text(t) => labels.push(Label {
+                    text: t.galley.text().to_owned(),
+                    rect: t.galley.rect.translate(t.pos.to_vec2()),
+                    clip,
+                    rows: t.galley.rows.len(),
+                }),
+                egui::Shape::Vec(shapes) => {
+                    for child in shapes {
+                        collect(child, clip, labels);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut frames = Frames::new();
+        let mut measure = |m: &mut MenuState, settle: usize| {
+            let focus = (m.panel(), m.focus(), m.focused_setting());
+            let mut labels = Vec::new();
+            for step in 0..=settle {
+                frames.time += 1.0 / 60.0;
+                let raw = raw_input([800, 600], 1.0, Vec::new(), Some(frames.time));
+                let (out, inputs) = frames.view.run_frame(&frames.ctx, raw, m);
+                assert!(inputs.is_empty(), "drawing emitted {inputs:?}");
+                assert_eq!((m.panel(), m.focus(), m.focused_setting()), focus);
+                if step == settle {
+                    for c in &out.shapes {
+                        collect(&c.shape, c.clip_rect, &mut labels);
+                    }
+                }
+                out.drop_without_applying_deltas();
+            }
+            labels
+        };
+
+        // The centered 80% overlay has a 12 pt margin on each side.
+        let inner = egui::Rect::from_min_max(egui::pos2(92.0, 72.0), egui::pos2(708.0, 528.0));
+        let tabs = [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics",
+            "Cabinet",
+        ];
+        let visible = |labels: &[Label], name: &str| {
+            let mut matches = labels.iter().filter(|label| label.text == name);
+            let label = matches.next().unwrap_or_else(|| panic!("{name} missing"));
+            assert!(matches.next().is_none(), "duplicate {name}");
+            let rect = label.rect;
+            let clip = label.clip;
+            println!("{name} {rect:?} clip {clip:?} inner {inner:?}");
+            assert!(
+                rect.is_positive() && clip.contains_rect(rect) && inner.contains_rect(rect),
+                "{name} {rect:?} outside clip {clip:?} or overlay {inner:?}"
+            );
+            if tabs.contains(&name) {
+                assert_eq!(label.rows, 1, "{name} wrapped");
+            }
+            rect
+        };
+
+        let mut m = open(tables(1, 0));
+        m.apply(MenuInput::Right);
+        m.apply(MenuInput::Down);
+        assert_eq!((m.panel(), m.focus()), (Panel::Display, 1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::DisplayMode));
+        let first = measure(&mut m, 3);
+        for hidden in ["Physics", "Audio", "Controls"] {
+            assert!(
+                !first.iter().any(|label| label.text == hidden),
+                "{hidden} shown"
+            );
+        }
+        let mut header = visible(&first, "Kilohertz Pinball");
+        let y = header.center().y;
+        for tab in tabs {
+            let rect = visible(&first, tab);
+            assert!(
+                header.right() <= rect.left() && rect.top() <= y && y <= rect.bottom(),
+                "{tab} {rect:?} overlaps or wraps after {header:?}"
+            );
+            header = header.union(rect);
+        }
+        let monitors = visible(&first, "Monitors");
+        let audio = visible(&first, "Advanced · audio");
+        let footer = visible(&first, &menu_hint_text());
+        assert!(header.bottom() <= monitors.top());
+        assert!(monitors.bottom() <= audio.top() && audio.bottom() <= footer.top());
+
+        // Thirteen more Down presses reach the control below the heading.
+        for _ in 0..13 {
+            m.apply(MenuInput::Down);
+        }
+        assert_eq!(m.focused_setting(), Some(SettingRow::DecodedAudioBudget));
+        let scrolled = measure(&mut m, 60);
+        let budget = visible(&scrolled, "Audio decode budget");
+        assert!(header.bottom() <= budget.top() && budget.bottom() <= footer.top());
+
+        m.apply(MenuInput::Back);
+        for panel in [
+            Panel::Input,
+            Panel::Game,
+            Panel::Pacing,
+            Panel::Graphics,
+            Panel::Cabinet,
+            Panel::Tables,
+        ] {
+            m.apply(MenuInput::Right);
+            assert_eq!((m.panel(), m.focus()), (panel, 0));
+        }
+        m.apply(MenuInput::Left);
+        assert_eq!((m.panel(), m.focus()), (Panel::Cabinet, 0));
+        m.apply(MenuInput::Down);
+        assert_eq!(m.focused_setting(), Some(SettingRow::CabinetSuggest));
+        m.apply(MenuInput::Down);
+        assert_eq!(m.focused_setting(), Some(SettingRow::CabinetLayout));
+        let cabinet = measure(&mut m, 3);
+        let preset = visible(&cabinet, "Layout preset");
+        assert!(header.bottom() <= preset.top() && preset.bottom() <= footer.top());
     }
 
     /// #350: at 480 px wide the hint wraps to several

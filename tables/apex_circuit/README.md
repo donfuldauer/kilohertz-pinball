@@ -196,8 +196,8 @@ launch and use **Left Shift** and **Right Shift** for the lower flippers.
 **Left Shift** also fires the upper-left flipper.
 In the menu, press **I** or choose **Rules & pricing** to read the cards
 under the front glass. The left card lists scoring values and the right
-card explains the objectives. Press **Esc** to return to the menu. During
-play, **T** triggers tilt.
+card explains the objectives. Press **Esc** to return to the menu. The
+**T** key closes the tilt switch, but this table has no tilt penalty.
 
 When Overdrive Ready lights,
 press **A** to activate Firewall Save after an inlane rollover or collect

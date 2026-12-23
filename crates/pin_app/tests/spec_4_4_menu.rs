@@ -239,25 +239,47 @@ fn cabinet_inputs_navigate_the_menu() {
 #[test]
 fn flipper_buttons_walk_the_panels_and_action_backs_out() {
     let mut m = opened();
-    // Tab bar: upper flippers switch panels with wrap.
-    m.route_cabinet(CabinetInput::RightUpper, true);
-    assert_eq!(m.panel(), Panel::Display);
-    m.route_cabinet(CabinetInput::RightUpper, true);
-    assert_eq!(m.panel(), Panel::Input);
-    // KP-223 (#520): the Game tab follows Input; KP-237 (#534): the
-    // Graphics tab follows Game.
-    m.route_cabinet(CabinetInput::RightUpper, true);
-    assert_eq!(m.panel(), Panel::Game);
-    m.route_cabinet(CabinetInput::RightUpper, true);
-    assert_eq!(m.panel(), Panel::Graphics);
-    m.route_cabinet(CabinetInput::RightUpper, true);
+    // Upper flippers traverse the entire tab bar, wrapping both ways.
     assert_eq!(m.panel(), Panel::Tables);
-    m.route_cabinet(CabinetInput::LeftUpper, true);
-    assert_eq!(m.panel(), Panel::Graphics);
-    m.route_cabinet(CabinetInput::LeftUpper, true);
-    assert_eq!(m.panel(), Panel::Game);
-    m.route_cabinet(CabinetInput::LeftUpper, true);
-    assert_eq!(m.panel(), Panel::Input);
+    for (button, tabs) in [
+        (
+            CabinetInput::RightUpper,
+            [
+                Panel::Display,
+                Panel::Input,
+                Panel::Game,
+                Panel::Pacing,
+                Panel::Graphics,
+                Panel::Cabinet,
+                Panel::Tables,
+            ],
+        ),
+        (
+            CabinetInput::LeftUpper,
+            [
+                Panel::Cabinet,
+                Panel::Graphics,
+                Panel::Pacing,
+                Panel::Game,
+                Panel::Input,
+                Panel::Display,
+                Panel::Tables,
+            ],
+        ),
+    ] {
+        for tab in tabs {
+            for pressed in [true, false] {
+                assert_eq!(m.route_cabinet(button, pressed), InputRoute::Menu);
+                assert_eq!(m.panel(), tab);
+                assert_eq!(m.focus(), 0);
+                assert_eq!(m.focused_setting(), None);
+            }
+        }
+    }
+    for tab in [Panel::Display, Panel::Input] {
+        m.route_cabinet(CabinetInput::RightUpper, true);
+        assert_eq!(m.panel(), tab);
+    }
     // Rows.
     m.route_cabinet(CabinetInput::RightFlipper, true);
     assert_eq!(m.focus(), 1);
@@ -285,8 +307,7 @@ fn flipper_buttons_walk_the_panels_and_action_backs_out() {
 
 #[test]
 fn panels_cycle_and_show_panel_jumps() {
-    // KP-223 (#520): the Game tab follows Input; KP-237 (#534): the
-    // Graphics tab follows Game.
+    assert_eq!(Panel::COUNT, 7);
     assert_eq!(
         Panel::ALL,
         [
@@ -294,7 +315,9 @@ fn panels_cycle_and_show_panel_jumps() {
             Panel::Display,
             Panel::Input,
             Panel::Game,
-            Panel::Graphics
+            Panel::Pacing,
+            Panel::Graphics,
+            Panel::Cabinet,
         ]
     );
     for p in Panel::ALL {
@@ -303,8 +326,18 @@ fn panels_cycle_and_show_panel_jumps() {
     }
     assert_eq!(Panel::Tables.next(), Panel::Display);
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Graphics);
-    assert_eq!(Panel::Graphics.next(), Panel::Tables);
+    assert_eq!(Panel::Display.next(), Panel::Input);
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.prev(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.prev(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.prev(), Panel::Game);
+    assert_eq!(Panel::Game.prev(), Panel::Input);
+    assert_eq!(Panel::Input.prev(), Panel::Display);
+    assert_eq!(Panel::Display.prev(), Panel::Tables);
     let mut m = opened();
     for p in [Panel::Input, Panel::Display, Panel::Tables, Panel::Display] {
         m.apply(MenuInput::ShowPanel(p));

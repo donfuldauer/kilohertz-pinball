@@ -1,0 +1,12 @@
+# #539 KP-242 spec windowed run B: the same displays with the playfield
+# turned a quarter turn, the backglass upside down and the score mirrored.
+display_mode = "multi"
+playfield_display = 0
+backglass_display = 1
+score_display_monitor = 2
+
+[cabinet]
+layout = "custom"
+playfield_rotation = 90
+backglass_rotation = 180
+score_mirror = true

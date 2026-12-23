@@ -10,12 +10,14 @@
 //! * Seeded random switch traffic gives byte-identical queues and identical
 //!   PCG draws (the `on_init` mode-selector draw) for several seeds, and
 //!   starts every one of the five modes.
+//! * The outlane ball save is decided when the ball is lost, under both
+//!   backends.
 
 mod feature_lab_support;
 mod wasm_ports_support;
 
-use feature_lab_support::{MODES, bundle};
-use pin_sim::{SimConfig, Simulation};
+use feature_lab_support::{MODES, bundle, healthy, mm, persist, press, select_mode, start_game};
+use pin_sim::{BallHandle, SimConfig, Simulation};
 use std::path::PathBuf;
 use wasm_ports_support::{
     Lockstep, RandomEdges, TempDir, key, on_big_stack, played_game_parity, wasm_bundle,
@@ -83,5 +85,62 @@ fn random_switch_traffic_gives_identical_queues_and_draws() {
             }
         }
         println!("mode_sel drawn per seed: {sels:?}");
+    });
+}
+
+/// Puts ball `h` at rest at (x, y) mm on the main deck.
+fn place(s: &mut Simulation, h: BallHandle, [x, y]: [f32; 2]) {
+    let mut b = s.ball(h).expect("ball to place");
+    b.position_m = mm(x, y);
+    b.velocity_m_s = [0.0; 3];
+    b.angular_velocity_rad_s = [0.0; 3];
+    b.layer = 0;
+    assert!(s.set_ball_state(h, &b));
+}
+
+/// With the Glo-Ball in play as well, an outlane loss within five seconds
+/// of the launch saves the ball however late and wherever the other ball
+/// drains; centre drains and a late outlane loss do not.
+#[test]
+fn an_outlane_loss_is_saved_by_when_it_happens_not_by_the_last_drain() {
+    const OUTLANE: [f32; 2] = [19.0, 317.0];
+    const CENTRE: [f32; 2] = [257.0, 22.0];
+    // (first drain, ticks until the second, second drain, ball afterwards);
+    // the first drain comes about 1.5 s after the launch.
+    let cases = [
+        (OUTLANE, 4000, CENTRE, 1),
+        (OUTLANE, 500, CENTRE, 1),
+        (CENTRE, 500, OUTLANE, 1),
+        (CENTRE, 4000, OUTLANE, 2),
+        (CENTRE, 500, CENTRE, 2),
+    ];
+    let (lua, wasm_dir) = bundles();
+    on_big_stack(move || {
+        for (kind, dir) in [("lua", lua.as_path()), ("wasm", wasm_dir.path())] {
+            for (n, (first, wait, second, ball)) in cases.into_iter().enumerate() {
+                let mut s = Simulation::load(dir, SimConfig::default()).expect("load");
+                start_game(&mut s);
+                select_mode(&mut s, 4);
+                let steel = s.ball_handles()[0];
+                press(&mut s, "launch", 10);
+                s.advance(1500);
+                press(&mut s, "bumper_2_ring", 3);
+                s.advance(1);
+                press(&mut s, "bumper_3_ring", 3);
+                s.advance(5);
+                assert_eq!(s.balls_in_play(), 2, "{kind} case {n}: Glo-Ball served");
+                place(&mut s, steel, first);
+                s.advance(3);
+                assert!(s.ball(steel).is_none(), "{kind} case {n}: first drain");
+                s.advance(wait);
+                assert_eq!(persist(&s, "ball"), 1, "{kind} case {n}: still in play");
+                let glo = s.ball_handles()[0];
+                place(&mut s, glo, second);
+                s.advance(10);
+                assert!(s.ball(glo).is_none(), "{kind} case {n}: second drain");
+                assert_eq!(persist(&s, "ball"), ball, "{kind} case {n}");
+                healthy(&s);
+            }
+        }
     });
 }

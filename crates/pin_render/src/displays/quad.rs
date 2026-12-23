@@ -4,7 +4,7 @@
 
 use super::RgbaImage;
 use crate::gpu::{GpuContext, GpuError};
-use crate::topology::Rect;
+use crate::topology::{Rect, RoleTransform, Rotation};
 use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, FONT_8X16, LAST_CHAR};
 use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
@@ -1187,6 +1187,246 @@ impl QuadRenderer {
             start = end;
         }
     }
+}
+
+/// WGSL of [`TransformBlit`]: a full-screen triangle; each target pixel
+/// loads the source pixel [`RoleTransform::source_pixel`] names (integer
+/// coordinates, no filtering, so a rotation or mirror moves pixels
+/// exactly).
+const TRANSFORM_BLIT_WGSL: &str = r#"
+struct Params {
+    rotation: u32,
+    mirror: u32,
+    width: u32,
+    height: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var source: texture_2d<f32>;
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((vi << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(vi & 2u) * 2.0 - 1.0;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let w = max(params.width, 1u);
+    let h = max(params.height, 1u);
+    var x = min(u32(pos.x), w - 1u);
+    let y = min(u32(pos.y), h - 1u);
+    if (params.mirror != 0u) {
+        x = w - 1u - x;
+    }
+    var s = vec2<u32>(x, y);
+    switch params.rotation {
+        case 1u: { s = vec2<u32>(y, w - 1u - x); }
+        case 2u: { s = vec2<u32>(w - 1u - x, h - 1u - y); }
+        case 3u: { s = vec2<u32>(h - 1u - y, x); }
+        default: {}
+    }
+    return textureLoad(source, vec2<i32>(s), 0);
+}
+"#;
+
+/// The role-transform seam of a dedicated backglass or score window (#539
+/// KP-242), and of a mirrored Cabinet playfield: the role is drawn into a
+/// layout texture of [`RoleTransform::layout_size`] (width and height
+/// swapped for 90° and 270°), then this blit copies it onto the window
+/// rotated and mirrored ([`RoleTransform::source_pixel`] per pixel). The
+/// identity transform never needs it (the role draws straight into the
+/// window, unchanged). Encoding allocates nothing: the uniform is written
+/// only when the transform or the target size changes, and the bind group
+/// only when the source changes ([`set_source`](Self::set_source)).
+pub struct TransformBlit {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    params: wgpu::Buffer,
+    group: Option<wgpu::BindGroup>,
+    written: Option<[u32; 4]>,
+}
+
+impl TransformBlit {
+    /// A blit drawing into targets of `format`.
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> TransformBlit {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("role transform blit"),
+            source: wgpu::ShaderSource::Wgsl(TRANSFORM_BLIT_WGSL.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("role transform blit"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(16),
+                    },
+                    count: None,
+                },
+                texture_entry(1, false),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("role transform blit"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("role transform blit"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("role transform blit params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        TransformBlit {
+            pipeline,
+            layout,
+            params,
+            group: None,
+            written: None,
+        }
+    }
+
+    /// Reads from `source` (a view of the layout texture, sampled with
+    /// `textureLoad`; a float format) from now on.
+    pub fn set_source(&mut self, device: &wgpu::Device, source: &wgpu::TextureView) {
+        self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("role transform blit"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+            ],
+        }));
+    }
+
+    /// Whether a source is set.
+    pub fn has_source(&self) -> bool {
+        self.group.is_some()
+    }
+
+    /// Records the blit of the source onto `target` (`size` pixels, the
+    /// window), every target pixel overwritten. Nothing is recorded
+    /// without a source or for a zero size.
+    pub fn encode(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        transform: RoleTransform,
+    ) {
+        let Some(group) = &self.group else {
+            return;
+        };
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
+        let rotation = match transform.rotation {
+            Rotation::Deg0 => 0,
+            Rotation::Deg90 => 1,
+            Rotation::Deg180 => 2,
+            Rotation::Deg270 => 3,
+        };
+        let params = [rotation, u32::from(transform.mirror), size.0, size.1];
+        if self.written != Some(params) {
+            queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&params));
+            self.written = Some(params);
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("role transform blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// `source` (the content laid out at [`RoleTransform::layout_size`] of
+/// `window`) turned onto a `window`-sized image by [`TransformBlit`]: the
+/// seam's GPU path end to end, for tests and tools (#539 KP-242).
+///
+/// # Errors
+/// An invalid source image or a zero / oversized window.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_transformed_to_image(
+    ctx: &GpuContext,
+    source: &RgbaImage,
+    window: (u32, u32),
+    transform: RoleTransform,
+) -> Result<RgbaImage, GpuError> {
+    if !source.is_valid() {
+        return Err(GpuError::InvalidArgument("invalid source image".to_owned()));
+    }
+    let device = ctx.device();
+    let tex = upload_rgba8(
+        device,
+        ctx.queue(),
+        "role transform source",
+        source.width,
+        source.height,
+        &source.pixels,
+    );
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut blit = TransformBlit::new(device, wgpu::TextureFormat::Rgba8Unorm);
+    blit.set_source(device, &view);
+    let queue = ctx.queue().clone();
+    render_offscreen(ctx, window.0, window.1, |encoder, target| {
+        blit.encode(&queue, encoder, target, window, transform);
+    })
+}
+
+/// WGSL source of [`TransformBlit`] (for naga validation in tests).
+pub(super) fn transform_blit_shader_source() -> &'static str {
+    TRANSFORM_BLIT_WGSL
 }
 
 /// WGSL sources of the display shaders (for naga validation in tests).

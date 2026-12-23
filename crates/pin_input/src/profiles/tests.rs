@@ -183,6 +183,7 @@ fn generic_keyboard_equals_1_3_keymap() {
     }
 }
 
+/// KP-262. The default keymap uses D-pad down for Tilt and reserves Back for Pause.
 #[test]
 fn generic_gamepad_equals_1_3_map() {
     let m = ProfileMapper::new(builtin_profile("generic_gamepad").unwrap());
@@ -194,7 +195,7 @@ fn generic_gamepad_equals_1_3_map() {
         (GamepadButton::South, CabinetInput::Launch),
         (GamepadButton::East, CabinetInput::Action),
         (GamepadButton::Start, CabinetInput::Start),
-        (GamepadButton::Back, CabinetInput::Tilt),
+        (GamepadButton::DpadDown, CabinetInput::Tilt),
     ];
     for b in GamepadButton::ALL {
         let want = cases
@@ -566,6 +567,10 @@ fn semantic_errors_name_the_key() {
         (
             "[buttons]\nstart = \"axis:left_y\"\n[[axes]]\nraw = \"left_y\"\naxis = \"plunger\"",
             "buttons.start: raw axis axis:left_y is also bound",
+        ),
+        (
+            "[nudge]\nright = [\"key:1\", \"axis:left_y\"]\n[[axes]]\nraw = \"left_y\"\naxis = \"nudge_x\"",
+            "nudge.right: raw axis axis:left_y is also bound",
         ),
         ("when = 1979-05-27", "when: unknown key"),
     ];

@@ -499,6 +499,117 @@ fn build_copies_only_regular_display_files() {
     }
 }
 
+/// A copy of the Feature Lab sources whose table has another name than the
+/// bundle already built from them into the returned output folder.
+fn renamed_after_build(tag: &str) -> (PathBuf, PathBuf) {
+    let (src, out) = (
+        scratch(&format!("{tag}_src")),
+        scratch(&format!("{tag}_out")),
+    );
+    copy_tree(&feature_lab_src(), &src);
+    build_from(&src, &out).unwrap();
+    let text = std::fs::read_to_string(src.join("table.toml")).unwrap();
+    let new = text.replacen("name = \"Feature Lab\"", "name = \"Changed Lab\"", 1);
+    assert_ne!(new, text, "fixture edit applied");
+    std::fs::write(src.join("table.toml"), new).unwrap();
+    (src, out)
+}
+
+/// A build that fails on a copied source, or on a kit file it cannot write,
+/// leaves the previous bundle exactly as it was; the next good build works.
+#[test]
+fn failed_build_keeps_the_previous_bundle() {
+    let (src, out) = renamed_after_build("keep");
+    let before = files(&out);
+    std::fs::remove_file(src.join("glass.toml")).unwrap();
+    let e = build_from(&src, &out).unwrap_err();
+    assert!(e.contains("glass.toml"), "{e}");
+    assert!(files(&out) == before, "missing source changed the bundle");
+    std::fs::copy(feature_lab_src().join("glass.toml"), src.join("glass.toml")).unwrap();
+
+    // A folder where a kit file belongs.
+    let art = out.join("art/playfield.png");
+    std::fs::remove_file(&art).unwrap();
+    std::fs::create_dir(&art).unwrap();
+    let before = files(&out);
+    let e = build_from(&src, &out).unwrap_err();
+    assert!(e.contains("art/playfield.png"), "{e}");
+    assert!(files(&out) == before, "failed kit changed the bundle");
+    std::fs::remove_dir(&art).unwrap();
+
+    build_from(&src, &out).unwrap();
+    let fresh = scratch("keep_fresh");
+    build_from(&src, &fresh).unwrap();
+    assert_eq!(files(&out), files(&fresh), "rebuild equals a fresh build");
+}
+
+/// A cabinet or scene deleted from the sources is refused in the output by
+/// name, before anything is written, and never deleted.
+#[test]
+fn rebuild_refuses_files_the_source_no_longer_has() {
+    let (src, out) = renamed_after_build("stale");
+    let before = files(&out);
+    for f in ["cabinet.toml", "display/scene_match.toml"] {
+        std::fs::remove_file(src.join(f)).unwrap();
+        let e = build_from(&src, &out).unwrap_err();
+        assert!(e.contains(f) && e.contains("clean output"), "{e}");
+        assert!(files(&out) == before, "{f}: the bundle changed");
+        std::fs::copy(feature_lab_src().join(f), src.join(f)).unwrap();
+    }
+    for f in ["cabinet.toml", "display/scene_match.toml"] {
+        std::fs::remove_file(src.join(f)).unwrap();
+        std::fs::remove_file(out.join(f)).unwrap();
+    }
+    build_from(&src, &out).unwrap();
+}
+
+/// The loader's manifest limit holds for the table.toml with the backbox
+/// entries, not only for the playfield's part of it.
+#[test]
+fn merged_manifest_over_the_loader_limit_is_refused() {
+    use pin_assets::validate::MAX_MANIFEST_BYTES;
+    let dir = scratch("limit");
+    let src = feature_lab_src();
+    // Without comments, so that the padded base itself stays under the limit.
+    let text =
+        TableManifest::from_toml_str(&std::fs::read_to_string(src.join("table.toml")).unwrap())
+            .unwrap()
+            .to_toml_string()
+            .unwrap();
+    let table = dir.join("table.toml");
+    let build = |pad: usize, out: &Path| {
+        let name = format!("name = \"{}\"", "n".repeat(pad));
+        let padded = text.replacen("name = \"Feature Lab\"", &name, 1);
+        assert!(padded.contains(&name) && padded.len() < MAX_MANIFEST_BYTES);
+        std::fs::write(&table, padded).unwrap();
+        run([
+            src.join("layout.toml").as_os_str(),
+            "--table".as_ref(),
+            table.as_os_str(),
+            "--out".as_ref(),
+            out.as_os_str(),
+            "--backbox".as_ref(),
+            src.join("backbox_layout.toml").as_os_str(),
+        ])
+    };
+    let len = |out: &Path| std::fs::metadata(out.join("table.toml")).unwrap().len() as usize;
+    let small = dir.join("small");
+    let o = build(1000, &small);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let to_limit = 1000 + MAX_MANIFEST_BYTES - len(&small);
+    let full = dir.join("full");
+    let o = build(to_limit, &full);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(len(&full), MAX_MANIFEST_BYTES);
+    let over = dir.join("over");
+    let err = assert_exit(&build(to_limit + 1, &over), 1, "one byte over");
+    assert!(
+        err.contains("4194305 bytes") && err.contains("the loader reads"),
+        "{err}"
+    );
+    assert!(!over.join("table.toml").exists());
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {

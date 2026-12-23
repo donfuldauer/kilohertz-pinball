@@ -1979,9 +1979,24 @@ pub enum ScreenRotation {
     Deg270,
 }
 
+impl From<pin_render::topology::Rotation> for ScreenRotation {
+    /// The same clockwise angle (#539 KP-242: a role rotation of the
+    /// playfield is the Cabinet camera's screen rotation).
+    fn from(r: pin_render::topology::Rotation) -> ScreenRotation {
+        use pin_render::topology::Rotation as R;
+        match r {
+            R::Deg0 => ScreenRotation::Deg0,
+            R::Deg90 => ScreenRotation::Deg90,
+            R::Deg180 => ScreenRotation::Deg180,
+            R::Deg270 => ScreenRotation::Deg270,
+        }
+    }
+}
+
 impl ScreenRotation {
-    /// Screen right and up as table-plane directions.
-    fn axes(self) -> ([f64; 2], [f64; 2]) {
+    /// Screen right and up as table-plane directions `(right, up)` (unit
+    /// vectors in the table's x/y plane).
+    pub fn axes(self) -> ([f64; 2], [f64; 2]) {
         match self {
             ScreenRotation::Deg0 => ([1.0, 0.0], [0.0, 1.0]),
             ScreenRotation::Deg90 => ([0.0, 1.0], [-1.0, 0.0]),
@@ -2043,12 +2058,108 @@ impl Default for CabinetCameraParams {
     }
 }
 
+/// The physical size of the flat playfield panel of a cabinet (#539
+/// KP-242): its active area in metres, `width_m` along the screen's x
+/// (as the OS presents the screen) and `height_m` along its y. With a
+/// panel the Cabinet camera shows the playfield at true 1:1 scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CabinetPanel {
+    /// Active-area width (m).
+    pub width_m: f32,
+    /// Active-area height (m).
+    pub height_m: f32,
+}
+
+impl CabinetPanel {
+    /// Smallest accepted side (m).
+    pub const MIN_SIDE_M: f32 = 0.05;
+    /// Largest accepted side (m).
+    pub const MAX_SIDE_M: f32 = 5.0;
+
+    /// The panel when both sides are finite and within
+    /// [`Self::MIN_SIDE_M`]`..=`[`Self::MAX_SIDE_M`]; `None` otherwise.
+    pub fn sanitized(self) -> Option<CabinetPanel> {
+        let ok = |v: f32| v.is_finite() && (Self::MIN_SIDE_M..=Self::MAX_SIDE_M).contains(&v);
+        (ok(self.width_m) && ok(self.height_m)).then_some(self)
+    }
+
+    /// The panel of a `[width, height]` size in mm ([`sanitized`](Self::sanitized)).
+    pub fn from_mm(mm: [f32; 2]) -> Option<CabinetPanel> {
+        CabinetPanel {
+            width_m: mm[0] / 1000.0,
+            height_m: mm[1] / 1000.0,
+        }
+        .sanitized()
+    }
+}
+
+/// The playfield extent cut off at true scale (#539 KP-242): for a plan of
+/// `plan_m = [width, length]` (table x and y, m) shown by the Cabinet
+/// camera with `rotation` on a panel of `panel` at pixel `aspect` (width /
+/// height), the metres of the plan beyond the visible window along the
+/// screen's `[x, y]` (0 when it fits; the cut is split evenly between the
+/// two edges). The visible window is `aspect · height_m` by `height_m`.
+pub fn true_scale_crop_m(
+    plan_m: [f32; 2],
+    rotation: ScreenRotation,
+    panel: CabinetPanel,
+    aspect: f32,
+) -> [f32; 2] {
+    let aspect = sanitize_aspect(aspect);
+    let (right, _) = rotation.axes();
+    // The plan's extent along the screen axes.
+    let (along_x, along_y) = if right[0] != 0.0 {
+        (plan_m[0], plan_m[1])
+    } else {
+        (plan_m[1], plan_m[0])
+    };
+    let window = [aspect * panel.height_m, panel.height_m];
+    let cut = |plan: f32, win: f32| {
+        let d = plan - win;
+        if d.is_finite() && d > 0.0 { d } else { 0.0 }
+    };
+    [cut(along_x, window[0]), cut(along_y, window[1])]
+}
+
+/// Flips `camera`'s picture horizontally: NDC x negated (the first row of
+/// the projection), depth and y unchanged. Applying it twice restores the
+/// camera exactly. A mirrored projection reverses the on-screen triangle
+/// winding, so the app draws a mirrored Cabinet view by rendering the
+/// unmirrored camera and flipping the finished image (the present path's
+/// role-transform blit), never with a mirrored projection.
+pub fn mirror_camera_x(camera: &mut PbrCamera) {
+    for col in &mut camera.proj {
+        col[0] = -col[0];
+    }
+}
+
+/// Whether `camera`'s projection is mirrored (its x and y axes form a
+/// left-handed pair on screen: `proj[0][0] · proj[1][1] < 0`).
+pub fn camera_is_mirrored(camera: &PbrCamera) -> bool {
+    camera.proj[0][0] * camera.proj[1][1] < 0.0
+}
+
+/// The Cabinet pose without a panel ([`cabinet_pose_with`]).
+#[cfg(test)]
+fn cabinet_pose(frame: &MachineFrame, p: CabinetCameraParams, aspect: f32) -> Pose {
+    cabinet_pose_with(frame, p, None, aspect)
+}
+
 /// The Cabinet pose: the eye at `eye_table_m` looking along
 /// the playfield normal, image plane = the playfield plane, an off-axis
-/// frustum whose window on the plane is the plan rectangle (rotated by
-/// `rotation`) scaled uniformly to fit `aspect` with the margin and
-/// centred.
-fn cabinet_pose(frame: &MachineFrame, p: CabinetCameraParams, aspect: f32) -> Pose {
+/// frustum. Without a `panel`, its window on the plane is the plan
+/// rectangle (rotated by `rotation`) scaled uniformly to fit `aspect` with
+/// the margin and centred. With a `panel` (#539 KP-242, true scale) the
+/// window is `aspect · height_m` by `height_m` metres centred on the plan
+/// centre: plane distances equal on-screen distances, a larger plan is
+/// cropped symmetrically, and the eye changes only the parallax of
+/// geometry above the plane.
+fn cabinet_pose_with(
+    frame: &MachineFrame,
+    p: CabinetCameraParams,
+    panel: Option<CabinetPanel>,
+    aspect: f32,
+) -> Pose {
     let p = p.sanitized();
     let e = v64(p.eye_table_m);
     let (lo, hi, _) = frame.plan64();
@@ -2071,7 +2182,10 @@ fn cabinet_pose(frame: &MachineFrame, p: CabinetCameraParams, aspect: f32) -> Po
     }
     let aspect = f64::from(aspect);
     let keep = 1.0 - f64::from(CameraRig::MARGIN);
-    let hh = (0.5 * (uu[1] - uu[0])).max(0.5 * (rr[1] - rr[0]) / aspect) / keep;
+    let hh = match panel.and_then(CabinetPanel::sanitized) {
+        Some(panel) => 0.5 * f64::from(panel.height_m),
+        None => (0.5 * (uu[1] - uu[0])).max(0.5 * (rr[1] - rr[0]) / aspect) / keep,
+    };
     let hw = aspect * hh;
     let (cr, cu) = (0.5 * (rr[0] + rr[1]), 0.5 * (uu[0] + uu[1]));
     let d = e[2];
@@ -2299,6 +2413,10 @@ pub struct CameraRig {
     preset: CameraPreset,
     custom: CustomCameraParams,
     cabinet: CabinetCameraParams,
+    /// The playfield panel of the Cabinet preset (#539; `None`: fit).
+    cabinet_panel: Option<CabinetPanel>,
+    /// Mirror the Cabinet preset's picture (#539).
+    cabinet_mirror: bool,
     last_tick: Option<u64>,
     follow: Follow,
     /// Next target if the current lowest ball drains during multiball.
@@ -2333,6 +2451,8 @@ impl CameraRig {
             preset,
             custom: CustomCameraParams::default(),
             cabinet: CabinetCameraParams::default(),
+            cabinet_panel: None,
+            cabinet_mirror: false,
             last_tick: None,
             follow: Follow {
                 pos: rest,
@@ -2415,6 +2535,65 @@ impl CameraRig {
         self.cabinet
     }
 
+    /// Sets the playfield panel of the Cabinet preset (#539 KP-242): with a
+    /// panel ([`CabinetPanel::sanitized`]; an unusable one counts as
+    /// `None`) the Cabinet camera shows the playfield at true scale, with
+    /// `None` it fits the playfield to the frame (the behaviour before
+    /// #539). Takes effect at once when Cabinet is the preset.
+    pub fn set_cabinet_panel(&mut self, panel: Option<CabinetPanel>) {
+        self.cabinet_panel = panel.and_then(CabinetPanel::sanitized);
+    }
+
+    /// The Cabinet preset's playfield panel.
+    pub fn cabinet_panel(&self) -> Option<CabinetPanel> {
+        self.cabinet_panel
+    }
+
+    /// Mirrors the Cabinet preset's picture horizontally on the screen,
+    /// after its rotation (#539 KP-242): [`camera`](Self::camera) negates
+    /// NDC x while Cabinet is the preset. Takes effect at once.
+    pub fn set_cabinet_mirror(&mut self, mirror: bool) {
+        self.cabinet_mirror = mirror;
+    }
+
+    /// Whether the Cabinet preset's picture is mirrored.
+    pub fn cabinet_mirror(&self) -> bool {
+        self.cabinet_mirror
+    }
+
+    /// The panel of a `[width, height]` size in mm
+    /// ([`CabinetPanel::from_mm`]; `None` when unusable), for
+    /// [`set_cabinet_panel`](Self::set_cabinet_panel).
+    pub fn panel_from_mm(mm: [f32; 2]) -> Option<CabinetPanel> {
+        CabinetPanel::from_mm(mm)
+    }
+
+    /// The playfield cut off at true scale ([`true_scale_crop_m`]).
+    pub fn true_scale_crop_m(
+        plan_m: [f32; 2],
+        rotation: ScreenRotation,
+        panel: CabinetPanel,
+        aspect: f32,
+    ) -> [f32; 2] {
+        true_scale_crop_m(plan_m, rotation, panel, aspect)
+    }
+
+    /// Flips `camera` horizontally ([`mirror_camera_x`]).
+    pub fn mirror_camera_x(camera: &mut PbrCamera) {
+        mirror_camera_x(camera);
+    }
+
+    /// Whether `camera`'s projection is mirrored ([`camera_is_mirrored`]).
+    pub fn camera_is_mirrored(camera: &PbrCamera) -> bool {
+        camera_is_mirrored(camera)
+    }
+
+    /// Whether the current camera is mirrored: Cabinet is the preset and
+    /// its mirror is on.
+    pub fn mirrored(&self) -> bool {
+        self.preset == CameraPreset::Cabinet && self.cabinet_mirror
+    }
+
     /// Advances the rig to snapshot `tick` with the snapshot's `balls`
     /// (table frame). One call per snapshot; `dt = tick − last tick` ms
     /// (the first call, or a tick that goes backwards, only latches the
@@ -2483,10 +2662,17 @@ impl CameraRig {
 
     /// The current camera (room frame): the preset's camera, or the blend
     /// toward it during a transition.
+    /// While Cabinet is the preset with its mirror on
+    /// ([`set_cabinet_mirror`](Self::set_cabinet_mirror)), NDC x is
+    /// negated ([`mirror_camera_x`]).
     pub fn camera(&self) -> PbrCamera {
         let pose = self.current_pose();
         let ball = self.follow.ball.map(|b| self.frame.room(b));
-        pose_camera(&self.frame, &pose, self.aspect, ball)
+        let mut cam = pose_camera(&self.frame, &pose, self.aspect, ball);
+        if self.mirrored() {
+            mirror_camera_x(&mut cam);
+        }
+        cam
     }
 
     /// Whether a preset transition is in progress.
@@ -2547,12 +2733,12 @@ impl CameraRig {
     /// The destination pose of the current preset.
     fn dest_pose(&self) -> Pose {
         let eye = self.preset.is_following().then_some(self.follow_eye);
-        preset_pose(
+        preset_pose_with(
             &self.frame,
             self.preset,
             self.aspect,
             self.custom,
-            self.cabinet,
+            (self.cabinet, self.cabinet_panel),
             &self.follow.at(),
             eye,
         )
@@ -2858,9 +3044,22 @@ fn preset_pose(
     at: &FollowAt,
     eye: Option<V3>,
 ) -> Pose {
+    preset_pose_with(frame, preset, aspect, custom, (cabinet, None), at, eye)
+}
+
+/// [`preset_pose`] with the Cabinet preset's playfield panel (#539).
+fn preset_pose_with(
+    frame: &MachineFrame,
+    preset: CameraPreset,
+    aspect: f32,
+    custom: CustomCameraParams,
+    (cabinet, panel): (CabinetCameraParams, Option<CabinetPanel>),
+    at: &FollowAt,
+    eye: Option<V3>,
+) -> Pose {
     match preset {
         CameraPreset::Custom => custom_pose(frame, custom),
-        CameraPreset::Cabinet => cabinet_pose(frame, cabinet, aspect),
+        CameraPreset::Cabinet => cabinet_pose_with(frame, cabinet, panel, aspect),
         p => match p.def() {
             Some(def) => desktop_pose(frame, def, aspect, at, eye),
             None => custom_pose(frame, custom),
@@ -4162,6 +4361,374 @@ mod rim_tests {
                 let n = ndc_of(&b, lens.tan_half, aspect, up, centre).unwrap();
                 prop_assert!(n[1] >= -RIM_FOLLOW_MAX_LOWER_NDC - 1e-9, "{n:?}");
             }
+        }
+    }
+}
+
+/// #539 KP-242: the true-scale Cabinet camera (CONTRACTS C), its mirror and
+/// the crop helper.
+#[cfg(test)]
+mod cabinet_scale_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn frame(plan: ([f32; 2], [f32; 2])) -> MachineFrame {
+        MachineFrame::from_table(plan, 6.5, &CabinetGeometry::default_preset().unwrap())
+    }
+
+    /// NDC of a table-frame point through `cam`.
+    fn ndc(f: &MachineFrame, cam: &PbrCamera, p: V3) -> [f64; 3] {
+        let q = f.room(p);
+        let m = cam.view_proj();
+        let c: [f64; 4] = core::array::from_fn(|r| {
+            f64::from(m[0][r]) * q[0]
+                + f64::from(m[1][r]) * q[1]
+                + f64::from(m[2][r]) * q[2]
+                + f64::from(m[3][r])
+        });
+        [c[0] / c[3], c[1] / c[3], c[2] / c[3]]
+    }
+
+    const PANEL_43: CabinetPanel = CabinetPanel {
+        width_m: 0.9519,
+        height_m: 0.5354,
+    };
+    const EYES: [[f32; 3]; 4] = [
+        [0.26, -0.25, 0.65],
+        [0.0, 0.5, 0.3],
+        [0.5, 1.2, 1.5],
+        [-0.3, -1.0, 0.1],
+    ];
+    const ROTATIONS: [ScreenRotation; 4] = [
+        ScreenRotation::Deg0,
+        ScreenRotation::Deg90,
+        ScreenRotation::Deg180,
+        ScreenRotation::Deg270,
+    ];
+
+    fn rig(f: MachineFrame, aspect: f32, eye: [f32; 3], r: ScreenRotation) -> CameraRig {
+        let mut rig = CameraRig::new(f, CameraPreset::Cabinet, aspect);
+        rig.set_cabinet(CabinetCameraParams {
+            eye_table_m: eye,
+            rotation: r,
+        });
+        rig.set_cabinet_panel(Some(PANEL_43));
+        rig
+    }
+
+    /// Requirement 5 / acceptance 1 (CONTRACTS C): on a 3840 x 2160 panel of
+    /// 0.9519 x 0.5354 m, for all four rotations, four eye points and both
+    /// mirror settings: the plan centre projects to NDC (0, 0) within 1e-4,
+    /// a plane point's NDC is `(2·dx/(aspect·H), 2·dy/H)` along the screen
+    /// axes (mirror: x negated), and two plane points 0.500 m apart along
+    /// the screen's right axis are 2017.0 px apart within 1 %.
+    #[test]
+    fn impl_cabinet_true_scale_4k_panel() {
+        let (pw, ph) = (3840.0f64, 2160.0f64);
+        let aspect = (pw / ph) as f32;
+        let f = frame(DEFAULT_PLAN);
+        let (lo, hi, _) = f.plan64();
+        let c = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.0];
+        let h = f64::from(PANEL_43.height_m);
+        for r in ROTATIONS {
+            for eye in EYES {
+                for mirror in [false, true] {
+                    let mut rig = rig(f, aspect, eye, r);
+                    rig.set_cabinet_mirror(mirror);
+                    let cam = rig.camera();
+                    assert_eq!(CameraRig::camera_is_mirrored(&cam), mirror);
+                    let o = ndc(&f, &cam, c);
+                    assert!(
+                        o[0].abs() < 1e-4 && o[1].abs() < 1e-4,
+                        "{r:?} {eye:?}: {o:?}"
+                    );
+                    let (right, up) = r.axes();
+                    let sx = if mirror { -1.0 } else { 1.0 };
+                    for (a, b) in [(0.1, 0.0), (0.0, 0.2), (-0.15, 0.3), (0.2, -0.4)] {
+                        let p = [
+                            c[0] + a * right[0] + b * up[0],
+                            c[1] + a * right[1] + b * up[1],
+                            0.0,
+                        ];
+                        let n = ndc(&f, &cam, p);
+                        let want = [sx * 2.0 * a / (f64::from(aspect) * h), 2.0 * b / h];
+                        for k in 0..2 {
+                            // 1 %, with an f32-precision floor at 0.
+                            let tol = (0.01 * want[k].abs()).max(1e-4);
+                            assert!(
+                                (n[k] - want[k]).abs() <= tol,
+                                "{r:?} {eye:?} {mirror}: ({a}, {b}) axis {k}: {} vs {}",
+                                n[k],
+                                want[k]
+                            );
+                        }
+                    }
+                    // 0.500 m along the screen's right axis.
+                    let p0 = [c[0] - 0.25 * right[0], c[1] - 0.25 * right[1], 0.0];
+                    let p1 = [c[0] + 0.25 * right[0], c[1] + 0.25 * right[1], 0.0];
+                    let px = (ndc(&f, &cam, p1)[0] - ndc(&f, &cam, p0)[0]).abs() * 0.5 * pw;
+                    let want: f64 = 0.500 / (0.9519 / 3840.0);
+                    assert!((want - 2017.0).abs() < 0.1);
+                    assert!((px - want).abs() <= 0.01 * want, "{r:?} {eye:?}: {px} px");
+                }
+            }
+        }
+    }
+
+    /// KP-242 acceptance 1: measure both ends of a half-metre ruler on
+    /// each physical panel, along both axes and diagonals. The expected
+    /// screen directions are independent of the rig's rotation helper.
+    #[test]
+    fn impl_cabinet_4k_ruler_landscape_and_portrait() {
+        use std::f64::consts::FRAC_1_SQRT_2 as D;
+        let f = frame(DEFAULT_PLAN);
+        let (lo, hi, _) = f.plan64();
+        let cx = (lo[0] + hi[0]) * 0.5;
+        let cy = (lo[1] + hi[1]) * 0.5;
+        let portrait = CabinetPanel {
+            width_m: 0.5354,
+            height_m: 0.9519,
+        };
+        for (pw, ph, panel) in [(3840.0, 2160.0, PANEL_43), (2160.0, 3840.0, portrait)] {
+            let w = f64::from(panel.width_m);
+            let h = f64::from(panel.height_m);
+            for (rot, right, up) in [
+                (ScreenRotation::Deg0, [1.0, 0.0], [0.0, 1.0]),
+                (ScreenRotation::Deg90, [0.0, 1.0], [-1.0, 0.0]),
+                (ScreenRotation::Deg180, [-1.0, 0.0], [0.0, -1.0]),
+                (ScreenRotation::Deg270, [0.0, -1.0], [1.0, 0.0]),
+            ] {
+                for eye in EYES {
+                    for mirror in [false, true] {
+                        let mut rig = rig(f, (pw / ph) as f32, eye, rot);
+                        rig.set_cabinet_panel(Some(panel));
+                        rig.set_cabinet_mirror(mirror);
+                        let cam = rig.camera();
+                        let centre = ndc(&f, &cam, [cx, cy, 0.0]);
+                        assert!(centre[0].abs() < 1e-4 && centre[1].abs() < 1e-4);
+                        for (x, y) in [(1.0, 0.0), (0.0, 1.0), (D, D), (-D, D)] {
+                            let dx = x * right[0] + y * up[0];
+                            let dy = x * right[1] + y * up[1];
+                            let [a, b] = [-0.25, 0.25].map(|offset| {
+                                let p = [cx + offset * dx, cy + offset * dy, 0.0];
+                                let n = ndc(&f, &cam, p);
+                                let mx = n[0] * w * 0.5;
+                                let my = n[1] * h * 0.5;
+                                let want_x = if mirror { -x } else { x } * offset;
+                                assert!((mx - want_x).hypot(my - y * offset) <= 0.0025);
+                                [mx, my]
+                            });
+                            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                            assert!((length - 0.5).abs() <= 0.005, "{rot:?} {eye:?}: {length}");
+                            if y == 0.0 {
+                                assert!((b[1] - a[1]).abs() * ph / h < 2.0);
+                                let pixels = (b[0] - a[0]).abs() * pw / w;
+                                assert!((pixels - 2017.0).abs() <= 20.17);
+                            }
+                        }
+                        // A 5% error in entered dimensions must be detectable
+                        // against the real panel's known pixel pitch.
+                        rig.set_cabinet_panel(Some(CabinetPanel {
+                            width_m: panel.width_m * 1.05,
+                            height_m: panel.height_m * 1.05,
+                        }));
+                        let wrong = rig.camera();
+                        let [a, b] = [-0.25, 0.25].map(|s| {
+                            ndc(&f, &wrong, [cx + s * right[0], cy + s * right[1], 0.0])[0]
+                        });
+                        assert!(((b - a).abs() * 0.5 * w - 0.5).abs() > 0.005);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Requirement 5: the eye changes only the parallax of geometry above
+    /// the plane: a point on the plane projects identically from every eye,
+    /// a point 5 cm above it does not.
+    #[test]
+    fn impl_cabinet_eye_changes_only_parallax() {
+        let f = frame(DEFAULT_PLAN);
+        let p = [0.1, 0.3, 0.0];
+        let above = [0.1, 0.3, 0.05];
+        let cams: Vec<_> = EYES
+            .iter()
+            .map(|e| rig(f, 0.5625, *e, ScreenRotation::Deg0).camera())
+            .collect();
+        let on: Vec<_> = cams.iter().map(|c| ndc(&f, c, p)).collect();
+        let up: Vec<_> = cams.iter().map(|c| ndc(&f, c, above)).collect();
+        for k in 1..EYES.len() {
+            assert!((on[k][0] - on[0][0]).abs() < 1e-4 && (on[k][1] - on[0][1]).abs() < 1e-4);
+            assert!((up[k][0] - up[0][0]).abs() + (up[k][1] - up[0][1]).abs() > 1e-3);
+        }
+    }
+
+    /// Requirement 5: a plan larger than the panel is cropped symmetrically
+    /// (no scaling): the plan's extreme corners project beyond ±1 by equal
+    /// amounts; the crop helper agrees.
+    #[test]
+    fn impl_cabinet_crop_is_symmetric() {
+        let f = frame(DEFAULT_PLAN);
+        // A 0.3 x 0.4 m portrait panel at 3:4 pixels.
+        let panel = CabinetPanel {
+            width_m: 0.3,
+            height_m: 0.4,
+        };
+        let mut rig = CameraRig::new(f, CameraPreset::Cabinet, 0.75);
+        rig.set_cabinet_panel(Some(panel));
+        let cam = rig.camera();
+        let (lo, hi, _) = f.plan64();
+        let bottom = ndc(&f, &cam, [lo[0], lo[1], 0.0]);
+        let top = ndc(&f, &cam, [hi[0], hi[1], 0.0]);
+        assert!((bottom[0] + top[0]).abs() < 1e-3 && (bottom[1] + top[1]).abs() < 1e-3);
+        assert!(top[1] > 1.0 && top[0] > 1.0, "{top:?}");
+        // Plan 0.52 x 1.07 on a 0.3 x 0.4 window: 0.22 and 0.67 m cut.
+        let crop = true_scale_crop_m([0.52, 1.07], ScreenRotation::Deg0, panel, 0.75);
+        assert!(
+            (crop[0] - 0.22).abs() < 1e-4 && (crop[1] - 0.67).abs() < 1e-4,
+            "{crop:?}"
+        );
+        // Rotated 90°: the plan's length runs across the screen.
+        let crop = true_scale_crop_m([0.52, 1.07], ScreenRotation::Deg90, panel, 0.75);
+        assert!(
+            (crop[0] - 0.77).abs() < 1e-4 && (crop[1] - 0.12).abs() < 1e-4,
+            "{crop:?}"
+        );
+        let fits = CabinetPanel {
+            width_m: 2.0,
+            height_m: 2.0,
+        };
+        assert_eq!(
+            true_scale_crop_m([0.52, 1.07], ScreenRotation::Deg0, fits, 1.0),
+            [0.0, 0.0]
+        );
+        assert_eq!(
+            CameraRig::true_scale_crop_m([0.52, 1.07], ScreenRotation::Deg0, fits, 1.0),
+            [0.0, 0.0]
+        );
+    }
+
+    /// Requirement 5: without a panel the pose is today's fit-to-frame
+    /// pose; an unusable panel counts as none.
+    #[test]
+    fn impl_cabinet_no_panel_is_todays_pose() {
+        let f = frame(DEFAULT_PLAN);
+        for aspect in [0.5625f32, 1.0, 16.0 / 9.0] {
+            let today = CameraRig::static_camera(&f, CameraPreset::Cabinet, aspect);
+            let mut rig = CameraRig::new(f, CameraPreset::Cabinet, aspect);
+            assert_eq!(rig.camera(), today);
+            rig.set_cabinet_panel(Some(PANEL_43));
+            assert_ne!(rig.camera(), today);
+            rig.set_cabinet_panel(None);
+            assert_eq!(rig.camera(), today);
+            assert_eq!(rig.cabinet_panel(), None);
+            for bad in [
+                CabinetPanel {
+                    width_m: 0.0,
+                    height_m: 0.5,
+                },
+                CabinetPanel {
+                    width_m: f32::NAN,
+                    height_m: 0.5,
+                },
+                CabinetPanel {
+                    width_m: 0.5,
+                    height_m: 6.0,
+                },
+            ] {
+                rig.set_cabinet_panel(Some(bad));
+                assert_eq!(rig.cabinet_panel(), None, "{bad:?}");
+                assert_eq!(rig.camera(), today);
+            }
+            assert_eq!(
+                cabinet_pose(&f, CabinetCameraParams::default(), aspect),
+                cabinet_pose_with(&f, CabinetCameraParams::default(), None, aspect)
+            );
+        }
+    }
+
+    /// Requirement 5: mirroring negates NDC x only (y and depth unchanged,
+    /// so depth ordering is kept), only for the Cabinet preset, and twice
+    /// restores the camera exactly.
+    #[test]
+    fn impl_cabinet_mirror_flips_ndc_x_only() {
+        let f = frame(DEFAULT_PLAN);
+        let mut rig = CameraRig::new(f, CameraPreset::Cabinet, 0.5625);
+        let plain = rig.camera();
+        rig.set_cabinet_mirror(true);
+        assert!(rig.cabinet_mirror() && rig.mirrored());
+        let mirrored = rig.camera();
+        for p in [[0.1, 0.2, 0.0], [0.4, 0.9, 0.03], [0.26, 0.5, 0.1]] {
+            let a = ndc(&f, &plain, p);
+            let b = ndc(&f, &mirrored, p);
+            assert!((a[0] + b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+            assert!((a[2] - b[2]).abs() < 1e-6, "depth unchanged");
+        }
+        let mut back = mirrored;
+        CameraRig::mirror_camera_x(&mut back);
+        assert_eq!(back, plain);
+        assert!(!CameraRig::camera_is_mirrored(&back));
+        // Another preset ignores the mirror.
+        rig.set_preset(CameraPreset::Standard);
+        assert!(!rig.mirrored());
+        assert!(!CameraRig::camera_is_mirrored(&rig.camera()));
+    }
+
+    /// Requirement 5: the panel and screen-rotation helpers.
+    #[test]
+    fn impl_cabinet_panel_and_rotation_helpers() {
+        let p = CameraRig::panel_from_mm([951.9, 535.4]).unwrap();
+        assert!((p.width_m - 0.9519).abs() < 1e-6 && (p.height_m - 0.5354).abs() < 1e-6);
+        assert_eq!(CameraRig::panel_from_mm([0.0, 535.4]), None);
+        assert_eq!(CameraRig::panel_from_mm([40.0, 535.4]), None);
+        use pin_render::topology::Rotation as R;
+        assert_eq!(ScreenRotation::from(R::Deg0), ScreenRotation::Deg0);
+        assert_eq!(ScreenRotation::from(R::Deg90), ScreenRotation::Deg90);
+        assert_eq!(ScreenRotation::from(R::Deg180), ScreenRotation::Deg180);
+        assert_eq!(ScreenRotation::from(R::Deg270), ScreenRotation::Deg270);
+        for r in ROTATIONS {
+            let (x, y) = r.axes();
+            assert!((x[0] * y[0] + x[1] * y[1]).abs() < 1e-12);
+            // Right-handed on screen: right × up = +z.
+            assert!((x[0] * y[1] - x[1] * y[0] - 1.0).abs() < 1e-12);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// Requirement 5 (proptest): for any valid eye, rotation, panel
+        /// (both sides within 0.05..=5 m) and aspect, plane distances along the screen axes equal on-screen
+        /// distances (vertical pitch) within 1 %, and the crop is never
+        /// negative.
+        #[test]
+        fn impl_cabinet_true_scale_props(
+            ex in -2.0f32..2.0, ey in -2.0f32..2.0, ez in 0.1f32..3.0,
+            r in 0usize..4, hm in 0.2f32..1.6, aspect in 0.3f32..3.0, mirror in any::<bool>(),
+            a in -0.2f64..0.2, b in -0.2f64..0.2,
+        ) {
+            let f = frame(DEFAULT_PLAN);
+            let rot = ROTATIONS[r];
+            let mut rig = CameraRig::new(f, CameraPreset::Cabinet, aspect);
+            rig.set_cabinet(CabinetCameraParams { eye_table_m: [ex, ey, ez], rotation: rot });
+            rig.set_cabinet_panel(Some(CabinetPanel { width_m: hm * aspect, height_m: hm }));
+            rig.set_cabinet_mirror(mirror);
+            let cam = rig.camera();
+            let (lo, hi, _) = f.plan64();
+            let c = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.0];
+            let (right, up) = rot.axes();
+            let p = [c[0] + a * right[0] + b * up[0], c[1] + a * right[1] + b * up[1], 0.0];
+            let n = ndc(&f, &cam, p);
+            let h = f64::from(hm);
+            // On-screen metres = NDC · (window half size).
+            let sx = n[0] * 0.5 * f64::from(rig.aspect()) * h * if mirror { -1.0 } else { 1.0 };
+            let sy = n[1] * 0.5 * h;
+            prop_assert!((sx - a).abs() <= 0.01 * a.abs().max(0.01), "x {} vs {} ({:?})", sx, a, n);
+            prop_assert!((sy - b).abs() <= 0.01 * b.abs().max(0.01), "y {} vs {} ({:?})", sy, b, n);
+            let crop = true_scale_crop_m(
+                [0.52, 1.07], rot, CabinetPanel { width_m: hm * aspect, height_m: hm }, aspect,
+            );
+            prop_assert!(crop[0] >= 0.0 && crop[1] >= 0.0);
         }
     }
 }

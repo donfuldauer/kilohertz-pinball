@@ -2,8 +2,9 @@
 //!
 //! `FrameStateSnapshot` is `Copy` and fixed-capacity so it can travel through a
 //! [`TripleBuffer`](crate::TripleBuffer) without allocating. All quantities are SI
-//! (m, m/s, rad, rad/s). Quaternions are `[x, y, z, w]`.
+//! (m, m/s, rad, rad/s) except the integer session fields documented in [`SessionState`]. Quaternions are `[x, y, z, w]`.
 
+use crate::SessionState;
 use crate::ids::{FlipperId, ProfileId};
 
 /// Maximum balls on the table at once.
@@ -159,6 +160,8 @@ pub struct FrameStateSnapshot {
     pub lamps: [f32; MAX_LAMPS],
     /// General-illumination tint `[r, g, b, intensity]`, each `0..=1`.
     pub gi: [f32; 4],
+    /// Session view for displays. Defaults to idle and is excluded from replay hashes.
+    pub session: SessionState,
 }
 
 impl Default for FrameStateSnapshot {
@@ -173,6 +176,7 @@ impl Default for FrameStateSnapshot {
             dynamic_meshes: [MeshTransform::default(); MAX_DYNAMIC_MESHES],
             lamps: [0.0; MAX_LAMPS],
             gi: [1.0, 1.0, 1.0, 1.0],
+            session: SessionState::default(),
         }
     }
 }
@@ -301,6 +305,46 @@ mod tests {
         assert!(got.flippers()[0].coil_energised);
         assert!(!got.flippers()[1].coil_energised);
         assert_eq!(got.flippers(), copy.flippers());
+    }
+
+    /// CR-030. All session fields survive a copy and the same hand-off as ball state.
+    #[test]
+    fn session_survives_triple_buffer_publication() {
+        use crate::session::{GameMode, PowerUp, SessionOptions, SessionSettings};
+        let (mut writer, mut reader) = crate::TripleBuffer::new(FrameStateSnapshot::default());
+        assert_eq!(reader.read().session, SessionState::default());
+        let session = SessionState {
+            settings: SessionSettings::new(SessionOptions {
+                mode: GameMode::Arcade,
+                players: 4,
+                ..Default::default()
+            })
+            .0,
+            game_active: true,
+            player_count: 4,
+            player_up: 3,
+            ball_number: 2,
+            scores: [i64::MIN, -8, 100, i64::MAX],
+            remaining_ticks: 88,
+            remaining_flips: 22,
+            remaining_distance_um: 5_000_000_000,
+            charges: PowerUp::ALL.map(Some),
+            selected_charge: 2,
+            multiplier: 4,
+            multiplier_ticks: 10_000,
+            ball_save_ticks: 2500,
+            slow_motion_armed: true,
+            slow_motion_active: true,
+            time_scale_permille: 250,
+            slow_motion_remaining_ms: 500,
+            paused: true,
+        };
+        let frame = FrameStateSnapshot {
+            session,
+            ..Default::default()
+        };
+        writer.publish(frame);
+        assert_eq!(reader.read().session, frame.session);
     }
 
     #[test]

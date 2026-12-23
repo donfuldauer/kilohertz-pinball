@@ -1,7 +1,8 @@
 //! SDL headless test (dummy video/audio drivers): pushed keyboard events and a
 //! virtual gamepad come out of the input ring as `InputEvent`s carrying SDL's
 //! nanosecond timestamps; window events come out of the window ring; the
-//! display topology manager creates the planned windows.
+//! display topology manager creates the planned windows; a display event
+//! refreshes the monitor count the menu offers.
 //!
 //! SDL may only be initialised once per process and must run on the main
 //! thread (macOS), so this is a `harness = false` binary. No sleeps: every
@@ -13,12 +14,13 @@ use pin_app::platform::{
     DisplayTopologyManager, EventForwarder, INPUT_RING_CAPACITY, Platform, PlatformConfig,
     PlatformError, WINDOW_RING_CAPACITY, window_title,
 };
+use pin_app::ui::MenuController;
 use pin_core::spsc::{SpscConsumer, channel};
 use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_render::topology::{
     DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, SurfaceRole, TopologyError, TopologyMode, WindowEvent,
 };
-use sdl3::event::{Event, WindowEvent as SdlWindowEvent};
+use sdl3::event::{DisplayEvent, Event, WindowEvent as SdlWindowEvent};
 use sdl3::gamepad::{Axis, Button};
 use sdl3::joystick::{JoystickType, VirtualJoystickDescription};
 use sdl3::keyboard::{Keycode, Mod, Scancode};
@@ -264,6 +266,7 @@ fn run() -> pin_testmain::Outcome {
         Button::Start,
         Button::LeftShoulder,
         Button::RightShoulder,
+        Button::DPadDown,
     ];
     let desc = VirtualJoystickDescription::new()
         .name("kHz virtual cabinet")
@@ -289,6 +292,72 @@ fn run() -> pin_testmain::Outcome {
     // Opening also emits initial-state events; discard them.
     drain(&mut irx);
     let js = platform.joystick().open(id).expect("open joystick");
+
+    // KP-262. Use fresh rings so pause reconciliation sees only the routed pad.
+    {
+        use pin_app::orchestrator::pause::{PauseReason, PauseState};
+        use pin_app::platform::InputRouter;
+        use std::sync::Arc;
+
+        let (tx, mut rx) = channel(INPUT_RING_CAPACITY);
+        let (windows, _window_rx) = channel(WINDOW_RING_CAPACITY);
+        let mut routed = EventForwarder::new(tx, windows);
+        let pause = Arc::new(PauseState::new());
+        routed.set_pause(Arc::clone(&pause));
+        routed.set_router(InputRouter::new());
+        routed.gamepad_added(id.raw(), None);
+        let (_, profile) = routed.router().unwrap().gamepad(id.raw()).unwrap();
+        assert_eq!(profile, "generic_gamepad");
+
+        let mut edge = |fwd: &mut EventForwarder, button, pressed| {
+            js.set_virtual_button(virtual_button_index(&buttons, button), pressed)
+                .expect("virtual gamepad edge");
+            platform.joystick().update();
+            assert!(platform.pump(fwd, DRAIN).events > 0);
+        };
+        for pressed in [true, false] {
+            edge(&mut routed, Button::DPadDown, pressed);
+            assert_eq!(
+                rx.pop().map(|e| e.kind),
+                Some(InputEventKind::Button {
+                    input: CabinetInput::Tilt,
+                    pressed,
+                })
+            );
+            assert_eq!(rx.pop(), None);
+            assert_eq!(
+                routed.router().unwrap().held().is_held(CabinetInput::Tilt),
+                pressed
+            );
+            assert!(!pause.is_held());
+        }
+        check(
+            "D-pad down reaches the profile as Tilt on both edges",
+            routed.router().unwrap().stats().edges == 2,
+        );
+
+        // A legacy binding makes a leaked Back press or release observable
+        // in the router even while the pause holds back cabinet events.
+        let legacy = pin_input::parse_profile(
+            "id = 'old_pad'\nname = 'Old pad'\n[buttons]\ntilt = 'button:back'",
+        )
+        .expect("legacy Back binding");
+        let router = routed.router_mut().unwrap();
+        router.add_gamepad_with_profile(id.raw(), &legacy).unwrap();
+        let before = router.stats();
+        for (pressed, paused) in [(true, true), (false, true), (true, false), (false, false)] {
+            edge(&mut routed, Button::Back, pressed);
+            assert_eq!(pause.has_reason(PauseReason::Manual), paused);
+            assert_eq!(pause.is_held(), paused);
+            assert_eq!(routed.router().unwrap().stats(), before);
+            assert_eq!(routed.router().unwrap().held().active_sources(), 0);
+            assert_eq!(rx.pop(), None);
+        }
+        check(
+            "Back pauses and resumes without a cabinet input",
+            routed.stats().input_dropped == 0,
+        );
+    }
 
     let rs = virtual_button_index(&buttons, Button::RightShoulder);
     js.set_virtual_button(rs, true).expect("press");
@@ -351,6 +420,36 @@ fn run() -> pin_testmain::Outcome {
     check(
         "gamepad closed on GamepadRemoved",
         !platform.open_gamepads().contains(&id),
+    );
+
+    // --- Displays changed while running -------------------------------------
+    // The menu holds a stale monitor count; only a display event refreshes it.
+    let count = platform.video().displays().expect("displays").len() as u32;
+    let config =
+        std::env::temp_dir().join(format!("platform_headless_{}.toml", std::process::id()));
+    let (mut menu, _) = MenuController::load(config);
+    menu.set_display_count(count + 1);
+    fwd.set_menu(menu);
+    let offered = |fwd: &EventForwarder| fwd.menu().map(|m| m.menu().display_count());
+    let out = platform.pump(&mut fwd, DRAIN);
+    check(
+        "monitor count kept without a display event",
+        !out.displays_changed && offered(&fwd) == Some(count + 1),
+    );
+    let display = platform.video().displays().expect("displays")[0];
+    platform
+        .events()
+        .push_event(Event::Display {
+            timestamp: 0,
+            display,
+            display_event: DisplayEvent::Added,
+        })
+        .expect("push display event");
+    let out = platform.pump(&mut fwd, DRAIN);
+    check("display change reported", out.displays_changed);
+    check(
+        "menu offers the monitors present after a display change",
+        offered(&fwd) == Some(count),
     );
 
     // --- Quit and the blocking wait -----------------------------------------

@@ -110,6 +110,31 @@ fn shared_impulses_stops_and_relative_motion_casts() {
     assert_eq!(s.velocity_at(0, DT, Vec3::ZERO), -Vec3::X);
 }
 
+/// A stationary sphere 0.5 mm beyond the travel stop is never reached, from
+/// whatever time in the tick the cast starts.
+#[test]
+fn cast_never_hits_beyond_the_travel_stop() {
+    let travel_m = 0.002;
+    let radius = 0.0135;
+    let center = Vec3::X * (travel_m + radius + 5.0e-4);
+    for i in 0..200 {
+        let speed = 4.0 + i as f32 * 0.0173;
+        let mut s = mounted(SpringParams {
+            stiffness_n_m: 0.1,
+            damping_ns_m: 0.0,
+            travel_m,
+            ..params()
+        });
+        s.nudge(Vec3::X * -speed);
+        s.begin_tick(DT);
+        for k in 1..50 {
+            let time = k as f32 * 9.7e-6;
+            let hit = s.cast_sphere(0, time, center, radius, Vec3::ZERO, DT - time);
+            assert!(hit.is_none(), "speed {speed}, from {time}: {hit:?}");
+        }
+    }
+}
+
 #[test]
 fn fast_ball_conserves_axial_momentum_and_rebounds_deterministically() {
     let trial = || {
@@ -153,6 +178,74 @@ fn fast_ball_conserves_axial_momentum_and_rebounds_deterministically() {
         (x.to_bits(), v.to_bits(), u.to_bits())
     };
     assert_eq!(trial(), trial());
+}
+
+/// Two opposing assemblies on oblique guides and coupled hinges, so an
+/// extreme cabinet velocity also reaches the pair casts and impulses.
+#[test]
+fn extreme_nudges_stay_finite_and_within_the_stops() {
+    let hinge = |axis| TorsionParams {
+        axis,
+        inertia_kg_m2: 0.0002,
+        stiffness_nm_rad: 0.6,
+        damping_nms_rad: 0.012,
+        travel_rad: 0.2,
+    };
+    for hinges in 0..=3 {
+        let mut s = SpringSet::default();
+        for (x, axis) in [(0., Vec3::ONE), (0.01, Vec3::new(-1., 1., 0.5))] {
+            let guide = SpringParams { axis, ..params() };
+            let id = s
+                .add_suspension(
+                    x * Vec3::X,
+                    guide.mass_kg,
+                    &[guide],
+                    &[Vec3::X, Vec3::Y, Vec3::Z].map(hinge)[..hinges],
+                )
+                .unwrap();
+            let StaticShape::TriMesh {
+                mut vertices,
+                indices,
+            } = plane(0.)
+            else {
+                unreachable!()
+            };
+            vertices.iter_mut().for_each(|v| v.x = x);
+            let mesh = StaticShape::TriMesh { vertices, indices };
+            s.add_mesh(id, mesh, 1, Material::Rubber, None, None)
+                .unwrap();
+        }
+        let world = StaticWorldBuilder::new().build();
+        let mut solver = BallSolver::new(
+            BallSolverConfig::from_defaults(&PhysicsDefaults::builtin()),
+            &[],
+        );
+        let mut events = BallEvents::new();
+        let m = f32::MAX;
+        let kicks = [
+            Vec3::splat(m),
+            m * Vec3::X,
+            -m * Vec3::X,
+            Vec3::new(-m, m, m),
+            1e20 * Vec3::Y,
+            1e6 * Vec3::X,
+        ];
+        for tick in 0..60 {
+            for k in 0..=tick % 3 {
+                s.nudge(kicks[(tick + k) % kicks.len()]);
+            }
+            solver.step_with_bodies(&Geometry::new(&world), &mut [&mut s], DT, &mut events);
+            for i in 0..s.len() {
+                for a in 0..=hinges {
+                    let (x, v) = s.axis_state(i, a).unwrap();
+                    let limit = if a == 0 { 0.05 } else { 0.2 };
+                    assert!(v.is_finite() && x.abs() <= limit, "{hinges}: {x}, {v}");
+                }
+                let (t, q) = s.pose(i);
+                assert!(t.is_finite() && q.is_finite());
+            }
+        }
+    }
 }
 
 proptest! {

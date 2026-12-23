@@ -284,6 +284,7 @@ fn replay_survives_inconsistent_recordings() {
         ];
         for (what, ticks, events) in cases {
             let rec = Recording {
+                session: Default::default(),
                 seed: 1,
                 table_hash: th,
                 ticks,
@@ -325,7 +326,7 @@ proptest! {
                     (tick, InputEvent::button(ts, CabinetInput::ALL[i % CabinetInput::ALL.len()], pressed))
                 })
                 .collect();
-            let rec = Recording { seed, table_hash: load().table_hash(), ticks, events };
+            let rec = Recording { seed, table_hash: load().table_hash(), ticks, events, session: Default::default() };
             (replay(&bundle(), &rec).ok(), replay(&bundle(), &rec).ok())
         });
         prop_assert_eq!(a, b);

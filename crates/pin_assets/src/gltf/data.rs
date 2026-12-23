@@ -7,7 +7,6 @@ use ::gltf::Document;
 use ::gltf::accessor::{Accessor, DataType, Dimensions};
 use ::gltf::buffer::{Source, View};
 use pin_core::fmath::max_f32;
-use std::borrow::Cow;
 
 /// Every buffer's bytes (truncated to the declared `byteLength`). Buffers
 /// naming the same resolved source share one copy.
@@ -40,7 +39,7 @@ impl Buffers {
                 "{what} {n} bytes, over the {budget}-byte buffer budget"
             ))
         };
-        let mut keys: Vec<Option<Cow<'_, str>>> = Vec::with_capacity(document.buffers().len());
+        let mut keys: Vec<Option<SourceKey<'_>>> = Vec::with_capacity(document.buffers().len());
         let mut seen = std::collections::HashMap::new();
         let mut planned: u64 = 0;
         for buffer in document.buffers() {
@@ -66,7 +65,7 @@ impl Buffers {
         let mut spent: u64 = 0;
         let mut slot = Vec::with_capacity(keys.len());
         let mut store: Vec<Vec<u8>> = Vec::new();
-        let mut by_key: std::collections::HashMap<Cow<'_, str>, usize> =
+        let mut by_key: std::collections::HashMap<SourceKey<'_>, usize> =
             std::collections::HashMap::new();
         for (buffer, key) in document.buffers().zip(keys) {
             let index = match &key {
@@ -83,17 +82,17 @@ impl Buffers {
                                 buffer.index()
                             ))
                         })?,
-                        Some(k) if k.starts_with("data:") => {
+                        Some(SourceKey::Data(uri)) => {
                             // Charge the exact decoded length before decoding,
                             // so a `data:` URI over the remaining budget is
                             // refused without allocating its payload.
-                            let n = data_uri_decoded_len(k);
+                            let n = data_uri_decoded_len(uri);
                             if spent.saturating_add(n) > budget {
                                 return Err(over("buffers hold", spent.saturating_add(n)));
                             }
-                            load_source(k, vfs)?
+                            decode_data_uri(uri)?
                         }
-                        Some(k) => {
+                        Some(SourceKey::File(k)) => {
                             let size = vfs.file_size(k)?;
                             if size < keep as u64 {
                                 return Err(gerr(format!(
@@ -437,14 +436,22 @@ fn join_relative(base: &str, rel: &str, uri: &str) -> Result<String, AssetError>
     normalize_path(&parts.join("/"))
 }
 
-/// The resolved source of a buffer or image URI: the `data:` URI itself, or
-/// the normalised bundle path relative to the glTF file. Two URIs with the
-/// same key name the same bytes. Any other scheme (`http:`, `file:`, ...) is
-/// refused.
-pub(super) fn source_key<'u>(uri: &'u str, base: &str) -> Result<Cow<'u, str>, AssetError> {
+/// The resolved source of a buffer or image URI. Two URIs with the same key
+/// name the same bytes; a bundle file whose name looks like a `data:` URI
+/// (`./data:,x`) stays a file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum SourceKey<'u> {
+    /// The `data:` URI itself. Borrowed: it can be most of the file.
+    Data(&'u str),
+    /// The normalised bundle path.
+    File(String),
+}
+
+/// Resolves a URI relative to the glTF file's directory `base`. Any scheme
+/// but `data:` (`http:`, `file:`, ...) is refused.
+pub(super) fn source_key<'u>(uri: &'u str, base: &str) -> Result<SourceKey<'u>, AssetError> {
     if uri.starts_with("data:") {
-        // Borrowed: a data: URI can be most of the file; never copy it.
-        return Ok(Cow::Borrowed(uri));
+        return Ok(SourceKey::Data(uri));
     }
     let path = percent_decode(uri).ok_or_else(|| gerr(format!("invalid URI {uri:?}")))?;
     // A scheme is letters/digits/+-. followed by ':' before any '/'; a
@@ -457,23 +464,20 @@ pub(super) fn source_key<'u>(uri: &'u str, base: &str) -> Result<Cow<'u, str>, A
         }
         return Err(gerr(format!("URI scheme of {uri:?} is not allowed")));
     }
-    join_relative(base, &path, uri).map(Cow::Owned)
+    join_relative(base, &path, uri).map(SourceKey::File)
 }
 
-/// Loads the bytes of a [`source_key`]: `data:` decoded inline, else the
-/// bundle file.
-pub(super) fn load_source(key: &str, vfs: &Vfs) -> Result<Vec<u8>, AssetError> {
-    if let Some(rest) = key.strip_prefix("data:") {
-        let (meta, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| gerr("malformed data: URI"))?;
-        return if meta.ends_with(";base64") {
-            decode_base64(payload).ok_or_else(|| gerr("invalid base64 in data: URI"))
-        } else {
-            percent_decode_bytes(payload).ok_or_else(|| gerr("invalid escape in data: URI"))
-        };
+/// Decodes the payload of a `data:` URI.
+pub(super) fn decode_data_uri(uri: &str) -> Result<Vec<u8>, AssetError> {
+    let (meta, payload) = uri
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(','))
+        .ok_or_else(|| gerr("malformed data: URI"))?;
+    if meta.ends_with(";base64") {
+        decode_base64(payload).ok_or_else(|| gerr("invalid base64 in data: URI"))
+    } else {
+        percent_decode_bytes(payload).ok_or_else(|| gerr("invalid escape in data: URI"))
     }
-    vfs.read(key)
 }
 
 #[cfg(test)]
