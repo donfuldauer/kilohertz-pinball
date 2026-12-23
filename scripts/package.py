@@ -356,9 +356,12 @@ def _tar_fix(ti, kind, mode, size):
 
 def _walk_all(root):
     """Every path under ``root`` as ``(posix relative path, is_dir)``, sorted;
-    refuses symlinks."""
+    refuses symlinks and folders that cannot be listed."""
+    def unreadable(e):
+        raise PackagingError(f"{e.filename}: cannot list the folder: {e.strerror}") from e
+
     out = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
         dirnames.sort()
         base = Path(dirpath)
         for d in dirnames:

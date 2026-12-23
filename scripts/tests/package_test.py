@@ -364,6 +364,21 @@ class BundleTest(PackageCase):
         self.package(LINUX)
         self.assertNotIn(".DS_Store", self.bundle_names()["greybox"])
 
+    def test_unreadable_folder_fails(self):
+        """A folder that cannot be listed is an error, never a bundle without its files."""
+        folder = self.bundles / "greybox"
+        real = os.scandir
+
+        def scandir(path):
+            # Injected, since root may list a folder whatever its mode.
+            if Path(path) == folder / "display":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with mock.patch.object(os, "scandir", scandir):
+            with self.assertRaisesRegex(pkgmod.PackagingError, "display"):
+                pkgmod.bundle_entries("greybox", folder)
+
     def test_windows_junk_is_skipped_in_any_case(self):
         """The same rule as the loader: Windows names in any ASCII case, the others exactly."""
         for name in ("Thumbs.db", "THUMBS.DB", "Desktop.ini", "display/desktop.INI", "__MACOSX/a"):
