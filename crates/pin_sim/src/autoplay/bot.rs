@@ -1117,7 +1117,7 @@ impl Bot {
         );
         // The same cabinet velocity change a `NudgeX` axis event applies in
         // tick step 1; applied between ticks, outside the tick path.
-        sim.mechs.nudge(dv);
+        sim.nudge_cabinet(dv);
         sink.op(now, GameOp::Nudge { dv: dv.to_array() });
         self.stats.nudges += 1;
         self.next_nudge_at = now + u64::from(n.min_interval_ms);

@@ -146,8 +146,7 @@ impl Simulation {
             0.0,
         );
         if nudge != Vec3::ZERO {
-            self.mechs.nudge(nudge * NUDGE_DV_PER_TICK);
-            self.springs.nudge(nudge * NUDGE_DV_PER_TICK);
+            self.nudge_cabinet(nudge * NUDGE_DV_PER_TICK);
         }
         self.update_switches(tick);
 
@@ -169,6 +168,15 @@ impl Simulation {
 
         // 6. Snapshot.
         self.publish_snapshot();
+    }
+
+    /// Applies a cabinet velocity change `dv` (m/s, solver frame) to
+    /// everything that feels it: the mech set (tilt bob and balls) and the
+    /// sprung mounts. Nudge axes, the bot and recorded bot games all come
+    /// through here. Non-finite input is ignored.
+    pub(crate) fn nudge_cabinet(&mut self, dv: Vec3) {
+        self.mechs.nudge(dv);
+        self.springs.nudge(dv);
     }
 
     fn deliver_edges(&mut self) {

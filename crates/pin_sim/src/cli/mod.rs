@@ -634,7 +634,8 @@ pub fn soak_summary(report: &SoakReport, out: &Path) -> String {
 ///
 /// # Errors
 /// [`CliError::Usage`] when `--out` lies inside a folder bundle;
-/// [`CliError::Failed`] when the soak cannot run, the reports cannot be
+/// [`CliError::Failed`] when a report path is a symbolic link (checked
+/// before the soak starts), the soak cannot run, the reports cannot be
 /// written, or the soak fails (the message is the summary, which names
 /// every finding).
 pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
@@ -654,6 +655,10 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
             args.bundle.display()
         )));
     }
+    // Refuse before playing, so that a long soak is not lost at the end.
+    for name in [SOAK_JSON, SOAK_MARKDOWN] {
+        refuse_symlink(&args.out.join(name))?;
+    }
     let (report, recordings) = if args.record_games.is_empty() {
         // No recording requested: exactly the plain soak, with none of the
         // recording-only checks (script limits, tick cap).
@@ -670,12 +675,10 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
         (r.report, r.recordings)
     };
     let write = |name: &str, text: String| {
-        std::fs::write(args.out.join(name), text).map_err(|e| {
-            CliError::Failed(format!(
-                "cannot write {}: {e}",
-                args.out.join(name).display()
-            ))
-        })
+        let path = args.out.join(name);
+        refuse_symlink(&path)?;
+        std::fs::write(&path, text)
+            .map_err(|e| CliError::Failed(format!("cannot write {}: {e}", path.display())))
     };
     std::fs::create_dir_all(&args.out)
         .map_err(|e| CliError::Failed(format!("cannot create {}: {e}", args.out.display())))?;
@@ -701,7 +704,7 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
 }
 
 /// Fails when `path` is a symbolic link, so a write there cannot reach a
-/// file outside the record folder. A missing path or a regular file is fine.
+/// file outside the output folder. A missing path or a regular file is fine.
 fn refuse_symlink(path: &Path) -> Result<(), CliError> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => Err(CliError::Failed(format!(

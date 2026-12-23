@@ -861,6 +861,57 @@ fn t4_recording_never_writes_through_a_symlink() {
     }
 }
 
+#[cfg(unix)]
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &target);
+        } else {
+            std::fs::copy(e.path(), target).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn soak_reports_never_write_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+    let root = Scratch::new("report_symlink");
+    let bundle = root.join("bundle");
+    copy_dir(&fixture("clean"), &bundle);
+    let table = bundle.join("table.toml");
+    let before = std::fs::read(&table).unwrap();
+    let flags = ["--games", "1", "--max-ticks", "300"];
+    for name in [SOAK_JSON, SOAK_MARKDOWN] {
+        let out = root.join(name.replace('.', "_"));
+        std::fs::create_dir_all(&out).unwrap();
+        symlink(&table, out.join(name)).unwrap();
+        // The missing bundle shows that the refusal precedes the soak.
+        for b in [bundle.clone(), root.join("missing")] {
+            let res = main_with_args(&soak_args(&b, &out, &flags));
+            let Err(CliError::Failed(m)) = res else {
+                panic!("{name}: {res:?}")
+            };
+            assert!(m.contains("symbolic link") && m.contains(name), "{m}");
+            assert_eq!(std::fs::read(&table).unwrap(), before, "{name}");
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "{name}");
+        }
+    }
+    // Reruns over regular files still replace them.
+    let out = root.join("rerun");
+    for _ in 0..2 {
+        let res = main_with_args(&soak_args(&bundle, &out, &flags));
+        assert!(matches!(res, Err(CliError::Failed(m)) if !m.contains("symbolic")));
+        for name in [SOAK_JSON, SOAK_MARKDOWN] {
+            assert!(std::fs::metadata(out.join(name)).unwrap().len() > 5);
+            std::fs::write(out.join(name), "stale").unwrap();
+        }
+    }
+}
+
 /// KP-214. Capturing non-default settings leaves the run and its replay identical.
 #[test]
 fn recorder_and_sampled_games_capture_the_loaded_session() {
