@@ -405,3 +405,26 @@ fn total_spline_points_are_bounded() {
     let guide: Vec<[f32; 3]> = (0..4000).map(|k| [k as f32 * 0.1, 0.0, 0.0]).collect();
     assert_over_total(&vec![guide; 5], "at most 16384");
 }
+
+#[test]
+fn magnet_remanence_tau_must_not_be_negative() {
+    let magnet = |v: &str| table_text().replacen("tau_ms = 60.0", &format!("tau_ms = {v}"), 1);
+    let default = |v: &str| {
+        let line = format!("magnet_remanence_tau_ms = {v}");
+        table_text().replacen("# flipper_rubber_damping = 0.35", &line, 1)
+    };
+    for (text, path) in [
+        (magnet("-0.5"), "magnets[0].tau_ms"),
+        (default("-100.0"), "physics.magnet_remanence_tau_ms"),
+    ] {
+        let e = errors_for(&text);
+        assert!(has(&e, path, "must not be negative"), "{path}: {e:?}");
+        assert_eq!(e.len(), 1, "{e:?}");
+    }
+    // 0 (no remanence) is valid.
+    for text in [magnet("0.0"), default("0.0")] {
+        assert!(text.contains("tau_ms = 0.0"));
+        let files = with_file(&bundle_files(), "table.toml", text.as_bytes());
+        load_table(&open(zip_of(&files)).unwrap()).unwrap();
+    }
+}

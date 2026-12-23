@@ -596,6 +596,26 @@ impl<'v> Checker<'v> {
                     format!("magnet k_coil must not be negative, got {}", m.k_coil),
                 );
             }
+            if let Some(v) = m.tau_ms
+                && (v.is_nan() || v < 0.0)
+            {
+                self.err(
+                    TABLE_FILE,
+                    format!("magnets[{i}].tau_ms"),
+                    format!("magnet tau_ms must not be negative, got {v}"),
+                );
+            }
+        }
+
+        let tau = t.physics.as_ref().and_then(|p| p.magnet_remanence_tau_ms);
+        if let Some(v) = tau
+            && (v.is_nan() || v < 0.0)
+        {
+            self.err(
+                TABLE_FILE,
+                "physics.magnet_remanence_tau_ms",
+                format!("magnet_remanence_tau_ms must not be negative, got {v}"),
+            );
         }
 
         // Switches (SI).
