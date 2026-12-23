@@ -121,8 +121,11 @@ function safe(action){
   try{return action();}
   catch(error){failure(error);}
 }
+// The engine reports contained faults, such as a trap in a table's own rules,
+// as plain strings. Their text is the table's, so never match on it.
 function trap(error){
-  return error instanceof WebAssembly.RuntimeError || /Module terminated|unreachable|recursive use of an object/.test(String(error));
+  return error instanceof WebAssembly.RuntimeError ||
+    error instanceof Error&&/Module terminated|recursive use of an object/.test(error.message);
 }
 function failure(error){
   if(trap(error)) {recover(error);return;}
