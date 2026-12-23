@@ -63,8 +63,9 @@
 //!
 //! Randomness comes only from the host `Pcg32` (`pinball.random`,
 //! `math.random`), so identical seeds and inputs give identical command
-//! queues, as long as rules do not depend on `pairs` order over string keys or
-//! on `tostring` of tables (Lua seeds its string hash per state).
+//! queues, as long as rules do not depend on `pairs` order, for string
+//! or integer keys (a hot reload may change it), or on `tostring` of tables
+//! (Lua seeds its string hash per state).
 
 // #168 KP-074: no `unwrap`, `expect` or `panic!` in the Lua backend (it runs
 // untrusted tables on the sim thread; every failure is a `ScriptError`). The
