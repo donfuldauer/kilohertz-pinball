@@ -353,7 +353,11 @@ mod tests {
                 // an even number the flap points down.
                 pulses += u64::from(s.pulsed);
                 assert_eq!(s.pulses, pulses);
-                assert_eq!(s.pulses % 2 == 0, s.angle.abs() < FRAC_PI_2, "tick {i}");
+                assert_eq!(
+                    s.pulses.is_multiple_of(2),
+                    s.angle.abs() < FRAC_PI_2,
+                    "tick {i}"
+                );
             }
             let expected = libm::fabs(f64::from(rate)) * 20.0 / core::f64::consts::PI;
             assert!((pulses as f64 - expected).abs() <= 1.0, "{pulses}");
