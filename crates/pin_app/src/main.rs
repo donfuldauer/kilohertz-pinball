@@ -1689,6 +1689,13 @@ fn submit_scan(worker: &IoWorker, dir: &Path) {
     }
 }
 
+/// Whether the main loop ends the run now: a `quit` event, a window close,
+/// or an engine thread that died (without it the run could only go on
+/// broken; the shutdown's join reports the panic as the run's failure).
+fn run_ended(quit: bool, running: &Threads) -> bool {
+    quit || running.close_requested() || running.thread_exited()
+}
+
 fn run_app(args: &[String]) -> Result<(), String> {
     reject_table_equals(args)?;
     // config.toml first: its settings shape the windows.
@@ -1895,7 +1902,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                 input_drops.total()
             );
         }
-        if outcome.quit || running.close_requested() {
+        if run_ended(outcome.quit, running) {
             break;
         }
         if let Some((dir, worker)) = &browser {
@@ -3489,6 +3496,56 @@ mod tests {
         assert!(report.0.close_requested);
         assert!(run(&[close(1)]).is_none(), "a backglass close is ignored");
         assert!(run(&[]).is_none());
+    }
+
+    /// The main loop ends the run when an engine thread died, whichever it
+    /// is, and the shutdown then fails the run naming it; a quit ends it
+    /// too, and nothing else does.
+    #[test]
+    fn a_dead_engine_thread_ends_the_run() {
+        use super::run_ended;
+        use pin_app::orchestrator::{AudioSink, ThreadsConfig, spawn_threads};
+        use pin_core::{FrameStateSnapshot, InputEvent, SimStep};
+        use std::time::{Duration, Instant};
+        struct Dies;
+        impl SimStep for Dies {
+            fn step_1ms(&mut self, _: u64, _: &[InputEvent], _: &mut FrameStateSnapshot) {
+                panic!("sim failure (expected by the test)");
+            }
+        }
+        impl AudioSink for Dies {
+            fn name(&self) -> &'static str {
+                "dies"
+            }
+            fn write(&mut self, _: &[f32], _: usize) {
+                panic!("audio failure (expected by the test)");
+            }
+        }
+        let config = || {
+            let (_, input_rx) = pin_core::spsc::channel(8);
+            ThreadsConfig::idle(input_rx)
+        };
+        let mut dead_sim = config();
+        dead_sim.sim = Box::new(Dies);
+        let mut dead_audio = config();
+        dead_audio.audio.sink = Some(Box::new(Dies));
+        for (name, cfg) in [("sim", dead_sim), ("audio", dead_audio)] {
+            let threads = spawn_threads(cfg).unwrap();
+            let t0 = Instant::now();
+            while !run_ended(false, &threads) {
+                assert!(
+                    t0.elapsed() < Duration::from_secs(60),
+                    "the run goes on without its {name} thread"
+                );
+                std::thread::yield_now();
+            }
+            let error = threads.shutdown_with_audio().unwrap_err();
+            assert_eq!(error, format!("thread(s) panicked: {name}"));
+        }
+        let threads = spawn_threads(config()).unwrap();
+        assert!(!run_ended(false, &threads));
+        assert!(run_ended(true, &threads));
+        threads.shutdown().unwrap();
     }
 
     /// One engine's trace collector with `frames` presented frames (snapshot

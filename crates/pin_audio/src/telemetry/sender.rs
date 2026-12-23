@@ -24,8 +24,9 @@ pub const DEFAULT_TELEMETRY_RING_CAPACITY: usize = 64;
 pub const HOLD_REPEAT: Duration = Duration::from_secs(1);
 
 /// Whether the simulation is held (paused), shared by the sim thread, which
-/// writes it, and the sender thread, which turns the driven outputs off
-/// while it is set. One atomic: no allocation, lock or I/O.
+/// writes it (a sim thread that panics leaves it set), and the sender
+/// thread, which turns the driven outputs off while it is set. One atomic:
+/// no allocation, lock or I/O.
 #[derive(Clone, Debug, Default)]
 pub struct TelemetryHold {
     /// Changes of the held state so far: odd while held.
