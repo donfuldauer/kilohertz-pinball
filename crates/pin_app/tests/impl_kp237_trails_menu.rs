@@ -33,9 +33,9 @@ fn last_config(m: &mut MenuState) -> Option<AppConfig> {
 }
 
 /// Settings rule "every option is in the in-game menu": the Graphics tab is
-/// shown (fifth, after Game, which KP-223 #520 shows after Input; registry
-/// order) and is the only panel this unit newly shows; the other four M3
-/// panels stay hidden.
+/// shown (sixth, after Game, which KP-223 #520 shows after Input, and
+/// Frame pacing, which KP-238 shows after Game; registry order) and is the
+/// only panel this unit newly shows; the other four M3 panels stay hidden.
 #[test]
 fn kp237_graphics_tab_is_the_only_new_visible_panel() {
     assert_eq!(
@@ -45,12 +45,23 @@ fn kp237_graphics_tab_is_the_only_new_visible_panel() {
             Panel::Display,
             Panel::Input,
             Panel::Game,
+            Panel::Pacing,
             Panel::Graphics
         ]
     );
     assert_eq!(Panel::Graphics.label(), "Graphics");
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Game", "Graphics"]);
+    assert_eq!(
+        shown,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics"
+        ]
+    );
     let hidden: Vec<_> = ALL_PANELS
         .iter()
         .filter(|p| !p.visible())
@@ -58,11 +69,12 @@ fn kp237_graphics_tab_is_the_only_new_visible_panel() {
         .collect();
     assert_eq!(hidden, ["Physics", "Audio", "Controls", "Cabinet"]);
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Graphics);
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
     assert_eq!(Panel::Graphics.next(), Panel::Tables);
     assert_eq!(Panel::Tables.prev(), Panel::Graphics);
-    assert_eq!(Panel::Graphics.prev(), Panel::Game);
-    assert_eq!(Panel::COUNT, 5);
+    assert_eq!(Panel::Graphics.prev(), Panel::Pacing);
+    assert_eq!(Panel::COUNT, 6);
 }
 
 /// Gamepad: Down walks the five trail rows before the quality controls.

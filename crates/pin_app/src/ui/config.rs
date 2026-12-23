@@ -65,6 +65,7 @@ mod warning;
 
 mod cabinet;
 mod controls;
+mod display_pacing;
 mod game;
 mod graphics;
 mod graphics_trails;
@@ -76,6 +77,9 @@ pub use calibration::*;
 pub use camera::*;
 pub use controls::ControlsConfig;
 pub use display::*;
+pub use display_pacing::{
+    DisplayPacingConfig, FRAME_LIMIT_PRESETS_HZ, MAX_FRAME_LIMIT_HZ, MIN_FRAME_LIMIT_HZ, VsyncMode,
+};
 pub use dof::*;
 pub use game::GameConfig;
 pub use graphics::GraphicsConfig;
@@ -218,6 +222,11 @@ pub struct AppConfig {
     /// `[cabinet]` (empty until the M3 cabinet unit fills `config/cabinet.rs`).
     #[serde(skip_serializing_if = "CabinetConfig::is_empty")]
     pub cabinet: CabinetConfig,
+    /// `[display_pacing]` (KP-238: VSync, variable refresh rate, frame-rate
+    /// limit, FPS counter; `config/display_pacing.rs`). Never written while
+    /// at its defaults.
+    #[serde(skip_serializing_if = "DisplayPacingConfig::is_empty")]
+    pub display_pacing: DisplayPacingConfig,
     /// Keys this build does not know, preserved verbatim at their place in
     /// the file: unknown top-level keys and tables, and unknown keys inside
     /// the known tables (e.g. `calibration.plunger.future_key` is stored as
@@ -275,6 +284,7 @@ impl Default for AppConfig {
             graphics: GraphicsConfig::default(),
             controls: ControlsConfig::default(),
             cabinet: CabinetConfig::default(),
+            display_pacing: DisplayPacingConfig::default(),
             tables_dir: None,
             last_table: None,
             extra: toml::Table::new(),
@@ -319,6 +329,7 @@ const TOP_KEYS: &[&str] = &[
     "graphics",
     "controls",
     "cabinet",
+    "display_pacing",
 ];
 
 /// Dotted paths of every `f32` setting, written as shortest round-trip
@@ -360,33 +371,36 @@ const SECTIONS: [(&[&str], &[&str]); 8] = [
 /// The registered M3 sections, in one list: TOML table name and the keys
 /// the section knows. A later unit fills its own `config/<name>.rs` (its
 /// `KEYS`); this list never changes when a setting is added.
-const M3_SECTIONS: [(&str, &[&str]); 5] = [
+const M3_SECTIONS: [(&str, &[&str]); 6] = [
     ("game", game::KEYS),
     ("physics", physics::KEYS),
     ("graphics", graphics::KEYS),
     ("controls", controls::KEYS),
     ("cabinet", cabinet::KEYS),
+    ("display_pacing", display_pacing::KEYS),
 ];
 
 /// `f32` setting paths of the registered M3 sections (see [`F32_KEYS`]).
-const M3_F32_KEYS: [&[&[&str]]; 5] = [
+const M3_F32_KEYS: [&[&[&str]]; 6] = [
     game::F32_KEYS,
     physics::F32_KEYS,
     graphics::F32_KEYS,
     controls::F32_KEYS,
     cabinet::F32_KEYS,
+    display_pacing::F32_KEYS,
 ];
 
 /// Every nested section with its known keys: the core ones, then the
 /// registered M3 sections.
 fn all_sections() -> impl Iterator<Item = (&'static [&'static str], &'static [&'static str])> {
     // Each M3 section is a one-element path.
-    static PATHS: [[&str; 1]; 5] = [
+    static PATHS: [[&str; 1]; 6] = [
         ["game"],
         ["physics"],
         ["graphics"],
         ["controls"],
         ["cabinet"],
+        ["display_pacing"],
     ];
     SECTIONS
         .iter()
@@ -407,13 +421,14 @@ const M3_SUBSECTIONS: [(&[&str], &[&str]); 1] = [(&["graphics", "trails"], graph
 
 impl AppConfig {
     /// The preserved-extra table of each registered M3 section, by name.
-    fn m3_extras(&mut self) -> [(&'static str, &mut toml::Table); 5] {
+    fn m3_extras(&mut self) -> [(&'static str, &mut toml::Table); 6] {
         [
             ("game", &mut self.game.extra),
             ("physics", &mut self.physics.extra),
             ("graphics", &mut self.graphics.extra),
             ("controls", &mut self.controls.extra),
             ("cabinet", &mut self.cabinet.extra),
+            ("display_pacing", &mut self.display_pacing.extra),
         ]
     }
 
@@ -454,6 +469,7 @@ impl AppConfig {
         self.graphics.sanitize(w);
         self.controls.sanitize(w);
         self.cabinet.sanitize(w);
+        self.display_pacing.sanitize(w);
     }
 }
 

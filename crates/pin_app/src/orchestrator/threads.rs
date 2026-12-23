@@ -205,6 +205,11 @@ pub struct RenderConfig {
     /// unrelated message (still kills the render thread). Read only on the
     /// render thread; `None` costs nothing and changes no frame.
     pub inject_present_panic: Option<Arc<AtomicU8>>,
+    /// Frame pacing of the playfield (KP-238): the present mode chosen from
+    /// the VSync / VRR settings, the frame-rate limit, the FPS counter and
+    /// the pacing line's counts. `None` (default): the playfield keeps the
+    /// present mode `SurfaceOptions` gave it, no limit, no counter.
+    pub pacing: Option<RenderPacing>,
 }
 
 impl RenderConfig {
@@ -312,6 +317,7 @@ impl Default for RenderConfig {
             #[cfg(feature = "gpu-tests")]
             force_loss_unpolled: None,
             inject_present_panic: None,
+            pacing: None,
         }
     }
 }
@@ -2292,6 +2298,236 @@ fn refresh_hud(
     Some(lines)
 }
 
+/// Frame pacing of the playfield on the render thread (KP-238,
+/// [`RenderConfig::pacing`]).
+#[derive(Clone, Debug)]
+pub struct RenderPacing {
+    /// The `[display_pacing]` settings at start; later changes arrive with
+    /// the menu state ([`RenderConfig::menu`]).
+    pub settings: crate::ui::DisplayPacingConfig,
+    /// `--vrr` was given (ORed with the `vrr` setting).
+    pub cli_vrr: bool,
+    /// The session's FPS counter flag, shared with the main thread's FPS
+    /// counter key (seeded from `show_fps`; a menu change of `show_fps`
+    /// sets it).
+    pub show_fps: Arc<AtomicBool>,
+    /// The results the pacing line reports ([`pacing_line`](super::pacing_line)).
+    pub share: Arc<super::present::PacingShare>,
+}
+
+impl RenderPacing {
+    /// Pacing with `settings`, `--vrr` as `cli_vrr`, a new FPS counter
+    /// flag seeded from `settings.show_fps` and a new share.
+    #[must_use]
+    pub fn new(settings: crate::ui::DisplayPacingConfig, cli_vrr: bool) -> RenderPacing {
+        let show = settings.show_fps;
+        RenderPacing {
+            settings,
+            cli_vrr,
+            show_fps: Arc::new(AtomicBool::new(show)),
+            share: Arc::new(super::present::PacingShare::new()),
+        }
+    }
+}
+
+/// The render thread's pacing state (KP-238): the applied present-mode
+/// request, the limiter, the FPS counter and the pacing meter.
+struct PacingState {
+    cli_vrr: bool,
+    /// The request whose present mode was last selected.
+    requested: Option<(crate::ui::VsyncMode, bool)>,
+    /// The settings applied last.
+    settings: crate::ui::DisplayPacingConfig,
+    note: Option<String>,
+    limiter: super::present::FrameLimiter,
+    show_fps: Arc<AtomicBool>,
+    share: Arc<super::present::PacingShare>,
+    fps: super::hud_fps::FpsHud,
+    meter: super::present::PacingMeter,
+    /// The debug view's FPS overlay (the table presenter holds its own).
+    debug_fps: Option<super::hud_fps::FpsOverlay>,
+}
+
+impl PacingState {
+    fn new(p: RenderPacing, start_ns: u64) -> PacingState {
+        let limiter = super::present::FrameLimiter::new(p.settings.frame_limit_hz);
+        p.share.set_limit_hz(limiter.limit_hz());
+        PacingState {
+            cli_vrr: p.cli_vrr,
+            requested: None,
+            settings: p.settings,
+            note: None,
+            limiter,
+            show_fps: p.show_fps,
+            share: p.share,
+            fps: super::hud_fps::FpsHud::new(
+                super::hud_fps::FPS_WINDOW_NS,
+                super::hud_fps::FPS_REFRESH_NS,
+            ),
+            meter: super::present::PacingMeter::new(start_ns),
+            debug_fps: None,
+        }
+    }
+
+    /// Applies new settings (from the menu state): the limit, the FPS
+    /// counter flag when `show_fps` changed, and the present mode.
+    fn on_settings(
+        &mut self,
+        settings: &crate::ui::DisplayPacingConfig,
+        presenter: Option<&mut Presenter>,
+    ) {
+        if self.settings == *settings {
+            return;
+        }
+        if self.settings.frame_limit_hz != settings.frame_limit_hz {
+            self.limiter.set_limit_hz(settings.frame_limit_hz);
+            self.share.set_limit_hz(self.limiter.limit_hz());
+        }
+        if self.settings.show_fps != settings.show_fps {
+            self.show_fps.store(settings.show_fps, Ordering::Release);
+        }
+        self.settings = settings.clone();
+        if let Some(p) = presenter {
+            self.apply_present_mode(p, false);
+        }
+    }
+
+    /// Selects the playfield present mode for the current settings and
+    /// re-configures the playfield when it differs; `force` re-applies to a
+    /// new presenter. A fallback reason is printed once per change.
+    fn apply_present_mode(&mut self, presenter: &mut Presenter, force: bool) {
+        let request = (self.settings.vsync, self.settings.vrr || self.cli_vrr);
+        let changed = self.requested != Some(request);
+        if !changed && !force {
+            return;
+        }
+        let offered = match presenter {
+            Presenter::Table(_, s) => s.playfield_present_modes(),
+            Presenter::Debug(_, set) => set.playfield_present_modes(),
+        };
+        let sel = super::present::select_playfield_present_mode(request.0, request.1, &offered);
+        let result = match presenter {
+            Presenter::Table(_, s) => s.set_playfield_present_mode(sel.mode),
+            Presenter::Debug(_, set) => set
+                .set_playfield_present_mode(sel.mode)
+                .map_err(|e| e.to_string()),
+        };
+        if let Err(e) = result {
+            eprintln!(
+                "pin_app: pacing: playfield present mode {:?}: {e}",
+                sel.mode
+            );
+        }
+        if changed && let Some(reason) = &sel.fallback {
+            eprintln!("pin_app: pacing: {reason}");
+        }
+        self.requested = Some(request);
+        self.note = sel.fallback;
+        self.publish_surface(presenter);
+    }
+
+    /// Records the playfield's configured mode and latency in the share.
+    fn publish_surface(&self, presenter: &Presenter) {
+        let now = match presenter {
+            Presenter::Table(_, s) => s.playfield_present(),
+            Presenter::Debug(_, set) => set
+                .present_configs()
+                .find(|(_, role, _, _)| *role == SurfaceRole::Playfield)
+                .map(|(_, _, mode, latency)| (mode, latency)),
+        };
+        if let Some((mode, latency)) = now {
+            self.share.set_surface(mode, latency);
+        }
+    }
+
+    /// Builds the FPS overlay of a new presenter (table: inside its
+    /// surfaces; debug view: kept here) for its playfield format.
+    fn attach_overlay(&mut self, presenter: &mut Presenter) {
+        let supported = |ctx: &GpuContext, f: wgpu::TextureFormat| {
+            hud_format_supported(f, ctx.adapter().get_texture_format_features(f))
+        };
+        match presenter {
+            Presenter::Table(ctx, s) => {
+                if let Some(f) = s.playfield_format().filter(|f| supported(ctx, *f)) {
+                    s.set_fps_overlay(super::hud_fps::FpsOverlay::new(ctx.device(), f));
+                }
+                self.debug_fps = None;
+            }
+            Presenter::Debug(ctx, set) => {
+                self.debug_fps = debug_playfield_format(set)
+                    .filter(|f| supported(ctx, *f))
+                    .map(|f| super::hud_fps::FpsOverlay::new(ctx.device(), f));
+            }
+        }
+    }
+
+    /// A new presenter (start or rebuild): its overlay and present mode.
+    fn on_presenter(&mut self, presenter: &mut Presenter) {
+        self.attach_overlay(presenter);
+        self.apply_present_mode(presenter, true);
+    }
+
+    /// Whether the counter is shown now.
+    fn visible(&self) -> bool {
+        self.show_fps.load(Ordering::Acquire)
+    }
+
+    /// Before a frame: the counter's visibility and (at most four times a
+    /// second) its text.
+    fn before_frame(&mut self, presenter: Option<&mut Presenter>, now_ns: u64) {
+        let visible = self.visible();
+        let text = if visible {
+            self.fps.refresh(now_ns)
+        } else {
+            None
+        };
+        match presenter {
+            Some(Presenter::Table(_, s)) => {
+                s.set_fps_visible(visible);
+                if let Some(t) = &text {
+                    s.set_fps_text(t);
+                }
+            }
+            Some(Presenter::Debug(..)) => {
+                if let (Some(o), Some(t)) = (self.debug_fps.as_mut(), &text) {
+                    o.set_text(t);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The debug view's overlay to paint this frame (visible only).
+    fn debug_overlay(&mut self) -> Option<&mut super::hud_fps::FpsOverlay> {
+        if self.visible() {
+            self.debug_fps.as_mut()
+        } else {
+            None
+        }
+    }
+
+    /// After a frame whose playfield presented at `now_ns`: counts it and
+    /// returns the limiter's wait before the next frame.
+    fn presented(&mut self, now_ns: u64) -> super::present::FrameWait {
+        self.fps.record_frame(now_ns);
+        self.meter.presented(now_ns);
+        self.share.set_counts(&self.meter);
+        self.limiter.next_wait(now_ns)
+    }
+}
+
+/// Holds the render thread for the limiter's `wait` (KP-238): an OS sleep,
+/// then at most [`MAX_SPIN_NS`](super::MAX_SPIN_NS) of spin; returns early
+/// on shutdown.
+fn hold_render_frame(wait: super::present::FrameWait, shutdown: &AtomicBool) {
+    super::present::hold_frame(
+        wait,
+        &|| shutdown.load(Ordering::Acquire),
+        &mut monotonic_now_ns,
+        &mut std::thread::sleep,
+    );
+}
+
 fn render_thread(
     cfg: RenderConfig,
     reader: TripleReader<FrameStateSnapshot>,
@@ -2319,6 +2555,7 @@ fn render_thread(
         #[cfg(feature = "gpu-tests")]
         force_loss_unpolled,
         inject_present_panic,
+        pacing,
     } = cfg;
     let mut camera_select = camera_select.map(CameraSelection::new);
     // The HUD is drawn by the playfield's table renderer (or, in the debug
@@ -2432,6 +2669,12 @@ fn render_thread(
             }
             None => {}
         }
+    }
+    // Frame pacing (KP-238): the playfield's present mode, the FPS counter
+    // overlay, the limiter and the pacing meter, from the start of rendering.
+    let mut pacing = pacing.map(|p| PacingState::new(p, monotonic_now_ns()));
+    if let (Some(pc), Some(p)) = (pacing.as_mut(), presenter.as_mut()) {
+        pc.on_presenter(p);
     }
     let mut lines = DebugLines::new(4096 + table_lines.len() + flippers.len());
     // The snapshot latch (#149): read early at the top of each
@@ -2567,6 +2810,9 @@ fn render_thread(
                             }
                         }
                     }
+                    if let Some(pc) = pacing.as_mut() {
+                        pc.on_presenter(&mut np);
+                    }
                     stats.device_rebuilds.fetch_add(1, Ordering::Relaxed);
                     presenter = Some(np);
                 }
@@ -2618,7 +2864,11 @@ fn render_thread(
                 }
             }
         }
-        if let Some(state) = menu.as_ref().and_then(crate::ui::MenuShare::take) {
+        if let Some(mut state) = menu.as_ref().and_then(crate::ui::MenuShare::take) {
+            if let Some(pc) = pacing.as_mut() {
+                pc.on_settings(&state.config().display_pacing, presenter.as_mut());
+                state.set_pacing_note(pc.note.clone());
+            }
             if inputs.is_some() {
                 // Kept for a menu overlay rebuilt after a device loss.
                 last_menu = Some(state.clone());
@@ -2646,6 +2896,10 @@ fn render_thread(
             };
             apply_camera_selection(sel, table.as_deref(), surfaces);
         }
+        if let Some(pc) = pacing.as_mut() {
+            pc.before_frame(presenter.as_mut(), monotonic_now_ns());
+        }
+        let fps_overlay = pacing.as_mut().and_then(PacingState::debug_overlay);
         // The frame, under the unwind guard (#242): wgpu-core 30.0.1 panics
         // (`Result::unwrap()` on `Err(Lost)`) when a removed device is used
         // at `Surface::present` or `Queue::submit`. Such a panic is handled
@@ -2689,36 +2943,37 @@ fn render_thread(
                     // Fault injection (#242): just before the playfield present
                     // path, inside the unwind guard.
                     inject_frame_panic(inject);
-                    let st = match (debug_hooks.as_mut(), open_menu) {
-                        (h, Some(m)) => {
-                            if let Some(h) = h {
-                                if let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats) {
-                                    h.set_hud_lines(&text);
-                                }
-                                let inner: &mut dyn pin_render::gpu::SurfaceFrameHooks = h;
-                                set.render_with_present_hook(
-                                    &lines,
-                                    &camera,
-                                    &mut crate::ui::MenuDebugHooks::new(Some(inner), m),
-                                    &mut on_present,
-                                )
-                            } else {
-                                set.render_with_present_hook(
-                                    &lines,
-                                    &camera,
-                                    &mut crate::ui::MenuDebugHooks::new(None, m),
-                                    &mut on_present,
-                                )
-                            }
+                    if let Some(h) = debug_hooks.as_mut()
+                        && let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats)
+                    {
+                        h.set_hud_lines(&text);
+                    }
+                    let base = debug_hooks
+                        .as_mut()
+                        .map(|h| h as &mut dyn pin_render::gpu::SurfaceFrameHooks);
+                    // The FPS counter (KP-238) paints after the profiler
+                    // hooks and before the menu.
+                    let mut fps_hooks;
+                    let inner = match fps_overlay {
+                        Some(o) => {
+                            fps_hooks = super::hud_fps::FpsDebugHooks::new(base, o);
+                            Some(&mut fps_hooks as &mut dyn pin_render::gpu::SurfaceFrameHooks)
                         }
+                        None => base,
+                    };
+                    let st = match (inner, open_menu) {
+                        (inner, Some(m)) => set.render_with_present_hook(
+                            &lines,
+                            &camera,
+                            &mut crate::ui::MenuDebugHooks::new(inner, m),
+                            &mut on_present,
+                        ),
                         (Some(h), None) => {
-                            if let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats) {
-                                h.set_hud_lines(&text);
-                            }
                             set.render_with_present_hook(&lines, &camera, h, &mut on_present)
                         }
-                        // No profiler, no HUD, no open menu: the default
-                        // frames (`SurfaceSet::render`'s), unchanged.
+                        // No profiler, no HUD, no FPS counter, no open
+                        // menu: the default frames (`SurfaceSet::render`'s),
+                        // unchanged.
                         (None, None) => set.render_with_present_hook(
                             &lines,
                             &camera,
@@ -2838,6 +3093,13 @@ fn render_thread(
             stats.record_presenter_threads(p.presenter_presented());
         }
         stats.render_iterations.fetch_add(1, Ordering::Relaxed);
+        // The frame-rate limit (KP-238): after a presented playfield frame,
+        // hold the next frame's start (where it latches the freshest
+        // snapshot) until its deadline. Off: no wait, as before.
+        if paced && let Some(pc) = pacing.as_mut() {
+            let wait = pc.presented(monotonic_now_ns());
+            hold_render_frame(wait, shutdown);
+        }
         if !paced {
             std::thread::park_timeout(idle_period);
         }

@@ -243,11 +243,22 @@ fn acc2_shown_panels_are_tables_display_input() {
             Panel::Display,
             Panel::Input,
             Panel::Game,
+            Panel::Pacing,
             Panel::Graphics
         ]
     );
     let labels: Vec<_> = Panel::ALL.iter().map(|p| p.label()).collect();
-    assert_eq!(labels, ["Tables", "Display", "Input", "Game", "Graphics"]);
+    assert_eq!(
+        labels,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics"
+        ]
+    );
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
     for p in Panel::ALL {
@@ -255,10 +266,14 @@ fn acc2_shown_panels_are_tables_display_input() {
         assert!(panel_for(p).visible());
     }
     assert_eq!(Panel::Input.next(), Panel::Game);
-    assert_eq!(Panel::Game.next(), Panel::Graphics);
+    // KP-238: the Frame pacing tab follows Game; KP-237 (#534) Graphics
+    // follows it and wraps to Tables.
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
     assert_eq!(Panel::Graphics.next(), Panel::Tables);
     assert_eq!(Panel::Tables.prev(), Panel::Graphics);
-    assert_eq!(Panel::Graphics.prev(), Panel::Game);
+    assert_eq!(Panel::Graphics.prev(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.prev(), Panel::Game);
 }
 
 /// Deliverable 3: the Physics, Audio, Controls and Cabinet panels are
@@ -266,7 +281,8 @@ fn acc2_shown_panels_are_tables_display_input() {
 /// shown since KP-223 #520, the Graphics panel since KP-237 #534).
 #[test]
 fn acc2_m3_panels_are_registered_but_hidden_and_empty() {
-    assert_eq!(ALL_PANELS.len(), 9);
+    // KP-238 added the shown Frame pacing panel.
+    assert_eq!(ALL_PANELS.len(), 10);
     let hidden: Vec<&dyn PanelTrait> = ALL_PANELS
         .iter()
         .copied()
@@ -744,14 +760,31 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
         last.drop_without_applying_deltas();
         let tabs: Vec<_> = texts
             .iter()
-            .filter(|t| ["Tables", "Display", "Input", "Game", "Graphics"].contains(&t.as_str()))
+            .filter(|t| {
+                [
+                    "Tables",
+                    "Display",
+                    "Input",
+                    "Game",
+                    "Frame pacing",
+                    "Graphics",
+                ]
+                .contains(&t.as_str())
+            })
             .map(String::as_str)
             .collect();
-        // KP-223 (#520) shows the Game tab after Input; KP-237 (#534) the
-        // Graphics tab after Game.
+        // KP-223 (#520) shows the Game tab after Input; KP-238 the Frame
+        // pacing tab after Game; KP-237 (#534) the Graphics tab after it.
         assert_eq!(
             tabs,
-            ["Tables", "Display", "Input", "Game", "Graphics"],
+            [
+                "Tables",
+                "Display",
+                "Input",
+                "Game",
+                "Frame pacing",
+                "Graphics"
+            ],
             "{panel:?}"
         );
         for hidden in ["Physics", "Audio", "Controls", "Cabinet"] {
@@ -762,6 +795,7 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
             Panel::Display => "Monitors",
             Panel::Input => "Input profile",
             Panel::Game => "Pause when the menu opens",
+            Panel::Pacing => "VSync",
             Panel::Graphics => "Trail length (ms)",
         };
         assert!(

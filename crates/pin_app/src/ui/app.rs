@@ -140,6 +140,11 @@ pub enum AppSetting {
     /// `resume_countdown_s`; KP-223): the main thread's pause state follows
     /// them at once.
     Pause,
+    /// Frame pacing of the playfield (`[display_pacing] vsync`, `vrr`,
+    /// `frame_limit_hz`, `show_fps`; KP-238): the render thread re-selects
+    /// the playfield present mode, the frame-rate limit and the FPS counter
+    /// at once.
+    Pacing,
 }
 
 /// When a changed [`AppSetting`] takes effect in the app.
@@ -171,7 +176,7 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 10] = [
+    pub const ALL: [AppSetting; 11] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ShowPip,
@@ -182,6 +187,7 @@ impl AppSetting {
         AppSetting::CameraPreset,
         AppSetting::RenderQuality,
         AppSetting::Pause,
+        AppSetting::Pacing,
     ];
 
     /// Name used on stderr.
@@ -198,6 +204,7 @@ impl AppSetting {
             AppSetting::Wireframe => "debug wireframe",
             AppSetting::CameraPreset => "camera preset",
             AppSetting::Pause => "pause settings",
+            AppSetting::Pacing => "frame pacing",
         }
     }
 
@@ -210,7 +217,8 @@ impl AppSetting {
             | AppSetting::CameraPreset
             | AppSetting::ShowPip
             | AppSetting::RenderQuality
-            | AppSetting::Pause => ApplyTiming::Live,
+            | AppSetting::Pause
+            | AppSetting::Pacing => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -244,6 +252,13 @@ impl AppSetting {
                 old.game.pause_on_menu != new.game.pause_on_menu
                     || old.game.pause_on_focus_loss != new.game.pause_on_focus_loss
                     || old.game.resume_countdown_s != new.game.resume_countdown_s
+            }
+            AppSetting::Pacing => {
+                let (o, n) = (&old.display_pacing, &new.display_pacing);
+                o.vsync != n.vsync
+                    || o.vrr != n.vrr
+                    || o.frame_limit_hz != n.frame_limit_hz
+                    || o.show_fps != n.show_fps
             }
         }
     }
@@ -1056,6 +1071,8 @@ mod tests {
                 Live,
                 Live,
                 // KP-223: the pause settings.
+                Live,
+                // KP-238: frame pacing.
                 Live
             ]
         );
@@ -1081,6 +1098,8 @@ mod tests {
         b.camera_preset = crate::ui::CameraPreset::FullMachine;
         // KP-223: the pause settings.
         b.game.resume_countdown_s = 2;
+        // KP-238: frame pacing.
+        b.display_pacing.frame_limit_hz = 60;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());
         let mut c = a.clone();
         c.backglass_display = Some(1);

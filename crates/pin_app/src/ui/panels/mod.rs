@@ -3,10 +3,10 @@
 //! Every panel implements [`Panel`]: its tab title, whether it is shown,
 //! the setting rows the gamepad navigates (rows `1..`; row 0 is the tab bar)
 //! and the egui widgets of its body. [`ALL_PANELS`] is the one list of
-//! panels; the Game panel (KP-223) and the Graphics panel (#534 KP-237)
-//! are shown, after Input in registry order; the Physics, Audio, Controls
-//! and Cabinet panels are registered there but hidden
-//! (`visible() == false`) until the M3 unit
+//! panels; the Game panel (KP-223), the Frame pacing panel (KP-238) and
+//! the Graphics panel (#534 KP-237) are shown, after Input in registry
+//! order; the Physics, Audio, Controls and Cabinet panels are registered
+//! there but hidden (`visible() == false`) until the M3 unit
 //! that owns each fills its `panels/<name>.rs`. Hidden panels appear in no
 //! tab bar, no navigation order and no snapshot.
 //!
@@ -24,6 +24,7 @@ mod audio;
 mod cabinet;
 mod controls;
 mod display;
+mod display_pacing;
 mod game;
 mod graphics;
 mod graphics_trails;
@@ -35,6 +36,7 @@ pub use audio::AudioPanel;
 pub use cabinet::CabinetPanel;
 pub use controls::ControlsPanel;
 pub use display::{DisplayPanel, display_rows};
+pub use display_pacing::DisplayPacingPanel;
 pub use game::GamePanel;
 pub use graphics::GraphicsPanel;
 pub use graphics_trails::TRAIL_ROWS;
@@ -83,14 +85,15 @@ pub trait Panel: Sync {
     fn draw(&self, _ui: &mut egui::Ui, _ctx: &mut PanelCtx<'_>) {}
 }
 
-/// Every panel, in registration order: the three shown ones in tab order,
+/// Every panel, in registration order: the shown ones in tab order,
 /// then the hidden ones awaiting their M3 unit. A later unit fills its own
 /// `panels/<name>.rs`; this list does not change when it does.
-pub static ALL_PANELS: [&dyn Panel; 9] = [
+pub static ALL_PANELS: [&dyn Panel; 10] = [
     &TablesPanel,
     &DisplayPanel,
     &InputPanel,
     &GamePanel,
+    &DisplayPacingPanel,
     &PhysicsPanel,
     &GraphicsPanel,
     &AudioPanel,
@@ -110,6 +113,7 @@ pub fn panel_for(p: MenuPanel) -> &'static dyn Panel {
         MenuPanel::Display => &DisplayPanel,
         MenuPanel::Input => &InputPanel,
         MenuPanel::Game => &GamePanel,
+        MenuPanel::Pacing => &DisplayPacingPanel,
         MenuPanel::Graphics => &GraphicsPanel,
     }
 }

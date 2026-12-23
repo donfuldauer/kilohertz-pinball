@@ -39,6 +39,7 @@ mod audio;
 mod gpu_timer;
 mod handoff;
 mod hud;
+mod hud_fps;
 mod nudges;
 pub use nudges::TimedNudges;
 pub mod pause;
@@ -59,10 +60,19 @@ pub use audio::{
 pub use gpu_timer::{GPU_TIMER_RING, GpuFrameTimer, gpu_sample_ns};
 pub use handoff::{HANDOFF_SLOTS, HandoffStats};
 pub use hud::{DebugViewHooks, HudFeed, HudOverlay, hud_format_supported};
+pub use hud_fps::{
+    FPS_MARGIN_PX, FPS_REFRESH_NS, FPS_RING, FPS_WINDOW_NS, FpsCounter, FpsDebugHooks, FpsHud,
+    FpsOverlay, FpsStats, fps_text,
+};
 pub use present::{
     AppSurfaces, AppSurfacesError, CarriedState, DisplayMemory, SlotDecision, SlotInfo, SlotPath,
     SurfacePlan, SurfaceRecovery, UnrecoveredSurface, is_blocking_mode, plan_surface,
     slot_decision, table_set_accepted,
+};
+pub use present::{
+    FrameLimiter, FrameWait, MAX_SPIN_NS, PACING_MIN_WINDOW_NS, PACING_WARMUP_NS, PacingMeter,
+    PacingShare, PacingSummary, PresentSelection, hold_frame, pacing_line,
+    select_playfield_present_mode,
 };
 pub use presenter::{CopyPath, FrameCopy, offscreen_frame_texture};
 pub use table::{
@@ -75,8 +85,8 @@ pub use table::{
 pub use threads::{
     AudioConfig, AudioStats, CameraShare, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR,
     HUD_REFRESH_NS, MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RUN_START_MARKER, RenderConfig,
-    RenderGpu, RunExit, RunLimits, StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks,
-    default_ball_radius, monotonic_now_ns, spawn_threads,
+    RenderGpu, RenderPacing, RunExit, RunLimits, StatsSnapshot, Threads, ThreadsConfig,
+    debug_view_hooks, default_ball_radius, monotonic_now_ns, spawn_threads,
 };
 pub use view::{
     BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,

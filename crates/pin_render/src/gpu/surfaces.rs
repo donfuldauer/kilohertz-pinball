@@ -743,6 +743,13 @@ struct Slot {
     needs_configure: bool,
     /// Failed configurations of this surface (shared with its presenter).
     configure_log: Arc<ConfigureLog>,
+    /// The present modes the surface offers (KP-238: the playfield's mode
+    /// can be re-selected from these).
+    present_modes: Vec<wgpu::PresentMode>,
+    /// The `desired_maximum_frame_latency` the surface was configured with
+    /// (for a presenter-thread surface, whose configuration its thread
+    /// holds).
+    frame_latency: u32,
     present: Present,
     /// Renderers for this slot's format (lines, PiP outlines).
     lines: DebugRenderer,
@@ -1182,6 +1189,8 @@ impl SurfaceSet {
                 dirty: true,
                 needs_configure: false,
                 configure_log,
+                present_modes: caps.present_modes.clone(),
+                frame_latency: super::quality::frame_latency_for(role),
                 present,
                 lines: DebugRenderer::new(device, draw_format),
                 overlay: DebugRenderer::new(device, draw_format),
@@ -1646,6 +1655,91 @@ impl SurfaceSet {
         }
         s.dirty = false;
         SurfaceStatus::Presented
+    }
+
+    /// The present modes the first playfield surface offers, as its
+    /// adapter reported them at configure time (KP-238); empty without a
+    /// playfield surface.
+    pub fn playfield_present_modes(&self) -> Vec<wgpu::PresentMode> {
+        self.slots
+            .iter()
+            .find(|s| s.role == SurfaceRole::Playfield)
+            .map(|s| s.present_modes.clone())
+            .unwrap_or_default()
+    }
+
+    /// The configured present mode and `desired_maximum_frame_latency` of
+    /// every surface, `(window, role, mode, latency)` in source order
+    /// (KP-238). A presenter-thread surface reports the mode and latency
+    /// its thread was given.
+    pub fn present_configs(
+        &self,
+    ) -> impl Iterator<Item = (usize, SurfaceRole, wgpu::PresentMode, u32)> + '_ {
+        self.slots.iter().map(|s| match &s.present {
+            Present::Direct { config, .. } => (
+                s.window,
+                s.role,
+                config.present_mode,
+                config.desired_maximum_frame_latency,
+            ),
+            Present::Thread(_) => (s.window, s.role, s.choice.mode(), s.frame_latency),
+        })
+    }
+
+    /// Re-configures every directly presented playfield surface with
+    /// present `mode` (KP-238), keeping its size, format, view formats and
+    /// the playfield frame latency ([`frame_latency_for`](super::quality::frame_latency_for):
+    /// 1), through the set's GPU lock. Backglass and score surfaces (and
+    /// their presenter threads) are untouched. A mode the surface does not
+    /// offer is refused (`Fifo` is always accepted). A failed configure
+    /// keeps the new configuration and is retried before the next draw.
+    ///
+    /// # Errors
+    /// No playfield surface, a mode not offered, or a failed configure.
+    pub fn set_playfield_present_mode(&mut self, mode: wgpu::PresentMode) -> Result<(), GpuError> {
+        let mut found = false;
+        let mut failed = None;
+        for s in &mut self.slots {
+            if s.role != SurfaceRole::Playfield {
+                continue;
+            }
+            let Present::Direct { surface, config } = &mut s.present else {
+                continue;
+            };
+            found = true;
+            if mode != wgpu::PresentMode::Fifo && !s.present_modes.contains(&mode) {
+                return Err(GpuError::Surface(format!(
+                    "window {}: present mode {mode:?} is not offered",
+                    s.window
+                )));
+            }
+            if config.present_mode == mode && !s.needs_configure {
+                continue;
+            }
+            config.present_mode = mode;
+            config.desired_maximum_frame_latency =
+                super::quality::frame_latency_for(SurfaceRole::Playfield);
+            s.choice = PresentChoice::Direct(mode);
+            s.frame_latency = config.desired_maximum_frame_latency;
+            let ok = try_configure_now(
+                &self.device,
+                surface,
+                config,
+                &self.gpu_lock,
+                &s.configure_log,
+            );
+            s.needs_configure = !ok;
+            if !ok {
+                failed = Some(GpuError::Surface(format!(
+                    "window {}: configure with {mode:?} failed; retrying",
+                    s.window
+                )));
+            }
+        }
+        if !found {
+            return Err(GpuError::Surface("no playfield surface".to_owned()));
+        }
+        failed.map_or(Ok(()), Err)
     }
 
     /// The draw format of each surface (the swap-chain format for direct

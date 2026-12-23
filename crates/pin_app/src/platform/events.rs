@@ -65,6 +65,11 @@
 //! retain / drop rules apply). Without stamping nothing changes: no side
 //! ring, no clock read.
 //!
+//! FPS counter (KP-238): the FPS counter host action (keyboard `F`,
+//! [`keymap::FPS_COUNTER_SCANCODE`]) is consumed the same way and toggles
+//! the session flag connected with [`EventForwarder::set_fps_counter`]
+//! (shared with the render thread); it never touches the pause.
+//!
 //! Pause (KP-223): with a pause state ([`EventForwarder::set_pause`]) the
 //! Pause host action (keyboard `P` / `Pause`, gamepad Back;
 //! [`keymap::key_host_action`], [`keymap::button_host_action`]) toggles the
@@ -431,6 +436,9 @@ pub struct EventForwarder {
     publish_rx: Option<SpscConsumer<u64>>,
     /// The app's pause state (KP-223; `None`: never paused).
     pause: Option<Arc<PauseState>>,
+    /// The session's FPS counter flag (KP-238; `None`: the key is still
+    /// consumed, nothing toggles).
+    fps_counter: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Focus and minimise state of the registered windows (KP-223).
     focus: FocusTracker,
     /// Whether focus loss may pause at all (`false` in bounded runs).
@@ -490,6 +498,7 @@ impl EventForwarder {
             stamp_rx: None,
             publish_rx: None,
             pause: None,
+            fps_counter: None,
             focus: FocusTracker::default(),
             focus_pause: true,
             new_sim: false,
@@ -524,6 +533,19 @@ impl EventForwarder {
     /// The connected pause state ([`set_pause`](Self::set_pause)).
     pub fn pause(&self) -> Option<&Arc<PauseState>> {
         self.pause.as_ref()
+    }
+
+    /// Connects the session's FPS counter flag (KP-238), shared with the
+    /// render thread: the FPS counter host action
+    /// ([`keymap::HostAction::ToggleFpsCounter`]) toggles it on every
+    /// non-repeat press. It is never written to `config.toml`.
+    pub fn set_fps_counter(&mut self, flag: Arc<std::sync::atomic::AtomicBool>) {
+        self.fps_counter = Some(flag);
+    }
+
+    /// The connected FPS counter flag ([`set_fps_counter`](Self::set_fps_counter)).
+    pub fn fps_counter(&self) -> Option<&Arc<std::sync::atomic::AtomicBool>> {
+        self.fps_counter.as_ref()
     }
 
     /// Cabinet events held back while the game was held (KP-223).
@@ -616,38 +638,55 @@ impl EventForwarder {
         }
     }
 
-    /// With a pause state: the Pause host action (module docs). A
-    /// non-repeat press toggles the manual reason; releases and repeats
-    /// are swallowed. `true` when `event` was a pause key or button.
-    fn pause_action(&mut self, event: &Event) -> bool {
-        let press = match *event {
+    /// The host key or button of `event` and whether it is a non-repeat
+    /// press (`None`: not a host key or button). Releases and repeats are
+    /// host events too (swallowed), with `false`.
+    fn host_event(event: &Event) -> Option<(keymap::HostAction, bool)> {
+        match *event {
             Event::KeyDown {
                 scancode: Some(sc),
                 repeat,
                 ..
-            } if keymap::key_host_action(sc as u32).is_some() => !repeat,
+            } => keymap::key_host_action(sc as u32).map(|a| (a, !repeat)),
             Event::KeyUp {
                 scancode: Some(sc), ..
-            } if keymap::key_host_action(sc as u32).is_some() => false,
-            Event::GamepadButtonDown { button, .. }
-                if gamepad_button(button)
-                    .and_then(keymap::button_host_action)
-                    .is_some() =>
-            {
-                true
-            }
-            Event::GamepadButtonUp { button, .. }
-                if gamepad_button(button)
-                    .and_then(keymap::button_host_action)
-                    .is_some() =>
-            {
-                false
-            }
-            _ => return false,
+            } => keymap::key_host_action(sc as u32).map(|a| (a, false)),
+            Event::GamepadButtonDown { button, .. } => gamepad_button(button)
+                .and_then(keymap::button_host_action)
+                .map(|a| (a, true)),
+            Event::GamepadButtonUp { button, .. } => gamepad_button(button)
+                .and_then(keymap::button_host_action)
+                .map(|a| (a, false)),
+            _ => None,
+        }
+    }
+
+    /// The host actions (module docs), consumed before the input router:
+    /// a non-repeat press of the Pause action toggles the manual pause
+    /// reason (with a pause state), one of the FPS counter action
+    /// (KP-238) toggles the session's FPS counter flag (with one
+    /// connected, [`set_fps_counter`](Self::set_fps_counter)); releases and
+    /// repeats are swallowed. Each action acts only on its own state.
+    /// `true` when `event` was a host key or button.
+    fn host_action(&mut self, event: &Event) -> bool {
+        let Some((action, press)) = Self::host_event(event) else {
+            return false;
         };
-        if press && let Some(p) = &self.pause {
-            p.toggle(PauseReason::Manual);
-            self.sync_pause(event.get_timestamp());
+        if !press {
+            return true;
+        }
+        match action {
+            keymap::HostAction::Pause => {
+                if let Some(p) = &self.pause {
+                    p.toggle(PauseReason::Manual);
+                    self.sync_pause(event.get_timestamp());
+                }
+            }
+            keymap::HostAction::ToggleFpsCounter => {
+                if let Some(f) = &self.fps_counter {
+                    f.fetch_xor(true, std::sync::atomic::Ordering::AcqRel);
+                }
+            }
         }
         true
     }
@@ -1015,7 +1054,7 @@ impl EventForwarder {
 
     fn forward_inner(&mut self, event: &Event) -> Translated {
         self.input.retry(&mut self.stats);
-        if self.menu_toggle(event) || self.menu_shortcut(event) || self.pause_action(event) {
+        if self.menu_toggle(event) || self.menu_shortcut(event) || self.host_action(event) {
             return Translated::Ignored;
         }
         let t = translate(event);
@@ -2414,5 +2453,50 @@ mod tests {
         assert_eq!(m.tables().len(), 1, "{:?}", m.tables());
         assert_eq!(m.tables()[0].file_name, "new_table");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// KP-238 req 5: the FPS counter key toggles the session flag on each
+    /// non-repeat press, never the pause, and never reaches the input
+    /// ring; P still toggles only the pause.
+    #[test]
+    fn fps_key_toggles_the_flag_not_the_pause() {
+        use crate::orchestrator::pause::{PauseReason, PauseState};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (itx, mut irx) = channel(8);
+        let (wtx, _wrx) = channel(8);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.register_windows(&[1]);
+        let pause = Arc::new(PauseState::new());
+        f.set_pause(Arc::clone(&pause));
+        let flag = Arc::new(AtomicBool::new(false));
+        f.set_fps_counter(Arc::clone(&flag));
+        assert!(f.fps_counter().is_some());
+        assert_eq!(
+            f.forward(&key(true, Scancode::F, 10, false)),
+            Translated::Ignored
+        );
+        assert!(flag.load(Ordering::Acquire));
+        assert!(!pause.has_reason(PauseReason::Manual));
+        // A repeat and the release do not toggle again.
+        f.forward(&key(true, Scancode::F, 11, true));
+        f.forward(&key(false, Scancode::F, 12, false));
+        assert!(flag.load(Ordering::Acquire));
+        f.forward(&key(true, Scancode::F, 13, false));
+        assert!(!flag.load(Ordering::Acquire));
+        assert!(!pause.has_reason(PauseReason::Manual));
+        assert_eq!(irx.pop(), None, "the FPS key never reaches the input ring");
+        // P toggles only the pause.
+        f.forward(&key(true, Scancode::P, 20, false));
+        assert!(pause.has_reason(PauseReason::Manual));
+        assert!(!flag.load(Ordering::Acquire));
+        // Without a flag the key is still consumed.
+        let (itx, mut irx) = channel(8);
+        let (wtx, _wrx) = channel(8);
+        let mut g = EventForwarder::new(itx, wtx);
+        assert_eq!(
+            g.forward(&key(true, Scancode::F, 30, false)),
+            Translated::Ignored
+        );
+        assert_eq!(irx.pop(), None);
     }
 }
