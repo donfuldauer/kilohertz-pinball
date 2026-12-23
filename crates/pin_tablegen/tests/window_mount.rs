@@ -77,7 +77,7 @@ fn window_depth_follows_the_mount_height() {
 }
 
 #[test]
-fn without_a_cabinet_the_table_pitch_and_classic_depth_apply() {
+fn without_a_cabinet_the_default_pitch_and_classic_depth_apply() {
     let mut base = apex_base();
     base.meta.pitch_deg = 6.5;
     let good = window(-50.0, -0.13);
@@ -90,6 +90,22 @@ fn without_a_cabinet_the_table_pitch_and_classic_depth_apply() {
             from_dir(&bad, None).unwrap_err(),
             generate(&bad, &base).unwrap_err()
         );
+    }
+}
+
+/// The simulation mounts a bundle without a `cabinet.toml` in the default
+/// cabinet (6.5 degrees), whatever `meta.pitch_deg` says.
+#[test]
+fn without_a_cabinet_the_slope_is_checked_against_the_default_cabinet() {
+    let mut base = apex_base();
+    for pitch in [3.0, 6.5, 9.0] {
+        base.meta.pitch_deg = pitch;
+        generate(&window(-50.0, -0.13), &base).unwrap();
+        let e = generate(&window(-50.0, -0.08), &base)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(e.element, "decks[0]", "{e}");
+        assert!(e.message.contains("slope_y"), "{e}");
     }
 }
 

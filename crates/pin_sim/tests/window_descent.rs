@@ -201,3 +201,13 @@ fn an_outline_repeating_its_first_point_is_the_same_window() {
         }
     });
 }
+
+#[test]
+fn a_generated_window_loads_whatever_the_table_pitch_says() {
+    on_sim_thread(|| {
+        // Without a cabinet.toml the default cabinet's 6.5 degrees count.
+        for pitch in [3.0, 6.5, 9.0] {
+            geometry::load(&generated(RECT, -0.13, pitch)).unwrap();
+        }
+    });
+}
