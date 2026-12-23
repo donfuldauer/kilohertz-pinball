@@ -1011,37 +1011,119 @@ fn c_d1_d2_first_full_state_fans_out_in_packet_order_and_keeps_one_worker() {
 
 #[test]
 fn c_d2_timer_cuts_a_silent_pulse_and_requires_an_edge_after_actual_off() {
-    let enabled = saved(&["L1=7", "W1=2"], true);
-    let (mut owner, mut trace) = host(Device::Bank(8));
-    let mut tap = owner.tap().unwrap();
-    assert_eq!(owner.attach(Some(map()), true, &enabled, false), Armed);
-    trace.startup(&[(L, 1, 7), (W, 1, 2)]);
-    let mut stream = Stream::new(None);
-    observe(&mut tap, &stream.frame(10, true));
-    stream.state.lamps[255] = 0.2;
-    observe(&mut tap, &stream.frame(11, false));
-    trace.expect(report(7, true));
-    trace.at(100);
-    trace.expect(report(7, false));
-    assert_eq!(owner.service(&enabled, false), Armed);
-    trace.at(199);
-    for (tick, level) in [(12, 0.0), (13, 0.8)] {
-        stream.state.lamps[255] = level;
-        observe(&mut tap, &stream.frame(tick, false));
+    struct HeldFirst {
+        mock: Mock,
+        gate: Option<(Sender<()>, Receiver<()>)>,
     }
-    stream.state.switches[0] = true;
-    observe(&mut tap, &stream.frame(14, false));
-    trace.expect(report(2, true));
-    trace.at(200);
-    for (tick, level) in [(15, 1.0), (16, 0.0), (17, 0.5)] {
-        stream.state.lamps[255] = level;
-        observe(&mut tap, &stream.frame(tick, false));
+
+    impl Transport for HeldFirst {
+        fn write(&mut self, bytes: &[u8; 9]) -> io::Result<()> {
+            self.mock.write(bytes)?;
+            if Event::Write(*bytes) == report(7, true)
+                && let Some((entered, resume)) = self.gate.take()
+            {
+                entered.send(()).map_err(io::Error::other)?;
+                resume.recv_timeout(HANG).map_err(io::Error::other)?;
+            }
+            Ok(())
+        }
     }
-    trace.expect(report(7, true));
-    drop(owner);
-    trace.shutdown(&[7, 2]);
-    drop(tap);
-    trace.exhausted();
+
+    for hold_first in [false, true] {
+        let enabled = saved(&["L1=7", "W1=2"], true);
+        // The only delta changes Lamp 255. Put its unbound target before the ON we observe.
+        let mut timer_map = map();
+        timer_map.entries.swap(2, 4);
+        let order: Vec<_> = timer_map
+            .entries
+            .iter()
+            .map(|e| (e.source, e.id, e.element_type, e.number))
+            .collect();
+        assert!(matches!(
+            order.as_slice(),
+            [
+                (Coil, 255, S, 1),
+                (Switch, 0, W, 1),
+                (Lamp, 255, E, 0),
+                (Gi, 31, G, 65535),
+                (Lamp, 255, L, 1),
+            ]
+        ));
+
+        let (mut trace, mut owner, handshake) = if hold_first {
+            let (entered, ready) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            let gate = std::sync::Mutex::new(Some((entered, resume)));
+            let (tx, events) = mpsc::channel();
+            let now = Arc::new(AtomicU64::new(0));
+            let clock = now.clone();
+            let owner = CabinetFeedback::with_mock(
+                move || Duration::from_millis(clock.load(Ordering::SeqCst)),
+                move |bindings| {
+                    let keys = bindings
+                        .iter()
+                        .map(|b: &Binding| (b.element_type, b.number, b.channel))
+                        .collect();
+                    tx.send((thread::current().id(), Event::Factory(keys)))
+                        .map_err(io::Error::other)?;
+                    let held = HeldFirst {
+                        mock: Mock {
+                            events: tx.clone(),
+                            fail_on: false,
+                        },
+                        gate: gate.lock().unwrap().take(),
+                    };
+                    RelayBank::new(held, 8, bindings).map(Some)
+                },
+            );
+            let trace = TraceReader {
+                now,
+                events,
+                worker: None,
+            };
+            (trace, owner, Some((ready, release)))
+        } else {
+            let (owner, trace) = host(Device::Bank(8));
+            (trace, owner, None)
+        };
+        let mut tap = owner.tap().unwrap();
+        // Drop the sole release sender before tap and owner on any assertion failure.
+        let (ready, release) = handshake.unzip();
+        assert_eq!(owner.attach(Some(timer_map), true, &enabled, false), Armed);
+        trace.startup(&[(L, 1, 7), (W, 1, 2)]);
+        let mut stream = Stream::new(None);
+        observe(&mut tap, &stream.frame(10, true));
+        stream.state.lamps[255] = 0.2;
+        observe(&mut tap, &stream.frame(11, false));
+        trace.expect(report(7, true));
+        if let Some(ready) = ready {
+            ready.recv_timeout(HANG).unwrap();
+        }
+        trace.at(100);
+        if let Some(release) = release {
+            release.send(()).unwrap();
+        }
+        trace.expect(report(7, false));
+        assert_eq!(owner.service(&enabled, false), Armed);
+        trace.at(199);
+        for (tick, level) in [(12, 0.0), (13, 0.8)] {
+            stream.state.lamps[255] = level;
+            observe(&mut tap, &stream.frame(tick, false));
+        }
+        stream.state.switches[0] = true;
+        observe(&mut tap, &stream.frame(14, false));
+        trace.expect(report(2, true));
+        trace.at(200);
+        for (tick, level) in [(15, 1.0), (16, 0.0), (17, 0.5)] {
+            stream.state.lamps[255] = level;
+            observe(&mut tap, &stream.frame(tick, false));
+        }
+        trace.expect(report(7, true));
+        drop(owner);
+        trace.shutdown(&[7, 2]);
+        drop(tap);
+        trace.exhausted();
+    }
 }
 
 #[test]
