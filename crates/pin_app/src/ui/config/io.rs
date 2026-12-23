@@ -19,10 +19,13 @@ pub const MAX_SYMLINK_HOPS: u32 = 40;
 impl AppConfig {
     /// Loads `path`. Never fails; see the module docs for the fallback rules.
     ///
-    /// When the file exists but some of its content could not be used (it
-    /// is corrupt or too large, or a value was dropped or reset), the
-    /// original is first copied to `<name>.bak` next to it (overwriting an
-    /// older backup), so the next [`save`](Self::save) cannot lose it. A
+    /// When the file was read but some of its content could not be used (it
+    /// is corrupt, or a value was dropped or reset), the original is first
+    /// copied next to it, so the next [`save`](Self::save) cannot lose it:
+    /// to `<name>.bak`, or, when that exists with other content, to
+    /// `<name>.bak2`. An existing `.bak` is never overwritten; `.bak2` holds
+    /// the latest such original (an older one is replaced). A file larger
+    /// than [`MAX_CONFIG_BYTES`] is not copied (its warning says so). A
     /// failed copy is ignored (the load result is unchanged).
     pub fn load(path: &Path) -> ConfigLoad {
         let l = Self::load_inner(path);
@@ -34,19 +37,22 @@ impl AppConfig {
                     | ConfigWarning::InvalidValue { .. }
             )
         });
-        // Back up once: an existing `.bak` (the oldest known-bad original)
-        // is kept, and an oversized file is never copied (its warning says
-        // so), so the backup is bounded by `MAX_CONFIG_BYTES`.
+        // An existing `.bak` (the oldest known-bad original) is kept and an
+        // oversized file is never copied, so the backups are bounded: two
+        // files of at most `MAX_CONFIG_BYTES`.
         let too_large = l
             .warnings
             .iter()
             .any(|w| matches!(w, ConfigWarning::TooLarge(_)));
         if lost
             && !too_large
-            && let Some(bak) = Self::recovery_path(path)
-            && !bak.exists()
+            && let Some([first, latest]) = recovery_names(path)
         {
-            let _ = std::fs::copy(path, bak);
+            if !first.exists() {
+                let _ = std::fs::copy(path, first);
+            } else if !same_content(path, &first) && !same_content(path, &latest) {
+                let _ = std::fs::copy(path, latest);
+            }
         }
         l
     }
@@ -178,13 +184,24 @@ impl AppConfig {
         toml::to_string(&doc)
     }
 
-    /// The recovery copy [`load`](Self::load) makes of a configuration file
-    /// at `path` whose content could not all be used: `<name>.bak` next to
-    /// it. `None` when `path` has no file name.
+    /// The first recovery copy [`load`](Self::load) makes of a configuration
+    /// file at `path` whose content could not all be used: `<name>.bak` next
+    /// to it. `None` when `path` has no file name.
     pub fn recovery_path(path: &Path) -> Option<PathBuf> {
-        let mut bak = path.file_name()?.to_os_string();
-        bak.push(".bak");
-        Some(path.with_file_name(bak))
+        recovery_names(path).map(|[first, _]| first)
+    }
+
+    /// Every name a recovery copy of the configuration file at `path` can
+    /// have: `<name>.bak` and `<name>.bak2` next to `path` and, when `path`
+    /// is a symlink, next to the file it finally points to.
+    pub fn recovery_paths(path: &Path) -> Vec<PathBuf> {
+        let target = resolve_symlinks(path).ok().filter(|t| t != path);
+        [Some(path), target.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(recovery_names)
+            .flatten()
+            .collect()
     }
 
     /// The temporary file [`save`](Self::save) writes a configuration file
@@ -240,6 +257,32 @@ impl AppConfig {
         }
         result?;
         sync_parent_dir(&target)
+    }
+}
+
+/// The recovery names next to `path`: `<name>.bak` (never overwritten), then
+/// `<name>.bak2`. `None` when `path` has no file name.
+fn recovery_names(path: &Path) -> Option<[PathBuf; 2]> {
+    let name = path.file_name()?;
+    Some([".bak", ".bak2"].map(|suffix| {
+        let mut n = name.to_os_string();
+        n.push(suffix);
+        path.with_file_name(n)
+    }))
+}
+
+/// Whether `a` and `b` are regular files with the same bytes. Files larger
+/// than [`MAX_CONFIG_BYTES`] are not read and count as different.
+fn same_content(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| {
+        let m = std::fs::metadata(p).ok()?;
+        (m.is_file() && m.len() <= MAX_CONFIG_BYTES).then_some(m.len())
+    };
+    match (len(a), len(b)) {
+        (Some(x), Some(y)) if x == y => {
+            matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
+        }
+        _ => false,
     }
 }
 
