@@ -101,6 +101,9 @@ const REST_SLOP_SPEED: f32 = 1.0e-3;
 /// Centres of two spheres closer than this (m) have no line of centres to
 /// take a contact normal from.
 const COINCIDENT: f32 = 1.0e-9;
+/// Penetration (m) into a wireform or moving body that does not count when
+/// two balls at one point look for a free way apart.
+const PARTING_SLACK: f32 = 2.0e-5;
 /// Travel per sub-step as a fraction of the ball radius.
 const TRAVEL_FRACTION: f32 = 0.25;
 /// Balls up to this radius (m, the 27 mm standard ball) keep their
@@ -160,6 +163,42 @@ fn sphere_toi_resting(p: Vec3, w: Vec3, radius_sum: f32, window: f32) -> Option<
         return None;
     }
     sphere_toi(p, w, radius_sum, window)
+}
+
+/// How far, up to `reach`, a sphere at `from` can be put along the unit
+/// vector `dir` without sinking more than [`PARTING_SLACK`] into something
+/// that has no cast for a displacement at one instant, or deeper than it
+/// already is. `distance` gives the distance of a point from its surface.
+fn free_way(
+    from: Vec3,
+    dir: Vec3,
+    radius: f32,
+    reach: f32,
+    distance: impl Fn(Vec3) -> Option<f32>,
+) -> f32 {
+    let gap_at = |s: f32| distance(from + dir * s).map(|d| d - radius);
+    let Some(mut gap) = gap_at(0.0) else {
+        return reach;
+    };
+    let floor = min_f32(gap, 0.0) - PARTING_SLACK;
+    // The gap shrinks no faster than the sphere moves. The least step only
+    // matters along a touching surface; it also bounds the loop.
+    let least = max_f32(radius * RAIL_TRAVEL_FRACTION, reach / 64.0);
+    let mut s = 0.0f32;
+    while s < reach {
+        let next = min_f32(s + max_f32(gap - floor, least), reach);
+        let Some(g) = gap_at(next) else {
+            return reach;
+        };
+        if g < floor {
+            return s + (next - s) * ((gap - floor) / (gap - g));
+        }
+        if g.is_nan() || next <= s {
+            return reach;
+        }
+        (s, gap) = (next, g);
+    }
+    reach
 }
 
 fn spline_aabb(s: &CubicSpline) -> Aabb {
@@ -1521,7 +1560,7 @@ impl BallSolver {
             }
         }
         if coincident {
-            self.gather_coincident(geo, i, sc, &mut out);
+            self.gather_coincident(geo, bounds, bodies, i, sc, &mut out);
         }
         out
     }
@@ -1535,6 +1574,8 @@ impl BallSolver {
     fn gather_coincident(
         &self,
         geo: &Geometry<'_>,
+        bounds: &Bounds,
+        bodies: &Bodies<'_, '_>,
         i: usize,
         sc: &[Scratch; MAX_BALLS],
         out: &mut ContactList,
@@ -1559,7 +1600,8 @@ impl BallSolver {
             // The position correction shares the way by mass.
             let way = (lo.radius + hi.radius) / (lo.mass + hi.mass);
             let (lo, hi) = ((lo.radius, way * hi.mass), (hi.radius, way * lo.mass));
-            let along = self.parting_direction(geo, &ball, lo, Some(hi), out);
+            let along =
+                self.parting_direction(geo, bounds, bodies, sc[i].t, &ball, lo, Some(hi), out);
             let normal = if i < j { along } else { -along };
             let _ = out.try_push(Contact {
                 normal,
@@ -1586,7 +1628,8 @@ impl BallSolver {
                 }
                 let reach = sc[i].body.radius + rc;
                 let own = (sc[i].body.radius, reach);
-                let normal = self.parting_direction(geo, &ball, own, None, out);
+                let normal =
+                    self.parting_direction(geo, bounds, bodies, sc[i].t, &ball, own, None, out);
                 let _ = out.try_push(Contact {
                     normal,
                     point: center + normal * rc,
@@ -1609,10 +1652,16 @@ impl BallSolver {
     /// places and which runs along everything in `contacts`, else the one
     /// that comes closest to that. Without an `against`, one ball leaves a
     /// captive one: the opposite directions count too, and it may also move
-    /// away from its contacts.
+    /// away from its contacts. The way is free when nothing stands in it at
+    /// `time`: the static world, guides, wireforms, moving bodies and captive
+    /// balls (other free balls are parted from in turn).
+    #[allow(clippy::too_many_arguments)]
     fn parting_direction(
         &self,
         geo: &Geometry<'_>,
+        bounds: &Bounds,
+        bodies: &Bodies<'_, '_>,
+        time: f32,
         ball: &Ball,
         along: (f32, f32),
         against: Option<(f32, f32)>,
@@ -1659,6 +1708,45 @@ impl BallSolver {
                     ) = guide.cast_sphere(ball.position, radius, dir, limit, None)
                 {
                     limit = min_f32(limit, time);
+                }
+            }
+            for chain in &self.chains {
+                let rc = chain.ball_radius();
+                if chain.layer_mask() & mask == 0 || rc.is_nan() || rc <= 0.0 {
+                    continue;
+                }
+                for bi in 0..chain.len() {
+                    let p = ball.position - chain.ball_position(bi);
+                    // The captive ball it is being parted from is no obstacle.
+                    if p.length() > COINCIDENT
+                        && let Some(t) = sphere_toi(p, dir, radius + rc, limit)
+                    {
+                        limit = min_f32(limit, t);
+                    }
+                }
+            }
+            let end = ball.position + dir * reach;
+            for (wi, wire) in geo.wireforms.iter().enumerate() {
+                if self.wireform_mask(wi) & mask == 0
+                    || !near(bounds.wires.get(wi), ball.position, end, radius)
+                {
+                    continue;
+                }
+                for rail in 0..2 {
+                    limit = free_way(ball.position, dir, radius, limit, |p| {
+                        Some(wire.closest_on_rails(p, None)[rail].distance)
+                    });
+                }
+            }
+            for set in bodies.sets.iter() {
+                for b in 0..set.body_count() {
+                    if set.layer_mask(b) & mask != 0
+                        && near(Some(&set.swept_bounds(b)), ball.position, end, radius)
+                    {
+                        limit = free_way(ball.position, dir, radius, limit, |p| {
+                            set.closest_point(b, time, p).map(|c| c.distance)
+                        });
+                    }
                 }
             }
             limit / reach
