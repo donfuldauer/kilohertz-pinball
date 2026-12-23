@@ -9,7 +9,7 @@
 use pin_app::orchestrator::SimLoop;
 use pin_app::orchestrator::pause::PauseState;
 use pin_app::platform::{EventForwarder, InputRouter};
-use pin_app::ui::MenuController;
+use pin_app::ui::{MenuController, MenuInput, SettingChange};
 use pin_core::spsc::{SpscConsumer, channel};
 use pin_core::{
     CabinetAxis, CabinetInput, FrameStateSnapshot, InputEvent, InputEventKind, SimStep,
@@ -311,4 +311,41 @@ fn held_inputs_reach_the_simulation_after_a_table_swap() {
             "{got:?}"
         );
     }
+}
+
+/// The plunger position the simulation is given for a pull to `raw`.
+fn plunger_at(r: &mut Rig, raw: f32, ts: u64) -> f32 {
+    r.f.forward(&stick(Axis::LeftY, (raw * 32767.0) as i16, ts));
+    drain(&mut r.rx)
+        .iter()
+        .rev()
+        .find_map(|e| match e.kind {
+            InputEventKind::Axis {
+                axis: CabinetAxis::Plunger,
+                value,
+            } => Some(value),
+            _ => None,
+        })
+        .expect("a plunger event")
+}
+
+/// The saved plunger calibration applies from the first reading, a menu
+/// edit applies at once, and a replaced router keeps it.
+#[test]
+fn plunger_calibration_from_the_settings_is_applied() {
+    assert!(plunger_at(&mut rig(""), 0.2, MS) > 0.1, "default deadzone");
+
+    let mut r = rig("[calibration.plunger]\ndeadzone = 0.4\n");
+    assert_eq!(plunger_at(&mut r, 0.2, MS), 0.0);
+    r.f.replace_router(2 * MS, InputRouter::new());
+    assert_eq!(plunger_at(&mut r, 0.2, 3 * MS), 0.0);
+
+    r.f.forward(&key(true, Scancode::Escape, 4 * MS));
+    r.f.menu_mut().unwrap().apply(
+        MenuInput::Set(SettingChange::PlungerDeadzone(0.05)),
+        5 * MS,
+        &mut |_| {},
+    );
+    r.f.forward(&key(true, Scancode::Escape, 6 * MS));
+    assert!(plunger_at(&mut r, 0.2, 7 * MS) > 0.1);
 }

@@ -183,6 +183,12 @@ impl InputRouter {
         }
     }
 
+    /// Sets the plunger calibration from the next plunger reading on (the
+    /// default one until then); the learned rest position is kept.
+    pub fn set_plunger_config(&mut self, cfg: PlungerConfig) {
+        self.plunger.set_config(cfg);
+    }
+
     /// The keyboard's profile id.
     pub fn keyboard_profile(&self) -> &str {
         &self.keyboard_profile

@@ -1028,6 +1028,11 @@ impl EventForwarder {
         let event: &Event = &routed;
         if let Some(router) = self.router.as_mut() {
             let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
+            // The settings' plunger calibration, whichever router is in use
+            // and whenever it was edited.
+            if let Some(m) = menu.as_ref() {
+                router.set_plunger_config(m.config().calibration.plunger.to_config());
+            }
             let mut last = None;
             let clocked = input.presses.is_some();
             let mut route = |ev| match menu.as_mut() {
