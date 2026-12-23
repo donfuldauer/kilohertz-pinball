@@ -14,7 +14,7 @@
 //!
 //! [`SoakReport::passed`] is false (and `pin_sim soak` exits 1) when any
 //! finding of a [failing kind](FindingKind::fails_soak) exists (StuckBall,
-//! EndlessBall, EscapedBall, NonFinite, ScriptError, QueueOverflow) or the coverage is
+//! EndlessBall, EscapedBall, NonFinite, NoBall, ScriptError, QueueOverflow) or the coverage is
 //! incomplete: a declared switch never hit (UnreachableSwitch), a shot never
 //! completed (ShotCoverage) or a mode never observed started
 //! (ModeCoverage). LongBall (a ball past the endless limit that drained
@@ -70,6 +70,9 @@ pub enum FindingKind {
     EscapedBall,
     /// NaN or infinity in a ball or flipper state.
     NonFinite,
+    /// A game ended because no ball appeared within the start timeout
+    /// ([`GameEnd::NoBall`]).
+    NoBall,
     /// A declared switch was never hit across the soak.
     UnreachableSwitch,
     /// A `[[shots]]` sequence was never completed within its window.
@@ -87,12 +90,13 @@ pub enum FindingKind {
 
 impl FindingKind {
     /// Every kind, in report order.
-    pub const ALL: [FindingKind; 11] = [
+    pub const ALL: [FindingKind; 12] = [
         FindingKind::StuckBall,
         FindingKind::EndlessBall,
         FindingKind::LongBall,
         FindingKind::EscapedBall,
         FindingKind::NonFinite,
+        FindingKind::NoBall,
         FindingKind::UnreachableSwitch,
         FindingKind::ShotCoverage,
         FindingKind::ModeCoverage,
@@ -110,6 +114,7 @@ impl FindingKind {
             FindingKind::LongBall => "LongBall",
             FindingKind::EscapedBall => "EscapedBall",
             FindingKind::NonFinite => "NonFinite",
+            FindingKind::NoBall => "NoBall",
             FindingKind::UnreachableSwitch => "UnreachableSwitch",
             FindingKind::ShotCoverage => "ShotCoverage",
             FindingKind::ModeCoverage => "ModeCoverage",
@@ -134,6 +139,7 @@ impl FindingKind {
                 | FindingKind::EndlessBall
                 | FindingKind::EscapedBall
                 | FindingKind::NonFinite
+                | FindingKind::NoBall
                 | FindingKind::ScriptError
                 | FindingKind::QueueOverflow
         )

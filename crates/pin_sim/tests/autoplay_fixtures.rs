@@ -7,6 +7,7 @@ mod support;
 
 use pin_sim::autoplay::{FindingKind, GameEnd, SkillLevel, SoakReport, run_soak};
 use pin_sim::cli::{CliError, SOAK_JSON, SOAK_MARKDOWN, main_with_args};
+use std::path::{Path, PathBuf};
 use support::*;
 
 /// The feature name of a positional subject (`<feature> @ (x, y, z) mm`).
@@ -362,4 +363,63 @@ fn queue_overflow_is_named_after_the_queue() {
         ["script command queue"]
     );
     assert!(md.contains("### QueueOverflow") && md.contains("| script command queue |"));
+}
+
+/// Copies the bundle folder `src`, scenes included, to `dst`.
+fn copy_bundle(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for e in std::fs::read_dir(src).unwrap() {
+        let e = e.unwrap();
+        let to = dst.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_bundle(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
+/// The clean fixture in a scratch folder `name` with `rules` as its script.
+fn clean_with_rules(name: &str, rules: &str) -> PathBuf {
+    let dir = scratch(name);
+    copy_bundle(&fixture("clean"), &dir);
+    std::fs::write(dir.join("rules.lua"), rules).unwrap();
+    dir
+}
+
+/// Every game that never got a ball is a failing finding, even when the
+/// other games cover the whole table.
+#[test]
+fn a_game_without_a_ball_fails_the_soak() {
+    let rules = std::fs::read_to_string(fixture("clean").join("rules.lua")).unwrap();
+    // The table ignores `start` for the whole game on some seeds.
+    let rules = rules
+        .replace(
+            "function on_init()",
+            "local serves = true\nfunction on_init()\n  serves = pinball.random(1, 3) > 1",
+        )
+        .replace("if not in_game then", "if serves and not in_game then");
+    assert!(rules.contains("local serves") && rules.contains("if serves and"));
+    let dir = clean_with_rules("no_ball", &rules);
+    let r = on_sim_thread(move || run_soak(&dir, &cfg(8, 1, 600_000)).unwrap());
+    let unserved: Vec<(u32, u64)> = r
+        .game_list
+        .iter()
+        .filter(|g| g.end == GameEnd::NoBall)
+        .map(|g| (g.game, g.ticks))
+        .collect();
+    assert!(!unserved.is_empty() && unserved.len() < 8, "{unserved:?}");
+    assert!(r.coverage_complete(), "{:?}", r.findings);
+    assert!(
+        !r.passed(),
+        "{} of 8 games never had a ball, but the soak passed",
+        unserved.len()
+    );
+    let found: Vec<(u32, u64)> = r
+        .findings_of(FindingKind::NoBall)
+        .map(|f| (f.game, f.tick))
+        .collect();
+    assert_eq!(found, unserved, "one finding per game without a ball");
+    assert_eq!(r.failing_findings().count(), unserved.len());
+    assert!(r.to_markdown_deterministic().contains("### NoBall"));
 }

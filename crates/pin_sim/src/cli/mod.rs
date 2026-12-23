@@ -31,8 +31,8 @@
 //! [`run_soak`] and writes `DIR/soak_report.json`
 //! and `DIR/soak_report.md`. stdout gets a summary naming every finding;
 //! exit code 0 when the soak passes, 1 when it fails
-//! ([`SoakReport::passed`]: a StuckBall, EscapedBall, NonFinite,
-//! ScriptError or QueueOverflow finding, or incomplete switch / shot / mode
+//! ([`SoakReport::passed`]: a StuckBall, EndlessBall, EscapedBall, NonFinite,
+//! NoBall, ScriptError or QueueOverflow finding, or incomplete switch / shot / mode
 //! coverage; the summary then goes to stderr) or cannot run, 2 for bad
 //! arguments. A bundle literally named `soak` must be given as `./soak`.
 //!
