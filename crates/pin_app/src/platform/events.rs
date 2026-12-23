@@ -82,7 +82,8 @@
 //! the pause; the router's held state still tracks every button), and when
 //! the hold ends it sends, stamped at that moment, only the differences
 //! between what the simulation was last given and the current input state
-//! ([`reconcile`]).
+//! ([`reconcile`]). When the menu closes, held analog axes are sent the same
+//! way, whether or not the menu paused the game.
 //!
 //! [`SimTraceWriter::set_publish_stamps`]: crate::orchestrator::trace::SimTraceWriter::set_publish_stamps
 
@@ -438,6 +439,9 @@ pub struct EventForwarder {
     /// The input ring leads to a new simulation that was not yet sent what
     /// the player holds ([`EventForwarder::replace_channels`]).
     new_sim: bool,
+    /// The menu was open since the simulation last got the held axes: it
+    /// was given neutral axes at the opening and no move made meanwhile.
+    axes_stale: bool,
 }
 
 /// Focus of the app's windows, from their window events (KP-223).
@@ -490,6 +494,7 @@ impl EventForwarder {
             focus: FocusTracker::default(),
             focus_pause: true,
             new_sim: false,
+            axes_stale: false,
         }
     }
 
@@ -549,29 +554,43 @@ impl EventForwarder {
     /// menu (which remembers what the sim holds); with it open nothing is
     /// held for the sim. Axes resume at their latest value.
     ///
+    /// Opening the menu gave the simulation neutral axes and the open menu
+    /// consumed every move, so once the menu is closed and the game not
+    /// held the axes the router holds are sent, also when the menu did not
+    /// hold the game. Buttons are then left alone: they need a new press.
+    /// Without a router the axes stay neutral until they move.
+    ///
     /// A new simulation ([`replace_channels`](Self::replace_channels)) gets
     /// the same differences, with the axes the router holds, as soon as the
     /// game is not held and the menu is closed.
     fn sync_pause(&mut self, now_ns: u64) {
+        let menu_open = self.menu.as_ref().is_some_and(MenuController::is_open);
+        self.axes_stale |= menu_open;
         if self.pause.as_ref().is_some_and(|p| p.is_held()) {
             self.input.gated = true;
             return;
         }
         let was_gated = std::mem::replace(&mut self.input.gated, false);
-        let menu_open = self.menu.as_ref().is_some_and(MenuController::is_open);
         let new_sim = self.new_sim && !menu_open;
-        if !was_gated && !new_sim {
+        let axes_stale = self.axes_stale && !menu_open;
+        if !was_gated && !new_sim && !axes_stale {
             return;
         }
         let mut target = self.input.current;
-        if new_sim {
+        if new_sim || axes_stale {
             self.new_sim = false;
+            self.axes_stale = false;
             if let Some(r) = self.router.as_ref() {
                 target.axes = r.held_axes();
+                // Also where the simulation already has the value and no
+                // event below records it.
+                self.input.current.axes = target.axes;
             }
         }
         target.buttons = if menu_open {
             0
+        } else if !was_gated && !new_sim {
+            self.input.given.buttons
         } else {
             self.router
                 .as_ref()

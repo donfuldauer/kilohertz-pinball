@@ -148,6 +148,10 @@ pub struct InputRouter {
     nudge: DigitalNudge,
     nudge_out: [f32; 2],
     pending: ArrayVec<Pending, MAX_PENDING>,
+    /// The latest value the gamepads gave each cabinet axis, in
+    /// [`CabinetAxis::ALL`] order. Digital nudges are pulses and never
+    /// recorded.
+    axes: [f32; CabinetAxis::ALL.len()],
     stats: RouterStats,
     /// Camera actions not yet taken (oldest first).
     camera: ArrayVec<CameraAction, CAMERA_ACTION_CAPACITY>,
@@ -178,6 +182,7 @@ impl InputRouter {
             nudge: DigitalNudge::new(DIGITAL_NUDGE_STRENGTH, DIGITAL_NUDGE_MS),
             nudge_out: [0.0; 2],
             pending: ArrayVec::new(),
+            axes: [0.0; CabinetAxis::ALL.len()],
             stats: RouterStats::default(),
             camera: ArrayVec::new(),
         }
@@ -256,6 +261,10 @@ impl InputRouter {
                 }
                 return;
             }
+        };
+        self.axes[axis_slot(axis)] = match p {
+            Pending::AxisValue(_, v) => v,
+            _ => 0.0,
         };
         let earlier = self.pending.iter_mut().find(|q| match q {
             Pending::Axis(a) | Pending::AxisValue(a, _) => *a == axis,
@@ -342,16 +351,11 @@ impl InputRouter {
     }
 
     /// The value each cabinet axis is held at by the routed gamepads, in
-    /// [`CabinetAxis::ALL`] order: 0.0 when none drives it, the value of the
-    /// lowest device number when several do.
+    /// [`CabinetAxis::ALL`] order: 0.0 when none drives it, the latest value
+    /// when several do (what a simulation that got every event holds).
+    /// Digital nudges are pulses, not held values.
     pub(super) fn held_axes(&self) -> [f32; CabinetAxis::ALL.len()] {
-        std::array::from_fn(|slot| {
-            self.pads
-                .iter()
-                .filter_map(|p| p.emitted[slot].map(|v| (p.device, v)))
-                .min_by_key(|(d, _)| *d)
-                .map_or(0.0, |(_, v)| v)
-        })
+        self.axes
     }
 
     /// Counters so far.
@@ -479,6 +483,7 @@ impl InputRouter {
             for p in &mut self.pads {
                 driven |= p.emitted[slot].take().is_some();
             }
+            self.axes[slot] = 0.0;
             let digital = match axis {
                 CabinetAxis::NudgeX => Some(0),
                 CabinetAxis::NudgeY => Some(1),
@@ -593,6 +598,7 @@ impl InputRouter {
                         value
                     };
                     self.pads[i].emitted[axis_slot(axis)] = (sent != 0.0).then_some(sent);
+                    self.axes[axis_slot(axis)] = sent;
                     self.stats.axes += 1;
                     out(InputEvent::axis(ts_ns, axis, sent));
                 }
