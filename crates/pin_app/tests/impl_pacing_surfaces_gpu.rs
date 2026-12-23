@@ -251,7 +251,7 @@ fn kp238_surfaces_follow_pacing_and_keep_one_frame_queued() {
         if software {
             assert_eq!(
                 s.quality(),
-                RenderQuality::Low,
+                RenderQuality::Minimum,
                 "software adapter stays lean"
             );
         }

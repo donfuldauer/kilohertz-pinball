@@ -1394,7 +1394,7 @@ impl AppSurfaces {
     }
 
     /// The render quality the renderers use now (the adapter's automatic
-    /// choice, `Low` on a software adapter, unless the menu picked one).
+    /// choice, `Minimum` on a software adapter, unless the menu picked one).
     pub fn quality(&self) -> RenderQuality {
         self.quality
     }
@@ -2573,8 +2573,8 @@ pub struct PresentSelection {
 ///   With `vrr` off this is exactly the playfield policy of
 ///   [`choose_present_mode`], so the default reproduces today's mode.
 /// * [`VsyncMode::Off`]: `Mailbox` when offered, else `Immediate`, else
-///   `Fifo` with a reason. `vrr` is ignored with Off (the mode is
-///   unchanged; a reason names it unless one exists already).
+///   `Fifo` with a reason. When requested, `vrr` is ignored and the same
+///   note explains both the ignored request and any mode fallback.
 /// * [`VsyncMode::Adaptive`]: `FifoRelaxed` when offered, else `Fifo` with
 ///   a reason.
 ///
@@ -2625,12 +2625,13 @@ pub fn select_playfield_present_mode(
                 (M::Immediate, None)
             } else {
                 let mode = first(&[M::Fifo, M::FifoRelaxed]);
-                (
-                    mode,
-                    Some(format!(
-                        "VSync Off wants Mailbox or Immediate, neither is offered; using {mode:?}"
-                    )),
-                )
+                let why = if vrr {
+                    "VSync Off ignores variable refresh rate; neither Mailbox nor Immediate \
+                     is offered"
+                } else {
+                    "VSync Off wants Mailbox or Immediate, neither is offered"
+                };
+                (mode, Some(format!("{why}; using {mode:?}")))
             };
             if vrr && fallback.is_none() {
                 fallback = Some(format!(

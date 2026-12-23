@@ -142,9 +142,48 @@ fn req1_selection_table() {
                 if let Some(r) = &sel.fallback {
                     assert!(!r.is_empty());
                     assert!(r.contains(vsync.label()), "{r} names {}", vsync.label());
+                    if vsync == VsyncMode::Off {
+                        assert_off_reason(name, vrr, mode, r);
+                    }
                 }
             }
         }
+    }
+}
+
+/// Off reports ignored VRR and unavailable modes together when both apply.
+fn assert_off_reason(name: &str, vrr: bool, mode: M, reason: &str) {
+    if vrr {
+        assert!(
+            reason.starts_with("VSync Off ignores variable refresh rate"),
+            "{name}: {reason}"
+        );
+    } else {
+        let lower = reason.to_ascii_lowercase();
+        assert!(
+            !lower.contains("variable refresh rate") && !lower.contains("vrr"),
+            "{name}: {reason}"
+        );
+    }
+
+    // An unavailable mode can also be named, and Fifo is a prefix of FifoRelaxed.
+    let words: Vec<_> = reason
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let selected = format!("{mode:?}");
+    assert!(
+        words.windows(2).any(|w| w == ["using", selected.as_str()]),
+        "{name}: {reason}"
+    );
+    let unavailable = words.contains(&"neither") || words.contains(&"unavailable");
+    if matches!(mode, M::Fifo | M::FifoRelaxed) {
+        assert!(
+            unavailable && words.contains(&"Mailbox") && words.contains(&"Immediate"),
+            "{name}: {reason}"
+        );
+    } else {
+        assert!(!unavailable, "{name}: {reason}");
     }
 }
 

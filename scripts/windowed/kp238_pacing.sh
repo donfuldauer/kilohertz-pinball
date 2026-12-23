@@ -184,10 +184,10 @@ capture() {
   echo "captured $1 (grey spread $spread)"
 }
 
-# key <keysym>: one synthetic key press and release (xdotool).
-key() {
-  xdotool key "$1"
-}
+KP_WINDOWED_DIR="$root/scripts/windowed"
+# key <down|up|tap> <key>: the shared XTest sender (xtest_keys.sh).
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
+. "$KP_WINDOWED_DIR/xtest_keys.sh"
 
 # start_app <name> <config> [--table]: starts the app (a bounded run of
 # $run_ms ms) and waits for its first presented frame.
@@ -219,7 +219,7 @@ start_app() {
 # Esc closes it so the debug view is drawn alone.
 close_browser() {
   sleep 0.3
-  key Escape
+  key tap Escape
 }
 
 # wait_app: waits for the bounded run to end (twice its length at most).
@@ -291,7 +291,7 @@ note "counter region $COUNTER_GEO, on vs off: mean |luma diff| $luma, bright tex
 gt "$luma" "$COUNTER_LUMA_MIN" || fail "the counter region does not differ (mean $luma <= $COUNTER_LUMA_MIN)"
 [ "$text_px" -ge "$COUNTER_TEXT_PX_MIN" ] || fail "counter text missing ($text_px bright pixels < $COUNTER_TEXT_PX_MIN)"
 # The key hides it and shows it again (session only).
-key f
+key tap f
 sleep 0.6
 capture "$work/frame_counter_key_hidden.png"
 stats=$(region_stats "$out/frame_pacing_counter_off.png" "$work/frame_counter_key_hidden.png" "$COUNTER_GEO")
@@ -300,7 +300,7 @@ hid_px=${stats#* }
 note "after the FPS key: mean |luma diff| from off $hid_luma, bright pixels $hid_px"
 [ "$hid_px" -lt "$COUNTER_TEXT_PX_MIN" ] || fail "the FPS key did not hide the counter ($hid_px bright pixels)"
 gt "$hid_luma" "$COUNTER_HIDDEN_LUMA_MAX" && fail "the hidden counter region still differs ($hid_luma)"
-key f
+key tap f
 sleep 0.6
 capture "$work/frame_counter_key_shown.png"
 stats=$(region_stats "$out/frame_pacing_counter_off.png" "$work/frame_counter_key_shown.png" "$COUNTER_GEO")
@@ -317,7 +317,7 @@ start_app menu_tab "$cfg_on"
 sleep 0.5
 capture "$work/frame_menu_tables.png"
 for _ in 1 2 3 4; do
-  key Return
+  key tap Return
   sleep 0.25
 done
 sleep 0.8
