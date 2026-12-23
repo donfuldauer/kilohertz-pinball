@@ -634,10 +634,11 @@ pub fn soak_summary(report: &SoakReport, out: &Path) -> String {
 ///
 /// # Errors
 /// [`CliError::Usage`] when `--out` lies inside a folder bundle;
-/// [`CliError::Failed`] when a report path is a symbolic link (checked
-/// before the soak starts), the soak cannot run, the reports cannot be
-/// written, or the soak fails (the message is the summary, which names
-/// every finding).
+/// [`CliError::Failed`] when an output folder cannot be one (it, or a folder
+/// above it, is something else) or the path of a report or recording is a
+/// symbolic link or a folder (checked before the soak starts), the soak
+/// cannot run, the reports cannot be written, or the soak fails (the message
+/// is the summary, which names every finding).
 pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
     if record_inside_bundle(&args.bundle, &args.out) {
         return Err(soak_usage(format!(
@@ -656,8 +657,16 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
         )));
     }
     // Refuse before playing, so that a long soak is not lost at the end.
+    check_output_dir(&args.out)?;
     for name in [SOAK_JSON, SOAK_MARKDOWN] {
-        refuse_symlink(&args.out.join(name))?;
+        check_output_file(&args.out.join(name))?;
+    }
+    if let Some(dir) = &args.record_dir {
+        check_output_dir(dir)?;
+        for &g in &args.record_games {
+            check_output_file(&dir.join(record_file_name(g)))?;
+        }
+        check_output_file(&dir.join(RECORDED_GAMES_TSV))?;
     }
     let (report, recordings) = if args.record_games.is_empty() {
         // No recording requested: exactly the plain soak, with none of the
@@ -701,6 +710,43 @@ pub fn run_soak_command(args: &SoakArgs) -> Result<String, CliError> {
     } else {
         Err(CliError::Failed(summary))
     }
+}
+
+/// Fails when the output folder `dir` neither is a folder nor can be created
+/// because something else is in its place or above it. Creates nothing.
+fn check_output_dir(dir: &Path) -> Result<(), CliError> {
+    let fail = |why: String| {
+        Err(CliError::Failed(format!(
+            "cannot create {}: {why}",
+            dir.display()
+        )))
+    };
+    for p in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => return Ok(()),
+            Ok(_) => return fail(format!("{} is not a folder", p.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(p).is_ok() {
+                    return fail(format!("{} is a dangling symbolic link", p.display()));
+                }
+            }
+            Err(e) => return fail(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// Fails when a file cannot be written at `path` because it is a symbolic
+/// link ([`refuse_symlink`]) or a folder.
+fn check_output_file(path: &Path) -> Result<(), CliError> {
+    refuse_symlink(path)?;
+    if path.is_dir() {
+        return Err(CliError::Failed(format!(
+            "cannot write {}: it is a folder",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Fails when `path` is a symbolic link, so a write there cannot reach a
