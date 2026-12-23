@@ -23,7 +23,10 @@
 //! region's, so retraced edges do not count) is narrower than the ball
 //! diameter, that is an error at `balls.restrict[i].area`; so is an area of
 //! more than 1024 points, or one with so many edges overlapping along the
-//! same line that they split into more than 4096 pieces. The verdict is
+//! same line that they split into more than 4096 pieces. All areas of a table
+//! share one work budget, counted in cells examined times outline points,
+//! never in time: when it runs out, the entry it ran out at is an error and
+//! no later area is analysed. The verdict is
 //! decided with a 1 µm radius bracket (a ball up to 1 µm wider in radius,
 //! 2 µm in diameter, than the largest circle still fits; a search that
 //! cannot decide within its cell budget reports nothing); only
@@ -406,9 +409,16 @@ fn mm(m: f64) -> String {
 /// error; real ones have a few dozen points.
 const MAX_AREA_POINTS: usize = 1024;
 
+/// Most work on the areas of all restrictions of a table together
+/// ([`inscribed::Work`] units: a cell examined costs about twice the area's
+/// points). An outline of a few dozen points costs well under a hundredth of
+/// it unless it is within micrometres of the ball's size all along.
+const MAX_AREA_WORK: u64 = 1 << 28;
+
 /// What is wrong with a restriction's area.
 enum Problem {
-    /// Malformed polygon (the text completes "the area ... ").
+    /// Malformed polygon, or too much work (the text completes
+    /// "the area ... ").
     Shape(String),
     /// No disc of the profile's diameter `d` (m) fits; the largest that
     /// does is `fits` (m) across (a lower bound within
@@ -418,14 +428,17 @@ enum Problem {
 
 /// The declared profiles and their restrictions; bad areas are reported
 /// (and the entry then allows its whole layers), and so are areas that
-/// cannot hold their profile's ball (`inscribed::fits` decides the
+/// cannot hold their profile's ball (`inscribed::fits_within` decides the
 /// largest inscribed circle is below the ball diameter; an undecided
-/// search is not reported).
+/// search is not reported). When the areas together take more than
+/// [`MAX_AREA_WORK`], the entry that passes it is reported and the later
+/// ones are not analysed.
 fn declared_balls(table: &LoadedTable, sink: &mut Sink) -> Vec<Ball> {
     let t = &table.manifest;
     let mut areas: Vec<Option<Polygon>> = Vec::with_capacity(t.balls.restrict.len());
+    let mut work = inscribed::Work::new(MAX_AREA_WORK);
     for (i, r) in t.balls.restrict.iter().enumerate() {
-        if r.area.is_empty() {
+        if r.area.is_empty() || work.exhausted() {
             areas.push(None);
             continue;
         }
@@ -437,6 +450,8 @@ fn declared_balls(table: &LoadedTable, sink: &mut Sink) -> Vec<Ball> {
             .map(|p| DVec2::new(f64::from(p[0]), f64::from(p[1])) * 1.0e-3)
             .collect();
         let poly = Polygon { points };
+        // The shape checks compare every edge with every other.
+        work.spend(poly.points.len(), poly.points.len());
         let problem = if r.area.len() > MAX_AREA_POINTS {
             Some(format!(
                 "has {} points, at most {MAX_AREA_POINTS}",
@@ -451,7 +466,7 @@ fn declared_balls(table: &LoadedTable, sink: &mut Sink) -> Vec<Ball> {
             Some("has a non-finite coordinate".to_owned())
         } else if !poly.has_filled_area() {
             Some("has no area".to_owned())
-        } else if inscribed::Boundary::build(&poly).is_none() {
+        } else if inscribed::Boundary::build(&poly, &mut work).is_none() {
             Some("has too many edges that overlap along the same line".to_owned())
         } else {
             None
@@ -461,15 +476,24 @@ fn declared_balls(table: &LoadedTable, sink: &mut Sink) -> Vec<Ball> {
             if !(d.is_finite() && d > 0.0) {
                 return None;
             }
-            if inscribed::fits(&poly, d) != inscribed::Fit::TooSmall {
+            if inscribed::fits_within(&poly, d, &mut work) != inscribed::Fit::TooSmall {
                 return None;
             }
             // Too small for certain; the size reported is a lower bound
             // within the tolerance (below `d`, since the true one is).
             let tol = f64::from(INSCRIBED_CIRCLE_TOLERANCE_MM) * 1.0e-3;
-            let fits = inscribed::largest_inscribed_diameter(&poly, 0.25 * tol);
+            let fits = inscribed::largest_inscribed_within(&poly, 0.25 * tol, &mut work);
             Some(Problem::TooSmall { d, fits })
         });
+        let problem = if work.exhausted() {
+            Some(Problem::Shape(
+                "takes the [balls] restrict areas together over the limit: too much work to \
+                 check them all; use fewer areas, or outlines with fewer points"
+                    .to_owned(),
+            ))
+        } else {
+            problem
+        };
         match problem {
             Some(Problem::TooSmall { d, fits }) => {
                 let name = format!("balls.restrict[{i}]");

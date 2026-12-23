@@ -9,10 +9,10 @@
 //! any moment the best centre found is a lower bound on the inscribed
 //! radius and the top cell's bound an upper bound.
 //!
-//! * [`largest_inscribed_diameter`] stops when the two are within the
+//! * [`largest_inscribed_within`] stops when the two are within the
 //!   precision: never above the true diameter, at most `2 · precision`
 //!   below it.
-//! * [`fits`] decides whether a circle of a given diameter fits: it stops
+//! * [`fits_within`] decides whether a circle of a given diameter fits: it stops
 //!   as soon as the lower bound reaches the radius (fits) or the upper
 //!   bound drops below it (too small), so it does not depend on a
 //!   precision. The decision tolerance is a 1 µm radius bracket: once the
@@ -39,10 +39,10 @@ use std::collections::BinaryHeap;
 /// Most cells along the longer side of the first grid (very thin
 /// polygons start from cells of `extent / MAX_START_SIDE`).
 const MAX_START_SIDE: f64 = 256.0;
-/// Most cells examined; past it [`largest_inscribed_diameter`] returns the
-/// best centre so far (still a lower bound) and [`fits`] returns
+/// Most cells examined; past it [`largest_inscribed_within`] returns the
+/// best centre so far (still a lower bound) and [`fits_within`] returns
 /// [`Fit::Undecided`]. Never reached by a polygon of the table's size at the
-/// validator's precision, nor by [`fits`], whose 1 µm bracket ends the search
+/// validator's precision, nor by [`fits_within`], whose 1 µm bracket ends the search
 /// on a plateau at the ball's radius after about 10^5 cells.
 const MAX_CELLS: usize = 2_000_000;
 
@@ -52,9 +52,42 @@ const MAX_CELLS: usize = 2_000_000;
 /// partial overlaps has one piece per edge.
 const MAX_PIECES: usize = 4096;
 
+/// Work spent on areas, against a limit shared by every area of a table.
+/// One unit is one boundary piece or outline point looked at for one cell
+/// (or one pair of pieces matched), so the count, unlike time, is the same
+/// on every machine.
+pub(super) struct Work {
+    spent: u64,
+    limit: u64,
+}
+
+impl Work {
+    pub fn new(limit: u64) -> Work {
+        Work { spent: 0, limit }
+    }
+
+    /// Adds the work of `n` items looked at `times` times each.
+    pub fn spend(&mut self, n: usize, times: usize) {
+        self.spent = self
+            .spent
+            .saturating_add((n as u64).saturating_mul(times as u64));
+    }
+
+    /// Whether more than the limit is spent; searches then stop.
+    pub fn exhausted(&self) -> bool {
+        self.spent > self.limit
+    }
+
+    /// The work spent so far.
+    #[cfg(test)]
+    pub fn spent(&self) -> u64 {
+        self.spent
+    }
+}
+
 /// Coincidence tolerance (m) of edge endpoints and of collinearity.
 const TOL: f64 = 1.0e-9;
-/// Width (m) of the radius bracket at which [`fits`] calls a circle that
+/// Width (m) of the radius bracket at which [`fits_within`] calls a circle that
 /// just touches the boundary fitting (1 µm). A narrower bracket lets a
 /// strip exactly as wide as the ball exhaust `MAX_CELLS`.
 const TOUCH_TOLERANCE: f64 = 1.0e-6;
@@ -71,13 +104,13 @@ impl<'a> Boundary<'a> {
     /// [`Boundary::build`] of a polygon within [`MAX_PIECES`].
     #[cfg(test)]
     pub fn new(poly: &'a Polygon) -> Boundary<'a> {
-        Boundary::build(poly).unwrap()
+        Boundary::build(poly, &mut Work::new(u64::MAX)).unwrap()
     }
 
     /// The boundary of `poly` (finite coordinates), or `None` when its
     /// edges split into more than [`MAX_PIECES`] pieces. Pieces keep the
     /// order of the edges they come from (deterministic).
-    pub fn build(poly: &'a Polygon) -> Option<Boundary<'a>> {
+    pub fn build(poly: &'a Polygon, work: &mut Work) -> Option<Boundary<'a>> {
         let pts = &poly.points;
         let n = pts.len();
         let edges: Vec<(DVec2, DVec2)> = (0..n)
@@ -116,6 +149,7 @@ impl<'a> Boundary<'a> {
                 return None;
             }
         }
+        work.spend(pieces.len(), pieces.len());
         // Keep one copy of every piece of odd multiplicity.
         let same = |p: DVec2, q: DVec2| p.distance(q) <= TOL;
         let mut used = vec![false; pieces.len()];
@@ -208,8 +242,9 @@ impl Ord for Cell {
 }
 
 /// The branch and bound state over one polygon's [`Boundary`].
-struct Search<'a> {
+struct Search<'a, 'w> {
     boundary: Boundary<'a>,
+    work: &'w mut Work,
     heap: BinaryHeap<Cell>,
     seq: u64,
     /// Largest signed distance at a cell centre so far (lower bound).
@@ -217,12 +252,12 @@ struct Search<'a> {
     examined: usize,
 }
 
-impl<'a> Search<'a> {
+impl<'a, 'w> Search<'a, 'w> {
     /// The first grid over `poly`, or `None` for a polygon with fewer than
     /// 3 points, non-finite coordinates, no interior (no boundary left
     /// once retraced edges cancel) or no [`Boundary`] (too many pieces; the
     /// validator reports such an area before searching it).
-    fn new(poly: &'a Polygon) -> Option<Search<'a>> {
+    fn new(poly: &'a Polygon, work: &'w mut Work) -> Option<Search<'a, 'w>> {
         let pts = &poly.points;
         if pts.len() < 3 || !pts.iter().all(|p| p.is_finite()) {
             return None;
@@ -238,7 +273,7 @@ impl<'a> Search<'a> {
         if !extent.is_finite() || extent <= 0.0 {
             return None;
         }
-        let boundary = Boundary::build(poly)?;
+        let boundary = Boundary::build(poly, work)?;
         if boundary.segs.is_empty() {
             return None;
         }
@@ -247,6 +282,7 @@ impl<'a> Search<'a> {
         let best = boundary.signed_distance((lo + hi) * 0.5);
         let mut search = Search {
             boundary,
+            work,
             heap: BinaryHeap::new(),
             seq: 0,
             best,
@@ -265,6 +301,8 @@ impl<'a> Search<'a> {
 
     fn push(&mut self, c: DVec2, h: f64) {
         self.seq += 1;
+        let looked_at = self.boundary.segs.len() + self.boundary.poly.points.len();
+        self.work.spend(looked_at, 1);
         let cell = Cell::new(&self.boundary, c, h, self.seq);
         self.best = max_f64(self.best, cell.d);
         self.heap.push(cell);
@@ -277,13 +315,13 @@ impl<'a> Search<'a> {
     }
 
     /// Splits the cell with the largest bound until `done(best, upper)`;
-    /// false when it stopped at [`MAX_CELLS`] instead.
+    /// false when it stopped at [`MAX_CELLS`] or ran out of [`Work`] instead.
     fn run(&mut self, done: impl Fn(f64, f64) -> bool) -> bool {
         loop {
             if done(self.best, self.upper()) {
                 return true;
             }
-            if self.examined >= MAX_CELLS {
+            if self.examined >= MAX_CELLS || self.work.exhausted() {
                 return false;
             }
             let Some(cell) = self.heap.pop() else {
@@ -301,21 +339,27 @@ impl<'a> Search<'a> {
 /// Diameter (same unit as the polygon) of the largest circle inside
 /// `poly` (even-odd rule), never above the true value and at most
 /// `2 · precision` below it (`precision` is a radius tolerance, > 0; past
-/// [`MAX_CELLS`] still a lower bound). 0 for a polygon with fewer than 3
+/// [`MAX_CELLS`] or the limit of `work` still a lower bound). 0 for a polygon with fewer than 3
 /// points, non-finite coordinates or no interior (no boundary left once
 /// retraced edges cancel).
-pub(super) fn largest_inscribed_diameter(poly: &Polygon, precision: f64) -> f64 {
+pub(super) fn largest_inscribed_within(poly: &Polygon, precision: f64, work: &mut Work) -> f64 {
     if precision.is_nan() || precision <= 0.0 {
         return 0.0;
     }
-    let Some(mut search) = Search::new(poly) else {
+    let Some(mut search) = Search::new(poly, work) else {
         return 0.0;
     };
     search.run(|best, upper| upper - best <= precision);
     2.0 * max_f64(search.best, 0.0)
 }
 
-/// Whether a circle fits inside a polygon ([`fits`]).
+/// [`largest_inscribed_within`] without a work limit.
+#[cfg(test)]
+pub(super) fn largest_inscribed_diameter(poly: &Polygon, precision: f64) -> f64 {
+    largest_inscribed_within(poly, precision, &mut Work::new(u64::MAX))
+}
+
+/// Whether a circle fits inside a polygon ([`fits_within`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Fit {
     /// A circle of the diameter fits (or touches: the inscribed diameter
@@ -324,8 +368,8 @@ pub(super) enum Fit {
     /// The largest circle inside is narrower (every remaining cell bound
     /// is below the radius).
     TooSmall,
-    /// The search stopped at [`MAX_CELLS`] with the radius between its
-    /// bounds; callers must not treat this as too small.
+    /// The search stopped at [`MAX_CELLS`], or ran out of [`Work`], with the
+    /// radius between its bounds; callers must not treat this as too small.
     Undecided,
 }
 
@@ -337,14 +381,14 @@ pub(super) enum Fit {
 /// with the radius between them, the circle counts as fitting, so a ball
 /// up to 1 µm wider in radius (2 µm in diameter) than the inscribed circle
 /// is accepted; a finer bracket would never stop on a strip as wide as the
-/// ball. A degenerate polygon (see [`largest_inscribed_diameter`])
+/// ball. A degenerate polygon (see [`largest_inscribed_within`])
 /// holds nothing ([`Fit::TooSmall`]); a non-positive or NaN diameter
-/// fits.
-pub(super) fn fits(poly: &Polygon, diameter: f64) -> Fit {
+/// fits. The search's cost is added to `work`.
+pub(super) fn fits_within(poly: &Polygon, diameter: f64, work: &mut Work) -> Fit {
     if diameter.is_nan() || diameter <= 0.0 {
         return Fit::Fits;
     }
-    let Some(mut search) = Search::new(poly) else {
+    let Some(mut search) = Search::new(poly, work) else {
         return Fit::TooSmall;
     };
     let r = 0.5 * diameter;
@@ -360,4 +404,10 @@ pub(super) fn fits(poly: &Polygon, diameter: f64) -> Fit {
     } else {
         Fit::Undecided
     }
+}
+
+/// [`fits_within`] without a work limit.
+#[cfg(test)]
+pub(super) fn fits(poly: &Polygon, diameter: f64) -> Fit {
+    fits_within(poly, diameter, &mut Work::new(u64::MAX))
 }
