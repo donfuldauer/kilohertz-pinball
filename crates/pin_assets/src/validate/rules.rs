@@ -21,6 +21,7 @@ use pin_core::schema::table::{
     FlipperShapeDef, FlipperStagingDef, MechKind, SplineDef, SplineKind,
 };
 use pin_core::schema::{BackglassManifest, PhysicsParams, TableManifest};
+use pin_core::snapshot::MAX_FLIPPERS;
 use pin_core::units::{deg_to_rad, mm_to_m, mm3_to_m};
 use pin_core::{
     CabinetInput, DiverterId, FlipperConfig, FlipperId, MagnetId, ProfileId, SceneId, SwitchId,
@@ -421,6 +422,17 @@ impl<'v> Checker<'v> {
             "flippers",
             Some(IdKind::Flipper),
         );
+        // The simulation refuses more; past MAX_PER_KIND `ordered` reported it.
+        if (MAX_FLIPPERS + 1..=MAX_PER_KIND).contains(&t.flippers.len()) {
+            self.err(
+                TABLE_FILE,
+                "flippers",
+                format!(
+                    "too many flipper entries: {} (max {MAX_FLIPPERS})",
+                    t.flippers.len()
+                ),
+            );
+        }
         self.ordered(
             t.sounds.iter().map(|s| s.id.as_str()),
             "sounds",

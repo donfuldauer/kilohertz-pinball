@@ -461,6 +461,11 @@ same time interval using the calibration notes in
 [bumper observations](bumper-observations.tsv) and
 [sling observations](sling-observations.tsv).
 
+## Flipper count
+
+A table may have at most **16 flippers**. More `[[flippers]]` entries are a
+load error at `flippers`.
+
 ## Linking an upper flipper
 
 To fire two bats with one side button, keep the lower bat's normal
