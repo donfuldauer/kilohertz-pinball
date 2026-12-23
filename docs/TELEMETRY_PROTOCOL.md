@@ -227,9 +227,11 @@ configured to send telemetry (KP-006). It is not part of the wire contract.
   numbers (0..=31). Elements outside these ranges are not sent.
 - **DOF bridge port.** The DOF bridge (`tools/dof_bridge`) is started with
   `--port <p>`, where `p` is the port of `[telemetry] endpoint`; it listens on
-  that port. DOF therefore needs telemetry: with telemetry disabled, or an
-  endpoint that does not resolve, the bridge is not started (one stderr line
-  says why). The bridge must be installed next to the engine
+  that port of 127.0.0.1. For an endpoint on another loopback address (such
+  as `[::1]`) the engine adds `--bind <ip>`, so it listens there. DOF
+  therefore needs telemetry on this machine's loopback: with telemetry
+  disabled, or an endpoint that does not resolve or is not a loopback
+  address, the bridge is not started (one stderr line says why). The bridge must be installed next to the engine
   (`dof_bridge/KilohertzDofBridge.exe` or `KilohertzDofBridge.exe`); when it is
   missing one stderr line says so and the table runs without DOF.
 

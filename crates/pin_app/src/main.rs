@@ -1385,8 +1385,9 @@ impl Cabinet {
     }
 
     /// Starts the DOF bridge for `app` when `[dof] enabled`, the table has
-    /// `[dof]`, telemetry runs, the OS is supported and the bridge is
-    /// installed; otherwise one line says why not. Errors never fail the run.
+    /// `[dof]`, telemetry runs and goes to a loopback address, the OS is
+    /// supported and the bridge is installed; otherwise one line says why
+    /// not. Errors never fail the run.
     fn start_dof(&mut self, app: &LoadedApp) {
         if !self.dof_enabled || app.manifest.dof.is_none() {
             return;
@@ -1401,6 +1402,13 @@ impl Cabinet {
         }
         let Some(cfg) = DofLaunchConfig::for_app(addr.port()) else {
             eprintln!("pin_app: dof: not started: {BRIDGE_EXE_NAME} not found next to the engine");
+            return;
+        };
+        let Some(cfg) = cfg.listening_on(addr.ip()) else {
+            eprintln!(
+                "pin_app: dof: not started: the bridge listens on loopback only, and telemetry \
+                 goes to {addr}"
+            );
             return;
         };
         match DofBridge::start_for_table(&app.manifest, &cfg) {
