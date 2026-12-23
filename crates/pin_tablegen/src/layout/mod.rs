@@ -75,7 +75,9 @@
 //! over `pin_assets::validate::MAX_MANIFEST_BYTES` is an error naming the
 //! kind with the most generated entries (`lanes`: two rail splines each;
 //! `ramps`: one entry transition each; `table.toml` when the hand-written
-//! base alone is too big). A `playfield.glb` over a default
+//! base alone is too big). Splines (hand-written and generated together)
+//! over the loader's table-wide length or through-point total are an error
+//! naming the lane, or the base's `splines[i]`, that passes it. A `playfield.glb` over a default
 //! [`GltfLimits`] budget is an error naming the element (nodes, vertices,
 //! indices, geometry bytes) or, for its JSON chunk, the kind with the most
 //! nodes (`walls`, `inserts`, ...).
@@ -95,10 +97,16 @@ pub use cli::{CliError, run_cli};
 use core::fmt;
 use glam::Vec3;
 use pin_assets::GltfLimits;
-use pin_assets::validate::{MAX_MANIFEST_BYTES, MAX_SPLINE_LENGTH_M, MAX_SPLINE_POINTS};
+use pin_assets::validate::{
+    MAX_MANIFEST_BYTES, MAX_SPLINE_LENGTH_M, MAX_SPLINE_POINTS, MAX_TOTAL_SPLINE_LENGTH_M,
+    MAX_TOTAL_SPLINE_POINTS, spline_length_m,
+};
 use pin_core::Material;
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::LayoutManifest;
+use pin_core::schema::cabinet::{
+    CABINET_FILE, CabinetGeometry, CabinetManifest, playfield_attitude,
+};
 use pin_core::schema::layout::{InsertShape, LaneKind};
 use pin_core::schema::table::{
     LayerTransitionDef, SplineDef, SplineKind, SwitchKind, TableManifest,
@@ -333,17 +341,15 @@ fn collider(layer: u8, material: Material) -> Extras {
     }
 }
 
-/// A recessed playfield must match the rectangular opening in the upper
-/// board. Emit the very same inclined triangles for rendering and collision.
-/// The 30 mm headroom includes 3 mm clearance over a standard steel ball.
-fn window_mesh(
+/// The bounds `[x0, y0, x1, y1]` (mm) of a window's rectangular `outline`,
+/// which must match the opening in the upper board. The 30 mm headroom
+/// includes 3 mm clearance over a standard steel ball.
+fn window_rect(
     e: &str,
     outline: &[[f32; 2]],
     z: f32,
-    slope: f32,
     bounds: [f32; 2],
-    pitch: f32,
-) -> Result<Mesh, GenError> {
+) -> Result<[f32; 4], GenError> {
     use pin_core::fmath::{max_f32, min_f32};
     if outline.len() != 4
         || outline.iter().enumerate().any(|(i, &[x, y])| {
@@ -370,23 +376,13 @@ fn window_mesh(
             "window needs 30 mm ball clearance along each axis, including below z=0",
         ));
     }
-    // At table pitch p, the y tangent in world-up coordinates is
-    // sin(p) + slope * cos(p). A reverse deck must fall towards +y.
-    if !slope.is_finite() || !pitch.is_finite() || slope >= -libm::tanf(pitch.to_radians()) {
-        return Err(GenError::new(
-            e,
-            "window slope_y must reverse the table pitch",
-        ));
-    }
+    Ok([x0, y0, x1, y1])
+}
+
+/// The inclined floor of a window at `rect` ([`window_rect`]): the very same
+/// triangles serve rendering and collision.
+fn window_surface([x0, y0, x1, y1]: [f32; 4], z: f32, slope: f32) -> Mesh {
     let far = z + slope * (y1 - y0);
-    // Keep 20 mm below the surface for the backing board at the
-    // classic cabinet's 220 mm mount, even discounting the pitch rise.
-    if far < -200.0 {
-        return Err(GenError::new(
-            e,
-            "window floor extends below the 200 mm cabinet depth budget",
-        ));
-    }
     let mut mesh = Mesh::default();
     let point = |x, y, z| [mm_to_m(x), mm_to_m(y), mm_to_m(z)];
     mesh.quad(
@@ -395,13 +391,118 @@ fn window_mesh(
         point(x1, y1, far),
         point(x0, y1, far),
     );
-    Ok(mesh)
+    mesh
+}
+
+/// A window floor in a table without a `cabinet.toml`: checked against the
+/// table's `pitch` (degrees) and the classic cabinet's depth.
+fn window_mesh(
+    e: &str,
+    outline: &[[f32; 2]],
+    z: f32,
+    slope: f32,
+    bounds: [f32; 2],
+    pitch: f32,
+) -> Result<Mesh, GenError> {
+    let rect = window_rect(e, outline, z, bounds)?;
+    // At table pitch p, the y tangent in world-up coordinates is
+    // sin(p) + slope * cos(p). A reverse deck must fall towards +y.
+    if !slope.is_finite() || !pitch.is_finite() || slope >= -libm::tanf(pitch.to_radians()) {
+        return Err(GenError::new(
+            e,
+            "window slope_y must reverse the table pitch",
+        ));
+    }
+    let far = z + slope * (rect[3] - rect[1]);
+    // Keep 20 mm below the surface for the backing board at the
+    // classic cabinet's 220 mm mount, even discounting the pitch rise.
+    if far < -200.0 {
+        return Err(GenError::new(
+            e,
+            "window floor extends below the 200 mm cabinet depth budget",
+        ));
+    }
+    Ok(window_surface(rect, z, slope))
+}
+
+/// Least depth (mm) between a window floor and the cabinet bottom, for the
+/// backing board; the simulation requires the same.
+const MIN_BACKING_DEPTH_MM: f64 = 20.0;
+
+/// Height (mm) above the cabinet bottom of the playfield-frame point `p`
+/// (mm), as the simulation computes it from the mount.
+fn mounted_depth_mm(cabinet: &CabinetGeometry, p: [f32; 3]) -> f64 {
+    let m = &cabinet.mount;
+    let mp = f64::from(m.pitch_deg).to_radians();
+    let mr = f64::from(m.roll_deg).to_radians();
+    f64::from(m.height)
+        + f64::from(p[0]) * libm::sin(mr)
+        + f64::from(p[1]) * libm::sin(mp)
+        + f64::from(p[2]) * libm::cos(mp) * libm::cos(mr)
+}
+
+/// A window floor in `cabinet`: checked, as the simulation does, against the
+/// pitch and the depth its legs and mount give.
+fn mounted_window_mesh(
+    e: &str,
+    outline: &[[f32; 2]],
+    z: f32,
+    slope: f32,
+    bounds: [f32; 2],
+    cabinet: &CabinetGeometry,
+) -> Result<Mesh, GenError> {
+    let rect = window_rect(e, outline, z, bounds)?;
+    let pitch = playfield_attitude(cabinet).pitch_rad;
+    if !slope.is_finite() || f64::from(slope) >= -libm::tan(pitch) {
+        return Err(GenError::new(
+            e,
+            format!(
+                "window slope_y must reverse the {:.2} degree pitch {CABINET_FILE} gives",
+                pitch.to_degrees()
+            ),
+        ));
+    }
+    let too_deep = outline.iter().any(|&[x, y]| {
+        let depth = mounted_depth_mm(cabinet, [x, y, z + slope * (y - rect[1])]);
+        !depth.is_finite() || depth < MIN_BACKING_DEPTH_MM
+    });
+    if too_deep {
+        return Err(GenError::new(
+            e,
+            format!(
+                "window floor comes within {MIN_BACKING_DEPTH_MM} mm of the cabinet bottom \
+                 at the mount {CABINET_FILE} gives"
+            ),
+        ));
+    }
+    Ok(window_surface(rect, z, slope))
+}
+
+/// The cabinet of the source folder `src`; `None` without a `cabinet.toml`.
+fn source_cabinet(src: &Path) -> Result<Option<CabinetGeometry>, GenError> {
+    let fail = |m: String| GenError::new(CABINET_FILE, m);
+    let file = src.join(CABINET_FILE);
+    match std::fs::symlink_metadata(&file) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(fail("not a regular file".to_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(fail(e.to_string())),
+    }
+    let bytes = crate::backbox::cli::read_capped(&file, CABINET_FILE, MAX_MANIFEST_BYTES as u64)
+        .map_err(fail)?;
+    let text = core::str::from_utf8(&bytes).map_err(|e| fail(e.to_string()))?;
+    CabinetManifest::from_toml_str(text)
+        .and_then(|m| m.resolve())
+        .map(Some)
+        .map_err(|e| fail(e.to_string()))
 }
 
 struct Builder<'a> {
     sweep_warnings: Vec<pin_assets::ValidationError>,
     layout: &'a LayoutManifest,
     base: &'a TableManifest,
+    /// The source folder's cabinet, which window decks must fit.
+    cabinet: Option<CabinetGeometry>,
     nodes: Vec<Node>,
     materials: Materials,
     splines: Vec<SplineDef>,
@@ -508,7 +609,7 @@ fn most_common_kind<'a>(
 /// `base` or starts vertically, a ramp entry zone overlapping a transition
 /// from the ramp's layer to layer 0, an insert whose lamp is not in
 /// `base`, a guide or ramp spline of `base` over the loader's point or
-/// length limit, or outputs over the loader's budgets (see the
+/// length limit, splines over the loader's table-wide totals, or outputs over the loader's budgets (see the
 /// [module docs](self)).
 pub fn generate(layout: &LayoutManifest, base: &TableManifest) -> Result<GeneratedTable, GenError> {
     generate_with_limits(layout, base, GltfLimits::default())
@@ -562,6 +663,8 @@ pub(crate) fn generate_colliders_only(
 }
 
 /// Generates a playfield, applying optional `models.toml` in the source directory.
+/// Window decks are checked against the mount of its `cabinet.toml`, if any,
+/// as the simulation does, instead of `meta.pitch_deg` and the classic depth.
 /// The plain in-memory generators never access the filesystem.
 ///
 /// # Errors
@@ -628,10 +731,16 @@ fn generate_source(
     } else {
         base
     };
+    // Only window decks depend on the mount.
+    let cabinet = match src {
+        Some(src) if layout.decks.iter().any(|d| d.window) => source_cabinet(src)?,
+        _ => None,
+    };
     let mut b = Builder {
         sweep_warnings: Vec::new(),
         layout,
         base,
+        cabinet,
         nodes: Vec::new(),
         materials: Materials::default(),
         splines: Vec::new(),
@@ -1050,13 +1159,28 @@ impl Builder<'_> {
         extras: Extras,
     ) -> Result<(), GenError> {
         let (v, i) = (mesh.positions.len() as u64, mesh.indices.len() as u64);
-        self.vertices += v;
-        self.indices += i;
+        (self.vertices, self.indices, self.bin_bytes) = self.budget(&name, v, i)?;
+        self.nodes.push(Node {
+            name,
+            mesh,
+            material,
+            extras,
+        });
+        Ok(())
+    }
+
+    /// The glb's vertex, index and geometry byte totals with a further node
+    /// `name` of `v` vertices and `i` indices; an error naming its element
+    /// when they pass a budget. Takes counts, so that a large mesh can be
+    /// refused before it is built.
+    fn budget(&self, name: &str, v: u64, i: u64) -> Result<(u64, u64, u64), GenError> {
+        let vertices = self.vertices + v;
+        let indices = self.indices + i;
         // Positions and normals (12 bytes each per vertex), u32 indices,
         // and with the art the floor's and decks' UVs (8 bytes per vertex).
-        self.bin_bytes += 24 * v + 4 * i;
-        if self.art && glb::takes_art_uvs(&name) {
-            self.bin_bytes += 8 * v;
+        let mut bin_bytes = self.bin_bytes + 24 * v + 4 * i;
+        if self.art && glb::takes_art_uvs(name) {
+            bin_bytes += 8 * v;
         }
         let n = self.nodes.len() + 1;
         let l = &self.limits;
@@ -1065,37 +1189,31 @@ impl Builder<'_> {
                 "{n} nodes, more than the {} meshes a playfield.glb may have",
                 l.max_meshes.min(l.max_nodes)
             ))
-        } else if self.vertices > l.max_vertices {
+        } else if vertices > l.max_vertices {
             Some(format!(
-                "{} vertices, more than the {} a playfield.glb may have",
-                self.vertices, l.max_vertices
+                "{vertices} vertices, more than the {} a playfield.glb may have",
+                l.max_vertices
             ))
-        } else if self.indices > l.max_indices {
+        } else if indices > l.max_indices {
             Some(format!(
-                "{} indices, more than the {} a playfield.glb may have",
-                self.indices, l.max_indices
+                "{indices} indices, more than the {} a playfield.glb may have",
+                l.max_indices
             ))
-        } else if self.bin_bytes > l.max_buffer_bytes {
+        } else if bin_bytes > l.max_buffer_bytes {
             Some(format!(
-                "{} bytes of geometry, more than the {} a playfield.glb may have",
-                self.bin_bytes, l.max_buffer_bytes
+                "{bin_bytes} bytes of geometry, more than the {} a playfield.glb may have",
+                l.max_buffer_bytes
             ))
         } else {
             None
         };
         if let Some(m) = over {
             return Err(GenError::new(
-                element_of(&name),
+                element_of(name),
                 format!("the layout needs {m}; use fewer or smaller elements"),
             ));
         }
-        self.nodes.push(Node {
-            name,
-            mesh,
-            material,
-            extras,
-        });
-        Ok(())
+        Ok((vertices, indices, bin_bytes))
     }
 
     fn playfield(&mut self) -> Result<(), GenError> {
@@ -1161,27 +1279,32 @@ impl Builder<'_> {
         let mut mesh = Mesh::default();
         if d.window {
             let pf = &self.layout.playfield;
-            mesh = window_mesh(
-                &e,
-                &outline,
-                d.z,
-                d.slope_y,
-                [pf.width, pf.length],
-                self.base.meta.pitch_deg,
-            )?;
+            let bounds = [pf.width, pf.length];
+            mesh = match &self.cabinet {
+                Some(c) => mounted_window_mesh(&e, &outline, d.z, d.slope_y, bounds, c)?,
+                None => {
+                    let pitch = self.base.meta.pitch_deg;
+                    window_mesh(&e, &outline, d.z, d.slope_y, bounds, pitch)?
+                }
+            };
         } else {
             mesh.flat(&poly, &tris, mm_to_m(d.z));
         }
         if let Some(thickness) = self.part(&e).and_then(|p| p.fields.thickness) {
-            if d.window
-                && mesh
-                    .positions
-                    .iter()
-                    .any(|p| p[2] - mm_to_m(thickness) < -0.2)
-            {
+            let too_deep = |p: &[f32; 3]| match &self.cabinet {
+                Some(c) => {
+                    let below = [p[0] * 1.0e3, p[1] * 1.0e3, p[2] * 1.0e3 - thickness];
+                    mounted_depth_mm(c, below) < MIN_BACKING_DEPTH_MM
+                }
+                None => p[2] - mm_to_m(thickness) < -0.2,
+            };
+            if d.window && mesh.positions.iter().any(too_deep) {
                 return Err(GenError::new(
                     &e,
-                    "deck thickness exceeds the window's 200 mm depth budget",
+                    match &self.cabinet {
+                        Some(_) => "deck thickness leaves too little depth in the cabinet",
+                        None => "deck thickness exceeds the window's 200 mm depth budget",
+                    },
                 ));
             }
             mesh::thicken_deck(&mut mesh, mm_to_m(thickness));
@@ -1373,6 +1496,10 @@ impl Builder<'_> {
                 let gauge = mm_to_m(spline.gauge.unwrap_or(0.0));
                 let wf = Wireform::new(centre.clone(), &roll, gauge, Vec3::Z)
                     .map_err(|err| bad(format!("does not construct: {err}")))?;
+                // Rolls are unbounded, so refuse by the sample count before
+                // sampling.
+                let (v, n) = wire_mesh_size(&wf);
+                self.budget(&e, v, n)?;
                 wire_mesh(&wf)
             }
             SplineKind::Guide => {
@@ -1546,6 +1673,7 @@ impl Builder<'_> {
             };
             return Err(GenError::new(kind, message));
         }
+        check_spline_totals(&table.splines)?;
         let mut warnings = entry::layer_exit_warnings(&table, &self.nodes);
         warnings.extend(self.sweep_warnings);
         let art = self.art.then(|| glb::PlayfieldArt {
@@ -1625,6 +1753,51 @@ fn check_spline_size(s: &SplineDef) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses splines over the loader's table-wide totals, summed as the loader
+/// does: in order, over the splines that construct within the per-spline
+/// limits (`load_table` reports the others).
+fn check_spline_totals(splines: &[SplineDef]) -> Result<(), GenError> {
+    let mut length_m = 0.0f32;
+    let mut count = 0usize;
+    for (i, s) in splines.iter().enumerate() {
+        let (points, closed) = loader_points(s);
+        if check_spline_size(s).is_err() || points.iter().any(|p| !p.is_finite()) {
+            continue;
+        }
+        let built = if closed {
+            CubicSpline::interpolate_closed(&points)
+        } else {
+            CubicSpline::interpolate(&points)
+        };
+        let Ok(spline) = built else {
+            continue;
+        };
+        length_m += spline_length_m(&spline);
+        count += points.len();
+        let what = if length_m > MAX_TOTAL_SPLINE_LENGTH_M {
+            format!("{MAX_TOTAL_SPLINE_LENGTH_M} m of splines")
+        } else if count > MAX_TOTAL_SPLINE_POINTS {
+            format!("{MAX_TOTAL_SPLINE_POINTS} spline through-points")
+        } else {
+            continue;
+        };
+        let element = if s.id.starts_with(GENERATED_PREFIX) {
+            element_of(&s.id).to_owned()
+        } else {
+            format!("splines[{i}]")
+        };
+        return Err(GenError::new(
+            element,
+            format!(
+                "a table may have at most {what} in all; spline {:?} goes past that \
+                 ({length_m:.1} m, {count} points so far); use fewer or shorter lanes and splines",
+                s.id
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Through-points of `s` in metres as the loader takes them (a guide whose
 /// ends are within 1 µm is snapped closed).
 fn loader_points(s: &SplineDef) -> (Vec<Vec3>, bool) {
@@ -1641,10 +1814,10 @@ fn loader_points(s: &SplineDef) -> (Vec<Vec3>, bool) {
     (pts, closed)
 }
 
-/// Rail sample parameters along a wireform: dense enough that the tube axes
+/// Rail sample intervals per segment of a wireform: dense enough that the tube axes
 /// stay within the facet tolerance of the rails, both for centre-line
 /// curvature and for the rails swinging about it as the roll changes.
-fn wire_samples(wf: &Wireform) -> Vec<f32> {
+fn wire_steps(wf: &Wireform) -> Vec<usize> {
     /// Roll probes per segment for the roll-variation estimate.
     const ROLL_PROBES: usize = 32;
     let centre = wf.centerline();
@@ -1656,7 +1829,7 @@ fn wire_samples(wf: &Wireform) -> Vec<f32> {
     } else {
         f64::INFINITY
     };
-    let samples_per_segment: Vec<usize> = centre
+    centre
         .segments()
         .iter()
         .enumerate()
@@ -1682,14 +1855,25 @@ fn wire_samples(wf: &Wireform) -> Vec<f32> {
                 4096
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Rail sample parameters along a wireform ([`wire_steps`] per segment).
+fn wire_samples(wf: &Wireform) -> Vec<f32> {
     let mut ts = vec![0.0f32];
-    for (i, &k) in samples_per_segment.iter().enumerate() {
+    for (i, &k) in wire_steps(wf).iter().enumerate() {
         for j in 1..=k {
             ts.push(i as f32 + j as f32 / k as f32);
         }
     }
     ts
+}
+
+/// Vertex and index counts of [`wire_mesh`], without building it.
+fn wire_mesh_size(wf: &Wireform) -> (u64, u64) {
+    let steps: u64 = wire_steps(wf).iter().map(|&k| k as u64).sum();
+    let around = 2 * WIRE_SIDES as u64;
+    (around * (steps + 1), 6 * around * steps)
 }
 
 /// Two visual rail tubes along a wireform, sampled by [`wire_samples`].
