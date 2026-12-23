@@ -12,6 +12,7 @@
 //! blank a script, leave a comment in it). A partly written file is
 //! returned if that part happens to compile; the full text follows.
 
+use notify::event::{AccessKind, AccessMode, EventKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use pin_core::ScriptError;
 use std::ffi::OsString;
@@ -48,6 +49,13 @@ impl std::fmt::Debug for ReloadWatcher {
 
 fn io_err(path: &Path, e: impl std::fmt::Display) -> ScriptError {
     ScriptError::Load(format!("{}: {e}", path.display()))
+}
+
+/// True for events raised by reading a file. The watcher's own read raises
+/// them too (inotify reports every open), so acting on them would re-read an
+/// unchanged file for ever. A close after writing is not one.
+fn is_read_access(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Access(a) if *a != AccessKind::Close(AccessMode::Write))
 }
 
 impl ReloadWatcher {
@@ -91,16 +99,18 @@ impl ReloadWatcher {
         self.last_error.as_ref()
     }
 
-    /// Marks the file for a re-read if `ev` names it, or if events may have
-    /// been lost (a rescan notice or a watcher error).
+    /// Marks the file for a re-read if `ev` names it and is not a mere read
+    /// access, or if events may have been lost (a rescan notice or a watcher
+    /// error).
     fn absorb(&mut self, ev: notify::Result<Event>) {
         match ev {
             Ok(ev) => {
                 if ev.need_rescan()
-                    || ev
-                        .paths
-                        .iter()
-                        .any(|p| p.file_name() == Some(self.file_name.as_os_str()))
+                    || (!is_read_access(&ev.kind)
+                        && ev
+                            .paths
+                            .iter()
+                            .any(|p| p.file_name() == Some(self.file_name.as_os_str())))
                 {
                     self.dirty = true;
                 }
@@ -185,7 +195,7 @@ impl ReloadWatcher {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use notify::event::{EventKind, Flag};
+    use notify::event::{DataChange, Flag, ModifyKind};
 
     /// A watcher fed only `ev`, after its file changed from `x = 1` to
     /// `x = 2` without an event naming the file.
@@ -222,5 +232,42 @@ mod tests {
     fn event_for_another_file_is_ignored() {
         let ev = Event::new(EventKind::Any).add_path(PathBuf::from("other.lua"));
         assert_eq!(poll_after("other", Ok(ev)), None);
+    }
+
+    /// An event of `kind` naming the watched file.
+    fn rules_event(kind: EventKind) -> notify::Result<Event> {
+        Ok(Event::new(kind).add_path(PathBuf::from("rules.lua")))
+    }
+
+    /// Reading the file raises these (on Linux, also for the watcher's own
+    /// read), so re-reading on them would never end.
+    #[test]
+    fn read_access_does_not_reread_the_file() {
+        for (name, kind) in [
+            ("open", AccessKind::Open(AccessMode::Any)),
+            ("read", AccessKind::Read),
+            ("close_read", AccessKind::Close(AccessMode::Read)),
+        ] {
+            let ev = rules_event(EventKind::Access(kind));
+            assert_eq!(poll_after(name, ev), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn modifying_events_reread_the_file() {
+        for (name, kind) in [
+            (
+                "close_write",
+                EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            ),
+            (
+                "modify",
+                EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            ),
+            ("any", EventKind::Any),
+        ] {
+            let got = poll_after(name, rules_event(kind));
+            assert_eq!(got.as_deref(), Some(&b"x = 2"[..]), "{name}");
+        }
     }
 }
