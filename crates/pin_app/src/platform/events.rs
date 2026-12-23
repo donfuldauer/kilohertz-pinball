@@ -678,6 +678,12 @@ impl EventForwarder {
         match action {
             keymap::HostAction::Pause => {
                 if let Some(p) = &self.pause {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if !p.has_reason(PauseReason::Manual)
+                        && let Some(menu) = &self.menu
+                    {
+                        menu.retire_feedback();
+                    }
                     p.toggle(PauseReason::Manual);
                     self.sync_pause(event.get_timestamp());
                 }
@@ -1002,6 +1008,13 @@ impl EventForwarder {
                     .as_ref()
                     .is_none_or(|m| m.config().game.pause_on_focus_loss)
                 && self.focus.lost();
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if on
+                && !p.has_reason(PauseReason::Focus)
+                && let Some(menu) = &self.menu
+            {
+                menu.retire_feedback();
+            }
             p.set_reason(PauseReason::Focus, on);
             p.advance_countdown(now_ns);
         }
@@ -2498,5 +2511,132 @@ mod tests {
             Translated::Ignored
         );
         assert_eq!(irx.pop(), None);
+    }
+
+    /// #542 C. Test the actual event forwarding boundary. The mock records
+    /// the hold at OFF and handle close, before any later host sample.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn feedback_retires_before_manual_menu_and_effective_focus_holds() {
+        use crate::dof::{DofMapEntry, DofSourceKind, ResolvedDofMap};
+        use crate::feedback::{CabinetFeedback, FeedbackStatus, RelayBank, Transport};
+        use pin_core::schema::table::DofElementType;
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::{Mutex, mpsc};
+        use std::time::Duration;
+
+        struct Observe(Arc<PauseState>, mpsc::Sender<(bool, bool)>);
+        impl Transport for Observe {
+            fn write(&mut self, report: &[u8; 9]) -> std::io::Result<()> {
+                assert_eq!(*report, [0, 0xfd, 1, 0, 0, 0, 0, 0, 0]);
+                self.1.send((false, self.0.is_held())).unwrap();
+                Ok(())
+            }
+        }
+        impl Drop for Observe {
+            fn drop(&mut self) {
+                let _ = self.1.send((true, self.0.is_held()));
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("pin_app_hold_{}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[telemetry]\nenabled=false\n[dof]\nenabled=false\n[cabinet]\nfeedback_enabled=true\nfeedback_bindings=['S1=1']\n").unwrap();
+        let (mut menu, warnings) = MenuController::load(&path);
+        assert!(warnings.is_empty());
+        let settings = menu.config().cabinet.clone();
+        let map = ResolvedDofMap {
+            rom_name: String::new(),
+            table_name: String::new(),
+            entries: vec![DofMapEntry {
+                source: DofSourceKind::Coil,
+                id: 1,
+                name: String::new(),
+                element_type: DofElementType::S,
+                number: 1,
+            }],
+        };
+        let pause = Arc::new(PauseState::new());
+        let held = Arc::clone(&pause);
+        let (events, seen) = mpsc::channel();
+        let owner = Arc::new(Mutex::new(CabinetFeedback::with_mock(
+            || Duration::ZERO,
+            move |bindings| {
+                RelayBank::new(Observe(Arc::clone(&held), events.clone()), 1, bindings).map(Some)
+            },
+        )));
+        let _tap = owner.lock().unwrap().tap().unwrap();
+        menu.set_feedback_owner(&owner);
+        menu.set_pause(Arc::clone(&pause));
+        let (itx, mut input) = channel(8);
+        let (wtx, _window) = channel(8);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.register_windows(&[1]);
+        f.set_pause(Arc::clone(&pause));
+        f.set_menu(menu);
+        let check = |closed| assert_eq!(seen.try_recv().unwrap(), (closed, false));
+        let service = || owner.lock().unwrap().service(&settings, pause.is_held());
+        let press = |f: &mut EventForwarder, scancode, ts| {
+            f.forward(&key(true, scancode, ts, false));
+            f.forward(&key(false, scancode, ts + 1, false));
+        };
+        assert_eq!(
+            owner
+                .lock()
+                .unwrap()
+                .attach(Some(map), true, &settings, false),
+            FeedbackStatus::Armed
+        );
+        check(false);
+        // Two presses within one drain. The final pause sample is unchanged.
+        press(&mut f, Scancode::P, 1);
+        assert!(pause.has_reason(PauseReason::Manual));
+        press(&mut f, Scancode::P, 3);
+        assert!(!pause.is_held());
+        check(false);
+        check(true);
+        assert_eq!(service(), FeedbackStatus::Armed);
+        check(false);
+
+        press(&mut f, Scancode::Escape, 5);
+        assert!(pause.has_reason(PauseReason::Menu));
+        check(false);
+        check(true);
+        press(&mut f, Scancode::P, 7);
+        press(&mut f, Scancode::Escape, 9);
+        assert!(pause.has_reason(PauseReason::Manual));
+        assert_eq!(service(), FeedbackStatus::Paused);
+        press(&mut f, Scancode::P, 11);
+        assert_eq!(service(), FeedbackStatus::Armed);
+        check(false);
+
+        f.set_focus_pause(false);
+        f.forward(&win(13, 1, SdlWindowEvent::FocusGained));
+        f.forward(&win(14, 1, SdlWindowEvent::FocusLost));
+        f.poll(15);
+        assert!(!pause.is_held());
+        assert!(seen.try_recv().is_err());
+        f.set_focus_pause(true);
+        f.poll(16);
+        check(false);
+        check(true);
+        assert!(pause.has_reason(PauseReason::Focus));
+        pause.set_resume_countdown_s(1);
+        f.forward(&win(17, 1, SdlWindowEvent::FocusGained));
+        f.poll(18);
+        f.poll(1_000_000_017);
+        assert!(pause.in_countdown());
+        assert_eq!(service(), FeedbackStatus::Paused);
+        assert!(seen.try_recv().is_err());
+        f.poll(1_000_000_018);
+        assert_eq!(service(), FeedbackStatus::Armed);
+        check(false);
+        owner.lock().unwrap().stop().unwrap();
+        check(false);
+        check(true);
+        assert!(seen.try_recv().is_err());
+        assert!(input.pop().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

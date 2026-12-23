@@ -1,6 +1,7 @@
 use super::*;
 use crate::dof::{DofMapEntry, DofSourceKind};
 use crate::feedback::HARDWARE_STATUS;
+use crate::feedback::app::expect_off;
 use crate::orchestrator::{TelemetryLink, TelemetryReport, open_telemetry};
 use pin_audio::telemetry::{
     DatagramBatch, TelemetryEncoder, TelemetrySender, TelemetryState, telemetry_channel_unclamped,
@@ -203,9 +204,9 @@ fn receive(socket: &UdpSocket, expected: &Datagram) {
 /// fan-out uses the first and last chunks, then a delta releases all channels.
 #[test]
 fn tapped_link_preserves_udp_and_owns_devices_on_a_separate_thread() {
-    for mut encoder in [
-        TelemetryEncoder::new(),
-        TelemetryEncoder::with_session_id(91),
+    for (mut encoder, session) in [
+        (TelemetryEncoder::new(), None),
+        (TelemetryEncoder::with_session_id(91), Some(91)),
     ] {
         let full = encode(&mut encoder, 1, &state());
         let delta = encode(&mut encoder, 71, &TelemetryState::new());
@@ -242,11 +243,13 @@ fn tapped_link_preserves_udp_and_owns_devices_on_a_separate_thread() {
         assert_eq!(
             measured,
             TelemetryReport {
-                sent: 6,
+                sent: 8,
                 send_errors: 0,
                 ring_dropped: 0
             }
         );
+        expect_off(&socket, 71, session);
+        assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         rig.closed();
         rig.stop().unwrap();
 
@@ -258,6 +261,7 @@ fn tapped_link_preserves_udp_and_owns_devices_on_a_separate_thread() {
             }
         }
         assert_eq!(measured, link.stop());
+        expect_off(&socket, 71, session);
     }
 }
 
@@ -293,11 +297,12 @@ fn failed_write_does_not_interrupt_udp() {
     assert_eq!(
         link.stop(),
         TelemetryReport {
-            sent: 10,
+            sent: 12,
             send_errors: 0,
             ring_dropped: 0
         }
     );
+    expect_off(&socket, 2, None);
 }
 
 /// #542 W1/W2. A failed endpoint or dropped link releases its inlet, and
@@ -431,8 +436,9 @@ fn producer_loss_reaches_tap_before_any_activation() {
     let sender = sender.stop().unwrap();
     assert_eq!(
         (sender.sent(), sender.send_errors(), sender.dropped()),
-        (2, 0, 4)
+        (4, 0, 4)
     );
+    expect_off(&socket, 0, None);
     assert!(rig.stop().is_err());
 }
 

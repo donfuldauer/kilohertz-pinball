@@ -1054,6 +1054,32 @@ pub struct Threads {
 /// Spawns the sim, render, audio and I/O threads. With a latency trace
 /// installed it then prints [`RUN_START_MARKER`] to stderr.
 pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
+    spawn_with(cfg, || {}, |_, builder, run| builder.spawn(run))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Threads {
+    /// Like [`spawn_threads`]. On a spawn failure call `stop_feedback`
+    /// exactly once on the spawning thread before requesting shutdown and
+    /// joining any started threads. Keep the UDP sender alive until return.
+    /// No callback is stored or run on a successful start.
+    pub fn spawn_with_feedback(
+        cfg: ThreadsConfig,
+        stop_feedback: impl FnOnce(),
+    ) -> Result<Self, String> {
+        spawn_with(cfg, stop_feedback, |_, builder, run| builder.spawn(run))
+    }
+}
+
+fn spawn_with(
+    cfg: ThreadsConfig,
+    before_shutdown: impl FnOnce(),
+    mut start: impl FnMut(
+        &'static str,
+        std::thread::Builder,
+        Box<dyn FnOnce() + Send>,
+    ) -> std::io::Result<JoinHandle<()>>,
+) -> Result<Threads, String> {
     let spawned = Instant::now();
     let shutdown = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(OrchestratorStats::default());
@@ -1078,14 +1104,14 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         telemetry_hold,
     } = cfg;
 
-    let spawn = |threads: &mut Threads, name: &'static str, f: Box<dyn FnOnce() + Send>| {
+    let mut spawn = |threads: &mut Threads, name: &'static str, f: Box<dyn FnOnce() + Send>| {
         let mut b = std::thread::Builder::new().name(name.to_owned());
         if name == "sim" {
             // A Wasm rules script needs MIN_HOST_STACK_BYTES on the thread
             // that steps the simulation (see `Simulation`).
             b = b.stack_size(super::table::SIM_STACK_BYTES);
         }
-        match b.spawn(f) {
+        match start(name, b, f) {
             Ok(h) => {
                 threads.handles.push((name, h));
                 Ok(())
@@ -1153,6 +1179,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
             Ok(threads)
         }
         Err(e) => {
+            before_shutdown();
             let _ = threads.shutdown();
             Err(e)
         }
@@ -4329,6 +4356,212 @@ mod tests {
             );
             let reason = ctx.device_lost_reason().unwrap_or_default();
             assert!(reason.starts_with("Destroyed"), "loss reason {reason:?}");
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod partial_spawn_tests {
+    use super::*;
+    use crate::dof::{DofMapEntry, DofSourceKind, ResolvedDofMap};
+    use crate::feedback::{CabinetFeedback, FeedbackStatus, RelayBank, Transport};
+    use crate::orchestrator::{TelemetryLink, TelemetryReport};
+    use crate::ui::config::CabinetConfig;
+    use pin_audio::telemetry::{DatagramBatch, TelemetryEncoder, TelemetryState};
+    use pin_core::schema::table::DofElementType;
+    use pin_core::telemetry::{TelemetryKind, decode_datagram, decode_datagram_v2};
+    use std::io;
+    use std::net::UdpSocket;
+    use std::sync::mpsc;
+    use std::thread;
+
+    const GUARD: Duration = Duration::from_secs(10);
+    const OFF: [u8; 9] = [0, 0xfd, 3, 0, 0, 0, 0, 0, 0];
+    const ON: [u8; 9] = [0, 0xff, 3, 0, 0, 0, 0, 0, 0];
+
+    struct Mock {
+        events: mpsc::Sender<Option<[u8; 9]>>,
+        energized: bool,
+    }
+
+    impl Transport for Mock {
+        fn write(&mut self, report: &[u8; 9]) -> io::Result<()> {
+            self.events.send(Some(*report)).unwrap();
+            if self.energized && *report == OFF {
+                return Err(io::Error::other("mock shutdown failure"));
+            }
+            self.energized |= *report == ON;
+            Ok(())
+        }
+    }
+    impl Drop for Mock {
+        fn drop(&mut self) {
+            self.events.send(None).unwrap();
+        }
+    }
+
+    /// #542 C. A successful start never retires local output.
+    #[test]
+    fn partial_spawn_notification_is_error_only() {
+        let (_, input) = pin_core::spsc::channel(8);
+        let threads = Threads::spawn_with_feedback(ThreadsConfig::idle(input), || {
+            panic!("unexpected retirement")
+        })
+        .unwrap();
+        assert_eq!(threads.names(), ["sim", "render", "audio", "io"]);
+        threads.shutdown().unwrap();
+    }
+
+    /// #542 C/D. Inject rejection at the production spawner. A started sim
+    /// can only finish after cancellation, OFF and close. Its last batch
+    /// still reaches UDP. A local fault cannot replace the launch error.
+    #[test]
+    fn partial_spawn_retires_on_host_before_engine_join() {
+        for (fail, session) in [("sim", None), ("render", None), ("render", Some(17))] {
+            let started = fail == "render";
+            let host = thread::current().id();
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.set_read_timeout(Some(GUARD)).unwrap();
+            let (events, seen) = mpsc::channel();
+            let mut owner = CabinetFeedback::with_mock(
+                || Duration::ZERO,
+                move |bindings| {
+                    let device = Mock {
+                        events: events.clone(),
+                        energized: false,
+                    };
+                    RelayBank::new(device, 4, bindings).map(Some)
+                },
+            );
+            let map = ResolvedDofMap {
+                rom_name: String::new(),
+                table_name: String::new(),
+                entries: vec![DofMapEntry {
+                    source: DofSourceKind::Coil,
+                    id: 1,
+                    name: String::new(),
+                    element_type: DofElementType::S,
+                    number: 1,
+                }],
+            };
+            let settings = CabinetConfig {
+                feedback_enabled: true,
+                feedback_bindings: vec!["S1=3".to_owned()],
+                ..CabinetConfig::default()
+            };
+            let (tx, link) = TelemetryLink::open_with_tap(
+                &socket.local_addr().unwrap().to_string(),
+                owner.tap().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                owner.attach(Some(map), true, &settings, false),
+                FeedbackStatus::Armed
+            );
+            assert_eq!(seen.recv_timeout(GUARD).unwrap(), Some(OFF));
+
+            let mut encoder =
+                session.map_or_else(TelemetryEncoder::new, TelemetryEncoder::with_session_id);
+            let mut state = TelemetryState::new();
+            state.coils[1] = true;
+            let mut first = DatagramBatch::new();
+            encoder.encode_tick(7, &state, &[], &mut first);
+            let mut last = DatagramBatch::new();
+            encoder.force_full_state();
+            encoder.encode_tick(8, &state, &[], &mut last);
+
+            let stopped = Arc::new(AtomicBool::new(false));
+            let (joined, observed) = mpsc::channel();
+            let mut tx = Some(tx);
+            let mut called = 0;
+            let (_, input) = pin_core::spsc::channel(8);
+            let result = spawn_with(
+                ThreadsConfig::idle(input),
+                || {
+                    called += 1;
+                    assert_eq!(thread::current().id(), host);
+                    assert_eq!(owner.stop().is_err(), started);
+                    // The host callback must already have joined the worker.
+                    assert_eq!(seen.try_recv().unwrap(), Some(OFF));
+                    assert_eq!(seen.try_recv().unwrap(), None);
+                    stopped.store(true, Ordering::Release);
+                },
+                |name, builder, run| {
+                    if name == fail {
+                        if started {
+                            assert_eq!(seen.recv_timeout(GUARD).unwrap(), Some(ON));
+                        }
+                        return Err(io::Error::other("injected spawn failure"));
+                    }
+                    assert_eq!(name, "sim");
+                    let mut tx = tx.take().unwrap();
+                    let first = first.datagrams().to_vec();
+                    let last = last.datagrams().to_vec();
+                    let stopped = Arc::clone(&stopped);
+                    let joined = joined.clone();
+                    builder.spawn(move || {
+                        for d in first {
+                            assert!(tx.push(&d));
+                        }
+                        run();
+                        // This is part of the thread being joined. A hook
+                        // called on return from shutdown would be too late.
+                        joined.send(stopped.load(Ordering::Acquire)).unwrap();
+                        for d in last {
+                            assert!(tx.push(&d));
+                        }
+                    })
+                },
+            );
+            assert_eq!(
+                result.err().unwrap(),
+                format!("spawning the {fail} thread: injected spawn failure")
+            );
+            assert_eq!(called, 1);
+            assert_eq!(owner.stop().is_err(), started);
+            if started {
+                assert!(observed.recv_timeout(GUARD).unwrap());
+                assert_eq!(owner.service(&settings, false), FeedbackStatus::Fault);
+            }
+            assert_eq!(
+                link.stop(),
+                TelemetryReport {
+                    sent: if started { 12 } else { 0 },
+                    send_errors: 0,
+                    ring_dropped: 0,
+                }
+            );
+            assert_eq!(seen.try_recv(), Err(mpsc::TryRecvError::Empty));
+            if !started {
+                continue;
+            }
+            let mut buf = [0; 2048];
+            for packet in first.datagrams().iter().chain(last.datagrams()) {
+                let n = socket.recv(&mut buf).unwrap();
+                assert_eq!(&buf[..n], packet.as_bytes());
+            }
+            for (start, count) in [(0, 180), (180, 108)] {
+                let n = socket.recv(&mut buf).unwrap();
+                let (header, entries) = match session {
+                    Some(id) => {
+                        let (s, entries) = decode_datagram_v2(&buf[..n]).unwrap();
+                        assert_eq!(s.session_id, id);
+                        (s.header, entries)
+                    }
+                    None => decode_datagram(&buf[..n]).unwrap(),
+                };
+                assert_eq!((header.tick, header.flags, entries.len()), (8, 0, count));
+                for (idx, entry) in entries.iter().enumerate() {
+                    let pos = (start + idx) as u16;
+                    let expected = if pos < 256 {
+                        (TelemetryKind::Coil, pos)
+                    } else {
+                        (TelemetryKind::Magnet, pos - 256)
+                    };
+                    assert_eq!((entry.kind, entry.id), expected);
+                    assert_eq!(entry.value.to_bits(), 0);
+                }
+            }
         }
     }
 }

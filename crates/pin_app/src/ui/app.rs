@@ -15,6 +15,8 @@
 use super::config::{AUTO_PROFILE, AppConfig, ConfigLoad, ConfigWarning};
 use super::menu::{InputRoute, MenuInput, MenuState, SettingChange, UiCommand};
 use super::scan::{TableEntry, scan_tables};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::feedback::{CabinetFeedback, FeedbackMap, FeedbackStatus};
 use crate::orchestrator::pause::{PauseReason, PauseState};
 use crate::platform::InputRouter;
 use pin_core::input::{InputEvent, InputEventKind};
@@ -258,6 +260,10 @@ impl AppSetting {
             }
             AppSetting::Cabinet => {
                 let strip = |c: &AppConfig| super::config::CabinetConfig {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    feedback_enabled: false,
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    feedback_bindings: Vec::new(),
                     extra: toml::Table::new(),
                     ..c.cabinet.clone()
                 };
@@ -442,6 +448,9 @@ pub struct MenuController {
     rescan_request: bool,
     /// The app's pause state (KP-223; `None`: the menu pauses nothing).
     pause: Option<Arc<PauseState>>,
+    // Main-thread only. A menu snapshot never owns or controls hardware.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    feedback_owner: std::sync::Weak<Mutex<CabinetFeedback>>,
 }
 
 impl MenuController {
@@ -453,6 +462,20 @@ impl MenuController {
     pub fn load(config_path: impl Into<PathBuf>) -> (MenuController, Vec<ConfigWarning>) {
         let path = config_path.into();
         let load = AppConfig::load(&path);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if feedback_consent::blocked(&path, load.config.cabinet.feedback_enabled) {
+            let mut load = load;
+            load.config.cabinet.feedback_enabled = false;
+            let message = "USB consent unconfirmed. Enable again to retry.".to_owned();
+            load.warnings.push(ConfigWarning::InvalidValue {
+                key: "cabinet.feedback_enabled".to_owned(),
+                message: message.clone(),
+            });
+            let (mut controller, warnings) = Self::from_load(path, load);
+            controller.menu.feedback.unconfirmed = true;
+            controller.last_save_error = Some(message);
+            return (controller, warnings);
+        }
         Self::from_load(path, load)
     }
 
@@ -480,6 +503,8 @@ impl MenuController {
                 load_request: None,
                 rescan_request: false,
                 pause: None,
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                feedback_owner: std::sync::Weak::new(),
             },
             warnings,
         )
@@ -503,6 +528,14 @@ impl MenuController {
                 p
             }
         };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(pair) = args.windows(2).find(|pair| pair[0] == "--latency-trace")
+            && feedback_consent::reserved(&path, Path::new(&pair[1]))
+        {
+            return Err(
+                "--latency-trace: destination reserved for USB consent recovery".to_owned(),
+            );
+        }
         let (menu, warnings) = MenuController::load(path);
         lines.extend(warnings.iter().map(ToString::to_string));
         for l in &mut lines {
@@ -618,6 +651,44 @@ impl MenuController {
         self.changed();
     }
 
+    /// Retire this run's local worker synchronously before feedback saves
+    /// and holds. The native host owns the controller. Neither the worker
+    /// nor the sender uses this main-thread reference.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn set_feedback_owner(&mut self, owner: &Arc<Mutex<CabinetFeedback>>) {
+        self.feedback_owner = Arc::downgrade(owner);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn retire_feedback(&self) {
+        if let Some(owner) = self.feedback_owner.upgrade() {
+            // Stop joins now. Any error stays latched for the host to report.
+            let _ = owner.lock().unwrap_or_else(|e| e.into_inner()).stop();
+        }
+    }
+
+    /// Publish just the current table choices and worker state. This does
+    /// not edit, persist or authorize any preference or control the worker.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn set_feedback_context(
+        &mut self,
+        map: Option<&crate::dof::ResolvedDofMap>,
+        status: FeedbackStatus,
+    ) {
+        let choices = FeedbackMap::new(map);
+        let held = self.pause.as_ref().is_some_and(|pause| pause.is_held());
+        let info = &mut self.menu.feedback;
+        if info.map != choices || info.status != Some(status) || info.held != held {
+            info.held = held;
+            if info.map != choices {
+                info.refused = false;
+                info.map = choices;
+            }
+            info.status = Some(status);
+            self.changed();
+        }
+    }
+
     /// The reported physical size (mm) of the playfield monitor
     /// ([`MenuState::reported_playfield_mm`]).
     #[must_use]
@@ -693,7 +764,12 @@ impl MenuController {
         if let Some(p) = &self.pause {
             let game = &self.menu.config().game;
             p.set_resume_countdown_s(game.resume_countdown_s);
-            p.set_reason(PauseReason::Menu, self.menu.is_open() && game.pause_on_menu);
+            let on = self.menu.is_open() && game.pause_on_menu;
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if on && !p.has_reason(PauseReason::Menu) {
+                self.retire_feedback();
+            }
+            p.set_reason(PauseReason::Menu, on);
         }
     }
 
@@ -929,29 +1005,274 @@ impl MenuController {
     /// and any earlier save error no longer applies. A file the load could
     /// not read is set aside first, not overwritten.
     fn persist(&mut self, cfg: AppConfig) {
-        if same_settings(&cfg, &self.saved) {
+        self.persist_with(cfg, AppConfig::save_keeping_unread);
+    }
+
+    fn persist_with(
+        &mut self,
+        cfg: AppConfig,
+        write: impl FnOnce(&AppConfig, &Path, &mut bool) -> std::io::Result<()>,
+    ) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let (edited, enabling, uncertain) = {
+            let edited = std::mem::take(&mut self.menu.feedback.edited);
+            if edited {
+                self.retire_feedback();
+            }
+            (
+                edited,
+                edited && cfg.cabinet.feedback_enabled,
+                self.menu.feedback.save_failed || self.menu.feedback.unconfirmed,
+            )
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let (enabling, uncertain) = (false, false);
+        // Renewed enable must succeed even after a failed disable left an
+        // identical preference on disk.
+        if !enabling && !uncertain && same_settings(&cfg, &self.saved) {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                self.menu.feedback.save_failed = false;
+            }
             self.last_save_error = None;
             self.change = Some(cfg);
             return;
         }
-        match cfg.save_keeping_unread(&self.path, &mut self.unread) {
-            Ok(()) => {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let result = if enabling {
+            feedback_consent::save(&cfg, &self.path, &mut self.unread, write)
+        } else {
+            write(&cfg, &self.path, &mut self.unread).map(|()| None)
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let result = write(&cfg, &self.path, &mut self.unread).map(|()| None::<std::io::Error>);
+        match result {
+            Ok(cleanup) => {
                 self.saves += 1;
-                self.last_save_error = None;
                 self.saved = cfg.clone();
-            }
-            Err(e) => {
-                let text = format!("saving {}: {e}", self.path.display());
-                if !self.reported_errors.contains(&text) {
-                    eprintln!("pin_app: config: {text}");
-                    if self.reported_errors.len() < MAX_REPORTED_ERRORS {
-                        self.reported_errors.push(text.clone());
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    let info = &mut self.menu.feedback;
+                    info.save_failed = false;
+                    if enabling {
+                        info.unconfirmed = false;
+                        info.cleanup_warning = cleanup.is_some();
+                    } else if !cfg.cabinet.feedback_enabled {
+                        info.cleanup_warning = false;
                     }
                 }
-                self.last_save_error = Some(text);
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let keep_warning =
+                    self.menu.feedback.unconfirmed || self.menu.feedback.cleanup_warning;
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                let keep_warning = false;
+                if let Some(e) = cleanup {
+                    self.save_warning(format!(
+                        "USB consent saved, marker cleanup durability uncertain: {e}"
+                    ));
+                } else if !keep_warning {
+                    self.last_save_error = None;
+                }
+            }
+            Err(e) => {
+                self.save_warning(format!("saving {}: {e}", self.path.display()));
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    self.menu.feedback.save_failed |= edited;
+                    if enabling {
+                        self.menu.feedback.unconfirmed = true;
+                        self.menu.feedback.cleanup_warning = false;
+                        let mut off = cfg;
+                        off.cabinet.feedback_enabled = false;
+                        self.menu.set_config(off.clone());
+                        self.change = Some(off);
+                        return;
+                    }
+                }
             }
         }
         self.change = Some(cfg);
+    }
+
+    fn save_warning(&mut self, text: String) {
+        if !self.reported_errors.contains(&text) {
+            eprintln!("pin_app: config: {text}");
+            if self.reported_errors.len() < MAX_REPORTED_ERRORS {
+                self.reported_errors.push(text.clone());
+            }
+        }
+        self.last_save_error = Some(text);
+    }
+}
+
+/// A negative interlock only. The shared writer can report an error
+/// *after* publishing the new bytes. Keep this separate, durable veto
+/// until an explicitly authorized write to this target has committed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod feedback_consent {
+    use super::{AppConfig, Path, PathBuf};
+    use crate::ui::config::{CabinetConfig, MAX_CONFIG_BYTES};
+    use std::fs::{self, File, Metadata, OpenOptions};
+    use std::io::{self, Read, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    fn invalid() -> io::Error {
+        io::Error::other("cannot verify the USB feedback consent marker")
+    }
+
+    fn paths(path: &Path) -> io::Result<(PathBuf, PathBuf)> {
+        let target = CabinetConfig::feedback_target(path)?;
+        let mut name = std::ffi::OsString::from(".");
+        name.push(target.file_name().ok_or_else(invalid)?);
+        name.push(".kp245-pending");
+        let marker = target.with_file_name(name);
+        Ok((target, marker))
+    }
+
+    // No startup mutation. An occupied name (even a dangling symlink)
+    // always vetoes. If we cannot check, never use enabled bytes.
+    pub(super) fn blocked(path: &Path, enabled: bool) -> bool {
+        match paths(path).and_then(|(_, marker)| fs::symlink_metadata(marker)) {
+            Ok(_) => true,
+            Err(e) => enabled && e.kind() != io::ErrorKind::NotFound,
+        }
+    }
+
+    pub(super) fn reserved(path: &Path, dest: &Path) -> bool {
+        let Ok((_, marker)) = paths(path) else {
+            return false;
+        };
+        if let (Ok(a), Ok(b)) = (fs::metadata(&marker), fs::metadata(dest))
+            && same(&a, &b)
+        {
+            return true;
+        }
+        let parent = |p: &Path| {
+            fs::metadata(
+                p.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new(".")),
+            )
+        };
+        marker == dest
+            || (matches!((marker.file_name(), dest.file_name()), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
+                && matches!((parent(&marker), parent(dest)), (Ok(a), Ok(b)) if same(&a, &b)))
+    }
+
+    fn same(a: &Metadata, b: &Metadata) -> bool {
+        (a.dev(), a.ino()) == (b.dev(), b.ino())
+    }
+
+    fn private_file(m: &Metadata, directory: &Metadata) -> bool {
+        m.is_file() && m.nlink() == 1 && m.mode() & 0o7777 == 0o600 && m.uid() == directory.uid()
+    }
+
+    fn verify(marker: &Path, file: &File, directory: &Metadata) -> io::Result<()> {
+        let m = fs::symlink_metadata(marker)?;
+        if !private_file(&m, directory) || !same(&m, &file.metadata()?) {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    /// Exclusive creation or conservative recovery of our own abandoned
+    /// veto. Reject a live writer, non-regular file, link or unknown data.
+    /// Never truncate an existing file, including one with a damaged tag.
+    fn reserve(marker: &Path, directory: &Metadata) -> io::Result<File> {
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(sdl3::libc::O_NOFOLLOW | sdl3::libc::O_NONBLOCK);
+        let (mut file, fresh) = match options.create_new(true).open(marker) {
+            Ok(file) => (file, true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let old = fs::symlink_metadata(marker)?;
+                if !private_file(&old, directory) {
+                    return Err(invalid());
+                }
+                let file = options.create_new(false).open(marker)?;
+                if !same(&old, &file.metadata()?) {
+                    return Err(invalid());
+                }
+                (file, false)
+            }
+            Err(e) => return Err(e),
+        };
+        file.try_lock()?;
+        verify(marker, &file, directory)?;
+        let m = file.metadata()?;
+        let tag = format!(
+            "Kilohertz USB feedback pending v1 {} {}\n",
+            m.dev(),
+            m.ino()
+        );
+        if fresh {
+            file.write_all(tag.as_bytes())?;
+        } else {
+            let mut contents = Vec::new();
+            Read::by_ref(&mut file)
+                .take(tag.len() as u64 + 1)
+                .read_to_end(&mut contents)?;
+            if contents != tag.as_bytes() {
+                return Err(invalid());
+            }
+        }
+        file.sync_all()?;
+        Ok(file)
+    }
+
+    // The only commit point is removal of our verified veto AFTER the
+    // config is durable. Uncertainty syncing that removal is a cleanup
+    // warning. A veto that reappears on restart will still block consent.
+    pub(super) fn save(
+        cfg: &AppConfig,
+        path: &Path,
+        unread: &mut bool,
+        write: impl FnOnce(&AppConfig, &Path, &mut bool) -> io::Result<()>,
+    ) -> io::Result<Option<io::Error>> {
+        let (target, marker) = paths(path)?;
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(sdl3::libc::O_DIRECTORY)
+            .open(parent)?;
+        let directory = dir.metadata()?;
+        let guard = reserve(&marker, &directory)?;
+        let check = || {
+            if CabinetConfig::feedback_target(path)? != target
+                || !same(&directory, &fs::metadata(parent)?)
+            {
+                return Err(invalid());
+            }
+            verify(&marker, &guard, &directory)
+        };
+        dir.sync_all()?;
+        check()?;
+        write(cfg, path, unread)?;
+        dir.sync_all()?;
+        check()?;
+        let expected = cfg.to_toml_string().map_err(io::Error::other)?;
+        if expected.len() as u64 > MAX_CONFIG_BYTES || !fs::symlink_metadata(&target)?.is_file() {
+            return Err(invalid());
+        }
+        let mut installed = Vec::new();
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(sdl3::libc::O_NOFOLLOW | sdl3::libc::O_NONBLOCK)
+            .open(&target)?
+            .take(expected.len() as u64 + 1)
+            .read_to_end(&mut installed)?;
+        if installed != expected.as_bytes() {
+            return Err(invalid());
+        }
+        check()?;
+        fs::remove_file(marker)?;
+        Ok(dir.sync_all().err())
     }
 }
 
@@ -1679,5 +2000,386 @@ mod tests {
             "saved"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mod feedback {
+        use super::*;
+        use crate::dof::{DofMapEntry, DofSourceKind, ResolvedDofMap};
+        use crate::ui::{SettingRow, panels::cabinet_info_lines};
+        use pin_core::schema::table::DofElementType::{L, S, W};
+        use std::fs;
+
+        fn setup(tag: &str) -> (PathBuf, MenuController, ResolvedDofMap) {
+            let path = dir(tag).join("config.toml");
+            fs::write(&path, "[telemetry]\nenabled=false\n[dof]\nenabled=false\n").unwrap();
+            let (menu, warnings) = MenuController::load(&path);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let map = ResolvedDofMap {
+                rom_name: String::new(),
+                table_name: String::new(),
+                entries: [(W, 0), (S, 1), (L, 1), (S, 2), (S, 2)]
+                    .into_iter()
+                    .map(|(element_type, number)| DofMapEntry {
+                        source: DofSourceKind::Coil,
+                        id: 1,
+                        name: String::new(),
+                        element_type,
+                        number,
+                    })
+                    .collect(),
+            };
+            (path, menu, map)
+        }
+
+        fn press(c: &mut MenuController, input: MenuInput) {
+            c.apply(input, 0, &mut |_| panic!("unexpected simulator input"));
+        }
+
+        fn visit(c: &mut MenuController) {
+            press(c, MenuInput::Toggle);
+            press(c, MenuInput::ShowPanel(Panel::Cabinet));
+            press(c, MenuInput::FocusRow(18));
+        }
+
+        /// #542 B. Only the policy owns a fault latch. A supplied status is
+        /// a transient display value, including the first value after Fault.
+        #[test]
+        fn changed_status_is_published_before_return_even_after_fault() {
+            use FeedbackStatus::*;
+            let (path, mut c, map) = setup("feedback_status");
+            let original = fs::read(&path).unwrap();
+            let share = MenuShare::new();
+            c.set_share(share.clone());
+            let initial = share.take().unwrap();
+            let mut revision = c.revision();
+            for (status, text) in [
+                (Off, "off"),
+                (NoTelemetry, "no telemetry sender"),
+                (NoMap, "no table map"),
+                (NoBindings, "no bindings"),
+                (InvalidBindings, "invalid or ambiguous binding"),
+                (Paused, "paused"),
+                (Absent, "no compatible device"),
+                (Fault, "fault latched"),
+                (Armed, "may still be synchronizing"),
+                (Off, "off"),
+            ] {
+                c.set_feedback_context(Some(&map), status);
+                let published = share.take().unwrap();
+                assert_eq!(published.feedback.status, Some(status));
+                assert_eq!(published.config(), initial.config());
+                let summary = cabinet_info_lines(&published).join("\n");
+                for message in [
+                    text,
+                    "unverified on hardware",
+                    "100 ms",
+                    "watchdog",
+                    "cutoff",
+                ] {
+                    assert!(summary.contains(message), "{summary}");
+                }
+                revision += 1;
+                c.set_feedback_context(Some(&map), status);
+                assert!(share.take().is_none());
+                assert_eq!(c.revision(), revision);
+            }
+            c.set_feedback_context(None, Off);
+            assert!(
+                cabinet_info_lines(&share.take().unwrap())
+                    .join("\n")
+                    .contains("no table map")
+            );
+            assert_eq!(c.saves(), 0);
+            assert!(c.take_config_change().is_none());
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+
+        /// #542 A/B. Qualified keys cycle in declaration order. Preserve
+        /// other channels and keep display/camera notifications independent.
+        #[test]
+        fn assignments_are_ordered_exclusive_and_never_consent() {
+            use MenuInput::*;
+            let (path, mut c, map) = setup("feedback_choices");
+            let previous = c.config().clone();
+            c.set_feedback_context(Some(&map), FeedbackStatus::NoTelemetry);
+            visit(&mut c);
+            press(&mut c, Right);
+            assert!(!c.config().cabinet.feedback_enabled);
+            assert!(
+                cabinet_info_lines(c.menu())
+                    .join("\n")
+                    .contains("Cannot enable")
+            );
+            assert_eq!(c.saves(), 0);
+            press(&mut c, Down);
+            for (action, key) in [
+                (Left, "L1"),
+                (Right, "Unbound"),
+                (Select, "W0"),
+                (Right, "S1"),
+            ] {
+                press(&mut c, action);
+                assert_eq!(c.menu().setting_text(SettingRow::FeedbackOutput(1)), key);
+            }
+            press(&mut c, Down);
+            for (action, key) in [
+                (Right, "W0"),
+                (Right, "L1"),
+                (Right, "Unbound"),
+                (Select, "W0"),
+            ] {
+                press(&mut c, action);
+                assert_eq!(c.menu().setting_text(SettingRow::FeedbackOutput(2)), key);
+            }
+            assert_eq!(c.config().cabinet.feedback_bindings, ["S1=1", "W0=2"]);
+            assert!(!c.config().cabinet.feedback_enabled);
+            press(&mut c, FocusRow(18));
+            press(&mut c, Select);
+            assert!(c.config().cabinet.feedback_enabled);
+            let saved = c.saves();
+            press(&mut c, Right);
+            assert_eq!(c.saves(), saved);
+            press(&mut c, Down);
+            press(&mut c, Right);
+            assert!(!c.config().cabinet.feedback_enabled);
+            assert_eq!(c.config().cabinet.feedback_bindings, ["L1=1", "W0=2"]);
+            assert!(changed_settings(&previous, c.config()).is_empty());
+            c.set_feedback_context(None, FeedbackStatus::NoMap);
+            assert_eq!(c.menu().setting_text(SettingRow::FeedbackOutput(1)), "L1");
+            assert_eq!(c.saves(), saved + 1);
+            press(&mut c, Left);
+            assert_eq!(
+                c.menu().setting_text(SettingRow::FeedbackOutput(1)),
+                "Unbound"
+            );
+            assert_eq!(c.config().cabinet.feedback_bindings, ["W0=2"]);
+            assert_eq!(&AppConfig::load(&path).config, c.config());
+        }
+
+        /// #542 A. Fail the actual writer, including as root. Renewed enable
+        /// must reach disk even if a failed disable left identical bytes.
+        #[test]
+        fn feedback_consent_is_revoked_before_any_later_edit() {
+            use MenuInput::*;
+            let (path, mut c, map) = setup("feedback_failure");
+            let tmp = AppConfig::save_scratch_path(&path).unwrap();
+            c.set_feedback_context(Some(&map), FeedbackStatus::NoTelemetry);
+            visit(&mut c);
+            for action in [Down, Right, Up] {
+                press(&mut c, action);
+            }
+            fs::create_dir(&tmp).unwrap();
+            press(&mut c, Right);
+            assert!(c.last_save_error().is_some());
+            assert!(!c.take_config_change().unwrap().cabinet.feedback_enabled);
+            assert!(!AppConfig::load(&path).config.cabinet.feedback_enabled);
+            c.set_feedback_context(None, FeedbackStatus::NoMap);
+            c.set_feedback_context(Some(&map), FeedbackStatus::Armed);
+            assert!(!c.config().cabinet.feedback_enabled);
+            assert!(
+                cabinet_info_lines(c.menu())
+                    .join("\n")
+                    .contains("Save failed")
+            );
+            fs::remove_dir(&tmp).unwrap();
+            press(&mut c, Set(SettingChange::Wireframe(true)));
+            let disk = AppConfig::load(&path).config;
+            assert!(disk.wireframe && !disk.cabinet.feedback_enabled);
+            assert!(!c.take_config_change().unwrap().cabinet.feedback_enabled);
+            press(&mut c, Right);
+            assert!(AppConfig::load(&path).config.cabinet.feedback_enabled);
+            fs::create_dir(&tmp).unwrap();
+            press(&mut c, Left);
+            assert!(!c.config().cabinet.feedback_enabled);
+            assert!(AppConfig::load(&path).config.cabinet.feedback_enabled);
+            assert!(
+                cabinet_info_lines(c.menu())
+                    .join("\n")
+                    .contains("may remain on disk")
+            );
+            press(&mut c, Right);
+            assert!(!c.config().cabinet.feedback_enabled);
+            assert!(c.last_save_error().is_some());
+            fs::remove_dir(&tmp).unwrap();
+            press(&mut c, Set(SettingChange::Wireframe(false)));
+            assert!(!AppConfig::load(&path).config.cabinet.feedback_enabled);
+            press(&mut c, Right);
+            assert!(AppConfig::load(&path).config.cabinet.feedback_enabled);
+            assert!(c.last_save_error().is_none());
+        }
+        fn pending(path: &Path) -> PathBuf {
+            path.with_file_name(".config.toml.kp245-pending")
+        }
+
+        /// #542 A. Return an error *after* the real write, or invalidate
+        /// exclusive ownership before release. No rollback is assumed.
+        #[test]
+        fn feedback_consent_visible_failed_image_is_inert_until_deliberate_recovery() {
+            use crate::feedback::{CabinetFeedback, Transport};
+            use std::io;
+            use std::os::unix::fs::symlink;
+            use std::time::Duration;
+
+            struct Never;
+            impl Transport for Never {
+                fn write(&mut self, _: &[u8; 9]) -> io::Result<()> {
+                    panic!("output after unconfirmed consent")
+                }
+            }
+
+            for lose_identity in [false, true] {
+                let (path, _, map) = setup("feedback_consent_restart");
+                let marker = pending(&path);
+                let alias = path.with_file_name("alias");
+                let link = path.with_file_name("link");
+                let copy = path.with_file_name("protected");
+                symlink("config.toml", &alias).unwrap();
+                symlink("alias", &link).unwrap();
+                let backup = AppConfig::recovery_path(&path).unwrap();
+                fs::write(&backup, "keep me").unwrap();
+                let (mut c, _) = MenuController::load(&link);
+                assert!(!marker.exists());
+                c.set_feedback_context(Some(&map), FeedbackStatus::Off);
+                visit(&mut c);
+                for action in [MenuInput::Down, MenuInput::Right, MenuInput::Up] {
+                    press(&mut c, action);
+                }
+                assert!(!marker.exists());
+                c.menu.apply(MenuInput::Right);
+                let mut commands = c.menu.drain_commands();
+                let UiCommand::ConfigChanged(enabled) = commands.pop().unwrap() else {
+                    panic!()
+                };
+                assert!(commands.is_empty());
+                c.persist_with(*enabled, |cfg, target, unread| {
+                    assert!(marker.is_file());
+                    cfg.save_keeping_unread(target, unread)?;
+                    assert!(AppConfig::load(&path).config.cabinet.feedback_enabled);
+                    assert!(
+                        !MenuController::load(&path)
+                            .0
+                            .config()
+                            .cabinet
+                            .feedback_enabled
+                    );
+                    if lose_identity {
+                        fs::hard_link(&marker, &copy)?;
+                        Ok(())
+                    } else {
+                        Err(io::Error::other("injected post-rename sync failure"))
+                    }
+                });
+                assert!(c.last_save_error().is_some());
+                assert!(!c.config().cabinet.feedback_enabled);
+                assert!(!c.take_config_change().unwrap().cabinet.feedback_enabled);
+                assert!(AppConfig::load(&path).config.cabinet.feedback_enabled);
+                drop(c);
+                if lose_identity {
+                    assert_eq!(fs::read(&copy).unwrap(), fs::read(&marker).unwrap());
+                    fs::remove_file(&copy).unwrap();
+                }
+                let mut owner = CabinetFeedback::with_mock::<Never>(
+                    || Duration::ZERO,
+                    |_| panic!("unexpected factory"),
+                );
+                let _tap = owner.tap().unwrap();
+                for entry in [&link, &alias, &path] {
+                    let (reloaded, warnings) = MenuController::load(entry);
+                    assert_eq!(warnings.len(), 1);
+                    assert!(reloaded.last_save_error().is_some());
+                    let cabinet = &reloaded.config().cabinet;
+                    assert!(!cabinet.feedback_enabled);
+                    assert_eq!(cabinet.feedback_bindings, ["W0=1"]);
+                    assert_eq!(
+                        owner.attach(Some(map.clone()), true, cabinet, false),
+                        FeedbackStatus::Off
+                    );
+                }
+                let (mut c, _) = MenuController::load(&link);
+                c.set_feedback_context(Some(&map), FeedbackStatus::Off);
+                visit(&mut c);
+                press(&mut c, MenuInput::Set(SettingChange::Wireframe(true)));
+                assert!(marker.is_file());
+                assert!(c.last_save_error().is_some());
+                assert!(!c.take_config_change().unwrap().cabinet.feedback_enabled);
+                assert!(AppConfig::load(&path).config.wireframe);
+                press(&mut c, MenuInput::Right);
+                assert!(c.last_save_error().is_none());
+                assert!(!marker.exists());
+                assert!(
+                    MenuController::load(&path)
+                        .0
+                        .config()
+                        .cabinet
+                        .feedback_enabled
+                );
+                assert!(
+                    MenuController::load(&link)
+                        .0
+                        .config()
+                        .cabinet
+                        .feedback_enabled
+                );
+                assert_eq!(fs::read_to_string(&backup).unwrap(), "keep me");
+                assert!(link.is_symlink() && alias.is_symlink());
+            }
+        }
+
+        /// #542 A. Unexpected entries are never used, followed or removed.
+        #[test]
+        fn feedback_consent_protects_unrelated_and_linked_entries() {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let (path, mut c, map) = setup("feedback_consent_guard");
+            let marker = pending(&path);
+            let other = path.with_file_name("other");
+            c.set_feedback_context(Some(&map), FeedbackStatus::Off);
+            visit(&mut c);
+            for action in [MenuInput::Down, MenuInput::Right, MenuInput::Up] {
+                press(&mut c, action);
+            }
+            let before = fs::read(&path).unwrap();
+            let reject = |c: &mut MenuController| {
+                press(c, MenuInput::Right);
+                assert!(c.last_save_error().is_some());
+                assert!(!c.take_config_change().unwrap().cabinet.feedback_enabled);
+                assert_eq!(fs::read(&path).unwrap(), before);
+            };
+            symlink(&other, &marker).unwrap();
+            reject(&mut c);
+            assert!(marker.is_symlink() && !other.exists());
+            fs::write(&other, "unchanged").unwrap();
+            reject(&mut c);
+            assert_eq!(fs::read_to_string(&other).unwrap(), "unchanged");
+            fs::remove_file(&marker).unwrap();
+            fs::write(&marker, "unrelated").unwrap();
+            fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+            reject(&mut c);
+            assert_eq!(fs::read_to_string(&marker).unwrap(), "unrelated");
+            fs::remove_file(&marker).unwrap();
+            fs::create_dir(&marker).unwrap();
+            reject(&mut c);
+            assert!(marker.is_dir());
+        }
+
+        #[test]
+        fn feedback_consent_reserves_only_its_trace_name_through_a_dangling_alias() {
+            use std::os::unix::fs::symlink;
+            let (path, _, _) = setup("feedback_consent_trace");
+            fs::remove_file(&path).unwrap();
+            let alias = path.with_file_name("alias");
+            symlink("config.toml", &alias).unwrap();
+            let args = |dest: &Path| {
+                vec![
+                    "--config".to_owned(),
+                    alias.to_str().unwrap().to_owned(),
+                    "--latency-trace".to_owned(),
+                    dest.to_str().unwrap().to_owned(),
+                ]
+            };
+            assert!(MenuController::for_app(&args(&pending(&path))).is_err());
+            assert!(MenuController::for_app(&args(&path.with_file_name("trace.csv"))).is_ok());
+            assert!(!pending(&path).exists() && !path.exists());
+        }
     }
 }

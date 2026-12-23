@@ -114,7 +114,11 @@
 //! thread, wait (bounded) for a detached presenter to release its window,
 //! and if one never does, exit without destroying it.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use pin_app::dof::ResolvedDofMap;
 use pin_app::dof::{BRIDGE_EXE_NAME, DofBridge, DofLaunchConfig, platform_supported};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use pin_app::feedback::{CabinetFeedback, FeedbackStatus};
 use pin_app::orchestrator::pause::{PauseLog, PauseObservation, PauseState};
 use pin_app::orchestrator::trace::{
     CollectedTrace, FlipperBindings, TraceCollector, latency_trace, summary_line,
@@ -125,7 +129,7 @@ use pin_app::orchestrator::{
     RunExit, RunLimits, StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats,
     TelemetryLink, TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget,
     open_telemetry, pacing_line, parse_telemetry_endpoint, run_headless, run_headless_table,
-    spawn_threads, ssf_playfield_mm,
+    ssf_playfield_mm,
 };
 use pin_app::platform::rumble::{RumbleCommand, RumbleDriver, RumbleOutput};
 use pin_app::platform::{
@@ -1348,6 +1352,14 @@ struct Cabinet {
     /// "off" of an unloaded table).
     pending: Option<RumbleCommand>,
     dof: Option<DofBridge>,
+    // This is the only strong host reference across table replacements.
+    // No sender, worker, engine thread or menu snapshot takes this lock.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    feedback: Arc<std::sync::Mutex<CabinetFeedback>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    feedback_map: Option<ResolvedDofMap>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    feedback_state: Option<(FeedbackStatus, bool)>,
 }
 
 impl Cabinet {
@@ -1372,42 +1384,145 @@ impl Cabinet {
             rumble: None,
             pending: None,
             dof: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            feedback: Arc::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            feedback_map: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            feedback_state: None,
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn owner(&self) -> std::sync::MutexGuard<'_, CabinetFeedback> {
+        self.feedback.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn stop_feedback(&mut self) {
+        // Service reports a latched failure after a hold or on the next
+        // table. Report it here too, including at final shutdown.
+        if let Err(e) = self.owner().stop() {
+            eprintln!("pin_app: USB feedback stopped with fault: {e}");
+        }
+        self.feedback_state = None;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn service_feedback(&mut self, forwarder: &mut EventForwarder, attaching: bool) {
+        let held = forwarder.pause().is_some_and(|pause| pause.is_held());
+        let Some(menu) = forwarder.menu_mut() else {
+            self.stop_feedback();
+            return;
+        };
+        let settings = &menu.config().cabinet;
+        let status = if attaching {
+            self.owner().attach(
+                self.feedback_map.clone(),
+                self.link.is_some(),
+                settings,
+                held,
+            )
+        } else {
+            self.owner().service(settings, held)
+        };
+        if attaching || self.feedback_state != Some((status, held)) {
+            menu.set_feedback_context(self.feedback_map.as_ref(), status);
+            self.feedback_state = Some((status, held));
+            eprintln!("pin_app: USB feedback: {status:?}");
+        }
+    }
+
+    // A later spawn can fail after the sim has already fed the sender.
+    // Both initial launch and swap retire locally before the internal join.
+    fn spawn_engine(&mut self, cfg: ThreadsConfig) -> Result<Threads, String> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            Threads::spawn_with_feedback(cfg, || self.stop_feedback())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            pin_app::orchestrator::spawn_threads(cfg)
+        }
+    }
+
+    /// Local cancellation precedes the engine join. Keep the link through
+    /// that join, including an early close or failed engine thread.
+    fn before_join<R>(&mut self, join: impl FnOnce() -> R) -> R {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.stop_feedback();
+        join()
+    }
+
+    fn open_link(&mut self) -> Option<pin_audio::telemetry::TelemetryTx> {
+        let addr = self.telemetry?;
+        let endpoint = addr.to_string();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let opened = {
+            let tap = self.owner().tap();
+            match tap {
+                Ok(tap) => TelemetryLink::open_with_tap(&endpoint, tap),
+                // A faulted owner must never prevent ordinary UDP.
+                Err(_) => open_telemetry(&endpoint),
+            }
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let opened = open_telemetry(&endpoint);
+        match opened {
+            Ok((tx, link)) => {
+                self.link = Some(link);
+                Some(tx)
+            }
+            Err(e) => {
+                eprintln!("pin_app: {e}; this table runs without telemetry");
+                None
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn install_feedback(
+        &mut self,
+        manifest: &pin_core::schema::table::TableManifest,
+        forwarder: &mut EventForwarder,
+    ) {
+        self.feedback_map = ResolvedDofMap::resolve(manifest).unwrap_or_else(|e| {
+            eprintln!("pin_app: USB feedback map unavailable: {e}");
+            None
+        });
+        if let Some(menu) = forwarder.menu_mut() {
+            menu.set_feedback_owner(&self.feedback);
+        }
+        self.service_feedback(forwarder, true);
     }
 
     /// Wires `app` before its engine threads start: opens the telemetry
     /// sender and gives its feed to the sim (a fresh encoder: full state on
     /// load), gives the sim a fresh rumble ring read by a new driver, and
     /// starts the DOF bridge when the table has `[dof]`.
-    fn attach(&mut self, app: &mut LoadedApp) {
-        if let Some(addr) = self.telemetry {
-            match open_telemetry(&addr.to_string()) {
-                Ok((tx, link)) => {
-                    let map = app.telemetry_map.clone();
-                    let feed = match self.next_session.as_mut() {
-                        None => TelemetryFeed::new(tx, map),
-                        Some(next) => {
-                            // Source identity belongs to the main thread. Wall
-                            // time never affects simulation or replay state.
-                            let now = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_nanos() as u64;
-                            let id = now.max(*next);
-                            *next = id.wrapping_add(1);
-                            TelemetryFeed::with_encoder(
-                                tx,
-                                map,
-                                pin_audio::telemetry::TelemetryEncoder::with_session_id(id),
-                            )
-                        }
-                    };
-                    self.feed = Some(feed.stats());
-                    app.sim.set_telemetry(feed);
-                    self.link = Some(link);
+    fn attach(&mut self, app: &mut LoadedApp, _forwarder: &mut EventForwarder) {
+        if let Some(tx) = self.open_link() {
+            let map = app.telemetry_map.clone();
+            let feed = match self.next_session.as_mut() {
+                None => TelemetryFeed::new(tx, map),
+                Some(next) => {
+                    // Source identity belongs to the main thread. Wall
+                    // time never affects simulation or replay state.
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos() as u64;
+                    let id = now.max(*next);
+                    *next = id.wrapping_add(1);
+                    TelemetryFeed::with_encoder(
+                        tx,
+                        map,
+                        pin_audio::telemetry::TelemetryEncoder::with_session_id(id),
+                    )
                 }
-                Err(e) => eprintln!("pin_app: {e}; this table runs without telemetry"),
-            }
+            };
+            self.feed = Some(feed.stats());
+            app.sim.set_telemetry(feed);
         }
         let (tx, rx) = haptics_ring::<HapticEvent>(DEFAULT_HAPTICS_RING_CAPACITY);
         app.sim.set_rumble(tx);
@@ -1417,6 +1532,8 @@ impl Cabinet {
         }
         self.rumble = Some(driver);
         self.start_dof(app);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.install_feedback(&app.manifest, _forwarder);
     }
 
     /// Starts the DOF bridge for `app` when `[dof] enabled`, the table has
@@ -1464,6 +1581,11 @@ impl Cabinet {
     /// (final pump) and adds its counts, queues "rumble off" and drops the
     /// driver, and stops the DOF bridge, waiting for it.
     fn detach(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.stop_feedback();
+            self.feedback_map = None;
+        }
         if let Some(link) = self.link.take() {
             self.report.add(link.stop());
         }
@@ -1593,13 +1715,13 @@ fn swap_table(
 ) -> Result<Swap, String> {
     // Joins the old engine and closes its audio device stream (its sink
     // went with the audio thread).
-    if let Some(report) = stop_for_swap(old, audio_device)? {
+    if let Some(report) = cabinet.before_join(|| stop_for_swap(old, audio_device))? {
         return Ok(Swap::Closed(report));
     }
     // The old sim thread is gone: flush its telemetry, stop its bridge
     // (waiting for it) and its rumble, then wire the new table (KP-006).
     cabinet.detach();
-    cabinet.attach(&mut app);
+    cabinet.attach(&mut app, forwarder);
     let (input_tx, input_rx) = pin_core::spsc::channel(INPUT_RING_CAPACITY);
     let (window_tx, window_rx) = pin_core::spsc::channel(WINDOW_RING_CAPACITY);
     forwarder.replace_channels(input_tx, window_tx);
@@ -1636,7 +1758,7 @@ fn swap_table(
         ..cx.pacing.clone()
     });
     attach_receipt_stamps(&mut cfg, forwarder);
-    Ok(Swap::Started(spawn_threads(cfg)?, engine))
+    Ok(Swap::Started(cabinet.spawn_engine(cfg)?, engine))
 }
 
 /// Hands the forwarder's receipt-stamp consumer (#147; created by
@@ -1941,7 +2063,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // starts (KP-006).
     let mut cabinet = Cabinet::new(&applied);
     if let Some(t) = table.as_mut() {
-        cabinet.attach(t);
+        cabinet.attach(t, &mut forwarder);
     }
     let gpu = render_gpu(
         &platform,
@@ -1973,7 +2095,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     cfg.pause = Some(Arc::clone(&pause));
     cfg.render.pacing = Some(pacing.clone());
     attach_receipt_stamps(&mut cfg, &mut forwarder);
-    let mut threads = Some(spawn_threads(cfg)?);
+    let mut threads = Some(cabinet.spawn_engine(cfg)?);
 
     let started = Instant::now();
     let mut input_drops = DropMonitor::default();
@@ -2188,6 +2310,15 @@ fn run_app(args: &[String]) -> Result<(), String> {
             Some(RunExit::Elapsed) => break,
             None => {}
         }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            // Do not rearm a retiring engine after processing a load,
+            // a close request or a thread failure during this pump.
+            if run_ended(false, running) {
+                break;
+            }
+            cabinet.service_feedback(&mut forwarder, false);
+        }
     }
     // The run's end on the trace clock (`# run_end_ns`), read as soon as
     // the loop ended: before the threads are joined and before waiting on
@@ -2202,14 +2333,15 @@ fn run_app(args: &[String]) -> Result<(), String> {
     //    (No threads: a table swap already joined them; a failed one
     //    recorded the failure, one cancelled by a pending close kept the
     //    final counters.)
-    let (report, join_error) = match threads.take().map(Threads::shutdown_with_audio) {
-        Some(Ok(done)) => (Some(done), None),
-        Some(Err(e)) => {
-            eprintln!("pin_app: {e}");
-            (None, Some(e))
-        }
-        None => (stopped_report, None),
-    };
+    let (report, join_error) =
+        match cabinet.before_join(|| threads.take().map(Threads::shutdown_with_audio)) {
+            Some(Ok(done)) => (Some(done), None),
+            Some(Err(e)) => {
+                eprintln!("pin_app: {e}");
+                (None, Some(e))
+            }
+            None => (stopped_report, None),
+        };
     failure = merge_failure(failure, join_error);
     // The I/O worker stops after the engine (a load in flight completes;
     // its result is dropped), before the platform's teardown below.
@@ -2299,6 +2431,276 @@ mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mod feedback {
+        use super::fresh_dir;
+        use crate::{
+            AppConfig, Cabinet, CabinetFeedback, EventForwarder, FeedbackStatus, MenuController,
+            PauseState, ThreadsConfig, stop_for_swap,
+        };
+        use pin_app::feedback::{RelayBank, Transport};
+        use pin_app::ui::{MenuInput, Panel, SettingChange};
+        use pin_audio::telemetry::{DatagramBatch, TelemetryEncoder, TelemetryState, TelemetryTx};
+        use pin_core::schema::table::TableManifest;
+        use pin_core::spsc::channel;
+        use pin_core::telemetry::{TelemetryKind, decode_datagram};
+        use pin_render::topology::{WindowEvent, WindowEventKind};
+        use std::net::UdpSocket;
+        use std::path::PathBuf;
+        use std::sync::{Arc, Mutex, mpsc};
+        use std::time::Duration;
+
+        const OFF: [u8; 9] = [0, 0xfd, 3, 0, 0, 0, 0, 0, 0];
+        const ON: [u8; 9] = [0, 0xff, 3, 0, 0, 0, 0, 0, 0];
+        const GUARD: Duration = Duration::from_secs(10);
+
+        #[derive(Debug, PartialEq)]
+        enum Seen {
+            Write([u8; 9]),
+            Close { saved: bool },
+        }
+
+        struct Mock(mpsc::Sender<Seen>, PathBuf);
+        impl Transport for Mock {
+            fn write(&mut self, report: &[u8; 9]) -> std::io::Result<()> {
+                self.0.send(Seen::Write(*report)).unwrap();
+                Ok(())
+            }
+        }
+        impl Drop for Mock {
+            fn drop(&mut self) {
+                let saved = AppConfig::load(&self.1).config.cabinet.feedback_enabled;
+                let _ = self.0.send(Seen::Close { saved });
+            }
+        }
+
+        fn manifest() -> TableManifest {
+            TableManifest::from_toml_str(include_str!(
+                "../../../tools/dof_bridge/tests/fixtures/table.toml"
+            ))
+            .unwrap()
+        }
+
+        fn setup(tag: &str) -> (Cabinet, EventForwarder, UdpSocket, mpsc::Receiver<Seen>) {
+            let path = fresh_dir(tag).join("config.toml");
+            std::fs::write(&path, "[telemetry]\nenabled=false\n[dof]\nenabled=false\n[game]\npause_on_menu=false\n[cabinet]\nfeedback_enabled=true\nfeedback_bindings=['S1=3']\n").unwrap();
+            let (mut menu, warnings) = MenuController::load(&path);
+            assert!(warnings.is_empty());
+            let mut cabinet = Cabinet::new(menu.config());
+            let (events, seen) = mpsc::channel();
+            cabinet.feedback = Arc::new(Mutex::new(CabinetFeedback::with_mock(
+                || Duration::ZERO,
+                move |bindings| {
+                    RelayBank::new(Mock(events.clone(), path.clone()), 4, bindings).map(Some)
+                },
+            )));
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.set_read_timeout(Some(GUARD)).unwrap();
+            let mut forward = EventForwarder::new(channel(8).0, channel(8).0);
+            let pause = Arc::new(PauseState::new());
+            menu.set_pause(Arc::clone(&pause));
+            forward.set_pause(pause);
+            forward.set_menu(menu);
+            (cabinet, forward, socket, seen)
+        }
+
+        fn start(
+            cabinet: &mut Cabinet,
+            forward: &mut EventForwarder,
+            socket: &UdpSocket,
+        ) -> TelemetryTx {
+            cabinet.telemetry = Some(socket.local_addr().unwrap());
+            let tx = cabinet.open_link().unwrap();
+            cabinet.install_feedback(&manifest(), forward);
+            assert_eq!(cabinet.feedback_state, Some((FeedbackStatus::Armed, false)));
+            tx
+        }
+
+        fn first_state(tx: &mut TelemetryTx) -> DatagramBatch {
+            let mut state = TelemetryState::new();
+            state.coils[1] = true;
+            let mut packets = DatagramBatch::new();
+            TelemetryEncoder::new().encode_tick(22, &state, &[], &mut packets);
+            for packet in packets.datagrams() {
+                assert!(tx.push(packet));
+            }
+            packets
+        }
+
+        fn check_udp(socket: &UdpSocket, batch: &DatagramBatch) {
+            let mut buf = [0; 2048];
+            for packet in batch.datagrams() {
+                let n = socket.recv(&mut buf).unwrap();
+                assert_eq!(&buf[..n], packet.as_bytes());
+            }
+            for (start, count) in [(0, 180), (180, 108)] {
+                let n = socket.recv(&mut buf).unwrap();
+                let (header, entries) = decode_datagram(&buf[..n]).unwrap();
+                assert_eq!((header.tick, header.flags, entries.len()), (22, 0, count));
+                for (idx, entry) in entries.iter().enumerate() {
+                    let pos = (start + idx) as u16;
+                    let expected = if pos < 256 {
+                        (TelemetryKind::Coil, pos)
+                    } else {
+                        (TelemetryKind::Magnet, pos - 256)
+                    };
+                    assert_eq!(
+                        (entry.kind, entry.id, entry.value.to_bits()),
+                        (expected.0, expected.1, 0)
+                    );
+                }
+            }
+        }
+
+        fn closed_before_save(seen: &mpsc::Receiver<Seen>) {
+            assert_eq!(seen.try_recv().unwrap(), Seen::Write(OFF));
+            assert_eq!(seen.try_recv().unwrap(), Seen::Close { saved: true });
+            assert!(seen.try_recv().is_err());
+        }
+
+        /// #542 A/C. A paired edit coalesces back to the same preference.
+        /// The old session is already closed before either write or pump.
+        #[test]
+        fn paired_edits_and_failed_save_retire_even_without_menu_pause() {
+            use MenuInput::*;
+            let (mut cabinet, mut f, socket, seen) = setup("feedback_pair");
+            cabinet.install_feedback(&manifest(), &mut f);
+            assert_eq!(
+                cabinet.feedback_state,
+                Some((FeedbackStatus::NoTelemetry, false))
+            );
+            let mut tx = start(&mut cabinet, &mut f, &socket);
+            assert_eq!(seen.try_recv().unwrap(), Seen::Write(OFF));
+            let batch = first_state(&mut tx);
+            assert_eq!(seen.recv_timeout(GUARD).unwrap(), Seen::Write(ON));
+            let press = |f: &mut EventForwarder, input| {
+                f.menu_mut()
+                    .unwrap()
+                    .apply(input, 0, &mut |_| panic!("unexpected input"));
+            };
+            for input in [
+                Toggle,
+                ShowPanel(Panel::Cabinet),
+                FocusRow(18),
+                Set(SettingChange::Wireframe(true)),
+            ] {
+                press(&mut f, input);
+            }
+            cabinet.service_feedback(&mut f, false);
+            assert!(seen.try_recv().is_err());
+            press(&mut f, Left);
+            closed_before_save(&seen);
+            let path = f.menu().unwrap().config_path().to_owned();
+            assert!(!AppConfig::load(&path).config.cabinet.feedback_enabled);
+            press(&mut f, Right);
+            assert!(
+                f.menu_mut()
+                    .unwrap()
+                    .take_config_change()
+                    .unwrap()
+                    .cabinet
+                    .feedback_enabled
+            );
+            assert!(seen.try_recv().is_err());
+            cabinet.service_feedback(&mut f, false);
+            assert_eq!(seen.try_recv().unwrap(), Seen::Write(OFF));
+            let tmp = AppConfig::save_scratch_path(&path).unwrap();
+            std::fs::create_dir(&tmp).unwrap();
+            press(&mut f, Down);
+            press(&mut f, Right);
+            closed_before_save(&seen);
+            assert!(f.menu().unwrap().last_save_error().is_some());
+            cabinet.service_feedback(&mut f, false);
+            assert_eq!(cabinet.feedback_state, Some((FeedbackStatus::Off, false)));
+            assert!(seen.try_recv().is_err());
+            cabinet.detach();
+            assert_eq!(cabinet.report.sent, 7);
+            check_udp(&socket, &batch);
+        }
+
+        /// #542 C/D. First launch and replacement both use the production
+        /// host boundary. Join precedes sender teardown, even on early close.
+        #[test]
+        fn partial_spawn_host_boundary_preserves_links_across_replacement_and_early_close() {
+            let (mut cabinet, mut f, socket, seen) = setup("feedback_join");
+            let owner = Arc::downgrade(&cabinet.feedback);
+            for closed in [false, true] {
+                let mut tx = start(&mut cabinet, &mut f, &socket);
+                assert!(owner.ptr_eq(&Arc::downgrade(&cabinet.feedback)));
+                assert_eq!(seen.try_recv().unwrap(), Seen::Write(OFF));
+                let (mut events, rx) = channel(8);
+                let mut cfg = ThreadsConfig::idle(channel(8).1);
+                cfg.render.window_events = Some(rx);
+                let threads = cabinet.spawn_engine(cfg).unwrap();
+                if closed {
+                    events
+                        .push(WindowEvent {
+                            timestamp_ns: 1,
+                            window: 0,
+                            kind: WindowEventKind::CloseRequested,
+                        })
+                        .unwrap();
+                }
+                let batch = first_state(&mut tx);
+                if !closed {
+                    assert_eq!(seen.recv_timeout(GUARD).unwrap(), Seen::Write(ON));
+                }
+                let stopped = cabinet.before_join(|| {
+                    closed_before_save(&seen);
+                    stop_for_swap(threads, &mut None).unwrap()
+                });
+                assert_eq!(stopped.is_some(), closed);
+                assert!(cabinet.link.is_some());
+                cabinet.detach();
+                check_udp(&socket, &batch);
+            }
+            assert_eq!(
+                (
+                    cabinet.report.sent,
+                    cabinet.report.send_errors,
+                    cabinet.report.ring_dropped
+                ),
+                (14, 0, 0)
+            );
+            let _tx = start(&mut cabinet, &mut f, &socket);
+            assert_eq!(seen.try_recv().unwrap(), Seen::Write(OFF));
+            drop(cabinet);
+            closed_before_save(&seen);
+            assert!(owner.upgrade().is_none());
+        }
+
+        /// #542 C. Remap from the actual manifest. A permanently faulted
+        /// policy must leave ordinary UDP usable on the next table.
+        #[test]
+        fn missing_map_and_latched_fault_do_not_break_the_next_sender() {
+            let (mut cabinet, mut f, socket, seen) = setup("feedback_fault");
+            let mut missing = manifest();
+            missing.dof = None;
+            cabinet.telemetry = Some(socket.local_addr().unwrap());
+            let _tx = cabinet.open_link().unwrap();
+            cabinet.install_feedback(&missing, &mut f);
+            assert_eq!(cabinet.feedback_state, Some((FeedbackStatus::NoMap, false)));
+            assert!(seen.try_recv().is_err());
+            cabinet.detach();
+            let _tx = start(&mut cabinet, &mut f, &socket);
+            assert_eq!(seen.try_recv().unwrap(), Seen::Write(OFF));
+            // Inject an unexpected loss of the real sender in silence.
+            assert_eq!(cabinet.link.take().unwrap().stop().sent, 0);
+            cabinet.service_feedback(&mut f, false);
+            assert_eq!(cabinet.feedback_state, Some((FeedbackStatus::Fault, false)));
+            closed_before_save(&seen);
+            cabinet.detach();
+            let mut tx = cabinet.open_link().unwrap();
+            cabinet.install_feedback(&manifest(), &mut f);
+            assert_eq!(cabinet.feedback_state, Some((FeedbackStatus::Fault, false)));
+            let batch = first_state(&mut tx);
+            cabinet.detach();
+            check_udp(&socket, &batch);
+            assert!(seen.try_recv().is_err());
+            assert_eq!(cabinet.report.sent, 7);
+        }
+    }
 
     /// KP-242: fitting an inset must keep both assigned monitors and their
     /// distinct transforms. Only unusable settings get one recovery window.

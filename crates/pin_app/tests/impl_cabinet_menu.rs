@@ -151,21 +151,49 @@ fn impl_cabinet_gamepad_reaches_every_row_in_order() {
         SettingRow::CabinetEyeX,
         SettingRow::CabinetEyeY,
         SettingRow::CabinetEyeZ,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackEnabled,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(1),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(2),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(3),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(4),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(5),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(6),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(7),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(8),
     ];
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let (count, total, last) = (26, 27, SettingRow::FeedbackOutput(8));
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let (count, total, last) = (17, 18, SettingRow::CabinetEyeZ);
     assert_eq!(SettingRow::CABINET, expected);
-    assert_eq!(m.row_count(), 18);
-    assert_eq!(panel_for(Panel::Cabinet).row_count(&m), 17);
+    assert_eq!(m.row_count(), total);
+    assert_eq!(panel_for(Panel::Cabinet).row_count(&m), count);
     assert_eq!(
         panel_for(Panel::Cabinet).nav_rows(&m),
         &SettingRow::CABINET[..]
     );
     let mut seen = Vec::new();
-    for _ in 0..20 {
+    // #542 D2. Keep three extra Down presses beyond the platform endpoint.
+    for _ in 0..count + 3 {
         tap(&mut m, CabinetInput::RightFlipper);
         seen.push(m.focused_setting().unwrap());
     }
-    assert_eq!(seen[..17], expected);
-    assert!(seen[17..].iter().all(|r| *r == SettingRow::CabinetEyeZ));
+    assert_eq!(seen[..count], expected);
+    assert!(seen[count..].iter().all(|r| *r == last));
+    for row in expected.iter().rev() {
+        assert_eq!(m.focused_setting(), Some(*row));
+        tap(&mut m, CabinetInput::LeftFlipper);
+    }
+    assert_eq!(m.focus(), 0);
     assert_eq!(
         SettingRow::CABINET[..4],
         [

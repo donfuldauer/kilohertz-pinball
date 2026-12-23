@@ -304,11 +304,12 @@ fn same_link_replacement_preserves_every_datagram_and_counter() {
     assert_eq!(
         link.stop(),
         TelemetryReport {
-            sent: 15,
+            sent: 17,
             send_errors: 0,
             ring_dropped: 0
         }
     );
+    crate::feedback::app::expect_off(&socket, 6, Some(17));
     owner.check().unwrap();
 }
 

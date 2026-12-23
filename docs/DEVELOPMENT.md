@@ -259,7 +259,7 @@ Without either, the camera fits the playfield and scale is uncalibrated.
 `1080x1920+0+0/530x940,1280x1024+1080+0@60`; the index is the position, at most 8 items, and a
 malformed value is ignored with one stderr line. Mocked windows are borderless at the mocked bounds,
 never fullscreen, so several fit in one Xvfb screen. In cabinet mode (`display_mode = "multi"`) the
-Cabinet camera is the default when the chosen preset is Standard; `[cabinet]` settings are
+Cabinet camera is the default when the chosen preset is Standard; `[cabinet]` display settings affect
 presentation only (never in a replay). The app prints one `pin_app: window <i>: <role> at x,y wxh
 rotation=<deg> mirror=<bool>` line per window and `pin_app: camera: <preset>` at start.
 
@@ -273,6 +273,75 @@ turned 90 clockwise. The shared XTest sender opens the menu, moves six tabs righ
 two rows down. Check the Cabinet tab and the focus on **Layout preset** in the playfield
 window of the third capture. Captures `<out_dir>/frame_cabinet_*.png`,
 numbers in `<out_dir>/cabinet_summary.txt`.
+
+### USB cabinet feedback on Linux and macOS (KP-245)
+
+**unverified on hardware**. Never drive loads directly. Use independently protected
+outputs with current limiting, an external watchdog and a physical safety cutoff.
+Check indicators with actuators disconnected before connecting any loads. A process
+crash, unplugged device, stalled thread or hung driver can prevent an OFF command.
+
+This binary profile supports USB HID modules with VID `16c0`, PID `05df`, manufacturer
+`www.dcttech.com` and product `USBRelay1`, `USBRelay2`, `USBRelay4` or `USBRelay8`.
+The suffix gives the channel count. Matching these shared numeric IDs alone is
+insufficient. Ambiguity and invalid assignments prevent use. The open
+[usbrelay protocol](https://github.com/darrylb123/usbrelay) documents the descriptors
+in its README and the DCTTECH commands in `libusbrelay.h` and `libusbrelay.c`.
+Each rising edge requests a binary pulse, up to 100 ms and at least 100 ms off
+before another pulse. A sustained input needs to fall before retriggering. Use this
+for brief effects only, including on shaker, flasher and button-light channels.
+There is no dimming, speed control or continuous lighting.
+
+In **Cabinet**, the first 17 rows are the display controls. **USB feedback** is row 18.
+On each **Output 1** through **Output 8**, Right or Select cycles from Unbound through
+unique, available table keys in declaration order. Left reverses. A stale selection can
+be cleared. Any assignment edit turns feedback off. On the switch, Right requests On,
+Left requests Off and Select toggles. Use the flippers to move between rows, the upper
+buttons to change values, Start to select and Action to go back.
+
+The local `config.toml` stores the preference in `[cabinet]`. The Boolean
+`feedback_enabled` defaults to false and `feedback_bindings` defaults to an empty list.
+Both defaults are omitted independently. An assignment like `"S1=2"` maps the table's
+`S1` to physical output 2. A list can have up to eight assignments. Use uppercase
+S, W, L, G or E, the decimal element number 0–65535 with no leading zeros, `=`
+and one digit 1–8. Both keys and channels must be unique. No spaces or implicit
+assignment. An invalid list disables the whole set. The table's existing `[dof]` map
+supplies logical sources only. Windows and the separate DOF bridge are unchanged.
+
+The menu distinguishes the preference from worker status. An enabled preference
+needs a valid table map, compatible assignments, an active telemetry sender and a
+supported device. An absent device stays inactive. An armed worker may still be
+synchronizing. Pause, countdown, table retirement and shutdown stop local output.
+The first load can use its first complete state. Re-entry waits for a muted baseline,
+the safety interval and a fresh rise. A terminal fault disables output for this run.
+
+Enabling requires a successful save. A failed disable or edit stops output now but
+the old setting may remain on disk. After any error check settings before restarting.
+To guard an interrupted enable, the app first syncs a private
+`.<config filename>.kp245-pending` marker next to the resolved settings file.
+Its presence vetoes consent, including on restart. After correcting any storage
+problem, enable again deliberately. Only a durable save can release the verified
+marker. A cleanup warning means the marker could return after a restart. An unknown
+file, link or unverified marker blocks the operation. Never delete it to enable output.
+This safeguard assumes private, reliable storage with file locking and directory sync.
+It cannot protect against external file replacement, removal or storage loss.
+
+For software evidence on Linux, run from the repository root with an offline Cargo
+cache, Bash, bubblewrap with user namespaces, Xvfb, XTest, xwd, ImageMagick,
+Python 3.11+, Vulkan tools and Mesa lavapipe installed. Set `VK_DRIVER_FILES` to
+the one lavapipe ICD JSON file. Use a fresh output path.
+
+```bash
+KP245_PROFILE=dev scripts/windowed/kp245_feedback.sh /tmp/kp245-fresh
+```
+
+The script builds a development player and a private validated grey-box bundle.
+Each launch uses an isolated display and filesystem, software Vulkan, dummy audio,
+synthetic keys and a private config with telemetry and the bridge disabled. It refuses
+to run the player outside isolation. Inspect the full-size captures, metrics, settings
+history and logs under the output directory. The run covers scrolling, mapped edits,
+save and reload, disabling and a failed enable. Test output sequences only with the
+injected mock transport. Physical acceptance remains pending under #616.
 
 The simulation and table generators build on `pin_core` and the domain libraries.
 `pin_engine` exposes them to any host. Run `bash scripts/check_engine.sh` to check

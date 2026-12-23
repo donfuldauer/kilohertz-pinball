@@ -1,6 +1,6 @@
 //! Opt-in cabinet feedback on Linux and macOS, **unverified on hardware**.
 //!
-//! Keep one [`FeedbackSessions`] across tables. It feeds the local telemetry
+//! Keep one [`CabinetFeedback`] across tables. It feeds the local telemetry
 //! sender's packets to a [`FeedbackWorker`] through its [`FeedbackInput`].
 //! Only trusted, local [`Binding`]s can connect logical elements to outputs.
 //! The worker services timers even when telemetry is silent. Stop and join it
@@ -12,12 +12,15 @@
 //! independently protected outputs, an external watchdog and a safety cutoff.
 //! Never drive actuators directly.
 
+mod app;
 mod hid;
 mod mapper;
 mod relay;
 mod session;
 mod worker;
 
+pub use app::{CabinetFeedback, FeedbackStatus};
+pub(crate) use app::{FeedbackMap, parse_bindings};
 pub use hid::{connect, relay_channels};
 pub use mapper::{Mapper, Outcome, Update};
 pub use relay::{Binding, RelayBank, Transport};

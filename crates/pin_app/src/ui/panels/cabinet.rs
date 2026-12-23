@@ -29,7 +29,8 @@ pub struct CabinetPanel;
 /// it comes from) and, when a [`REFERENCE_PLAYFIELD_M`] playfield does not
 /// fit the panel at 1:1, the crop; last, the note that the playfield
 /// rotation and mirror apply with the Cabinet camera only (with another
-/// camera preset the playfield window ignores them).
+/// camera preset the playfield window ignores them). Native feedback
+/// preferences, effective state and safety limits follow these display lines.
 pub fn cabinet_info_lines(state: &MenuState) -> Vec<String> {
     let mut out = Vec::new();
     let reports = state.display_reports();
@@ -94,7 +95,74 @@ pub fn cabinet_info_lines(state: &MenuState) -> Vec<String> {
          the next start"
             .to_owned(),
     );
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    feedback_lines(state, &mut out);
     out
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn feedback_lines(state: &MenuState, out: &mut Vec<String>) {
+    use crate::feedback::{FeedbackStatus, HARDWARE_STATUS, parse_bindings};
+    let info = &state.feedback;
+    let config = &state.config().cabinet;
+    let preference = state.setting_text(SettingRow::FeedbackEnabled);
+    let saved = if info.unconfirmed {
+        "Save failed or consent unconfirmed. Enable again to retry."
+    } else if info.cleanup_warning {
+        "Saved. Pending marker may return after restart."
+    } else if info.save_failed {
+        "Save failed. Old settings may remain on disk."
+    } else {
+        "Saved or default settings"
+    };
+    out.push(format!("USB feedback preference {preference}  ·  {saved}"));
+    let mut reasons = Vec::new();
+    match info.status.unwrap_or(FeedbackStatus::Off) {
+        FeedbackStatus::Fault => reasons.push("fault latched for this run"),
+        FeedbackStatus::NoTelemetry => reasons.push("no telemetry sender"),
+        FeedbackStatus::NoMap => reasons.push("no table map"),
+        FeedbackStatus::NoBindings => reasons.push("no bindings"),
+        FeedbackStatus::InvalidBindings => reasons.push("invalid or ambiguous binding"),
+        FeedbackStatus::Paused => reasons.push("paused"),
+        FeedbackStatus::Absent => reasons.push("no compatible device found"),
+        FeedbackStatus::Off => reasons.push("off"),
+        FeedbackStatus::Armed => out.push("Worker armed  ·  may still be synchronizing".to_owned()),
+    }
+    if !state.config().telemetry.enabled && !reasons.contains(&"no telemetry sender") {
+        reasons.push("telemetry disabled");
+    }
+    if info.held && !reasons.contains(&"paused") {
+        reasons.push("paused");
+    }
+    if !info.map.present && !reasons.contains(&"no table map") {
+        reasons.push("no table map");
+    } else if info.map.invalid {
+        reasons.push("invalid table map");
+    } else if config.feedback_bindings.is_empty() && !reasons.contains(&"no bindings") {
+        reasons.push("no bindings");
+    } else if !config.feedback_bindings.is_empty()
+        && info.map.present
+        && !parse_bindings(&config.feedback_bindings).is_some_and(|b| info.map.accepts(&b))
+        && !reasons.contains(&"invalid or ambiguous binding")
+    {
+        reasons.push("missing or ambiguous binding");
+    }
+    if !config.feedback_enabled && !reasons.contains(&"off") {
+        reasons.push("off");
+    }
+    if !reasons.is_empty() {
+        out.push(format!("Output inactive  ·  {}", reasons.join(" / ")));
+    }
+    if info.refused {
+        out.push("Cannot enable. Assign valid, unique mapped outputs first.".to_owned());
+    }
+    out.push(format!(
+        "USB relays  ·  {HARDWARE_STATUS}  ·  binary pulses up to 100 ms, then 100 ms off"
+    ));
+    out.push(
+        "Use current protection, a watchdog and independent cutoff. Never drive loads directly."
+            .to_owned(),
+    );
 }
 
 impl Panel for CabinetPanel {
@@ -115,6 +183,14 @@ impl Panel for CabinetPanel {
     }
 
     fn draw(&self, ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for line in cabinet_info_lines(ctx.state) {
+                ui.label(egui::RichText::new(line).small().strong());
+            }
+        });
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         for line in cabinet_info_lines(ctx.state) {
             ui.label(egui::RichText::new(line).weak());
         }
