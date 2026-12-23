@@ -24,8 +24,9 @@ pub const DEFAULT_TELEMETRY_RING_CAPACITY: usize = 64;
 pub const HOLD_REPEAT: Duration = Duration::from_secs(1);
 
 /// Whether the simulation is held (paused), shared by the sim thread, which
-/// writes it, and the sender thread, which turns the driven outputs off
-/// while it is set. One atomic: no allocation, lock or I/O.
+/// writes it (a sim thread that panics leaves it set), and the sender
+/// thread, which turns the driven outputs off while it is set. One atomic:
+/// no allocation, lock or I/O.
 #[derive(Clone, Debug, Default)]
 pub struct TelemetryHold {
     /// Changes of the held state so far: odd while held.
@@ -272,29 +273,36 @@ impl TelemetrySender {
         let due = self
             .off_sent
             .is_none_or(|(e, at)| e != epoch || now.saturating_duration_since(at) >= HOLD_REPEAT);
-        if let Some((session, tick)) = self.last
-            && due
-        {
-            let off = |kind, count: usize| {
-                (0..count as u16).map(move |id| TelemetryEntry {
-                    kind,
-                    id,
-                    value: 0.0,
-                })
-            };
-            let entries: Vec<_> = off(TelemetryKind::Coil, COIL_COUNT)
-                .chain(off(TelemetryKind::Magnet, MAGNET_COUNT))
-                .collect();
-            let mut batch = DatagramBatch::new();
-            for chunk in entries.chunks(MAX_ENTRIES_PER_DATAGRAM) {
-                batch.push_encoded(session, tick, 0, chunk);
-            }
-            for d in batch.datagrams() {
-                self.send(d);
-            }
+        if due && self.send_off() {
             self.off_sent = Some((epoch, now));
         }
         0
+    }
+
+    /// Sends every coil and magnet as off, stamped with the last tick sent;
+    /// `false` before the first tick (there is nothing to turn off).
+    fn send_off(&mut self) -> bool {
+        let Some((session, tick)) = self.last else {
+            return false;
+        };
+        let off = |kind, count: usize| {
+            (0..count as u16).map(move |id| TelemetryEntry {
+                kind,
+                id,
+                value: 0.0,
+            })
+        };
+        let entries: Vec<_> = off(TelemetryKind::Coil, COIL_COUNT)
+            .chain(off(TelemetryKind::Magnet, MAGNET_COUNT))
+            .collect();
+        let mut batch = DatagramBatch::new();
+        for chunk in entries.chunks(MAX_ENTRIES_PER_DATAGRAM) {
+            batch.push_encoded(session, tick, 0, chunk);
+        }
+        for d in batch.datagrams() {
+            self.send(d);
+        }
+        true
     }
 
     /// Datagrams sent.
@@ -327,7 +335,9 @@ impl TelemetrySender {
     /// simulation is held ([`TelemetryHold`]) it sends every coil and magnet
     /// as off, at once and every [`HOLD_REPEAT`]. On stop it does
     /// one final bounded [`pump`](Self::pump), so a producer that keeps
-    /// pushing cannot delay shutdown. A datagram can
+    /// pushing cannot delay shutdown, and then sends every coil and magnet
+    /// as off (unless no tick was ever sent): no later tick would release
+    /// what the last one drove. A datagram can
     /// therefore leave up to `poll` after the sim pushed it: use
     /// `poll ≤ 1 ms` (one tick) in the app.
     pub fn spawn(mut self, poll: Duration) -> io::Result<TelemetrySenderHandle> {
@@ -342,6 +352,7 @@ impl TelemetrySender {
                     }
                 }
                 self.pump();
+                self.send_off();
                 self
             })?;
         Ok(TelemetrySenderHandle {
@@ -358,8 +369,9 @@ pub struct TelemetrySenderHandle {
 }
 
 impl TelemetrySenderHandle {
-    /// Stops the thread after a final pump and returns the sender (`None` if
-    /// the thread panicked).
+    /// Stops the thread after a final pump and the off state of every coil
+    /// and magnet ([`TelemetrySender::spawn`]), and returns the sender
+    /// (`None` if the thread panicked).
     pub fn stop(mut self) -> Option<TelemetrySender> {
         self.shutdown()
     }
@@ -410,7 +422,8 @@ mod tests {
         let n = listener.recv(&mut buf).unwrap();
         assert_eq!(&buf[..n], batch.get(1).unwrap());
         let s = h.stop().unwrap();
-        assert_eq!(s.sent(), 2);
+        // The queued datagram, then the off state of the stop.
+        assert_eq!(s.sent(), 2 + 2);
         // IPv6 may be unavailable in CI containers; only the error path is certain.
         let _ = TelemetrySender::new(s.rx, "[::1]:9");
         let (_, rx3) = telemetry_channel_unclamped(1);
@@ -573,6 +586,70 @@ mod tests {
             hold.set(true);
             assert_eq!(off(&mut s, t0 + HOLD_REPEAT), all);
         }
+    }
+
+    /// A stop leaves no coil or magnet driven at a listener: after the last
+    /// queued datagram every one is sent as off, with that tick (and v2
+    /// session). Without a tick there is nothing to turn off.
+    #[test]
+    fn stopping_turns_coils_and_magnets_off_after_the_last_tick() {
+        use super::super::decode_datagram_v2;
+        for session in [None, Some(7)] {
+            let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+            listener
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let (mut tx, rx) = telemetry_channel(64);
+            let s = TelemetrySender::new(rx, listener.local_addr().unwrap()).unwrap();
+            let h = s.spawn(Duration::from_millis(1)).unwrap();
+            let mut enc = session.map_or_else(TelemetryEncoder::new, |id| {
+                TelemetryEncoder::with_session_id(id)
+            });
+            let mut batch = DatagramBatch::new();
+            let mut st = TelemetryState::new();
+            st.coils[3] = true;
+            st.magnets[1] = 0.5;
+            enc.encode_tick(9, &st, &[], &mut batch);
+            assert!(tx.push_batch(&batch));
+            let s = h.stop().unwrap();
+            let mut driven = std::collections::BTreeSet::new();
+            let mut off = Vec::new();
+            let mut buf = [0u8; 2048];
+            for i in 0..s.sent() {
+                let n = listener.recv(&mut buf).unwrap();
+                let (h, e) = match session {
+                    None => decode_datagram(&buf[..n]).unwrap(),
+                    Some(id) => {
+                        let (h, e) = decode_datagram_v2(&buf[..n]).unwrap();
+                        assert_eq!(h.session_id, id);
+                        (h.header, e.to_vec())
+                    }
+                };
+                assert_eq!(h.tick, 9);
+                assert_eq!(h.is_full_state(), i < batch.len() as u64);
+                for e in e {
+                    let output = (e.kind as u8, e.id);
+                    if !matches!(e.kind, TelemetryKind::Coil | TelemetryKind::Magnet) {
+                        assert!(h.is_full_state(), "only outputs are turned off");
+                        continue;
+                    }
+                    if e.value > 0.0 {
+                        driven.insert(output);
+                    } else {
+                        driven.remove(&output);
+                    }
+                    if !h.is_full_state() {
+                        off.push(output);
+                    }
+                }
+            }
+            assert!(driven.is_empty(), "left driven: {driven:?}");
+            assert_eq!(off.len(), COIL_COUNT + MAGNET_COUNT);
+        }
+        let (_tx, rx) = telemetry_channel(64);
+        let s = TelemetrySender::new(rx, "127.0.0.1:9").unwrap();
+        let s = s.spawn(Duration::from_millis(1)).unwrap().stop().unwrap();
+        assert_eq!((s.sent(), s.send_errors()), (0, 0));
     }
 
     #[test]

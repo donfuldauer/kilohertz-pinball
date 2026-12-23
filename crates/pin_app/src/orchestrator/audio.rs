@@ -882,7 +882,8 @@ impl TelemetryLink {
     }
 
     /// Stops the sender thread after a final pump (so stop it after the sim
-    /// thread was joined: every queued datagram is sent) and joins it.
+    /// thread was joined: every queued datagram is sent) and the off state
+    /// of every coil and magnet, and joins it.
     pub fn stop(self) -> TelemetryReport {
         self.handle
             .stop()

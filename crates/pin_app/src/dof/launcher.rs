@@ -3,6 +3,7 @@
 use super::map::{DofError, ResolvedDofMap};
 use pin_core::schema::table::TableManifest;
 use std::ffi::OsString;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
@@ -36,6 +37,9 @@ pub struct DofLaunchConfig {
     pub bridge_exe: PathBuf,
     /// UDP port the engine's telemetry is sent to.
     pub udp_port: u16,
+    /// Local address the bridge listens on (`--bind`); `None` leaves the
+    /// bridge its default, 127.0.0.1.
+    pub bind: Option<IpAddr>,
     /// DOF install directory or `DirectOutput.dll` (`--dof-path`); `None`
     /// lets the bridge search the default locations.
     pub dof_path: Option<PathBuf>,
@@ -51,11 +55,13 @@ pub struct DofLaunchConfig {
 
 impl DofLaunchConfig {
     /// A config with the temp dir for the map file, [`DEFAULT_STOP_GRACE`],
-    /// no DOF path, no log file and no extra arguments.
+    /// the bridge's default listen address, no DOF path, no log file and no
+    /// extra arguments.
     pub fn new(bridge_exe: impl Into<PathBuf>, udp_port: u16) -> Self {
         Self {
             bridge_exe: bridge_exe.into(),
             udp_port,
+            bind: None,
             dof_path: None,
             map_dir: std::env::temp_dir(),
             stop_grace: DEFAULT_STOP_GRACE,
@@ -70,6 +76,16 @@ impl DofLaunchConfig {
     /// [`new`](Self::new); `None` when no bridge is installed.
     pub fn for_app(udp_port: u16) -> Option<DofLaunchConfig> {
         Self::default_bridge_exe().map(|exe| Self::new(exe, udp_port))
+    }
+
+    /// The config with the bridge listening on `endpoint`, the address the
+    /// telemetry is sent to; `None` when that is not a loopback address
+    /// (the bridge authenticates no sender and refuses to listen there). An
+    /// IPv4-mapped IPv6 address counts as the IPv4 address.
+    pub fn listening_on(mut self, endpoint: IpAddr) -> Option<Self> {
+        let ip = endpoint.to_canonical();
+        self.bind = (ip != Ipv4Addr::LOCALHOST).then_some(ip);
+        ip.is_loopback().then_some(self)
     }
 
     /// The installed bridge next to the running engine:
@@ -91,15 +107,20 @@ impl DofLaunchConfig {
         .find(|p| p.is_file())
     }
 
-    /// The bridge's command-line arguments: `--map <file> --port <p> --rom
-    /// <rom> --table <name> --parent-pid <engine pid> --exit-on-stdin-eof
-    /// [--dof-path <dir>] <extra_args…>`.
+    /// The bridge's command-line arguments: `--map <file> --port <p>
+    /// [--bind <ip>] --rom <rom> --table <name> --parent-pid <engine pid>
+    /// --exit-on-stdin-eof [--dof-path <dir>] <extra_args…>`.
     pub fn args(&self, map: &ResolvedDofMap, map_file: &Path) -> Vec<OsString> {
         let mut a: Vec<OsString> = vec![
             "--map".into(),
             map_file.into(),
             "--port".into(),
             self.udp_port.to_string().into(),
+        ];
+        if let Some(ip) = self.bind {
+            a.extend(["--bind".into(), ip.to_string().into()]);
+        }
+        a.extend([
             "--rom".into(),
             map.rom_name.clone().into(),
             "--table".into(),
@@ -107,7 +128,7 @@ impl DofLaunchConfig {
             "--parent-pid".into(),
             std::process::id().to_string().into(),
             "--exit-on-stdin-eof".into(),
-        ];
+        ]);
         if let Some(p) = &self.dof_path {
             a.push("--dof-path".into());
             a.push(p.into());

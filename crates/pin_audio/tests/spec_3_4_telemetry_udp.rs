@@ -258,11 +258,32 @@ fn spawned_sender_thread_delivers_every_tick_in_order() {
         assert_eq!(seen_lamp[i], state.lamps[i], "lamp {i}");
     }
     let sender = handle.stop().expect("sender thread must not panic");
-    assert_eq!(sender.sent(), pushed);
+    // Every pushed datagram, then the off state of the stop.
+    assert_eq!(sender.sent(), pushed + 2);
+    recv_off_state(&rx, 399);
     assert_eq!(sender.send_errors(), 0);
     assert_eq!(sender.dropped(), 0);
     assert_eq!(tx.dropped(), 0);
     assert_nothing_queued(&rx);
+}
+
+/// Receives the off state a stop sends after the last tick's datagrams: two
+/// non-full datagrams of `tick` with every coil and magnet at 0.
+fn recv_off_state(rx: &UdpSocket, tick: u64) {
+    let mut outputs = 0;
+    for _ in 0..2 {
+        let (h, entries) = recv_decoded(rx);
+        assert_eq!((h.tick, h.is_full_state()), (tick, false));
+        for e in &entries {
+            assert!(matches!(
+                e.kind,
+                TelemetryKind::Coil | TelemetryKind::Magnet
+            ));
+            assert_eq!(e.value, 0.0);
+        }
+        outputs += entries.len();
+    }
+    assert_eq!(outputs, 256 + 32);
 }
 
 #[test]
@@ -282,10 +303,12 @@ fn stop_flushes_what_is_still_queued() {
     let n = batch.iter().count();
     assert!(tx.push_batch(&batch));
     let sender = handle.stop().expect("sender thread must not panic");
-    assert_eq!(sender.sent(), n as u64);
+    assert_eq!(sender.sent(), n as u64 + 2);
     for _ in 0..n {
         assert_eq!(recv_decoded(&rx).0.tick, 12);
     }
+    recv_off_state(&rx, 12);
+    assert_nothing_queued(&rx);
 }
 
 #[test]

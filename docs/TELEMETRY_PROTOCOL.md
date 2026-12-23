@@ -203,6 +203,9 @@ configured to send telemetry (KP-006). It is not part of the wire contract.
   (`pin-telemetry`, polling every 1 ms) for each table it starts, before the
   sim thread runs (so the first tick is the full state "on table load"), and
   stops it after the sim thread was joined, so every queued datagram is sent.
+  The sender then sends every coil and magnet as off, in the same two
+  datagrams as for a pause (below), so nothing stays energised after a table
+  or the engine ends; if no tick was sent, it sends nothing.
   Picking another table in the browser repeats this, from tick 0. At exit the
   engine prints `pin_app: telemetry: <sent> datagrams sent to <addr>
   (<dropped> dropped, <send errors> send errors, <forced> full states
@@ -224,9 +227,11 @@ configured to send telemetry (KP-006). It is not part of the wire contract.
   numbers (0..=31). Elements outside these ranges are not sent.
 - **DOF bridge port.** The DOF bridge (`tools/dof_bridge`) is started with
   `--port <p>`, where `p` is the port of `[telemetry] endpoint`; it listens on
-  that port. DOF therefore needs telemetry: with telemetry disabled, or an
-  endpoint that does not resolve, the bridge is not started (one stderr line
-  says why). The bridge must be installed next to the engine
+  that port of 127.0.0.1. For an endpoint on another loopback address (such
+  as `[::1]`) the engine adds `--bind <ip>`, so it listens there. DOF
+  therefore needs telemetry on this machine's loopback: with telemetry
+  disabled, or an endpoint that does not resolve or is not a loopback
+  address, the bridge is not started (one stderr line says why). The bridge must be installed next to the engine
   (`dof_bridge/KilohertzDofBridge.exe` or `KilohertzDofBridge.exe`); when it is
   missing one stderr line says so and the table runs without DOF.
 

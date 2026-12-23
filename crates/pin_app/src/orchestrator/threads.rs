@@ -1044,6 +1044,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         Box::new(move || {
             let pause = sim_pause.as_deref();
             let hold = telemetry_hold.as_ref();
+            let _off = OutputsOffOnPanic(hold);
             sim_thread(
                 sim_loop,
                 now_ns,
@@ -1092,6 +1093,21 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
     }
 }
 
+/// Dropped by a panic of the sim thread, sets the telemetry hold: no further
+/// tick releases the coils and magnets the last one drove, so the telemetry
+/// sender turns them off. One atomic store: no allocation, lock or I/O.
+struct OutputsOffOnPanic<'a>(Option<&'a TelemetryHold>);
+
+impl Drop for OutputsOffOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking()
+            && let Some(hold) = self.0
+        {
+            hold.set(true);
+        }
+    }
+}
+
 /// The stderr line [`spawn_threads`] prints once all threads run when a
 /// latency trace is installed (`--latency-trace`): the app's run starts
 /// (its `--run-ms` clock) right after it. The windowed latency harness
@@ -1127,6 +1143,13 @@ impl Threads {
             .filter(|(_, h)| h.is_finished())
             .map(|(n, _)| *n)
             .collect()
+    }
+
+    /// Whether a thread has already exited. Every thread runs until the
+    /// shutdown, so one that exited before it panicked, and the main thread
+    /// should then quit ([`shutdown`](Self::shutdown) names it).
+    pub fn thread_exited(&self) -> bool {
+        self.handles.iter().any(|(_, h)| h.is_finished())
     }
 
     /// Requests shutdown, wakes every thread and joins them all. Returns the
