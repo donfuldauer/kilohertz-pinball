@@ -77,7 +77,8 @@ pub struct SoakConfig {
     /// been on the table. At the game limit the rules can also confirm
     /// completion while this idle window is still in progress.
     pub idle_end_ticks: u64,
-    /// A game in which no ball appears within this many ticks ends.
+    /// A game in which no ball appears within this many ticks ends with a
+    /// [`FindingKind::NoBall`].
     pub start_timeout_ticks: u64,
     /// Slow ticks before a ball is reported stuck.
     pub stuck_ticks: u64,
@@ -352,7 +353,19 @@ fn play_game<S: GameOpSink>(
             mon.end_at_cap(&sim);
         }
     }
-    let outcome = mon.finish(&sim);
+    let mut outcome = mon.finish(&sim);
+    if end == GameEnd::NoBall {
+        outcome.findings.push(Finding {
+            kind: FindingKind::NoBall,
+            subject: "game start".to_owned(),
+            game,
+            tick: sim.tick(),
+            detail: format!(
+                "no ball appeared within the {} tick start timeout",
+                cfg.start_timeout_ticks
+            ),
+        });
+    }
     let state_hash = sim.state_hash();
     let continuation = checkpoint.filter(|_| sim.tick() > CHECKPOINT_TICK).map(
         |(checkpoint_hash, prior_drains)| Continuation {

@@ -813,12 +813,12 @@ fn bundles_that_do_not_load_are_errors() {
     assert!(matches!(e, pin_sim::SimError::Asset(_)), "{e:?}");
 }
 
-/// fix-a2-longball: LongBall is the 11th kind, right after EndlessBall; it
+/// fix-a2-longball: LongBall is one of the 12 kinds, right after EndlessBall; it
 /// serialises by name, is counted in findings_by_kind and the Markdown, does
 /// not fail the soak and is not a failing Gate A1 check.
 #[test]
 fn long_ball_is_a_reported_kind() {
-    assert_eq!(FindingKind::ALL.len(), 11);
+    assert_eq!(FindingKind::ALL.len(), 12);
     assert_eq!(FindingKind::ALL[1], FindingKind::EndlessBall);
     assert_eq!(FindingKind::ALL[2], FindingKind::LongBall);
     assert_eq!(FindingKind::LongBall.name(), "LongBall");

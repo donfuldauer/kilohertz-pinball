@@ -31,8 +31,8 @@
 //! [`run_soak`] and writes `DIR/soak_report.json`
 //! and `DIR/soak_report.md`. stdout gets a summary naming every finding;
 //! exit code 0 when the soak passes, 1 when it fails
-//! ([`SoakReport::passed`]: a StuckBall, EscapedBall, NonFinite,
-//! ScriptError or QueueOverflow finding, or incomplete switch / shot / mode
+//! ([`SoakReport::passed`]: a StuckBall, EndlessBall, EscapedBall, NonFinite,
+//! NoBall, ScriptError or QueueOverflow finding, or incomplete switch / shot / mode
 //! coverage; the summary then goes to stderr) or cannot run, 2 for bad
 //! arguments. A bundle literally named `soak` must be given as `./soak`.
 //!
@@ -74,6 +74,7 @@ use pin_core::input::{CabinetAxis, CabinetInput, InputEvent};
 use pin_core::sim::{SimStep, TICK_NS};
 use std::path::{Path, PathBuf};
 
+use crate::autoplay::report::escape_controls;
 use crate::autoplay::{
     RecordSoakError, SkillLevel, SoakConfig, SoakReport, run_soak, run_soak_recording,
 };
@@ -106,11 +107,13 @@ impl CliError {
     }
 }
 
+/// The message, which may quote the table, with its control characters
+/// (other than newline and tab) escaped.
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::Usage(m) => write!(f, "{m}\n{USAGE}"),
-            CliError::Failed(m) => f.write_str(m),
+            CliError::Usage(m) => write!(f, "{}\n{USAGE}", escape_controls(m)),
+            CliError::Failed(m) => f.write_str(&escape_controls(m)),
         }
     }
 }
@@ -594,7 +597,8 @@ pub fn parse_soak_args(args: &[String]) -> Result<SoakArgs, CliError> {
 }
 
 /// The summary `pin_sim soak` prints: the verdict, every finding by kind
-/// and subject, the report paths and the speed.
+/// and subject, the report paths and the speed. Control characters in the
+/// table's text (other than newline and tab) are escaped.
 #[must_use]
 pub fn soak_summary(report: &SoakReport, out: &Path) -> String {
     let mut s = format!(
@@ -634,7 +638,7 @@ pub fn soak_summary(report: &SoakReport, out: &Path) -> String {
         report.timing.ticks_per_s,
         report.timing.threads
     ));
-    s
+    escape_controls(&s)
 }
 
 /// Runs `pin_sim soak`: plays the games, writes both reports into
