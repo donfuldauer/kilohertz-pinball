@@ -13,7 +13,7 @@ use pin_sim::autoplay::{
     play_soak_game, run_soak,
 };
 use pin_sim::{SimConfig, Simulation};
-use sim_support::{ScratchDir, fixture_table_toml, fixture_variant};
+use sim_support::{ScratchDir, fixture_table_toml, fixture_variant, with_rules};
 use support::{cfg, fixture, on_sim_thread};
 
 const R: f32 = 0.0135;
@@ -901,4 +901,32 @@ fn long_ball_findings_are_deterministic() {
     let a = long_ball("long_det_a", &broad_hits(), Fate::Drain);
     let b = long_ball("long_det_b", &broad_hits(), Fate::Drain);
     assert_eq!(a, b);
+}
+
+/// A fault in `on_init` happens while the simulation loads, before the
+/// monitor exists; it is still one ScriptError finding.
+#[test]
+fn a_fault_in_on_init_is_a_script_error() {
+    let dir = with_rules(
+        "on_init_fault",
+        "function on_init() error('boom') end\nfunction on_tick() end\n",
+    );
+    let path = dir.to_path_buf();
+    let out = on_sim_thread(move || {
+        let mut sim = Simulation::load(&path, SimConfig::default()).unwrap();
+        assert_eq!(sim.script_fault_count(), 1, "the premise: on_init faulted");
+        let info = TableInfo::load(&path).unwrap();
+        let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
+        mon.observe(&sim);
+        for _ in 0..20 {
+            sim.advance(1);
+            mon.observe(&sim);
+        }
+        mon.finish(&sim)
+    });
+    assert_eq!(out.counters.script_faults, 1);
+    assert_eq!(kinds(&out.findings), [FindingKind::ScriptError]);
+    let f = &out.findings[0];
+    assert_eq!((f.subject.as_str(), f.tick), ("on_init", 0), "{f:?}");
+    assert!(f.detail.contains("boom"), "{}", f.detail);
 }

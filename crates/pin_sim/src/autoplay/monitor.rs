@@ -64,6 +64,8 @@
 //! * **Non-finite:** NaN or infinity in a ball's position, orientation,
 //!   velocity or angular velocity, or a flipper's angle, angular velocity or
 //!   zipper offset. (Scores are integers.)
+//! * **Script:** every rise of [`Simulation::script_fault_count`], including
+//!   a fault in `on_init`, which the first observation reports.
 //!
 //! # Shots
 //!
@@ -311,7 +313,9 @@ impl<'t> GameMonitor<'t> {
             tracks: [None; MAX_BALLS],
             prev_bits: sim.switch_bits(),
             escaped_seen: sim.counters().balls_escaped,
-            faults_seen: sim.script_fault_count(),
+            // Zero, not the current count: a fault in `on_init` happened
+            // before the monitor existed and is still reported.
+            faults_seen: 0,
             shots: vec![ShotProgress::default(); info.shots.len()],
             shot_counts: vec![0; info.shots.len()],
             shot_switches,
