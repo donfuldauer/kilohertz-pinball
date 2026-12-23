@@ -214,7 +214,7 @@ impl Simulation {
     }
 
     /// Applies a cabinet velocity change `dv` (m/s, solver frame) to
-    /// everything that feels it: the mech set (tilt bob and balls) and the
+    /// everything that feels it: the mech set (tilt bob, free and captive balls) and the
     /// sprung mounts. Nudge axes, the bot and recorded bot games all come
     /// through here. Non-finite input is ignored.
     pub(crate) fn nudge_cabinet(&mut self, dv: Vec3) {
@@ -573,7 +573,7 @@ impl Simulation {
                 (plan.dir * x, IDENTITY_QUAT)
             }
             SlotSource::Spinner => {
-                let a = self.mechs.spinner_state(index).map_or(0.0, |(a, _)| a);
+                let a = self.mechs.spinner_pose_angle(index).unwrap_or(0.0);
                 (plan.position, axis_angle_quat(plan.axis, a))
             }
             SlotSource::Gate(g) => {
