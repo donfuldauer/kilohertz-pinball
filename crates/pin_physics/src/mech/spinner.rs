@@ -179,6 +179,14 @@ impl Spinner {
         (self.turns * core::f64::consts::TAU + f64::from(self.angle)) as f32
     }
 
+    /// The angle to draw the flap at (rad): the total less an even number of
+    /// whole turns, so it keeps its resolution however far the flap has
+    /// turned. Two turns, not one, bring the pose's quaternion (half the
+    /// angle) back to the same sign.
+    pub fn pose_angle(&self) -> f32 {
+        ((self.turns % 2.0) * core::f64::consts::TAU + f64::from(self.angle)) as f32
+    }
+
     /// Brings the committed angle back to `[−π, π]`, counting whole turns.
     fn wrap(&mut self) {
         use core::f32::consts::{PI, TAU};

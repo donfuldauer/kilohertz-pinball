@@ -51,6 +51,10 @@ impl Simulation {
                     mech = self.mechs.kind(body);
                     self.mechs.material(body)
                 }
+                // Body sets in order: flippers, mechs, then the springs.
+                ImpactTarget::Body { set, body } if set > self.mechs.body_set() => {
+                    self.springs.material(body)
+                }
                 ImpactTarget::Body { body, .. } => self.flippers.material(body),
             };
             Some(Strike {

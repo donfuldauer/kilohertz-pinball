@@ -136,7 +136,8 @@
 //!   is held at `auto_pull` (auto-plunger); releasing the coil fires it.
 //! * **Nudge.** [`MechSet::nudge`]`(Δv)` is a cabinet velocity change; at
 //!   the next `pre_step` every ball's velocity changes by `−Δv` (the table
-//!   frame accelerates under it) and the tilt bob is nudged by `Δv`.
+//!   frame accelerates under it; a captive ball's by the part along its
+//!   path) and the tilt bob is nudged by `Δv`.
 //!
 //! Nothing called per tick allocates, locks or does I/O; iteration order is
 //! fixed (mechs by index, balls by handle, switches by number).
@@ -738,6 +739,19 @@ impl MechSet {
         }
     }
 
+    /// Angle (rad) to draw spinner `index` at: the
+    /// [`spinner_state`](Self::spinner_state) angle less an even number of
+    /// whole turns, within `[−3π, 3π]`. The unwrapped angle loses its
+    /// resolution as the turns add up; this one does not. `None` for other
+    /// kinds or a bad index.
+    #[must_use]
+    pub fn spinner_pose_angle(&self, index: usize) -> Option<f32> {
+        match self.mechs.get(index).map(|m| &m.part) {
+            Some(Part::Spinner(s)) => Some(s.pose_angle()),
+            _ => None,
+        }
+    }
+
     /// Sets the spinner's angular speed (rad/s), e.g. for tests.
     pub fn set_spinner_speed(&mut self, index: usize, omega: f32) {
         if let Some(Part::Spinner(s)) = self.mechs.get_mut(index).map(|m| &mut m.part)
@@ -878,6 +892,14 @@ impl MechSet {
             for i in 0..MAX_BALLS {
                 if let Some(b) = solver.ball_mut(BallHandle(i as u8)) {
                     b.velocity -= nudge;
+                }
+            }
+            // Captive balls feel the part along their path.
+            for c in 0..solver.newton_chain_count() {
+                let chain = solver.newton_chain_mut(c);
+                for i in 0..chain.len() {
+                    let dv = -nudge.dot(chain.tangent(i));
+                    chain.add_speed(i, dv);
                 }
             }
         }

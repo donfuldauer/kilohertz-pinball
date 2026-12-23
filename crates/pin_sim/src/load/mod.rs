@@ -1332,6 +1332,11 @@ impl Simulation {
                         chain: index,
                         switch: mech.switch,
                         layer: def.layer.unwrap_or(0),
+                        closed: false,
+                        slow_ticks: 0,
+                        speed: 0.0,
+                        // Rolling home from the load position is no strike.
+                        reach: f32::INFINITY,
                     });
                 }
                 _ => {}

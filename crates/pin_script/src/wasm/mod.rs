@@ -29,6 +29,11 @@
 //! | `random(m, n) -> i64` | `(i64, i64) -> i64` — uniform in `[m, n]`, `m > n` traps |
 //! | `id_of(kind, ptr, len) -> i32` | `(i32, i32, i32) -> i32` |
 //!
+//! `hold_coil(coil, 0)` also ends a pulse of the coil. A tick's pulses are
+//! applied before its holds and releases, so a release cancels a pulse of the
+//! same coil queued in the same tick, whatever the order of the calls: to
+//! pulse a coil just released, do so on the next tick.
+//!
 //! `random` is Lua's `pinball.random(m, n)`: the same host PCG and the same
 //! draw sequence. `id_of` looks up the UTF-8 name at `[ptr, ptr + len)` in
 //! guest memory in table `kind` (0 sw, 1 coil, 2 lamp, 3 magnet, 4 diverter,
