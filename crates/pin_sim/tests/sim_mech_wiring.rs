@@ -542,3 +542,21 @@ end
 "#;
     assert_eq!(haptic_sources("pulse_hold", rules, 50), [(3, 4)]);
 }
+
+#[test]
+fn newton_ball_path_length_is_checked_at_load() {
+    for (length, ok) in [
+        ("5000.0", true),
+        ("0.0", false),
+        ("-50.0", false),
+        ("1.0e30", false),
+    ] {
+        let table = (fixture_table_toml() + EXTRA)
+            .replace("length = 50.0\n", &format!("length = {length}\n"));
+        let b = fixture_variant("newton_length", &[("table.toml", Some(table.as_bytes()))]);
+        on_sim_thread(move || {
+            let r = Simulation::load(&b, SimConfig::default());
+            assert_eq!(r.is_ok(), ok, "length {length}: {:?}", r.err());
+        });
+    }
+}

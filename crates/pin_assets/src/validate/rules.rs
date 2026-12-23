@@ -810,6 +810,12 @@ impl<'v> Checker<'v> {
                 self.resolve(IdKind::Switch, s, format!("mechs[{i}].switch"))
                     .map(SwitchId)
             });
+            if m.kind == MechKind::NewtonBall
+                && let Some(length) = m.length
+                && let Err(e) = super::check_newton_path_mm(length)
+            {
+                self.err(TABLE_FILE, format!("mechs[{i}].length"), e);
+            }
             let diverter = (m.kind == MechKind::Diverter)
                 .then(|| self.ids.get(IdKind::Diverter, &m.id).map(DiverterId))
                 .flatten();
