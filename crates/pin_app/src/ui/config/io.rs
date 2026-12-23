@@ -26,7 +26,9 @@ impl AppConfig {
     /// `<name>.bak2`. An existing `.bak` is never overwritten; `.bak2` holds
     /// the latest such original (an older one is replaced). A file larger
     /// than [`MAX_CONFIG_BYTES`] is not copied (its warning says so). A
-    /// failed copy is ignored (the load result is unchanged).
+    /// failed copy is ignored (the load result is unchanged). A file that
+    /// could not be read cannot be copied; the app's first save sets it
+    /// aside under the same names instead.
     pub fn load(path: &Path) -> ConfigLoad {
         let l = Self::load_inner(path);
         let lost = l.warnings.iter().any(|w| {
@@ -258,6 +260,58 @@ impl AppConfig {
         result?;
         sync_parent_dir(&target)
     }
+
+    /// [`save`](Self::save) for a file whose [`load`](Self::load) gave
+    /// [`ConfigWarning::Unreadable`] (`unread` is true): it holds settings
+    /// nobody has seen and cannot be copied, so it is first renamed to a
+    /// recovery name next to it (`<name>.bak` when free, else `<name>.bak2`).
+    /// When that fails nothing is written; when the save then fails before
+    /// its rename, the original is moved back. `unread` is cleared once the
+    /// original is out of the way of later saves. A path that is not a
+    /// regular file is left to `save`, which refuses it.
+    pub(in crate::ui) fn save_keeping_unread(
+        &self,
+        path: &Path,
+        unread: &mut bool,
+    ) -> std::io::Result<()> {
+        if !*unread {
+            return self.save(path);
+        }
+        let target = resolve_symlinks(path)?;
+        let aside = set_aside(&target)?;
+        let result = self.save(path);
+        match aside {
+            Some(kept) if result.is_err() && is_missing(&target) => {
+                let _ = std::fs::rename(kept, &target);
+            }
+            Some(_) => *unread = false,
+            None => *unread = result.is_err(),
+        }
+        result
+    }
+}
+
+/// Renames the regular file `target` to its first free recovery name (the
+/// last one is replaced when none is free) and returns that name; `None`
+/// when `target` does not exist or is not a regular file.
+fn set_aside(target: &Path) -> std::io::Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(target) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let Some([first, latest]) = recovery_names(target) else {
+        return Ok(None);
+    };
+    let kept = if is_missing(&first) { first } else { latest };
+    std::fs::rename(target, &kept)?;
+    Ok(Some(kept))
+}
+
+/// Whether nothing (not even a dangling link) is at `path`.
+fn is_missing(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The recovery names next to `path`: `<name>.bak` (never overwritten), then

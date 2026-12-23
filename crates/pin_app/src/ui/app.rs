@@ -390,6 +390,9 @@ pub struct MenuController {
     menu: MenuState,
     /// The settings last written to (or read from) `path`.
     saved: AppConfig,
+    /// The file at `path` exists but could not be read: the first save keeps
+    /// it under a recovery name.
+    unread: bool,
     change: Option<AppConfig>,
     saves: u64,
     last_save_error: Option<String>,
@@ -409,12 +412,21 @@ pub struct MenuController {
 impl MenuController {
     /// Loads `config_path` ([`AppConfig::load`]: a missing file gives the
     /// defaults and creates nothing) and builds a closed
-    /// [`MenuState::new`] on it. Writes nothing (except the `.bak` copy
+    /// [`MenuState::new`] on it. Writes nothing (except the recovery copy
     /// `AppConfig::load` makes of a file it could not fully use). Returns
     /// the load warnings for the caller to print.
     pub fn load(config_path: impl Into<PathBuf>) -> (MenuController, Vec<ConfigWarning>) {
         let path = config_path.into();
-        let ConfigLoad { config, warnings } = AppConfig::load(&path);
+        let load = AppConfig::load(&path);
+        Self::from_load(path, load)
+    }
+
+    /// The controller of the settings `load` read from `path`.
+    fn from_load(path: PathBuf, load: ConfigLoad) -> (MenuController, Vec<ConfigWarning>) {
+        let ConfigLoad { config, warnings } = load;
+        let unread = warnings
+            .iter()
+            .any(|w| matches!(w, ConfigWarning::Unreadable(_)));
         let menu = MenuState::new(config);
         let saved = menu.config().clone();
         (
@@ -422,6 +434,7 @@ impl MenuController {
                 path,
                 menu,
                 saved,
+                unread,
                 change: None,
                 saves: 0,
                 last_save_error: None,
@@ -828,14 +841,15 @@ impl MenuController {
     /// (always: after a failed save the app may run settings other than the
     /// saved ones, so a revert to them is a change too) and saves it unless
     /// it equals the saved settings, in which case the file already matches
-    /// and any earlier save error no longer applies.
+    /// and any earlier save error no longer applies. A file the load could
+    /// not read is set aside first, not overwritten.
     fn persist(&mut self, cfg: AppConfig) {
         if same_settings(&cfg, &self.saved) {
             self.last_save_error = None;
             self.change = Some(cfg);
             return;
         }
-        match cfg.save(&self.path) {
+        match cfg.save_keeping_unread(&self.path, &mut self.unread) {
             Ok(()) => {
                 self.saves += 1;
                 self.last_save_error = None;
@@ -916,6 +930,74 @@ mod tests {
         controller.refresh_quality_adapter();
         assert!(share.take().is_none());
         assert!(!path.exists());
+    }
+
+    /// A controller whose load of `path` failed to read the file (injected,
+    /// so that it does not depend on the user running the test).
+    fn unread(path: &Path) -> MenuController {
+        MenuController::from_load(
+            path.to_path_buf(),
+            ConfigLoad {
+                config: AppConfig::default(),
+                warnings: vec![ConfigWarning::Unreadable("denied".into())],
+            },
+        )
+        .0
+    }
+
+    fn set_wireframe(c: &mut MenuController, on: bool) {
+        c.toggle(1, &mut |_| {});
+        c.apply(MenuInput::Set(SettingChange::Wireframe(on)), 2, &mut |_| {});
+        c.toggle(3, &mut |_| {});
+    }
+
+    #[test]
+    fn an_unreadable_config_is_set_aside_by_the_first_save_only() {
+        let d = dir("unread");
+        let path = d.join("config.toml");
+        let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+        std::fs::write(&path, "first = 1\n").unwrap();
+        let mut c = unread(&path);
+        assert_eq!(read("config.toml"), "first = 1\n", "a load moves nothing");
+        set_wireframe(&mut c, true);
+        assert_eq!((c.saves(), c.last_save_error()), (1, None));
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert!(AppConfig::load(&path).config.wireframe);
+        // Later saves replace the app's own file: nothing more is kept.
+        set_wireframe(&mut c, false);
+        assert_eq!(c.saves(), 2);
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert!(!d.join("config.toml.bak2").exists());
+        // An existing `.bak` stays; the second name is used.
+        std::fs::write(&path, "second = 2\n").unwrap();
+        set_wireframe(&mut unread(&path), true);
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert_eq!(read("config.toml.bak2"), "second = 2\n");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_first_save_leaves_an_unreadable_config_in_place() {
+        let d = dir("unread_fail");
+        let path = d.join("config.toml");
+        std::fs::write(&path, "mine = 1\n").unwrap();
+        // A directory at the scratch name makes every save fail.
+        let scratch = AppConfig::save_scratch_path(&path).unwrap();
+        std::fs::create_dir(&scratch).unwrap();
+        let mut c = unread(&path);
+        set_wireframe(&mut c, true);
+        assert!(c.last_save_error().is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine = 1\n");
+        // The next save that works still keeps the original.
+        std::fs::remove_dir(&scratch).unwrap();
+        set_wireframe(&mut c, false);
+        set_wireframe(&mut c, true);
+        assert_eq!(c.last_save_error(), None);
+        assert_eq!(
+            std::fs::read_to_string(d.join("config.toml.bak")).unwrap(),
+            "mine = 1\n"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
