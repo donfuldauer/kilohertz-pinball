@@ -183,6 +183,12 @@ impl InputRouter {
         }
     }
 
+    /// Sets the plunger calibration from the next plunger reading on (the
+    /// default one until then); the learned rest position is kept.
+    pub fn set_plunger_config(&mut self, cfg: PlungerConfig) {
+        self.plunger.set_config(cfg);
+    }
+
     /// The keyboard's profile id.
     pub fn keyboard_profile(&self) -> &str {
         &self.keyboard_profile
@@ -333,6 +339,19 @@ impl InputRouter {
     /// Who holds what.
     pub fn held(&self) -> &HeldInputs {
         &self.held
+    }
+
+    /// The value each cabinet axis is held at by the routed gamepads, in
+    /// [`CabinetAxis::ALL`] order: 0.0 when none drives it, the value of the
+    /// lowest device number when several do.
+    pub(super) fn held_axes(&self) -> [f32; CabinetAxis::ALL.len()] {
+        std::array::from_fn(|slot| {
+            self.pads
+                .iter()
+                .filter_map(|p| p.emitted[slot].map(|v| (p.device, v)))
+                .min_by_key(|(d, _)| *d)
+                .map_or(0.0, |(_, v)| v)
+        })
     }
 
     /// Counters so far.

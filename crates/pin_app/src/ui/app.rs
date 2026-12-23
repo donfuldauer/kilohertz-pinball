@@ -384,6 +384,10 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | pause settings (`[game]`: pause on menu, pause on focus loss, resume countdown) | live | the main thread owns the pause state ([`PauseState`]): the menu reason follows `pause_on_menu` at once, the event forwarder re-evaluates the focus reason every pump, and the countdown applies from the next resume |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
+///
+/// The plunger calibration (`[calibration.plunger]`) applies live, from the
+/// next plunger reading. The nudge and dual-stage calibration have no
+/// consumer yet.
 #[derive(Debug)]
 pub struct MenuController {
     path: PathBuf,
@@ -664,6 +668,11 @@ impl MenuController {
                 self.changed();
             }
         }
+    }
+
+    /// The menu state, for the event forwarder's resume.
+    pub(crate) fn menu_state_mut(&mut self) -> &mut MenuState {
+        &mut self.menu
     }
 
     /// Applies a menu input that did not come from a cabinet button (what
