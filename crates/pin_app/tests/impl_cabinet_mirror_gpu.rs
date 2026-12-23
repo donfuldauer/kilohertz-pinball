@@ -19,6 +19,9 @@
 //! checklist.
 #![cfg(feature = "gpu-tests")]
 
+#[cfg(target_os = "linux")]
+mod support;
+
 use pin_app::orchestrator::{
     CabinetCameraParams, CameraPreset, CameraRig, MachineFrame, ScreenRotation,
 };
@@ -215,4 +218,120 @@ fn impl_cabinet_mirror_keeps_faces_and_flips_the_picture() {
     let d = direct.pixel(W / 2, H / 2);
     assert!(d[2] > d[0] + 40, "culled: background shows through {d:?}");
     assert_eq!(red_centroid(&direct).2, 0, "the marker is culled too");
+}
+
+/// Linux lets the thread initializing SDL video own the windows for the whole test.
+#[cfg(target_os = "linux")]
+#[test]
+fn impl_cabinet_retained_slots_apply_and_reset_by_source_window() {
+    use pin_app::orchestrator::{AppSurfaces, TableRenderOptions, TableVisuals, validate_table};
+    use pin_app::platform::WindowKeeper;
+    use pin_app::ui::config::CabinetConfig;
+    use pin_render::gpu::{
+        GpuContext, GpuOptions, SurfaceOptions, SurfaceSource, create_instance, create_surface,
+    };
+    use pin_render::topology::{
+        Rect,
+        SurfaceRole::{Backglass, Playfield, Score},
+    };
+
+    let visuals = support::on_big_stack(|| {
+        let table = validate_table(support::greybox_bundle()).expect("validate greybox");
+        TableVisuals::of(&table)
+    });
+    let sdl = sdl3::init().expect("SDL");
+    let video = sdl.video().expect("native video");
+    let mut keeper = WindowKeeper::new();
+    let opts = GpuOptions::from_env();
+    let instance = create_instance(opts.backends);
+    let guards = [(Backglass, 0), (Score, 200), (Playfield, 400)].map(|(role, x)| {
+        let native = video
+            .window("Cabinet", W, H)
+            .position(x, 0)
+            .vulkan()
+            .build()
+            .expect("native window");
+        (role, keeper.adopt(native))
+    });
+    let mut sources = Vec::new();
+    for (window, (native, (role, guard))) in keeper.windows().zip(guards).enumerate() {
+        let (w, h) = native.size();
+        let pixel_size = native.size_in_pixels();
+        // SAFETY: The keeper and SDL video outlive all surfaces on this thread.
+        // Each source carries its window guard through any presenter teardown.
+        let surface = unsafe { create_surface(&instance, native) }.expect("native surface");
+        sources.push(SurfaceSource {
+            window,
+            viewports: [(role, Rect { x: 0, y: 0, w, h })].into_iter().collect(),
+            surface,
+            original_plan: None,
+            logical_size: (w, h),
+            pixel_size,
+            keep_alive: Some(guard),
+        });
+    }
+    let ctx = GpuContext::with_instance(instance, &opts, Some(&sources[2].surface))
+        .expect("playfield adapter");
+    // Retain Score, Playfield, Backglass. No slot ordinal equals its window index.
+    sources.rotate_left(1);
+    let mut surfaces = AppSurfaces::new(
+        &ctx,
+        sources,
+        SurfaceOptions {
+            vrr: false,
+            force_presenter_thread: false,
+        },
+        &visuals,
+        TableRenderOptions::default(),
+    )
+    .expect("retain all three surfaces");
+    let neutral = [
+        (1, Score, RoleTransform::NONE),
+        (2, Playfield, RoleTransform::NONE),
+        (0, Backglass, RoleTransform::NONE),
+    ];
+    assert!(!surfaces.cabinet_applied());
+    let fresh = surfaces.slot_transforms();
+    assert_eq!(fresh.len(), 3);
+    assert_eq!(fresh, neutral);
+
+    let frame = MachineFrame::from_table(PLAN, 6.5, &CabinetGeometry::default_preset().unwrap());
+    surfaces.set_camera_rig(CameraRig::new(
+        frame,
+        CameraPreset::Cabinet,
+        W as f32 / H as f32,
+    ));
+    let config = CabinetConfig {
+        playfield_rotation: 90,
+        playfield_mirror: true,
+        backglass_rotation: 270,
+        backglass_mirror: false,
+        score_rotation: 180,
+        score_mirror: true,
+        ..CabinetConfig::default()
+    };
+    surfaces.set_cabinet(&config, None);
+    assert!(surfaces.cabinet_applied());
+    // The camera turns table-right downwards. Only the mirror belongs in the blit.
+    let camera = surfaces.camera_rig().expect("Cabinet rig").camera();
+    assert!(CameraRig::camera_is_mirrored(&camera));
+    let left = project(&camera, room(&frame, [0.1, 0.5, 0.0]));
+    let right = project(&camera, room(&frame, [0.4, 0.5, 0.0]));
+    assert!(
+        right.1 - left.1 > (right.0 - left.0).abs(),
+        "{left:?} -> {right:?}"
+    );
+    let transform = |rotation, mirror| RoleTransform { rotation, mirror };
+    assert_eq!(
+        surfaces.slot_transforms(),
+        [
+            (1, Score, transform(Rotation::Deg180, true)),
+            (2, Playfield, transform(Rotation::Deg0, true)),
+            (0, Backglass, transform(Rotation::Deg270, false)),
+        ]
+    );
+
+    surfaces.set_cabinet(&CabinetConfig::default(), None);
+    assert!(surfaces.cabinet_applied());
+    assert_eq!(surfaces.slot_transforms(), neutral);
 }
