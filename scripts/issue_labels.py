@@ -68,17 +68,20 @@ def parse(argv: list[str]) -> tuple[str, str, list[str], list[str], list[str]]:
     remove: list[str] = []
     skip_if: list[str] = []
     mode = "labels"
+    guard_named = True
     it = iter(argv)
     for arg in it:
         if arg == "--repo":
             repo = next(it, "")
         elif arg == "--skip-if":
             mode = "skip"
+            guard_named = False
         elif arg.startswith("--"):
             sys.stderr.write(f"unknown option {arg!r}\n{__doc__}")
             raise SystemExit(2)
-        elif mode == "skip":
+        elif mode == "skip" and arg:
             skip_if.append(arg)
+            guard_named = True
         elif not issue and arg.isdigit():
             issue = arg
         elif arg.startswith("+") and len(arg) > 1:
@@ -88,6 +91,9 @@ def parse(argv: list[str]) -> tuple[str, str, list[str], list[str], list[str]]:
         else:
             sys.stderr.write(f"unexpected argument {arg!r}\n{__doc__}")
             raise SystemExit(2)
+    if not guard_named:
+        sys.stderr.write(f"--skip-if needs at least one label\n{__doc__}")
+        raise SystemExit(2)
     if not issue or not repo or not (add or remove):
         sys.stderr.write(__doc__ or "")
         raise SystemExit(2)
