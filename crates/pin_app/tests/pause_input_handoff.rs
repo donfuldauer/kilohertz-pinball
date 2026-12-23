@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const MS: u64 = 1_000_000;
+const MENU_KEEPS_RUNNING: &str = "[game]\npause_on_menu = false\n";
 
 struct TestDir(PathBuf);
 
@@ -241,4 +242,25 @@ fn button_pressed_again_under_the_menu_is_released_and_withheld() {
     r.f.forward(&key(true, Scancode::P, 8));
     r.f.forward(&key(true, Scancode::P, 9));
     assert_eq!(drain(&mut r.rx), []);
+}
+
+/// A menu opened and closed during a manual pause must not make the menu
+/// forget that the simulation still holds a flipper: the next opening
+/// releases it.
+#[test]
+fn menu_opened_after_a_pause_releases_a_flipper_still_held() {
+    let mut r = rig(MENU_KEEPS_RUNNING);
+    r.f.forward(&key(true, Scancode::LShift, 1));
+    r.f.forward(&key(true, Scancode::P, 2));
+    r.f.forward(&key(true, Scancode::Escape, 3));
+    r.f.forward(&key(true, Scancode::Escape, 4));
+    r.f.forward(&key(true, Scancode::P, 5));
+    assert!(!r.f.input_gated() && !r.f.menu().unwrap().is_open());
+    assert_eq!(drain(&mut r.rx), [press(1, CabinetInput::LeftFlipper)]);
+    r.f.forward(&key(true, Scancode::Escape, 6));
+    assert_eq!(drain(&mut r.rx), [release(6, CabinetInput::LeftFlipper)]);
+    r.f.forward(&key(false, Scancode::LShift, 7));
+    r.f.forward(&key(true, Scancode::Escape, 8));
+    assert_eq!(drain(&mut r.rx), []);
+    assert_eq!(r.f.sim_given().buttons, 0);
 }

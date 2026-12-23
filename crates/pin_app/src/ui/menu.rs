@@ -40,6 +40,7 @@ use super::live::InputMonitor;
 use super::panels;
 use super::scan::TableEntry;
 use crate::orchestrator::CustomCameraParams as Custom;
+use crate::orchestrator::pause::SimInputs;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
 use pin_render::post::{AaCapabilities, RenderQuality};
@@ -1236,6 +1237,18 @@ impl MenuState {
     /// [`route_cabinet`](Self::route_cabinet).
     pub(crate) fn set_menu_buttons(&mut self, buttons: u8) {
         self.menu_buttons = buttons;
+    }
+
+    /// Records that the simulation holds what `given` says, so that opening
+    /// the menu releases it: a menu opened and closed while the game was
+    /// held forgot it, although its releases never reached the simulation.
+    pub(crate) fn note_sim_holds(&mut self, given: &SimInputs) {
+        self.sim_buttons |= given.buttons;
+        for (k, value) in given.axes.iter().enumerate() {
+            if *value != 0.0 {
+                self.sim_axes |= 1 << k;
+            }
+        }
     }
 
     /// Whether analog cabinet input (plunger, nudge, flipper axes) goes to

@@ -579,7 +579,11 @@ impl EventForwarder {
             }
         });
         if let Some(m) = menu.as_mut() {
-            m.menu_state_mut().set_menu_buttons(menu_buttons);
+            let state = m.menu_state_mut();
+            state.set_menu_buttons(menu_buttons);
+            if !state.is_open() {
+                state.note_sim_holds(&input.given);
+            }
         }
     }
 
