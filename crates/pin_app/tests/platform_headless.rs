@@ -1,7 +1,8 @@
 //! SDL headless test (dummy video/audio drivers): pushed keyboard events and a
 //! virtual gamepad come out of the input ring as `InputEvent`s carrying SDL's
 //! nanosecond timestamps; window events come out of the window ring; the
-//! display topology manager creates the planned windows.
+//! display topology manager creates the planned windows; a display event
+//! refreshes the monitor count the menu offers.
 //!
 //! SDL may only be initialised once per process and must run on the main
 //! thread (macOS), so this is a `harness = false` binary. No sleeps: every
@@ -13,12 +14,13 @@ use pin_app::platform::{
     DisplayTopologyManager, EventForwarder, INPUT_RING_CAPACITY, Platform, PlatformConfig,
     PlatformError, WINDOW_RING_CAPACITY, window_title,
 };
+use pin_app::ui::MenuController;
 use pin_core::spsc::{SpscConsumer, channel};
 use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_render::topology::{
     DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, SurfaceRole, TopologyError, TopologyMode, WindowEvent,
 };
-use sdl3::event::{Event, WindowEvent as SdlWindowEvent};
+use sdl3::event::{DisplayEvent, Event, WindowEvent as SdlWindowEvent};
 use sdl3::gamepad::{Axis, Button};
 use sdl3::joystick::{JoystickType, VirtualJoystickDescription};
 use sdl3::keyboard::{Keycode, Mod, Scancode};
@@ -418,6 +420,36 @@ fn run() -> pin_testmain::Outcome {
     check(
         "gamepad closed on GamepadRemoved",
         !platform.open_gamepads().contains(&id),
+    );
+
+    // --- Displays changed while running -------------------------------------
+    // The menu holds a stale monitor count; only a display event refreshes it.
+    let count = platform.video().displays().expect("displays").len() as u32;
+    let config =
+        std::env::temp_dir().join(format!("platform_headless_{}.toml", std::process::id()));
+    let (mut menu, _) = MenuController::load(config);
+    menu.set_display_count(count + 1);
+    fwd.set_menu(menu);
+    let offered = |fwd: &EventForwarder| fwd.menu().map(|m| m.menu().display_count());
+    let out = platform.pump(&mut fwd, DRAIN);
+    check(
+        "monitor count kept without a display event",
+        !out.displays_changed && offered(&fwd) == Some(count + 1),
+    );
+    let display = platform.video().displays().expect("displays")[0];
+    platform
+        .events()
+        .push_event(Event::Display {
+            timestamp: 0,
+            display,
+            display_event: DisplayEvent::Added,
+        })
+        .expect("push display event");
+    let out = platform.pump(&mut fwd, DRAIN);
+    check("display change reported", out.displays_changed);
+    check(
+        "menu offers the monitors present after a display change",
+        offered(&fwd) == Some(count),
     );
 
     // --- Quit and the blocking wait -----------------------------------------

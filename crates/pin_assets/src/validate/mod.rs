@@ -392,10 +392,42 @@ pub fn load_table(vfs: &Vfs) -> Result<LoadedTable, AssetError> {
     }
 }
 
+/// Longest `length` (path length) of a `newton_ball` mech the loader
+/// accepts, mm: the largest playfield extent, and the longest path
+/// `pin_tablegen` draws.
+pub const MAX_NEWTON_PATH_MM: f32 = 5000.0;
+
+/// Checks the `length` of a `newton_ball` mech: greater than 0 and at most
+/// [`MAX_NEWTON_PATH_MM`].
+///
+/// # Errors
+/// A message giving the length and the limits.
+pub fn check_newton_path_mm(length_mm: f32) -> Result<(), String> {
+    if length_mm > 0.0 && length_mm <= MAX_NEWTON_PATH_MM {
+        Ok(())
+    } else {
+        Err(format!(
+            "the path is {length_mm} mm long; it must be greater than 0 and at most \
+             {MAX_NEWTON_PATH_MM} mm"
+        ))
+    }
+}
+
 /// Longest spline the loader accepts, m.
 pub const MAX_SPLINE_LENGTH_M: f32 = guide_lint::MAX_SPLINE_LENGTH_M;
 /// Most through-points per spline the loader accepts.
 pub const MAX_SPLINE_POINTS: usize = rules::MAX_SPLINE_POINTS;
+/// Most spline length in a whole table the loader accepts, m: the sum of
+/// [`spline_length_m`] over its `[[splines]]`.
+pub const MAX_TOTAL_SPLINE_LENGTH_M: f32 = rules::MAX_TOTAL_SPLINE_LENGTH_M;
+/// Most through-points of all splines of a table the loader accepts.
+pub const MAX_TOTAL_SPLINE_POINTS: usize = rules::MAX_TOTAL_SPLINE_POINTS;
+
+/// Length of `spline` (m) as the loader estimates it for
+/// [`MAX_SPLINE_LENGTH_M`] and [`MAX_TOTAL_SPLINE_LENGTH_M`].
+pub fn spline_length_m(spline: &pin_physics::world::CubicSpline) -> f32 {
+    guide_lint::segment_lengths(spline).iter().sum()
+}
 
 /// Checks one `table.toml` `[[splines]]` entry exactly as [`load_table`]
 /// does (construction rules, coordinate and length bounds, spacing and guide

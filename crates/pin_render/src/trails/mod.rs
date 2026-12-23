@@ -290,6 +290,14 @@ impl TrailHistory {
         self.last_tick = None;
     }
 
+    /// Forgets `slot`'s points (an unknown slot is ignored). For a caller
+    /// that gives the slot to another ball. Never allocates.
+    pub fn clear_slot(&mut self, slot: usize) {
+        if let Some(r) = self.rings.get_mut(slot) {
+            r.clear();
+        }
+    }
+
     /// The newest tick recorded, if any.
     #[must_use]
     pub fn last_tick(&self) -> Option<u64> {
@@ -315,7 +323,8 @@ impl TrailHistory {
     /// recorded (replay restart, reload) clears every slot first. A sample
     /// less than [`SAMPLE_INTERVAL_TICKS`] after the slot's newest point
     /// replaces that point; a teleport ([`is_teleport`]) discards the older
-    /// points. Never allocates.
+    /// points. A slot must stay with one ball: when it passes to another
+    /// one, call [`clear_slot`](Self::clear_slot) first. Never allocates.
     pub fn record(&mut self, tick: u64, samples: &[Option<TrailSample>]) {
         if self.last_tick.is_some_and(|last| tick < last) {
             self.clear();

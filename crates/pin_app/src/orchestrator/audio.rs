@@ -37,7 +37,8 @@ use pin_audio::mixer::{
 use pin_audio::ssf::{CHANNELS, SsfConfig, SsfMixer};
 use pin_audio::telemetry::{
     DEFAULT_TELEMETRY_RING_CAPACITY, DatagramBatch, GI_COUNT, HapticsTelemetryEvent, MAGNET_COUNT,
-    TelemetryEncoder, TelemetrySenderHandle, TelemetryState, TelemetryTx, telemetry_channel,
+    TelemetryEncoder, TelemetryHold, TelemetrySenderHandle, TelemetryState, TelemetryTx,
+    telemetry_channel,
 };
 use pin_core::FrameStateSnapshot;
 use pin_core::SoundId;
@@ -721,7 +722,8 @@ struct FeedBuffers {
 /// The sim thread's telemetry encoder (protocol §4): fills a
 /// [`TelemetryState`] each tick through its [`TelemetryMap`], encodes it
 /// (full state on the first tick, every 1000 ticks, after a tick going
-/// backwards and after back-pressure; deltas otherwise) and pushes the
+/// backwards, after a hold ([`hold`](Self::hold)) and after back-pressure;
+/// deltas otherwise) and pushes the
 /// datagrams into the ring. Every buffer is allocated in
 /// [`new`](Self::new); [`tick`](Self::tick) never allocates, locks or does
 /// I/O (R4).
@@ -730,6 +732,8 @@ pub struct TelemetryFeed {
     tx: TelemetryTx,
     map: TelemetryMap,
     stats: TelemetryFeedStats,
+    /// [`TelemetryHold::epoch`] at the last tick.
+    hold_epoch: u64,
 }
 
 impl TelemetryFeed {
@@ -751,12 +755,19 @@ impl TelemetryFeed {
             tx,
             map,
             stats: TelemetryFeedStats::default(),
+            hold_epoch: 0,
         }
     }
 
     /// The map.
     pub fn map(&self) -> &TelemetryMap {
         &self.map
+    }
+
+    /// The held state the sender follows
+    /// ([`ThreadsConfig::telemetry_hold`](super::ThreadsConfig::telemetry_hold)).
+    pub fn hold(&self) -> TelemetryHold {
+        self.tx.hold().clone()
     }
 
     /// One tick: fills the state (lamps and GI from `snapshot.lamps`,
@@ -801,6 +812,12 @@ impl TelemetryFeed {
             if let Some(g) = state.magnets.get_mut(usize::from(n)) {
                 *g = level(sources.magnets.get(usize::from(id)));
             }
+        }
+        let epoch = self.tx.hold().epoch();
+        if epoch != self.hold_epoch {
+            // Held since the last tick: the sender turned the coils off.
+            self.hold_epoch = epoch;
+            encoder.force_full_state();
         }
         encoder.encode_tick(tick, state, impulses, batch);
         if !self.tx.push_batch(batch) {
@@ -865,7 +882,8 @@ impl TelemetryLink {
     }
 
     /// Stops the sender thread after a final pump (so stop it after the sim
-    /// thread was joined: every queued datagram is sent) and joins it.
+    /// thread was joined: every queued datagram is sent) and the off state
+    /// of every coil and magnet, and joins it.
     pub fn stop(self) -> TelemetryReport {
         self.handle
             .stop()

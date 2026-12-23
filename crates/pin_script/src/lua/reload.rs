@@ -6,7 +6,13 @@
 //! [`ReloadWatcher::poll`]. The sim thread then calls
 //! `TableScriptBackend::apply_reload` at a tick boundary. File I/O happens
 //! only here, never on the sim thread.
+//!
+//! An editor that saves in place truncates the file and then writes it, so a
+//! read can fall in between. An empty file is therefore never returned (to
+//! blank a script, leave a comment in it). A partly written file is
+//! returned if that part happens to compile; the full text follows.
 
+use notify::event::{AccessKind, AccessMode, EventKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use pin_core::ScriptError;
 use std::ffi::OsString;
@@ -43,6 +49,13 @@ impl std::fmt::Debug for ReloadWatcher {
 
 fn io_err(path: &Path, e: impl std::fmt::Display) -> ScriptError {
     ScriptError::Load(format!("{}: {e}", path.display()))
+}
+
+/// True for events raised by reading a file. The watcher's own read raises
+/// them too (inotify reports every open), so acting on them would re-read an
+/// unchanged file for ever. A close after writing is not one.
+fn is_read_access(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Access(a) if *a != AccessKind::Close(AccessMode::Write))
 }
 
 impl ReloadWatcher {
@@ -86,25 +99,33 @@ impl ReloadWatcher {
         self.last_error.as_ref()
     }
 
+    /// Marks the file for a re-read if `ev` names it and is not a mere read
+    /// access, or if events may have been lost (a rescan notice or a watcher
+    /// error).
     fn absorb(&mut self, ev: notify::Result<Event>) {
         match ev {
             Ok(ev) => {
-                if ev
-                    .paths
-                    .iter()
-                    .any(|p| p.file_name() == Some(self.file_name.as_os_str()))
+                if ev.need_rescan()
+                    || (!is_read_access(&ev.kind)
+                        && ev
+                            .paths
+                            .iter()
+                            .any(|p| p.file_name() == Some(self.file_name.as_os_str())))
                 {
                     self.dirty = true;
                 }
             }
-            Err(e) => self.last_error = Some(io_err(&self.path, e)),
+            Err(e) => {
+                self.last_error = Some(io_err(&self.path, e));
+                self.dirty = true;
+            }
         }
     }
 
     /// Non-blocking: drains pending file events and, if the file changed to
-    /// new contents that compile, returns them. Unchanged contents, an
-    /// unreadable file (retried on the next poll) and syntax errors (kept in
-    /// [`Self::last_error`]) return `None`.
+    /// new contents that compile, returns them. Unchanged contents, an empty
+    /// file (see the module docs), an unreadable file (retried on the next
+    /// poll) and syntax errors (kept in [`Self::last_error`]) return `None`.
     pub fn poll(&mut self) -> Option<Vec<u8>> {
         while let Ok(ev) = self.rx.try_recv() {
             self.absorb(ev);
@@ -147,6 +168,10 @@ impl ReloadWatcher {
         }
         let src = std::fs::read(&self.path).ok()?;
         self.dirty = false;
+        if src.is_empty() {
+            // Truncated by a save in progress: the write brings a new event.
+            return None;
+        }
         if self.last.as_deref() == Some(src.as_slice()) {
             return None;
         }
@@ -162,6 +187,87 @@ impl ReloadWatcher {
                 self.last_error = Some(e);
                 None
             }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use notify::event::{DataChange, Flag, ModifyKind};
+
+    /// A watcher fed only `ev`, after its file changed from `x = 1` to
+    /// `x = 2` without an event naming the file.
+    fn poll_after(name: &str, ev: notify::Result<Event>) -> Option<Vec<u8>> {
+        let dir =
+            std::env::temp_dir().join(format!("pin_script_reload_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rules.lua");
+        std::fs::write(&path, b"x = 1").unwrap();
+        let mut w = ReloadWatcher::new(&path).unwrap();
+        let (tx, rx) = channel();
+        w.rx = rx;
+        std::fs::write(&path, b"x = 2").unwrap();
+        tx.send(ev).unwrap();
+        let got = w.poll();
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+        got
+    }
+
+    #[test]
+    fn rescan_notice_rereads_the_file() {
+        let ev = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert_eq!(poll_after("rescan", Ok(ev)).as_deref(), Some(&b"x = 2"[..]));
+    }
+
+    #[test]
+    fn watcher_error_rereads_the_file() {
+        let e = notify::Error::generic("event lost");
+        assert_eq!(poll_after("error", Err(e)).as_deref(), Some(&b"x = 2"[..]));
+    }
+
+    #[test]
+    fn event_for_another_file_is_ignored() {
+        let ev = Event::new(EventKind::Any).add_path(PathBuf::from("other.lua"));
+        assert_eq!(poll_after("other", Ok(ev)), None);
+    }
+
+    /// An event of `kind` naming the watched file.
+    fn rules_event(kind: EventKind) -> notify::Result<Event> {
+        Ok(Event::new(kind).add_path(PathBuf::from("rules.lua")))
+    }
+
+    /// Reading the file raises these (on Linux, also for the watcher's own
+    /// read), so re-reading on them would never end.
+    #[test]
+    fn read_access_does_not_reread_the_file() {
+        for (name, kind) in [
+            ("open", AccessKind::Open(AccessMode::Any)),
+            ("read", AccessKind::Read),
+            ("close_read", AccessKind::Close(AccessMode::Read)),
+        ] {
+            let ev = rules_event(EventKind::Access(kind));
+            assert_eq!(poll_after(name, ev), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn modifying_events_reread_the_file() {
+        for (name, kind) in [
+            (
+                "close_write",
+                EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            ),
+            (
+                "modify",
+                EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            ),
+            ("any", EventKind::Any),
+        ] {
+            let got = poll_after(name, rules_event(kind));
+            assert_eq!(got.as_deref(), Some(&b"x = 2"[..]), "{name}");
         }
     }
 }

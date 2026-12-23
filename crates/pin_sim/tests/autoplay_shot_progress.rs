@@ -131,7 +131,12 @@ impl ShotRig {
     /// A rig on its own scratch copy (`tag` names it; one per test, as
     /// tests run in parallel in one process).
     fn new(tag: &str) -> ShotRig {
-        let (sim, info) = load(&drop_bank_table(tag));
+        ShotRig::on(&drop_bank_table(tag))
+    }
+
+    /// A rig on `bundle`.
+    fn on(bundle: &Path) -> ShotRig {
+        let (sim, info) = load(bundle);
         // The monitor borrows the table info for its whole life; leaking
         // one small TableInfo per test keeps the rig a plain struct.
         let info: &'static TableInfo = Box::leak(Box::new(info));
@@ -744,4 +749,50 @@ fn bot_on_ordinary_flippers_is_unchanged_and_deterministic() {
             );
         }
     }
+}
+
+/// Closes `pulses` one after the other on one ball of a table whose shot
+/// `probe` is `sequence` within `window_ms`; returns its completions.
+fn probe_shot(tag: &str, sequence: &[&str], window_ms: u32, pulses: &[&str]) -> u64 {
+    let names: Vec<String> = sequence.iter().map(|s| format!("\"{s}\"")).collect();
+    let bundle = edited_fixture("clean", &format!("probe_{tag}"), |t| {
+        format!(
+            "{t}\n[[shots]]\nid = \"probe\"\nsequence = [{}]\nwindow_ms = {window_ms}\n",
+            names.join(", ")
+        )
+    });
+    let mut rig = ShotRig::on(&bundle);
+    rig.start();
+    rig.steps(20);
+    for p in pulses {
+        rig.pulse(p);
+    }
+    let (out, info) = rig.finish();
+    out.shot_counts[shot_index(info, "probe")]
+}
+
+/// A shot counts when its switches close in order within the window,
+/// whatever closes in between: also a repeat of its own first switch.
+#[test]
+fn an_extra_closing_of_the_first_switch_keeps_the_shot_alive() {
+    let [a, b, c] = DROP_BANK;
+    let long = 600_000;
+    assert_eq!(probe_shot("aab", &[a, a, b], long, &[a, a, b]), 1);
+    assert_eq!(probe_shot("aaab", &[a, a, b], long, &[a, a, a, b]), 1);
+    assert_eq!(probe_shot("ab", &[a, a, b], long, &[a, b]), 0);
+    assert_eq!(probe_shot("abac", &[a, b, c], long, &[a, b, a, c]), 1);
+    assert_eq!(probe_shot("acb", &[a, b, c], long, &[a, c, b]), 0);
+    // A completion starts afresh: its closings are not used twice.
+    assert_eq!(probe_shot("abab", &[a, b, a], long, &[a, b, a, b, a]), 1);
+}
+
+/// The window runs from the latest first switch that can complete the
+/// shot. One pulse takes 6 ticks.
+#[test]
+fn a_repeated_first_switch_restarts_the_shot_window() {
+    let [a, b, c] = DROP_BANK;
+    // Pulses 0, 1, 3 span 18 ticks, pulses 1, 2, 3 span 12.
+    assert_eq!(probe_shot("restart", &[a, b], 6, &[a, c, a, b]), 1);
+    assert_eq!(probe_shot("renewed", &[a, b, c], 12, &[a, a, b, c]), 1);
+    assert_eq!(probe_shot("expired", &[a, b, c], 12, &[a, b, a, c]), 0);
 }

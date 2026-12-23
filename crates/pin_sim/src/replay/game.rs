@@ -5,8 +5,8 @@
 //! [`InputEvent`](pin_core::input::InputEvent)s: between ticks it forces
 //! the cabinet switches with [`Simulation::set_switch`] /
 //! [`Simulation::release_switch`] (which update the switch state at once)
-//! and applies nudges as a cabinet velocity change on the mechs. A
-//! [`Recording`](super::Recording) of input events fed through ingestion
+//! and applies nudges as a cabinet velocity change on the mechs and sprung
+//! mounts. A [`Recording`](super::Recording) of input events fed through ingestion
 //! would therefore not reproduce the game. A [`GameRecording`] holds
 //! exactly those operations instead ([`GameOp`]), each with the tick it was
 //! applied before, and [`replay_game`] applies the same operations through
@@ -358,7 +358,7 @@ fn apply(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
         GameOp::SetSwitch { input, closed } => sim.set_switch(input.name(), closed),
         GameOp::ReleaseSwitch { input } => sim.release_switch(input.name()),
         GameOp::Nudge { dv } => {
-            sim.mechs.nudge(Vec3::from_array(dv));
+            sim.nudge_cabinet(Vec3::from_array(dv));
             Ok(())
         }
     }

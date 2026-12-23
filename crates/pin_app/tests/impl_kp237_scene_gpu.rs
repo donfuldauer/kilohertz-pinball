@@ -18,7 +18,7 @@ use pin_app::orchestrator::{
 };
 use pin_core::snapshot::{BallState, FrameStateSnapshot};
 use pin_render::gpu::{GpuContext, context_for_tests, wgpu};
-use pin_render::trails::{TrailColor, TrailParams};
+use pin_render::trails::{TrailColor, TrailHistory, TrailParams, TrailPoint};
 use pin_sim::SimConfig;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -278,4 +278,64 @@ fn kp237_scene_hook_does_not_allocate() {
     let n = allocs() - before;
     assert_eq!(n, 0, "{n} allocations in 400 hook calls");
     assert!(r.trail_history().len(0) > 1);
+}
+
+/// Positions of `slot`'s strip, oldest first.
+fn strip(h: &TrailHistory, slot: usize) -> Vec<[f32; 3]> {
+    let mut points = [TrailPoint::default(); 256];
+    let n = h.collect(slot, 1000, &mut points);
+    points[..n].iter().map(|p| p.position).collect()
+}
+
+/// The snapshot lists only the balls on the table, so a ball that leaves
+/// moves the later ones up and a served ball can push them down. Every
+/// trail stays with its own ball: a ball that left loses its trail at once,
+/// the others keep theirs unbroken, and no strip joins two balls.
+#[test]
+fn kp237_scene_trails_follow_their_ball_when_balls_leave_and_join() {
+    let ctx = gpu();
+    let (v, base) = table();
+    let (lo, hi) = v.bounds;
+    let r = default_ball_radius(pin_core::ProfileId(0));
+    // Ball `lane` rolls up the table at 0.5 m/s, 0.1 m beside its neighbour.
+    let ball = |lane: usize, tick: u64| BallState {
+        position_m: [
+            0.5 * (lo[0] + hi[0]) + 0.1 * (lane as f32 - 1.0),
+            lo[1] + 0.3 * (hi[1] - lo[1]) + 0.5e-3 * tick as f32,
+            r,
+        ],
+        velocity_m_s: [0.0, 0.5, 0.0],
+        ..BallState::default()
+    };
+    let mut on = renderer(ctx, &v);
+    on.set_trails(trails_on());
+    let mut show = |frame: u64, lanes: &[usize]| {
+        let mut snap = base;
+        snap.tick = 16 * frame;
+        snap.ball_count = 0;
+        for &lane in lanes {
+            assert!(snap.push_ball(ball(lane, snap.tick)));
+        }
+        on.render_to_image(ctx, &[], &snap).unwrap();
+        let strips: Vec<_> = (0..3).map(|i| strip(on.trail_history(), i)).collect();
+        for (slot, s) in strips.iter().enumerate() {
+            for w in s.windows(2) {
+                let d = (0..3)
+                    .map(|k| (w[1][k] - w[0][k]).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
+                assert!(d < 0.02, "frame {frame}, slot {slot}: {d} m between points");
+            }
+        }
+        strips.iter().map(Vec::len).collect::<Vec<_>>()
+    };
+    for f in 1..=4 {
+        assert_eq!(show(f, &[0, 1, 2]), [f as usize; 3]);
+    }
+    // The first ball leaves.
+    assert_eq!(show(5, &[1, 2]), [0, 5, 5]);
+    // Another is served and listed first.
+    assert_eq!(show(6, &[0, 1, 2]), [1, 6, 6]);
+    // One leaves in the same frame as another joins elsewhere.
+    assert_eq!(show(7, &[0, 2, 3]), [2, 1, 7]);
 }

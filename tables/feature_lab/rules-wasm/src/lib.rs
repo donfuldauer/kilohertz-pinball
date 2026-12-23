@@ -87,8 +87,6 @@ struct Ids {
     start: Option<u16>,
     launch: Option<u16>,
     action: Option<u16>,
-    trough_1: Option<u16>,
-    trough_2: Option<u16>,
     xl_trough: Option<u16>,
     b1: Option<u16>,
     b2: Option<u16>,
@@ -170,8 +168,6 @@ impl Ids {
         start: None,
         launch: None,
         action: None,
-        trough_1: None,
-        trough_2: None,
         xl_trough: None,
         b1: None,
         b2: None,
@@ -284,6 +280,7 @@ struct FeatureLab {
     lane_ball: bool,
     save_end: i64,
     saved: bool,
+    /// Lua `outlane`: an outlane loss within the save window earned the save.
     outlane: bool,
     orbits: i64,
     extra: bool,
@@ -369,8 +366,6 @@ impl FeatureLab {
         i.start = s("start");
         i.launch = s("launch");
         i.action = s("action");
-        i.trough_1 = s("trough_1");
-        i.trough_2 = s("trough_2");
         i.xl_trough = s("xl_trough");
         i.b1 = s("bumper_1_ring");
         i.b2 = s("bumper_2_ring");
@@ -558,7 +553,7 @@ impl FeatureLab {
     /// Lua `end_ball`.
     fn end_ball(&mut self) {
         let i = self.ids;
-        if self.outlane && !self.saved && self.ticks <= self.save_end {
+        if self.outlane && !self.saved {
             self.saved = true;
             self.outlane = false;
             self.lane_ball = true;
@@ -765,11 +760,10 @@ impl Rules for FeatureLab {
         if self.state != GAME {
             return;
         }
-        if is(s.out_l) || is(s.out_r) {
+        // An outlane loss within the save window earns the save now; the ball
+        // is served when the last ball in play has drained (`end_ball`).
+        if (is(s.out_l) || is(s.out_r)) && self.ticks <= self.save_end {
             self.outlane = true;
-        }
-        if is(s.trough_1) || is(s.trough_2) {
-            self.outlane = false;
         }
         if is(s.action) {
             self.set_sel(self.mode_sel + 1);

@@ -137,7 +137,7 @@ local function bind_ids()
   if sw.start ~= nil then return end
   local s = pinball.sw
   sw.start, sw.launch, sw.action = s.start, s.launch, s.action
-  sw.trough_1, sw.trough_2, sw.xl_trough = s.trough_1, s.trough_2, s.xl_trough
+  sw.xl_trough = s.xl_trough
   sw.b1, sw.b2, sw.b3 = s.bumper_1_ring, s.bumper_2_ring, s.bumper_3_ring
   sw.sl, sw.sr = s.sling_left_sw, s.sling_right_sw
   sw.out_l, sw.out_r = s.outlane_left, s.outlane_right
@@ -312,7 +312,7 @@ local function start_game()
 end
 
 local function end_ball()
-  if outlane and not saved and ticks <= save_end then
+  if outlane and not saved then
     saved, outlane, lane_ball = true, false, true
     pinball.show_scene(scene.saved)
     pinball.play_sound(snd.saved, 1)
@@ -478,8 +478,9 @@ function on_switch(id, closed)
     pinball.persist_set(key_player, player_id)
   end
   if state ~= GAME then return end
-  if id == sw.out_l or id == sw.out_r then outlane = true end
-  if id == sw.trough_1 or id == sw.trough_2 then outlane = false end
+  -- An outlane loss within the save window earns the save now; the ball is
+  -- served when the last ball in play has drained (end_ball).
+  if (id == sw.out_l or id == sw.out_r) and ticks <= save_end then outlane = true end
   if id == sw.action then
     set_sel(mode_sel + 1)
     return

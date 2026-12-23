@@ -66,6 +66,40 @@ fn config_defaults_and_args() {
     );
 }
 
+/// The bridge listens where the telemetry goes: its default address
+/// (127.0.0.1) needs no option, another loopback address is passed on, and
+/// an endpoint the bridge refuses to listen on gives no config.
+#[test]
+fn the_bridge_listens_on_the_telemetry_endpoint() {
+    let args = |ip: &str| {
+        DofLaunchConfig::new("bridge.exe", 35120)
+            .listening_on(ip.parse().unwrap())
+            .map(|c| c.args(&map(), Path::new("m.json")))
+    };
+    let default = DofLaunchConfig::new("bridge.exe", 35120).args(&map(), Path::new("m.json"));
+    for ip in ["127.0.0.1", "::ffff:127.0.0.1"] {
+        assert_eq!(args(ip).as_ref(), Some(&default), "{ip}");
+    }
+    for (ip, bind) in [
+        ("127.0.0.2", "127.0.0.2"),
+        ("::1", "::1"),
+        ("::ffff:127.1.2.3", "127.1.2.3"),
+    ] {
+        let mut want = default.clone();
+        want.splice(4..4, ["--bind".into(), bind.into()]);
+        assert_eq!(args(ip), Some(want), "{ip}");
+    }
+    for ip in [
+        "192.0.2.7",
+        "0.0.0.0",
+        "::",
+        "2001:db8::1",
+        "::ffff:192.0.2.7",
+    ] {
+        assert_eq!(args(ip), None, "{ip}");
+    }
+}
+
 #[test]
 fn bridge_exe_lookup() {
     let d = scratch("lookup");

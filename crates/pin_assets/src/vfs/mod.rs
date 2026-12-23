@@ -37,14 +37,15 @@ fn has_archive_extension(path: &Path) -> bool {
 }
 
 /// OS metadata that never belongs to a bundle: ignored when deciding the
-/// wrapper folder and never listed.
+/// wrapper folder and never listed. The Windows names match in any ASCII case.
 fn is_os_junk(path: &str) -> bool {
     path == "__MACOSX"
         || path.starts_with("__MACOSX/")
-        || matches!(
-            path.rsplit('/').next(),
-            Some(".DS_Store" | "Thumbs.db" | "desktop.ini")
-        )
+        || path.rsplit('/').next().is_some_and(|name| {
+            name == ".DS_Store"
+                || name.eq_ignore_ascii_case("Thumbs.db")
+                || name.eq_ignore_ascii_case("desktop.ini")
+        })
 }
 
 /// The wrapping folder to strip: `table.toml` is not at the root, every file
@@ -115,6 +116,8 @@ impl Vfs {
             && let Some(dir) = wrapper_folder(index.names())
         {
             index.strip_prefix(&dir);
+            // `__MACOSX/` counts only at the root, which has just moved.
+            index.retain(|name| !is_os_junk(name));
         }
         Ok(Vfs {
             backend: Backend::Zip(index),
@@ -159,7 +162,13 @@ impl Vfs {
         full.extend(path.split('/'));
         let canonical = match std::fs::canonicalize(&full) {
             Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // `NotADirectory`: the path continues below a regular file.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
                 return Err(AssetError::NotFound(original.to_owned()));
             }
             Err(e) => return Err(e.into()),
@@ -287,10 +296,11 @@ impl Vfs {
     }
 
     /// Every file in the bundle, sorted, `/`-separated, without directories.
-    /// OS metadata (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `__MACOSX/`) is
-    /// never listed. In a folder bundle, symlinks are listed only when they
-    /// resolve to a file inside the root; symlinked folders are not descended
-    /// into, and [`read`](Self::read) refuses paths through them.
+    /// OS metadata (`.DS_Store`, `__MACOSX/`, and `Thumbs.db` and
+    /// `desktop.ini` in any ASCII case) is never listed. In a folder bundle,
+    /// symlinks are listed only when they resolve to a file inside the root;
+    /// symlinked folders are not descended into, and [`read`](Self::read)
+    /// refuses paths through them.
     pub fn list(&self) -> Vec<String> {
         match &self.backend {
             Backend::Zip(index) => index.names().map(str::to_owned).collect(),

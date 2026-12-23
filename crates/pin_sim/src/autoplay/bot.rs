@@ -11,7 +11,8 @@
 //!
 //! * **Start:** presses `start` once after a short PCG-drawn delay, and again
 //!   every [`BotConfig::start_retry_ms`] (at most [`BotConfig::max_starts`]
-//!   presses) until a ball appears.
+//!   presses) until a ball appears. A ball already on the table at the first
+//!   press neither prevents that press nor ends the retries.
 //! * **Plunge:** when a ball has rested (speed below
 //!   [`BotConfig::rest_speed_m_s`]) away from every flipper for
 //!   [`BotConfig::launch_after_ms`], holds `launch` for a PCG-drawn time in
@@ -78,9 +79,9 @@ use pin_core::snapshot::{MAX_BALLS, MAX_FLIPPERS};
 use pin_core::{FlipperId, Pcg32, Rng, SeedableRng};
 
 use super::table::{DEFAULT_BAT_LENGTH_M, TableInfo, unit_normal_or_z};
-use crate::Simulation;
 use crate::replay::{GameOp, GameOpSink};
 use crate::tick::NUDGE_DV_PER_TICK;
+use crate::{BallHandle, Simulation};
 
 /// Nominal ball radius for the sweep sector, m (a standard 27 mm ball).
 pub const BALL_RADIUS_M: f32 = 0.0135;
@@ -623,6 +624,7 @@ struct FlipperBrain {
 /// A ball the bot sees this tick (world frame, m and m/s).
 #[derive(Copy, Clone, Debug)]
 struct SeenBall {
+    handle: BallHandle,
     slot: u8,
     p: Vec3,
     v: Vec3,
@@ -643,6 +645,10 @@ pub struct Bot {
     /// order).
     applied: [bool; 8],
     seen_ball: bool,
+    /// Whether a ball has appeared since the first `start` press.
+    served: bool,
+    /// The balls on the table at the first `start` press.
+    balls_at_start: ArrayVec<BallHandle, MAX_BALLS>,
     next_start_at: u64,
     /// Raw draw taken at construction, so a later config can reschedule the
     /// first start without consuming more randomness.
@@ -679,6 +685,8 @@ impl Bot {
             brains: None,
             applied: [false; 8],
             seen_ball: false,
+            served: false,
+            balls_at_start: ArrayVec::new(),
             next_start_at,
             start_draw,
             start_release_at: 0,
@@ -865,6 +873,7 @@ impl Bot {
                 let v = Vec3::from_array(b.velocity_m_s);
                 if p.is_finite() && v.is_finite() {
                     balls.push(SeenBall {
+                        handle: h,
                         slot: h.slot(),
                         p,
                         v,
@@ -883,7 +892,7 @@ impl Bot {
         let mut desired = [false; 8];
         self.update_flippers(sim, now, &balls, g3, &mut desired);
         let resting = self.update_rest(sim, &balls);
-        self.update_start(now, &mut desired);
+        self.update_start(now, &balls, &mut desired);
         self.update_launch(now, resting, self.empty_ticks, &mut desired);
         self.update_nudge(sim, now, resting, sink);
         self.apply(sim, now, &desired, sink);
@@ -1046,15 +1055,23 @@ impl Bot {
         (longest >= self.cfg.launch_after_ms, longest)
     }
 
-    fn update_start(&mut self, now: u64, desired: &mut [bool; 8]) {
+    fn update_start(&mut self, now: u64, balls: &[SeenBall], desired: &mut [bool; 8]) {
+        if self.stats.starts > 0 && !self.served {
+            self.served = balls
+                .iter()
+                .any(|b| !self.balls_at_start.contains(&b.handle));
+        }
         if now < self.start_release_at {
             desired[CabinetInput::Start.index()] = true;
             return;
         }
-        if !self.seen_ball
+        if !self.served
             && now >= self.next_start_at
             && self.stats.starts < u64::from(self.cfg.max_starts)
         {
+            if self.stats.starts == 0 {
+                self.balls_at_start = balls.iter().map(|b| b.handle).collect();
+            }
             self.stats.starts += 1;
             self.start_release_at = now + START_HOLD_TICKS;
             self.next_start_at = now + u64::from(self.cfg.start_retry_ms);
@@ -1117,7 +1134,7 @@ impl Bot {
         );
         // The same cabinet velocity change a `NudgeX` axis event applies in
         // tick step 1; applied between ticks, outside the tick path.
-        sim.mechs.nudge(dv);
+        sim.nudge_cabinet(dv);
         sink.op(now, GameOp::Nudge { dv: dv.to_array() });
         self.stats.nudges += 1;
         self.next_nudge_at = now + u64::from(n.min_interval_ms);

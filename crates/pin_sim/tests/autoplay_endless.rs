@@ -13,7 +13,7 @@ use pin_sim::autoplay::{
     play_soak_game, run_soak,
 };
 use pin_sim::{SimConfig, Simulation};
-use sim_support::{ScratchDir, fixture_table_toml, fixture_variant};
+use sim_support::{ScratchDir, fixture_table_toml, fixture_variant, with_rules};
 use support::{cfg, fixture, on_sim_thread};
 
 const R: f32 = 0.0135;
@@ -901,4 +901,96 @@ fn long_ball_findings_are_deterministic() {
     let a = long_ball("long_det_a", &broad_hits(), Fate::Drain);
     let b = long_ball("long_det_b", &broad_hits(), Fate::Drain);
     assert_eq!(a, b);
+}
+
+/// A fault in `on_init` happens while the simulation loads, before the
+/// monitor exists; it is still one ScriptError finding.
+#[test]
+fn a_fault_in_on_init_is_a_script_error() {
+    let dir = with_rules(
+        "on_init_fault",
+        "function on_init() error('boom') end\nfunction on_tick() end\n",
+    );
+    let path = dir.to_path_buf();
+    let out = on_sim_thread(move || {
+        let mut sim = Simulation::load(&path, SimConfig::default()).unwrap();
+        assert_eq!(sim.script_fault_count(), 1, "the premise: on_init faulted");
+        let info = TableInfo::load(&path).unwrap();
+        let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
+        mon.observe(&sim);
+        for _ in 0..20 {
+            sim.advance(1);
+            mon.observe(&sim);
+        }
+        mon.finish(&sim)
+    });
+    assert_eq!(out.counters.script_faults, 1);
+    assert_eq!(kinds(&out.findings), [FindingKind::ScriptError]);
+    let f = &out.findings[0];
+    assert_eq!((f.subject.as_str(), f.tick), ("on_init", 0), "{f:?}");
+    assert!(f.detail.contains("boom"), "{}", f.detail);
+}
+
+/// The verdict on a ball held past the endless limit after hits on seven
+/// switches (one short of broad play), drained at the end. With
+/// `second_ball`, another ball rolls into the trough halfway.
+fn survivor(second_ball: bool) -> Vec<pin_sim::autoplay::Finding> {
+    let table = fixture_table_toml() + LONG_EXTRA;
+    let dir = fixture_variant(
+        if second_ball {
+            "survivor_two"
+        } else {
+            "survivor_one"
+        },
+        &[
+            ("table.toml", Some(table.as_bytes())),
+            ("rules.lua", Some(QUIET_RULES.as_bytes())),
+        ],
+    );
+    let path = dir.to_path_buf();
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&path, SimConfig::default()).unwrap();
+        let info = TableInfo::load(&path).unwrap();
+        let a = sim.spawn_ball("standard_steel", HOLD, [0.0; 3]).unwrap();
+        let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX / 2).with_endless_ticks(LIMIT);
+        let hold = BallState {
+            position_m: HOLD,
+            ..BallState::default()
+        };
+        mon.observe(&sim);
+        for t in 0..1_200u64 {
+            if t < 140 {
+                let name = format!("sw_{}", (t / 10) % 7);
+                match t % 10 {
+                    2 => sim.set_switch(&name, true).unwrap(),
+                    5 => sim.set_switch(&name, false).unwrap(),
+                    _ => {}
+                }
+            }
+            if second_ball && t == 500 {
+                sim.spawn_ball("standard_steel", [0.257, 0.085, R], [0.0, -0.5, 0.0])
+                    .unwrap();
+            }
+            assert!(sim.set_ball_state(a, &hold));
+            sim.advance(1);
+            mon.observe(&sim);
+        }
+        assert_eq!(sim.counters().balls_drained, u32::from(second_ball));
+        assert_eq!(sim.balls_in_play(), 1);
+        assert!(sim.remove_ball(a));
+        sim.advance(1);
+        mon.observe(&sim);
+        mon.finish(&sim).findings
+    })
+}
+
+/// A trough closing belongs to the ball that drained: it does not widen
+/// the play of the ball still on the table.
+#[test]
+fn another_balls_drain_does_not_make_a_survivors_play_broad() {
+    for second_ball in [false, true] {
+        let f = survivor(second_ball);
+        assert_eq!(kinds(&f), [FindingKind::EndlessBall], "{f:?}");
+        assert!(!f[0].detail.contains("trough"), "{}", f[0].detail);
+    }
 }

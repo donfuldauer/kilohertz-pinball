@@ -4,10 +4,16 @@
 mod geometry;
 mod sim_support;
 
-use pin_core::{sim::SimStep, snapshot::FrameStateSnapshot};
+use pin_core::{
+    schema::{layout::LayoutManifest, table::TableManifest},
+    sim::SimStep,
+    snapshot::FrameStateSnapshot,
+};
 use sim_support::{ScratchDir, fixture_table_toml, fixture_variant, on_sim_thread};
 
 const RECT: &str = "[[80,300],[420,300],[420,650],[80,650]]";
+/// [`RECT`] with its first point repeated last.
+const CLOSED_RECT: &str = "[[80,300],[420,300],[420,650],[80,650],[80,300]]";
 
 fn kit(outline: &str) -> ScratchDir {
     let layout = format!(
@@ -135,5 +141,73 @@ fn a_restricted_jumbo_does_not_enlarge_the_opening() {
             sim.step_1ms(t, &[], &mut out);
         }
         assert!(sim.ball(ball).unwrap().velocity_m_s[2] < 0.);
+    });
+}
+
+/// A bundle without a `cabinet.toml` whose playfield mesh the generator
+/// built from the same `layout.toml`, with `meta.pitch_deg` set to `pitch`.
+fn generated(outline: &str, slope: f32, pitch: f32) -> ScratchDir {
+    let text = format!(
+        "schema_version = 1\n[playfield]\nwidth = 514\nlength = 1070\nwall_height = 28\n\
+         [[decks]]\nwindow = true\nlayer = 2\nz = -50\nslope_y = {slope}\n\
+         material = \"wood\"\noutline = {outline}\n"
+    );
+    let mut base = TableManifest::from_toml_str(&fixture_table_toml()).unwrap();
+    base.meta.pitch_deg = pitch;
+    let table = base.to_toml_string().unwrap();
+    let dir = fixture_variant(
+        "window_generated",
+        &[
+            ("layout.toml", Some(text.as_bytes())),
+            ("table.toml", Some(table.as_bytes())),
+        ],
+    );
+    assert!(!dir.join("cabinet.toml").exists());
+    let layout = LayoutManifest::from_toml_str(&text).unwrap();
+    let g = pin_tablegen::layout::generate_from_dir(&layout, &base, &dir, false).unwrap();
+    pin_tablegen::layout::write_bundle(&g, &dir).unwrap();
+    dir
+}
+
+#[test]
+fn an_outline_repeating_its_first_point_is_the_same_window() {
+    on_sim_thread(|| {
+        // Bounces a ball between the window's floor and its ceiling.
+        let path = |outline: &str| {
+            let dir = generated(outline, -0.15, 6.5);
+            let mut sim = geometry::load(&dir).unwrap();
+            let ball = sim
+                .spawn_ball_on_layer("standard_steel", 2, [0.39, 0.45, -0.04], [0., 0., 2.])
+                .unwrap();
+            let mut out = FrameStateSnapshot::default();
+            let mut path = Vec::new();
+            for t in 1..=100 {
+                sim.step_1ms(t, &[], &mut out);
+                path.push(sim.ball(ball).unwrap().position_m);
+            }
+            path
+        };
+        let closed = path(CLOSED_RECT);
+        assert!(closed.iter().all(|p| p[2] < -0.013 && p[2] > -0.1));
+        assert_eq!(closed, path(RECT));
+        // Dropping the repeated point leaves these without four corners.
+        for outline in [
+            "[[80,300],[420,300],[420,650],[80,300]]",
+            "[[80,300],[420,300],[420,650],[80,650],[80,300],[80,300]]",
+            "[[80,300],[420,300],[420,650],[80,650],[80,400]]",
+        ] {
+            let e = geometry::load(&kit(outline)).err().expect("accepted");
+            assert!(e.to_string().contains("window corners"), "{e}");
+        }
+    });
+}
+
+#[test]
+fn a_generated_window_loads_whatever_the_table_pitch_says() {
+    on_sim_thread(|| {
+        // Without a cabinet.toml the default cabinet's 6.5 degrees count.
+        for pitch in [3.0, 6.5, 9.0] {
+            geometry::load(&generated(RECT, -0.13, pitch)).unwrap();
+        }
     });
 }

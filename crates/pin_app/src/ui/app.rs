@@ -415,12 +415,19 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | cabinet layout (`[cabinet]`: rotations, mirrors, panel size, eye point; #539 KP-242) | live | the main thread hands the cabinet settings and the reported playfield panel size to the render thread (`orchestrator::CameraShare::set_cabinet`): the Cabinet camera and the backglass / score windows' transforms follow at once |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
+///
+/// The plunger calibration (`[calibration.plunger]`) applies live, from the
+/// next plunger reading. The nudge and dual-stage calibration have no
+/// consumer yet.
 #[derive(Debug)]
 pub struct MenuController {
     path: PathBuf,
     menu: MenuState,
     /// The settings last written to (or read from) `path`.
     saved: AppConfig,
+    /// The file at `path` exists but could not be read: the first save keeps
+    /// it under a recovery name.
+    unread: bool,
     change: Option<AppConfig>,
     saves: u64,
     last_save_error: Option<String>,
@@ -440,12 +447,21 @@ pub struct MenuController {
 impl MenuController {
     /// Loads `config_path` ([`AppConfig::load`]: a missing file gives the
     /// defaults and creates nothing) and builds a closed
-    /// [`MenuState::new`] on it. Writes nothing (except the `.bak` copy
+    /// [`MenuState::new`] on it. Writes nothing (except the recovery copy
     /// `AppConfig::load` makes of a file it could not fully use). Returns
     /// the load warnings for the caller to print.
     pub fn load(config_path: impl Into<PathBuf>) -> (MenuController, Vec<ConfigWarning>) {
         let path = config_path.into();
-        let ConfigLoad { config, warnings } = AppConfig::load(&path);
+        let load = AppConfig::load(&path);
+        Self::from_load(path, load)
+    }
+
+    /// The controller of the settings `load` read from `path`.
+    fn from_load(path: PathBuf, load: ConfigLoad) -> (MenuController, Vec<ConfigWarning>) {
+        let ConfigLoad { config, warnings } = load;
+        let unread = warnings
+            .iter()
+            .any(|w| matches!(w, ConfigWarning::Unreadable(_)));
         let menu = MenuState::new(config);
         let saved = menu.config().clone();
         (
@@ -453,6 +469,7 @@ impl MenuController {
                 path,
                 menu,
                 saved,
+                unread,
                 change: None,
                 saves: 0,
                 last_save_error: None,
@@ -503,7 +520,10 @@ impl MenuController {
     /// First window on a fresh desktop install. At landscape aspect the
     /// physical backbox shrinks the playable area, so show the score and
     /// translite in the right gutter beside the full-height player view.
-    /// Leave every saved configuration (including explicit Standard)
+    /// The choice is marked with [`AppConfig::auto_layout`], so a later
+    /// start plans the same viewports again while the saved PiP placements
+    /// are still the automatic ones for this display.
+    /// Leave every other saved configuration (including explicit Standard)
     /// untouched. The initial choice alone causes no file write.
     #[must_use]
     pub fn first_playfield_plan(
@@ -511,7 +531,8 @@ impl MenuController {
         displays: &[pin_render::topology::DisplayInfo],
     ) -> Option<pin_render::topology::TopologyPlan> {
         use pin_render::topology::{SurfaceRole, plan_topology};
-        if !matches!(self.path.try_exists(), Ok(false))
+        let fresh = matches!(self.path.try_exists(), Ok(false));
+        if !(fresh || self.config().auto_layout)
             || self.config().display_mode != super::DisplayMode::Single
         {
             return None;
@@ -532,14 +553,22 @@ impl MenuController {
         let pad = (screen.h / 48).max(1) as i32;
         let width = ((w - 0.78 * h) * 0.5 - pad as f32)
             .min(0.22 * w)
-            .min(0.6 * h);
+            .min(crate::platform::MAX_PIP_WIDTH_PER_HEIGHT * h);
         if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
             return None;
         }
-        c.camera_preset = super::CameraPreset::ClosePlayfield;
-        c.show_pip = true;
+        let saved_pips = (c.backglass_pip, c.score_pip);
+        let d = AppConfig::default();
+        (c.backglass_pip, c.score_pip) = (d.backglass_pip, d.score_pip);
         c.score_pip.width_fraction = width / w;
         c.backglass_pip.width_fraction = width / w;
+        if fresh {
+            c.camera_preset = super::CameraPreset::ClosePlayfield;
+            c.show_pip = true;
+            c.auto_layout = true;
+        } else if saved_pips != (c.backglass_pip, c.score_pip) {
+            return None;
+        }
         let mut plan = plan_topology(displays, &c.topology_mode()).ok()?;
         for (role, r) in &mut plan.windows[0].viewports {
             match role {
@@ -549,8 +578,10 @@ impl MenuController {
             }
             r.x -= pad;
         }
-        self.menu.set_config(c);
-        self.saved = self.config().clone();
+        if fresh {
+            self.menu.set_config(c);
+            self.saved = self.config().clone();
+        }
         Some(plan)
     }
 
@@ -710,6 +741,27 @@ impl MenuController {
                 self.changed();
             }
         }
+    }
+
+    /// Updates the input panel's plunger and nudge readings from the input
+    /// router; an open menu is republished when they changed.
+    pub(crate) fn set_live_readings(&mut self, router: &InputRouter) {
+        let monitor = self.menu.monitor_mut();
+        let before = (monitor.plunger(), monitor.nudge());
+        let (raw, out, rest) = router.plunger_reading();
+        monitor.set_plunger_raw(raw);
+        monitor.set_plunger(out, rest);
+        monitor.set_nudge(router.nudge_reading());
+        if self.menu.is_open()
+            && before != (self.menu.monitor().plunger(), self.menu.monitor().nudge())
+        {
+            self.changed();
+        }
+    }
+
+    /// The menu state, for the event forwarder's resume.
+    pub(crate) fn menu_state_mut(&mut self) -> &mut MenuState {
+        &mut self.menu
     }
 
     /// Applies a menu input that did not come from a cabinet button (what
@@ -874,14 +926,15 @@ impl MenuController {
     /// (always: after a failed save the app may run settings other than the
     /// saved ones, so a revert to them is a change too) and saves it unless
     /// it equals the saved settings, in which case the file already matches
-    /// and any earlier save error no longer applies.
+    /// and any earlier save error no longer applies. A file the load could
+    /// not read is set aside first, not overwritten.
     fn persist(&mut self, cfg: AppConfig) {
         if same_settings(&cfg, &self.saved) {
             self.last_save_error = None;
             self.change = Some(cfg);
             return;
         }
-        match cfg.save(&self.path) {
+        match cfg.save_keeping_unread(&self.path, &mut self.unread) {
             Ok(()) => {
                 self.saves += 1;
                 self.last_save_error = None;
@@ -962,6 +1015,74 @@ mod tests {
         controller.refresh_quality_adapter();
         assert!(share.take().is_none());
         assert!(!path.exists());
+    }
+
+    /// A controller whose load of `path` failed to read the file (injected,
+    /// so that it does not depend on the user running the test).
+    fn unread(path: &Path) -> MenuController {
+        MenuController::from_load(
+            path.to_path_buf(),
+            ConfigLoad {
+                config: AppConfig::default(),
+                warnings: vec![ConfigWarning::Unreadable("denied".into())],
+            },
+        )
+        .0
+    }
+
+    fn set_wireframe(c: &mut MenuController, on: bool) {
+        c.toggle(1, &mut |_| {});
+        c.apply(MenuInput::Set(SettingChange::Wireframe(on)), 2, &mut |_| {});
+        c.toggle(3, &mut |_| {});
+    }
+
+    #[test]
+    fn an_unreadable_config_is_set_aside_by_the_first_save_only() {
+        let d = dir("unread");
+        let path = d.join("config.toml");
+        let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+        std::fs::write(&path, "first = 1\n").unwrap();
+        let mut c = unread(&path);
+        assert_eq!(read("config.toml"), "first = 1\n", "a load moves nothing");
+        set_wireframe(&mut c, true);
+        assert_eq!((c.saves(), c.last_save_error()), (1, None));
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert!(AppConfig::load(&path).config.wireframe);
+        // Later saves replace the app's own file: nothing more is kept.
+        set_wireframe(&mut c, false);
+        assert_eq!(c.saves(), 2);
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert!(!d.join("config.toml.bak2").exists());
+        // An existing `.bak` stays; the second name is used.
+        std::fs::write(&path, "second = 2\n").unwrap();
+        set_wireframe(&mut unread(&path), true);
+        assert_eq!(read("config.toml.bak"), "first = 1\n");
+        assert_eq!(read("config.toml.bak2"), "second = 2\n");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_first_save_leaves_an_unreadable_config_in_place() {
+        let d = dir("unread_fail");
+        let path = d.join("config.toml");
+        std::fs::write(&path, "mine = 1\n").unwrap();
+        // A directory at the scratch name makes every save fail.
+        let scratch = AppConfig::save_scratch_path(&path).unwrap();
+        std::fs::create_dir(&scratch).unwrap();
+        let mut c = unread(&path);
+        set_wireframe(&mut c, true);
+        assert!(c.last_save_error().is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine = 1\n");
+        // The next save that works still keeps the original.
+        std::fs::remove_dir(&scratch).unwrap();
+        set_wireframe(&mut c, false);
+        set_wireframe(&mut c, true);
+        assert_eq!(c.last_save_error(), None);
+        assert_eq!(
+            std::fs::read_to_string(d.join("config.toml.bak")).unwrap(),
+            "mine = 1\n"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1093,6 +1214,63 @@ mod tests {
             let before = menu.config().clone();
             assert!(menu.first_playfield_plan(&[display(1920, 1080)]).is_none());
             assert_eq!(*menu.config(), before);
+        }
+    }
+
+    #[test]
+    fn automatic_layout_is_kept_at_the_next_start_until_a_pip_changes() {
+        use crate::ui::SettingChange;
+        use pin_render::topology::{DisplayInfo, Rect};
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let path = dir("automatic_layout").join("config.toml");
+            let displays = [DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, w, h),
+                refresh_hz: 60.,
+                content_scale: 1.,
+            }];
+            let mut first = MenuController::load(&path).0;
+            let plan = first.first_playfield_plan(&displays).unwrap();
+            assert!(!path.exists());
+            // An unrelated setting writes the file.
+            first.toggle(1, &mut |_| {});
+            first.apply(
+                MenuInput::Set(SettingChange::Wireframe(true)),
+                2,
+                &mut |_| {},
+            );
+            assert_eq!(first.saves(), 1);
+
+            let (mut second, warnings) = MenuController::load(&path);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let before = second.config().clone();
+            assert_eq!(second.first_playfield_plan(&displays), Some(plan));
+            assert_eq!(*second.config(), before);
+
+            // The player's own PiP choice is an explicit layout.
+            second.toggle(3, &mut |_| {});
+            second.apply(
+                MenuInput::Set(SettingChange::ScorePipWidth(0.1)),
+                4,
+                &mut |_| {},
+            );
+            assert_eq!(second.saves(), 1);
+            let mut third = MenuController::load(&path).0;
+            assert_eq!(third.first_playfield_plan(&displays), None);
+
+            // So is a written layout that happens to have the automatic size.
+            let (bg, score) = (before.backglass_pip, before.score_pip);
+            std::fs::write(
+                &path,
+                format!(
+                    "[backglass_pip]\nwidth_fraction = {}\n[score_pip]\nwidth_fraction = {}\n",
+                    bg.width_fraction, score.width_fraction
+                ),
+            )
+            .unwrap();
+            let mut written = MenuController::load(&path).0;
+            assert_eq!(written.config().backglass_pip, bg);
+            assert_eq!(written.first_playfield_plan(&displays), None);
         }
     }
 

@@ -427,3 +427,68 @@ fn stereo_bumper_preserves_the_separate_cabinet_thump() {
     }
     assert_eq!(plain.as_slice(), audible.as_slice());
 }
+
+/// One lane 10 ms into a 500 ms fade-out of a left-only sample, and the last
+/// left sample rendered. Sound 1 is right-only.
+fn fading_lane() -> (Mixer, f32) {
+    let mut m = Mixer::new(MixerConfig::default(), trigger_ring(4).1);
+    resident(&mut m, 0, 0.5, 0.0, 48_000, Bus::Sfx);
+    resident(&mut m, 1, 0.0, 0.5, 48_000, Bus::Sfx);
+    assert!(m.track(play(0, 0)));
+    assert!(m.track(Cmd {
+        fade_ms: 500,
+        ..Cmd::default()
+    }));
+    let mut out = [0.0; 960];
+    m.render(&mut out);
+    assert!(out[958] > 0.45, "fading: {}", out[958]);
+    (m, out[958])
+}
+
+#[test]
+fn commands_on_an_emptied_lane_let_its_fade_out_finish() {
+    for (name, cmd) in [
+        ("hard play", play(0, 1)),
+        (
+            "faded play",
+            Cmd {
+                fade_ms: 500,
+                ..play(0, 1)
+            },
+        ),
+        (
+            "faded stop",
+            Cmd {
+                fade_ms: 20,
+                ..Cmd::default()
+            },
+        ),
+    ] {
+        let (mut m, mut last) = fading_lane();
+        assert!(m.track(cmd));
+        // The remaining 490 ms descend without a step, then stay silent.
+        let mut out = vec![0.0; 2 * 48 * 490];
+        m.render(&mut out);
+        for (k, frame) in out.chunks_exact(2).enumerate() {
+            assert!(
+                (last - frame[0]).abs() < 1e-4,
+                "{name}: {last} -> {} at frame {k}",
+                frame[0]
+            );
+            last = frame[0];
+        }
+        assert!(last < 1e-4, "{name}: ends at {last}");
+        let mut out = [1.0; 96];
+        m.render(&mut out);
+        assert!(out.iter().step_by(2).all(|&l| l == 0.0), "{name}");
+    }
+}
+
+#[test]
+fn a_stop_without_a_fade_silences_a_lane_that_is_fading_out() {
+    let (mut m, _) = fading_lane();
+    assert!(m.track(Cmd::default()));
+    let mut out = [1.0; 96];
+    m.render(&mut out);
+    assert_eq!(out, [0.0; 96]);
+}

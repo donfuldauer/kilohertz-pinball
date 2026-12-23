@@ -68,6 +68,8 @@ mod finishes;
 mod front;
 mod legs;
 mod room;
+mod trail_slots;
+use trail_slots::TrailSlots;
 
 /// One mesh of the table.
 #[derive(Clone, Debug, PartialEq)]
@@ -1301,7 +1303,9 @@ struct Trails {
     /// Created on the first frame with trails on (and again if the main
     /// pass's sample count changes).
     renderer: Option<TrailRenderer>,
-    /// This frame's samples (reused buffer).
+    /// Which ball each history slot follows.
+    slots: TrailSlots,
+    /// This frame's samples by history slot (reused buffer).
     samples: [Option<TrailSample>; pin_core::snapshot::MAX_BALLS],
     /// Tick of the last recorded frame.
     last_tick: Option<u64>,
@@ -1326,6 +1330,7 @@ impl Trails {
             params: TrailParams::default(),
             history: TrailHistory::new(),
             renderer: None,
+            slots: TrailSlots::default(),
             samples: [None; pin_core::snapshot::MAX_BALLS],
             last_tick: None,
         }
@@ -1345,7 +1350,7 @@ fn trail_tint(profile: pin_core::ProfileId) -> [f32; 3] {
     }
 }
 
-/// The trail samples of one frame: slot `i` is ball `i` where it is drawn
+/// The trail samples of one frame: entry `i` is ball `i` where it is drawn
 /// (`ball_at[i]`, table frame, moved to the room frame by `room_from_table`)
 /// with the radius and tint `looks` gives for its profile (index = profile
 /// id, the last entry for any other id), or `None` when it is absent,
@@ -1838,6 +1843,7 @@ impl TableRenderer {
         }
         if !params.enabled {
             self.trails.history.clear();
+            self.trails.slots = TrailSlots::default();
             self.trails.last_tick = None;
         }
         self.trails.params = params;
@@ -1867,7 +1873,8 @@ impl TableRenderer {
     /// Records `snap`'s drawn balls into the trail history (every playfield
     /// frame does this after building the frame; a no-op with trails off).
     /// A ball held in a mechanism or drawn in the backbox records nothing,
-    /// which breaks its trail. Frames less than
+    /// which breaks its trail. The snapshot's ball list is dense, so a ball
+    /// keeps its history slot by its motion, not its index. Frames less than
     /// [`SAMPLE_INTERVAL_TICKS`] apart after the last recorded one are
     /// skipped (a tick going backwards always records, which clears the
     /// history). Never allocates.
@@ -1882,14 +1889,25 @@ impl TableRenderer {
             return;
         }
         let backbox = self.backbox.as_ref();
+        let mut by_ball = [None; pin_core::snapshot::MAX_BALLS];
         trail_samples(
             snap.balls(),
             &self.parts.ball_at,
             &|b| backbox.is_some_and(|bb| bb.owns(b)),
             &self.room_from_table,
             &t.looks,
-            &mut t.samples,
+            &mut by_ball,
         );
+        let elapsed = t.last_tick.and_then(|last| snap.tick.checked_sub(last));
+        t.samples = [None; pin_core::snapshot::MAX_BALLS];
+        let assigned = t.slots.assign(elapsed, snap.balls());
+        for (sample, a) in by_ball.into_iter().zip(assigned) {
+            let Some(a) = a else { continue };
+            if a.joined {
+                t.history.clear_slot(a.slot);
+            }
+            t.samples[a.slot] = sample;
+        }
         t.history.record(snap.tick, &t.samples);
         t.last_tick = Some(snap.tick);
     }

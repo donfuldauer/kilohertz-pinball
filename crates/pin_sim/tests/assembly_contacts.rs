@@ -248,3 +248,23 @@ fn thin_receiver_takes_linear_and_angular_impulse_and_precesses() {
 fn same_trajectory_on_different_layers_never_trips_the_plate() {
     on_sim_thread(|| run(1));
 }
+
+/// The sprung part is steel: the reported strike is not flipper rubber.
+#[test]
+fn strike_on_a_sprung_part_reports_the_part_material() {
+    on_sim_thread(|| {
+        let dir = build(1);
+        let mut sim = Simulation::load(&dir, SimConfig::default()).unwrap();
+        let mut materials = Vec::new();
+        for _ in 0..4 {
+            sim.advance(1);
+            materials.extend(sim.strikes().map(|s| s.material));
+        }
+        assert_eq!(sim.switch_hits("driver_hit"), Some(1));
+        assert!(!materials.is_empty());
+        assert!(
+            materials.iter().all(|&m| m == pin_core::Material::Steel),
+            "{materials:?}"
+        );
+    });
+}

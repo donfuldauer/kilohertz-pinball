@@ -35,6 +35,7 @@ use pin_render::gpu::{
     wgpu,
 };
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a new window may take to become visible (presentable).
@@ -314,6 +315,9 @@ fn run() -> pin_testmain::Outcome {
     {
         return skipped;
     }
+    if let Err(skipped) = oversized_secondary_surface_is_skipped(&video, &mut pump, &opts) {
+        return skipped;
+    }
     println!("[gpu_window] ok");
     pin_testmain::Outcome::Passed
 }
@@ -472,5 +476,76 @@ fn into_sources_returns_every_surface_and_guard_for_a_rebuild(
     drop(ctx);
     drop((playfield, backglass));
     println!("[gpu_window] into_sources ok");
+    Ok(())
+}
+
+/// A secondary surface resized above the device's `max_texture_dimension_2d`
+/// is skipped without an uncaptured validation error, whether it presents
+/// directly or through a presenter thread, and presents again once its size
+/// fits. `Err` carries the skip outcome when no adapter is available.
+fn oversized_secondary_surface_is_skipped(
+    video: &sdl3::VideoSubsystem,
+    pump: &mut sdl3::EventPump,
+    opts: &GpuOptions,
+) -> Result<(), pin_testmain::Outcome> {
+    let mk = |title: &str, x: i32, w: u32, h: u32| {
+        let mut win = video
+            .window(title, w, h)
+            .position(x, 64)
+            .build()
+            .expect("window");
+        win.raise();
+        win
+    };
+    let playfield = mk("oversize playfield", 64, 160, 240);
+    let backglass = mk("oversize backglass", 288, 128, 96);
+    let lines = DebugLines::new(4);
+    let camera = Camera::ortho_top_down([0.0, 0.0], [1.0, 1.0]);
+    for force_presenter_thread in [false, true] {
+        let instance = create_instance(opts.backends);
+        let sources = vec![
+            source(&instance, &playfield, 0, SurfaceRole::Playfield),
+            source(&instance, &backglass, 1, SurfaceRole::Backglass),
+        ];
+        let (w, h) = sources[1].pixel_size;
+        let ctx = match GpuContext::with_instance(instance, opts, Some(&sources[0].surface)) {
+            Ok(c) => c,
+            Err(e) => return Err(skip(&e.to_string())),
+        };
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&errors);
+        ctx.device()
+            .on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+                sink.lock().unwrap().push(e.to_string());
+            }));
+        let max = ctx.device().limits().max_texture_dimension_2d;
+        let mut set = SurfaceSet::new(
+            &ctx,
+            sources,
+            SurfaceOptions {
+                vrr: false,
+                force_presenter_thread,
+            },
+        )
+        .expect("SurfaceSet");
+        for (w, h) in [(max + 1, h), (w, max + 1)] {
+            set.handle_window_event(&ev(1, WindowEventKind::PixelSizeChanged { w, h }));
+            for _ in 0..3 {
+                let st = set.render(&lines, &camera);
+                assert_eq!(
+                    st[1],
+                    SurfaceStatus::Skipped,
+                    "{w}x{h}, presenter thread {force_presenter_thread}: {:?}",
+                    errors.lock().unwrap()
+                );
+            }
+        }
+        set.handle_window_event(&ev(1, WindowEventKind::PixelSizeChanged { w, h }));
+        warm_up(&mut set, pump, &lines, &camera);
+        drop(set);
+        let errors = errors.lock().unwrap();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+    println!("[gpu_window] oversize ok");
     Ok(())
 }

@@ -17,8 +17,10 @@ mod data;
 use crate::validate::{IdKind, TableIds, ValidationError};
 use crate::{AssetError, Vfs};
 use ::gltf::json;
+use ::gltf::mesh::Mode;
 use ::gltf::{Document, Semantic};
-use data::{Buffers, read_f32s, read_indices};
+use data::{Buffers, SourceKey, read_f32s, read_indices};
+use std::borrow::Cow;
 
 /// Resource budgets for one [`load_gltf_with_limits`] call. Every budget is
 /// checked before the memory it bounds is allocated; exceeding one is an
@@ -41,7 +43,8 @@ pub struct GltfLimits {
     pub max_image_side: u32,
     /// Sum of the vertex counts of every [`MeshData`] (default 8 M).
     pub max_vertices: u64,
-    /// Sum of the index counts of every [`MeshData`] (default 24 M).
+    /// Sum of the index counts of every [`MeshData`] (default 24 M). A strip
+    /// or fan is charged for the triangle list it expands to.
     pub max_indices: u64,
     /// `nodes` entries (default 65 536).
     pub max_nodes: usize,
@@ -57,9 +60,11 @@ pub struct GltfLimits {
     /// parsed strings and one decoded `data:` URI are held at once, so this
     /// bounds that peak to about 2.75 × the cap. Large payloads belong in a
     /// GLB `BIN` chunk or in separate bundle files. The same cap bounds the
-    /// sum of the name and extras string bytes copied into every
-    /// [`MeshData`]: one mesh placed by many nodes is charged once per
-    /// placed primitive.
+    /// sum of the [`MeshData`] entries themselves (about 0.5 kB each, so the
+    /// default allows about 33 000) and the name and extras string bytes
+    /// copied into each (one mesh placed by many nodes is charged once per
+    /// placed primitive) and, separately, the sum of the mesh extras string
+    /// bytes copied for every node that places a mesh.
     pub max_json_bytes: u64,
 }
 
@@ -132,9 +137,11 @@ pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     /// Object-space normals (computed from the triangles when absent).
     pub normals: Vec<[f32; 3]>,
+    /// The UV set the material's textures name with `texCoord`, else
     /// `TEXCOORD_0` (empty when absent).
     pub uvs: Vec<[f32; 2]>,
-    /// Triangle list indices (generated when the primitive is not indexed).
+    /// Triangle list indices (generated when the primitive is not indexed;
+    /// strips and fans are expanded).
     pub indices: Vec<u32>,
     /// Index into [`GltfScene::materials`].
     pub material: Option<usize>,
@@ -318,7 +325,7 @@ fn parse_document(
 /// Reads one extras object into `out`, overriding keys that are present.
 fn apply_extras(
     extras: &json::Extras,
-    owner: &str,
+    owner: impl std::fmt::Display,
     out: &mut NodeExtras,
 ) -> Result<(), AssetError> {
     let Some(raw) = extras else {
@@ -415,6 +422,125 @@ fn apply_extras(
         })?);
     }
     Ok(())
+}
+
+/// What the node walk needs of one mesh, read once however many nodes place
+/// it, so the work does not grow as nodes x mesh size.
+struct MeshParts<'a> {
+    /// The mesh's own extras; a node's keys are applied to a copy.
+    extras: NodeExtras,
+    /// Triangle list, strip and fan primitives.
+    triangles: Vec<::gltf::Primitive<'a>>,
+    /// Whether the mesh also has point or line primitives.
+    other_modes: bool,
+}
+
+impl<'a> MeshParts<'a> {
+    /// `name` is the name of the node being read, for errors.
+    fn read(mesh: &::gltf::Mesh<'a>, name: &str) -> Result<Self, AssetError> {
+        let mut parts = MeshParts {
+            extras: NodeExtras::default(),
+            triangles: Vec::new(),
+            other_modes: false,
+        };
+        apply_extras(
+            mesh.extras(),
+            format_args!("mesh {name:?}"),
+            &mut parts.extras,
+        )?;
+        for prim in mesh.primitives() {
+            #[cfg(test)]
+            tests::PRIMITIVES_SCANNED.with(|n| n.set(n.get() + 1));
+            match prim.mode() {
+                Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan => {
+                    parts.triangles.push(prim);
+                }
+                Mode::Points | Mode::Lines | Mode::LineLoop | Mode::LineStrip => {
+                    parts.other_modes = true;
+                }
+            }
+        }
+        Ok(parts)
+    }
+}
+
+/// Indices of the triangle list that `count` indices drawn as `mode` expand
+/// to, before degenerate triangles are dropped. Fewer than three indices of a
+/// strip or fan make no triangle.
+fn triangle_list_len(mode: Mode, count: u64) -> u64 {
+    match mode {
+        Mode::TriangleStrip | Mode::TriangleFan => count.saturating_sub(2).saturating_mul(3),
+        _ => count,
+    }
+}
+
+/// Rewrites the indices of a strip or fan as a triangle list, with the vertex
+/// order of glTF 2.0 section 3.7.2.1 (every second strip triangle is
+/// flipped, so all face the same way). Triangles that repeat an index, which
+/// strips use to join separate runs, are dropped. A list is returned as is.
+fn to_triangle_list(mode: Mode, indices: Vec<u32>) -> Vec<u32> {
+    if !matches!(mode, Mode::TriangleStrip | Mode::TriangleFan) {
+        return indices;
+    }
+    let len = triangle_list_len(mode, indices.len() as u64);
+    let mut list = Vec::with_capacity(len as usize);
+    for (i, w) in indices.windows(3).enumerate() {
+        let tri = match mode {
+            Mode::TriangleFan => [w[1], w[2], indices[0]],
+            _ if i % 2 == 0 => [w[0], w[1], w[2]],
+            _ => [w[0], w[2], w[1]],
+        };
+        if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
+            list.extend(tri);
+        }
+    }
+    list
+}
+
+/// The UV set (`TEXCOORD_<n>`) that every loaded texture of `material` names,
+/// or `None` for a material without textures. [`MeshData`] holds one UV set,
+/// so textures that name different sets are an error.
+fn material_uv_set(material: &::gltf::Material<'_>) -> Result<Option<u32>, AssetError> {
+    let pbr = material.pbr_metallic_roughness();
+    let mut sets = [
+        pbr.base_color_texture().map(|t| t.tex_coord()),
+        pbr.metallic_roughness_texture().map(|t| t.tex_coord()),
+        material.normal_texture().map(|t| t.tex_coord()),
+        material.emissive_texture().map(|t| t.tex_coord()),
+    ]
+    .into_iter()
+    .flatten();
+    let first = sets.next();
+    if let (Some(a), Some(b)) = (first, sets.find(|&s| Some(s) != first)) {
+        return Err(gerr(format!(
+            "{}: its textures use both TEXCOORD_{a} and TEXCOORD_{b}; \
+             all textures of a material must use the same UV set",
+            material_label(material)
+        )));
+    }
+    Ok(first)
+}
+
+/// `material <index> "<name>"`, for errors.
+fn material_label(material: &::gltf::Material<'_>) -> String {
+    format!(
+        "material {} {:?}",
+        material.index().unwrap_or(0),
+        material.name().unwrap_or_default()
+    )
+}
+
+/// Bytes of the strings a clone of `extras` copies.
+fn extras_bytes(extras: &NodeExtras) -> u64 {
+    [
+        &extras.switch,
+        &extras.hit_switch,
+        &extras.mount_owner,
+        &extras.lamp,
+    ]
+    .into_iter()
+    .flatten()
+    .fold(0, |acc, s| acc.saturating_add(s.len() as u64))
 }
 
 /// Smooth normals accumulated from triangle faces.
@@ -673,7 +799,8 @@ fn load_bytes(
     limits: &GltfLimits,
 ) -> Result<GltfScene, AssetError> {
     let (document, bin) = parse_document(bytes, limits)?;
-    let base = path.rsplit_once(['/', '\\']).map_or("", |(dir, _)| dir);
+    let path = crate::zip::normalize_path(path)?;
+    let base = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let buffers = Buffers::load(&document, bin, vfs, base, limits.max_buffer_bytes)?;
 
     // Images: only those a material's texture uses are decoded; images with
@@ -697,7 +824,9 @@ fn load_bytes(
         }
     }
     let mut remap: Vec<usize> = (0..document.images().len()).collect();
-    let mut first_by_source = std::collections::HashMap::new();
+    // Views and URIs are looked up apart: no file name can alias a view.
+    let mut first_by_view = std::collections::HashMap::new();
+    let mut first_by_uri = std::collections::HashMap::new();
     let mut images = Vec::with_capacity(document.images().len());
     let mut spent: u64 = 0;
     for image in document.images() {
@@ -706,32 +835,33 @@ fn load_bytes(
             images.push(ImageData::default());
             continue;
         }
-        let source = match image.source() {
+        let what = format!("image {i}");
+        let (first, encoded) = match image.source() {
             ::gltf::image::Source::View { view, .. } => {
-                std::borrow::Cow::Owned(format!("view:{}", view.index()))
+                let first = *first_by_view.entry(view.index()).or_insert(i);
+                if first == i {
+                    (i, Cow::Borrowed(buffers.view(&view)?))
+                } else {
+                    (first, Cow::default())
+                }
             }
-            ::gltf::image::Source::Uri { uri, .. } => data::source_key(uri, base)?,
+            ::gltf::image::Source::Uri { uri, .. } => {
+                let source = data::source_key(uri, base)?;
+                let first = *first_by_uri.entry(source.clone()).or_insert(i);
+                let encoded = match &source {
+                    _ if first != i => Vec::new(),
+                    SourceKey::Data(uri) => data::decode_data_uri(uri)?,
+                    SourceKey::File(path) => read_image_file(vfs, path, &what, limits)?,
+                };
+                (first, Cow::Owned(encoded))
+            }
         };
-        if let Some(&first) = first_by_source.get(&source) {
+        if first != i {
             remap[i] = first;
             images.push(ImageData::default());
             continue;
         }
-        first_by_source.insert(source.clone(), i);
-        let what = format!("image {i}");
-        let decoded = match image.source() {
-            ::gltf::image::Source::View { view, .. } => {
-                decode_image(buffers.view(&view)?, &what, limits, &mut spent)?
-            }
-            ::gltf::image::Source::Uri { .. } => {
-                let encoded = if source.starts_with("data:") {
-                    data::load_source(&source, vfs)?
-                } else {
-                    read_image_file(vfs, &source, &what, limits)?
-                };
-                decode_image(&encoded, &what, limits, &mut spent)?
-            }
-        };
+        let decoded = decode_image(&encoded, &what, limits, &mut spent)?;
         images.push(decoded);
     }
 
@@ -782,6 +912,8 @@ fn load_bytes(
     };
     let mut meshes = Vec::new();
     let (mut vertices, mut index_total, mut meta_bytes) = (0u64, 0u64, 0u64);
+    let mut node_tag_bytes = 0u64;
+    let mut mesh_parts: Vec<Option<MeshParts<'_>>> = document.meshes().map(|_| None).collect();
     let mut visited = vec![false; document.nodes().len()];
     let mut stack: Vec<(::gltf::Node<'_>, [[f32; 4]; 4], usize)> =
         roots.into_iter().rev().map(|n| (n, IDENTITY, 0)).collect();
@@ -804,42 +936,46 @@ fn load_bytes(
             format!("node {}: world transform", node.index())
         })?;
         if let Some(mesh) = node.mesh() {
-            let name = node
-                .name()
-                .or(mesh.name())
-                .map_or_else(|| format!("node{}", node.index()), str::to_owned);
-            let mut extras = NodeExtras::default();
-            apply_extras(mesh.extras(), &format!("mesh {name:?}"), &mut extras)?;
-            apply_extras(node.extras(), &format!("node {name:?}"), &mut extras)?;
+            // Borrowed: many nodes may take the name of one mesh.
+            let name = node.name().or(mesh.name()).map_or_else(
+                || Cow::Owned(format!("node{}", node.index())),
+                Cow::Borrowed,
+            );
+            let parts = match &mut mesh_parts[mesh.index()] {
+                Some(parts) => parts,
+                slot @ None => slot.insert(MeshParts::read(&mesh, &name)?),
+            };
+            // The mesh's tags are copied for every node, triangles or not.
+            node_tag_bytes = node_tag_bytes.saturating_add(extras_bytes(&parts.extras));
+            budget(
+                "mesh extras bytes copied to nodes",
+                node_tag_bytes,
+                limits.max_json_bytes,
+            )?;
+            let mut extras = parts.extras.clone();
+            apply_extras(node.extras(), format_args!("node {name:?}"), &mut extras)?;
             if !extras.collider && (extras.hit_switch.is_some() || extras.restitution.is_some()) {
                 return Err(gerr(format!(
                     "node {name:?}: hit_switch and restitution require collider=true"
                 )));
             }
-            for prim in mesh.primitives() {
-                if prim.mode() != ::gltf::mesh::Mode::Triangles {
-                    if extras.mount.is_some() {
-                        return Err(gerr(format!(
-                            "node {name:?}: mounts require triangle primitives"
-                        )));
-                    }
-                    continue;
-                }
+            if parts.other_modes && extras.mount.is_some() {
+                return Err(gerr(format!(
+                    "node {name:?}: mounts require triangle primitives"
+                )));
+            }
+            for prim in &parts.triangles {
                 // Name and extras are copied into every placed primitive:
                 // charge them before cloning, so one long string on a mesh
                 // that many nodes place cannot multiply past the JSON size.
-                let copied = [
-                    extras.switch.as_deref(),
-                    extras.hit_switch.as_deref(),
-                    extras.mount_owner.as_deref(),
-                    extras.lamp.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                .fold(name.len(), |acc, s| acc.saturating_add(s.len()));
-                meta_bytes = meta_bytes.saturating_add(copied as u64);
+                // The entry itself is charged too: a primitive without
+                // vertices or a name still costs one.
+                let copied = (size_of::<MeshData>() as u64)
+                    .saturating_add(extras_bytes(&extras))
+                    .saturating_add(name.len() as u64);
+                meta_bytes = meta_bytes.saturating_add(copied);
                 budget(
-                    "mesh name and extras bytes",
+                    "mesh entry, mesh name and extras bytes",
                     meta_bytes,
                     limits.max_json_bytes,
                 )?;
@@ -852,13 +988,37 @@ fn load_bytes(
                 vertices = vertices.saturating_add(count as u64);
                 budget("vertex count", vertices, limits.max_vertices)?;
                 let index_count = prim.indices().map_or(count, |a| a.count());
-                index_total = index_total.saturating_add(index_count as u64);
+                let mode = prim.mode();
+                if mode != Mode::Triangles && matches!(index_count, 1 | 2) {
+                    return Err(gerr(format!(
+                        "{what}: a triangle strip or fan needs at least 3 indices, \
+                         got {index_count}"
+                    )));
+                }
+                let list_len = triangle_list_len(mode, index_count as u64);
+                index_total = index_total.saturating_add(list_len);
                 budget("index count", index_total, limits.max_indices)?;
-                for (semantic, label) in [
-                    (Semantic::Normals, "NORMAL"),
-                    (Semantic::TexCoords(0), "TEXCOORD_0"),
+                let named_set = material_uv_set(&prim.material())?;
+                let uv_set = named_set.unwrap_or(0);
+                let uv_accessor = prim.get(&Semantic::TexCoords(uv_set));
+                // A primitive without any UVs loads with none; one that has
+                // only other sets would be mapped wrongly.
+                let has_uvs = || {
+                    prim.attributes()
+                        .any(|(semantic, _)| matches!(semantic, Semantic::TexCoords(_)))
+                };
+                if named_set.is_some() && uv_accessor.is_none() && has_uvs() {
+                    return Err(gerr(format!(
+                        "{what}: {} has a texture on TEXCOORD_{uv_set}, \
+                         which the primitive lacks",
+                        material_label(&prim.material())
+                    )));
+                }
+                for (accessor, label) in [
+                    (prim.get(&Semantic::Normals), "NORMAL".to_owned()),
+                    (uv_accessor.clone(), format!("TEXCOORD_{uv_set}")),
                 ] {
-                    if let Some(acc) = prim.get(&semantic)
+                    if let Some(acc) = accessor
                         && acc.count() != count
                     {
                         return Err(gerr(format!(
@@ -871,7 +1031,7 @@ fn load_bytes(
                     Some(acc) => read_indices(&buffers, &acc, &what)?,
                     None => (0..count as u32).collect(),
                 };
-                if indices.len() % 3 != 0 {
+                if mode == Mode::Triangles && indices.len() % 3 != 0 {
                     return Err(gerr(format!("{what}: index count is not a multiple of 3")));
                 }
                 if let Some(&bad) = indices.iter().find(|&&i| i as usize >= count) {
@@ -879,11 +1039,12 @@ fn load_bytes(
                         "{what}: index {bad} out of range ({count} vertices)"
                     )));
                 }
+                let indices = to_triangle_list(mode, indices);
                 let normals = match prim.get(&Semantic::Normals) {
                     Some(acc) => read_f32s::<3>(&buffers, &acc, &what)?,
                     None => compute_normals(&positions, &indices),
                 };
-                let uvs = match prim.get(&Semantic::TexCoords(0)) {
+                let uvs = match uv_accessor {
                     Some(acc) => read_f32s::<2>(&buffers, &acc, &what)?,
                     None => Vec::new(),
                 };
@@ -893,7 +1054,7 @@ fn load_bytes(
                     )));
                 }
                 meshes.push(MeshData {
-                    name: name.clone(),
+                    name: name.to_string(),
                     positions,
                     normals,
                     uvs,
@@ -972,6 +1133,37 @@ pub fn validate_gltf_bindings_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Mesh primitives the node walk has looked at on this thread.
+        pub(super) static PRIMITIVES_SCANNED: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+    }
+
+    /// Security (work amplification): primitives that are not triangles are
+    /// looked at once per mesh, not once per node that places the mesh.
+    #[test]
+    fn non_triangle_primitives_are_scanned_once_per_mesh() {
+        let point = serde_json::json!({"attributes": {"POSITION": 0}, "mode": 0});
+        let doc = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "nodes": vec![serde_json::json!({"mesh": 0}); 40],
+            "meshes": [{"primitives": vec![point; 50]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]}],
+            "bufferViews": [{"buffer": 0, "byteLength": 12}],
+            "buffers": [{"byteLength": 12, "uri": "data:;base64,AAAAAAAAAAAAAAAA"}],
+        });
+        // An empty archive: the end-of-central-directory record alone.
+        let mut zip = b"PK\x05\x06".to_vec();
+        zip.resize(22, 0);
+        let vfs = Vfs::from_zip_bytes(zip, crate::ZipLimits::default()).unwrap();
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        PRIMITIVES_SCANNED.with(|n| n.set(0));
+        let scene = load_bytes(&vfs, "t.gltf", bytes, &GltfLimits::default()).unwrap();
+        assert!(scene.meshes.is_empty());
+        assert_eq!(PRIMITIVES_SCANNED.with(std::cell::Cell::get), 50);
+    }
 
     #[test]
     fn matrix_product() {

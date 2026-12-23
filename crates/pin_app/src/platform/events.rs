@@ -86,7 +86,8 @@
 //! the pause; the router's held state still tracks every button), and when
 //! the hold ends it sends, stamped at that moment, only the differences
 //! between what the simulation was last given and the current input state
-//! ([`reconcile`]).
+//! ([`reconcile`]). When the menu closes, held analog axes are sent the same
+//! way, whether or not the menu paused the game.
 //!
 //! [`SimTraceWriter::set_publish_stamps`]: crate::orchestrator::trace::SimTraceWriter::set_publish_stamps
 
@@ -285,7 +286,8 @@ struct InputPath {
     // from an axis value (an analog device can report the same number).
     presses: Option<SpscProducer<Option<pin_input::NudgeDirection>>>,
     /// What the simulation was given: every event enqueued or retained for
-    /// a retry (KP-223).
+    /// a retry (KP-223), except digital nudge presses: a pulse returns to
+    /// 0 by itself on the sim clock, so it is never a state to restore.
     given: SimInputs,
     /// The input state as the events say: `given` plus what arrived while
     /// gated.
@@ -376,7 +378,9 @@ impl InputPath {
     /// or dropped).
     ///
     /// While gated (the game is held, KP-223) nothing is pushed: `ev` only
-    /// updates the current input state, and `false` is returned.
+    /// updates the current input state, and `false` is returned. A digital
+    /// nudge (`press` set) is a short pulse, not a state: made while gated
+    /// it is lost.
     fn push(
         &mut self,
         stats: &mut ForwardStats,
@@ -384,15 +388,19 @@ impl InputPath {
         press: Option<pin_input::NudgeDirection>,
     ) -> bool {
         if self.gated {
-            self.current.apply(&ev);
+            if press.is_none() {
+                self.current.apply(&ev);
+            }
             self.suppressed += 1;
             return false;
         }
         let clear = self.retry(stats);
         if clear && self.send(ev, press) {
             stats.input_forwarded += 1;
-            self.given.apply(&ev);
-            self.current.apply(&ev);
+            if press.is_none() {
+                self.given.apply(&ev);
+                self.current.apply(&ev);
+            }
             return true;
         }
         match release_key(&ev) {
@@ -435,6 +443,12 @@ pub struct EventForwarder {
     focus: FocusTracker,
     /// Whether focus loss may pause at all (`false` in bounded runs).
     focus_pause: bool,
+    /// The input ring leads to a new simulation that was not yet sent what
+    /// the player holds ([`EventForwarder::replace_channels`]).
+    new_sim: bool,
+    /// The menu was open since the simulation last got the held axes: it
+    /// was given neutral axes at the opening and no move made meanwhile.
+    axes_stale: bool,
 }
 
 /// Focus of the app's windows, from their window events (KP-223).
@@ -487,6 +501,8 @@ impl EventForwarder {
             fps_counter: None,
             focus: FocusTracker::default(),
             focus_pause: true,
+            new_sim: false,
+            axes_stale: false,
         }
     }
 
@@ -538,7 +554,8 @@ impl EventForwarder {
     }
 
     /// What the simulation was last given (every event enqueued, or
-    /// retained for a retry, since the last channel change).
+    /// retained for a retry, since the last channel change), except
+    /// digital nudge pulses, which end by themselves.
     pub fn sim_given(&self) -> SimInputs {
         self.input.given
     }
@@ -553,31 +570,55 @@ impl EventForwarder {
     /// sends the differences between what the simulation was last given
     /// and the current input state, stamped `now_ns`: with the menu
     /// closed the target buttons are the router's held buttons (the
-    /// current state without a router) and every event goes through the
+    /// current state without a router) less those whose press the menu
+    /// consumed (they need a new press), and every event goes through the
     /// menu (which remembers what the sim holds); with it open nothing is
     /// held for the sim. Axes resume at their latest value.
+    ///
+    /// Opening the menu gave the simulation neutral axes and the open menu
+    /// consumed every move, so once the menu is closed and the game not
+    /// held the axes the router holds are sent, also when the menu did not
+    /// hold the game. Buttons are then left alone: they need a new press.
+    /// Without a router the axes stay neutral until they move.
+    ///
+    /// A new simulation ([`replace_channels`](Self::replace_channels)) gets
+    /// the same differences, with the axes the router holds, as soon as the
+    /// game is not held and the menu is closed.
     fn sync_pause(&mut self, now_ns: u64) {
-        let Some(pause) = self.pause.as_ref() else {
-            return;
-        };
-        let held = pause.is_held();
-        if held == self.input.gated {
-            return;
-        }
-        if held {
+        let menu_open = self.menu.as_ref().is_some_and(MenuController::is_open);
+        self.axes_stale |= menu_open;
+        if self.pause.as_ref().is_some_and(|p| p.is_held()) {
             self.input.gated = true;
             return;
         }
-        self.input.gated = false;
-        let menu_open = self.menu.as_ref().is_some_and(MenuController::is_open);
+        let was_gated = std::mem::replace(&mut self.input.gated, false);
+        let new_sim = self.new_sim && !menu_open;
+        let axes_stale = self.axes_stale && !menu_open;
+        if !was_gated && !new_sim && !axes_stale {
+            return;
+        }
         let mut target = self.input.current;
+        if new_sim || axes_stale {
+            self.new_sim = false;
+            self.axes_stale = false;
+            if let Some(r) = self.router.as_ref() {
+                target.axes = r.held_axes();
+                // Also where the simulation already has the value and no
+                // event below records it.
+                self.input.current.axes = target.axes;
+            }
+        }
         target.buttons = if menu_open {
             0
+        } else if !was_gated && !new_sim {
+            self.input.given.buttons
         } else {
             self.router
                 .as_ref()
                 .map_or(target.buttons, |r| r.held().pressed_mask())
         };
+        let menu_buttons = self.menu.as_ref().map_or(0, |m| m.menu().menu_buttons());
+        target.buttons &= !menu_buttons;
         let given = self.input.given;
         let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
         reconcile(&given, &target, now_ns, &mut |ev| match menu.as_mut() {
@@ -588,6 +629,13 @@ impl EventForwarder {
                 Self::push_input(input, stats, ev);
             }
         });
+        if let Some(m) = menu.as_mut() {
+            let state = m.menu_state_mut();
+            state.set_menu_buttons(menu_buttons);
+            if !state.is_open() {
+                state.note_sim_holds(&input.given);
+            }
+        }
     }
 
     /// The host key or button of `event` and whether it is a non-repeat
@@ -701,7 +749,10 @@ impl EventForwarder {
     /// its held inputs and gamepads), the registered windows and the
     /// counters are kept; the old producers are dropped, and so are any
     /// releases retained for the old ring (the simulation that saw their
-    /// presses is gone). With receipt stamping enabled a fresh pair of
+    /// presses is gone). The new simulation was given nothing, so the next
+    /// [`poll`](Self::poll) or [`forward`](Self::forward) with the menu
+    /// closed and the game not held sends it the buttons and axes the
+    /// router holds. With receipt stamping enabled a fresh pair of
     /// stamp rings is created for the new input ring (the old ones, and
     /// untaken old consumers, are dropped); take their consumers with
     /// [`take_receipt_stamps`](Self::take_receipt_stamps) and
@@ -715,6 +766,7 @@ impl EventForwarder {
         // The new simulation was given nothing; a hold still in force keeps
         // the gate closed until the resume reconciles against that.
         self.input.gated = self.pause.as_ref().is_some_and(|p| p.is_held());
+        self.new_sim = true;
         self.window = window;
         if let Some(clock) = self.stamp_clock {
             self.install_stamp_ring(clock);
@@ -954,6 +1006,14 @@ impl EventForwarder {
             p.advance_countdown(now_ns);
         }
         self.sync_pause(now_ns);
+        self.update_readings();
+    }
+
+    /// Shows the router's plunger and nudge in the menu's input panel.
+    fn update_readings(&mut self) {
+        if let (Some(m), Some(r)) = (self.menu.as_mut(), self.router.as_ref()) {
+            m.set_live_readings(r);
+        }
     }
 
     /// Sets the SDL window ids of the plan's windows, in plan order; window
@@ -988,6 +1048,7 @@ impl EventForwarder {
         let t = self.forward_inner(event);
         // A menu toggle may have set or cleared the menu's pause reason.
         self.sync_pause(event.get_timestamp());
+        self.update_readings();
         t
     }
 
@@ -999,6 +1060,11 @@ impl EventForwarder {
         let t = translate(event);
         if let Some(router) = self.router.as_mut() {
             let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
+            // The settings' plunger calibration, whichever router is in use
+            // and whenever it was edited.
+            if let Some(m) = menu.as_ref() {
+                router.set_plunger_config(m.config().calibration.plunger.to_config());
+            }
             let mut last = None;
             let clocked = input.presses.is_some();
             let mut route = |ev| match menu.as_mut() {

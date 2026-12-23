@@ -654,6 +654,7 @@ impl SkyDeck {
     /// Lua `end_ball`.
     fn end_ball(&mut self) {
         self.end_overdrive();
+        let was_ready = self.od_ready;
         self.set_ready(false);
         self.save_until = -1;
         self.skill_until = -1;
@@ -700,7 +701,8 @@ impl SkyDeck {
         self.games += 1;
         let digit = (self.ticks + 7 * self.games) % 10;
         pin::persist_set(id(self.ids.k_match_digit), digit);
-        if self.score > 0 && (self.score / 100) % 10 == digit {
+        let matched = self.score > 0 && (self.score / 100) % 10 == digit;
+        if matched {
             self.replays += 1;
             pin::persist_set(id(self.ids.k_replays), self.replays);
             pin::play_sound(id(self.ids.fx_callout_replay), 1.0);
@@ -709,7 +711,13 @@ impl SkyDeck {
         if self.record {
             self.high = self.score;
         }
-        self.close_bridge();
+        if was_ready && matched && self.bridge_until >= 0 {
+            // This tick already writes eight persistent values, all the
+            // command queue holds: on_tick closes the bridge in the next tick.
+            self.bridge_until = self.ticks + 1;
+        } else {
+            self.close_bridge();
+        }
         pin::set_gi_tint(1.0, 1.0, 1.0, 1.0);
         pin::persist_set(id(self.ids.k_games), self.games);
         pin::persist_set(id(self.ids.k_high), self.high);

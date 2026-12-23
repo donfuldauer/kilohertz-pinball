@@ -100,8 +100,8 @@
 //! * **VUK.** A ball on the capture `layer` whose centre is within `radius`
 //!   (horizontally) of the scoop, not below its floor and at most 3 mm above
 //!   the rest height (`position.z + r`) is captured when no other ball
-//!   overlaps that hold point. The switch closes on capture and opens on
-//!   the first powered tick. A [through-floor lift](pin_core::schema::physics::through_playfield_lift)
+//!   on that layer overlaps that hold point. The switch closes on capture and
+//!   opens on the first powered tick. A [through-floor lift](pin_core::schema::physics::through_playfield_lift)
 //!   guides the ball to rest and back up under gravity before releasing it at
 //!   the lip. Other scoops hold at rest and eject immediately.
 //!   While the coil is on, the held ball is moved to `position +
@@ -136,7 +136,8 @@
 //!   is held at `auto_pull` (auto-plunger); releasing the coil fires it.
 //! * **Nudge.** [`MechSet::nudge`]`(Δv)` is a cabinet velocity change; at
 //!   the next `pre_step` every ball's velocity changes by `−Δv` (the table
-//!   frame accelerates under it) and the tilt bob is nudged by `Δv`.
+//!   frame accelerates under it; a captive ball's by the part along its
+//!   path) and the tilt bob is nudged by `Δv`.
 //!
 //! Nothing called per tick allocates, locks or does I/O; iteration order is
 //! fixed (mechs by index, balls by handle, switches by number).
@@ -692,11 +693,12 @@ impl MechSet {
     }
 
     /// Cabinet velocity change (m/s, solver frame), applied at the next
-    /// [`pre_step`](Self::pre_step). Several nudges between ticks add.
-    /// Non-finite input is ignored.
+    /// [`pre_step`](Self::pre_step). Several nudges between ticks add,
+    /// each component of the sum limited to 1000 km/s so that it stays
+    /// finite. Non-finite input is ignored.
     pub fn nudge(&mut self, impulse_m_s: Vec3) {
         if impulse_m_s.is_finite() {
-            self.pending_nudge += impulse_m_s;
+            self.pending_nudge = tilt::add_nudge(self.pending_nudge, impulse_m_s);
         }
     }
 
@@ -733,7 +735,20 @@ impl MechSet {
     #[must_use]
     pub fn spinner_state(&self, index: usize) -> Option<(f32, f32)> {
         match self.mechs.get(index).map(|m| &m.part) {
-            Some(Part::Spinner(s)) => Some((s.angle, s.omega)),
+            Some(Part::Spinner(s)) => Some((s.total_angle(), s.omega)),
+            _ => None,
+        }
+    }
+
+    /// Angle (rad) to draw spinner `index` at: the
+    /// [`spinner_state`](Self::spinner_state) angle less an even number of
+    /// whole turns, within `[−3π, 3π]`. The unwrapped angle loses its
+    /// resolution as the turns add up; this one does not. `None` for other
+    /// kinds or a bad index.
+    #[must_use]
+    pub fn spinner_pose_angle(&self, index: usize) -> Option<f32> {
+        match self.mechs.get(index).map(|m| &m.part) {
+            Some(Part::Spinner(s)) => Some(s.pose_angle()),
             _ => None,
         }
     }
@@ -878,6 +893,14 @@ impl MechSet {
             for i in 0..MAX_BALLS {
                 if let Some(b) = solver.ball_mut(BallHandle(i as u8)) {
                     b.velocity -= nudge;
+                }
+            }
+            // Captive balls feel the part along their path.
+            for c in 0..solver.newton_chain_count() {
+                let chain = solver.newton_chain_mut(c);
+                for i in 0..chain.len() {
+                    let dv = -nudge.dot(chain.tangent(i));
+                    chain.add_speed(i, dv);
                 }
             }
         }
@@ -1141,9 +1164,11 @@ impl MechSet {
             let horizontal = libm::sqrtf(d.x * d.x + d.y * d.y);
             let hold = v.position + Vec3::Z * r;
             // The hold point must be free: no other ball overlaps it (the
-            // capture moves the ball there).
+            // capture moves the ball there). Balls on other layers cannot
+            // collide with it.
             let free = solver.balls().all(|(o, ob)| {
                 o == h
+                    || ob.layer != b.layer
                     || solver
                         .profiles()
                         .get(ob.profile.index())

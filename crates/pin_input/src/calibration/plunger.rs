@@ -282,6 +282,12 @@ impl PlungerFilter {
         &self.cfg
     }
 
+    /// Changes the configuration from the next [`update`](Self::update) on;
+    /// the learned rest position is kept.
+    pub fn set_config(&mut self, cfg: PlungerConfig) {
+        self.cfg = cfg;
+    }
+
     /// The rest position (raw units); see the module docs for how it moves.
     pub fn rest(&self) -> f32 {
         self.rest
