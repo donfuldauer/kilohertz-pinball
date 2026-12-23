@@ -342,6 +342,13 @@ inside. The player does not need the build scripts.
   { "collider": true, "collision_layer": 2, "material": "rubber" }
   ```
 
+- **Meshes are triangle lists, strips or fans.** Strips and fans are expanded
+  to triangle lists on load, and the 24 M index budget counts the expanded
+  list. Point and line primitives are neither drawn nor solid.
+- **One UV set per material.** All textures of a glTF material must use the
+  same `texCoord`, and a primitive with UVs must have that set. Otherwise
+  the load error names the material. A primitive without any UV set loads
+  without texture coordinates.
 - **Generated tables already agree.** `pin_tablegen` writes each collider's
   extras `material` equal to its glTF material name (`Material::name()`), so
   the extra and the name rule give the same material and generated tables load
@@ -453,6 +460,11 @@ and slider force are gameplay parameters. Compare ball travel over the
 same time interval using the calibration notes in
 [bumper observations](bumper-observations.tsv) and
 [sling observations](sling-observations.tsv).
+
+## Flipper count
+
+A table may have at most **16 flippers**. More `[[flippers]]` entries are a
+load error at `flippers`.
 
 ## Linking an upper flipper
 

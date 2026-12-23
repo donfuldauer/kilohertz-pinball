@@ -17,6 +17,7 @@ mod data;
 use crate::validate::{IdKind, TableIds, ValidationError};
 use crate::{AssetError, Vfs};
 use ::gltf::json;
+use ::gltf::mesh::Mode;
 use ::gltf::{Document, Semantic};
 use data::{Buffers, SourceKey, read_f32s, read_indices};
 use std::borrow::Cow;
@@ -42,7 +43,8 @@ pub struct GltfLimits {
     pub max_image_side: u32,
     /// Sum of the vertex counts of every [`MeshData`] (default 8 M).
     pub max_vertices: u64,
-    /// Sum of the index counts of every [`MeshData`] (default 24 M).
+    /// Sum of the index counts of every [`MeshData`] (default 24 M). A strip
+    /// or fan is charged for the triangle list it expands to.
     pub max_indices: u64,
     /// `nodes` entries (default 65 536).
     pub max_nodes: usize,
@@ -135,9 +137,11 @@ pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     /// Object-space normals (computed from the triangles when absent).
     pub normals: Vec<[f32; 3]>,
+    /// The UV set the material's textures name with `texCoord`, else
     /// `TEXCOORD_0` (empty when absent).
     pub uvs: Vec<[f32; 2]>,
-    /// Triangle list indices (generated when the primitive is not indexed).
+    /// Triangle list indices (generated when the primitive is not indexed;
+    /// strips and fans are expanded).
     pub indices: Vec<u32>,
     /// Index into [`GltfScene::materials`].
     pub material: Option<usize>,
@@ -425,8 +429,9 @@ fn apply_extras(
 struct MeshParts<'a> {
     /// The mesh's own extras; a node's keys are applied to a copy.
     extras: NodeExtras,
+    /// Triangle list, strip and fan primitives.
     triangles: Vec<::gltf::Primitive<'a>>,
-    /// Whether the mesh also has primitives of another mode.
+    /// Whether the mesh also has point or line primitives.
     other_modes: bool,
 }
 
@@ -446,14 +451,83 @@ impl<'a> MeshParts<'a> {
         for prim in mesh.primitives() {
             #[cfg(test)]
             tests::PRIMITIVES_SCANNED.with(|n| n.set(n.get() + 1));
-            if prim.mode() == ::gltf::mesh::Mode::Triangles {
-                parts.triangles.push(prim);
-            } else {
-                parts.other_modes = true;
+            match prim.mode() {
+                Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan => {
+                    parts.triangles.push(prim);
+                }
+                Mode::Points | Mode::Lines | Mode::LineLoop | Mode::LineStrip => {
+                    parts.other_modes = true;
+                }
             }
         }
         Ok(parts)
     }
+}
+
+/// Indices of the triangle list that `count` indices drawn as `mode` expand
+/// to, before degenerate triangles are dropped. Fewer than three indices of a
+/// strip or fan make no triangle.
+fn triangle_list_len(mode: Mode, count: u64) -> u64 {
+    match mode {
+        Mode::TriangleStrip | Mode::TriangleFan => count.saturating_sub(2).saturating_mul(3),
+        _ => count,
+    }
+}
+
+/// Rewrites the indices of a strip or fan as a triangle list, with the vertex
+/// order of glTF 2.0 section 3.7.2.1 (every second strip triangle is
+/// flipped, so all face the same way). Triangles that repeat an index, which
+/// strips use to join separate runs, are dropped. A list is returned as is.
+fn to_triangle_list(mode: Mode, indices: Vec<u32>) -> Vec<u32> {
+    if !matches!(mode, Mode::TriangleStrip | Mode::TriangleFan) {
+        return indices;
+    }
+    let len = triangle_list_len(mode, indices.len() as u64);
+    let mut list = Vec::with_capacity(len as usize);
+    for (i, w) in indices.windows(3).enumerate() {
+        let tri = match mode {
+            Mode::TriangleFan => [w[1], w[2], indices[0]],
+            _ if i % 2 == 0 => [w[0], w[1], w[2]],
+            _ => [w[0], w[2], w[1]],
+        };
+        if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
+            list.extend(tri);
+        }
+    }
+    list
+}
+
+/// The UV set (`TEXCOORD_<n>`) that every loaded texture of `material` names,
+/// or `None` for a material without textures. [`MeshData`] holds one UV set,
+/// so textures that name different sets are an error.
+fn material_uv_set(material: &::gltf::Material<'_>) -> Result<Option<u32>, AssetError> {
+    let pbr = material.pbr_metallic_roughness();
+    let mut sets = [
+        pbr.base_color_texture().map(|t| t.tex_coord()),
+        pbr.metallic_roughness_texture().map(|t| t.tex_coord()),
+        material.normal_texture().map(|t| t.tex_coord()),
+        material.emissive_texture().map(|t| t.tex_coord()),
+    ]
+    .into_iter()
+    .flatten();
+    let first = sets.next();
+    if let (Some(a), Some(b)) = (first, sets.find(|&s| Some(s) != first)) {
+        return Err(gerr(format!(
+            "{}: its textures use both TEXCOORD_{a} and TEXCOORD_{b}; \
+             all textures of a material must use the same UV set",
+            material_label(material)
+        )));
+    }
+    Ok(first)
+}
+
+/// `material <index> "<name>"`, for errors.
+fn material_label(material: &::gltf::Material<'_>) -> String {
+    format!(
+        "material {} {:?}",
+        material.index().unwrap_or(0),
+        material.name().unwrap_or_default()
+    )
 }
 
 /// Bytes of the strings a clone of `extras` copies.
@@ -914,13 +988,37 @@ fn load_bytes(
                 vertices = vertices.saturating_add(count as u64);
                 budget("vertex count", vertices, limits.max_vertices)?;
                 let index_count = prim.indices().map_or(count, |a| a.count());
-                index_total = index_total.saturating_add(index_count as u64);
+                let mode = prim.mode();
+                if mode != Mode::Triangles && matches!(index_count, 1 | 2) {
+                    return Err(gerr(format!(
+                        "{what}: a triangle strip or fan needs at least 3 indices, \
+                         got {index_count}"
+                    )));
+                }
+                let list_len = triangle_list_len(mode, index_count as u64);
+                index_total = index_total.saturating_add(list_len);
                 budget("index count", index_total, limits.max_indices)?;
-                for (semantic, label) in [
-                    (Semantic::Normals, "NORMAL"),
-                    (Semantic::TexCoords(0), "TEXCOORD_0"),
+                let named_set = material_uv_set(&prim.material())?;
+                let uv_set = named_set.unwrap_or(0);
+                let uv_accessor = prim.get(&Semantic::TexCoords(uv_set));
+                // A primitive without any UVs loads with none; one that has
+                // only other sets would be mapped wrongly.
+                let has_uvs = || {
+                    prim.attributes()
+                        .any(|(semantic, _)| matches!(semantic, Semantic::TexCoords(_)))
+                };
+                if named_set.is_some() && uv_accessor.is_none() && has_uvs() {
+                    return Err(gerr(format!(
+                        "{what}: {} has a texture on TEXCOORD_{uv_set}, \
+                         which the primitive lacks",
+                        material_label(&prim.material())
+                    )));
+                }
+                for (accessor, label) in [
+                    (prim.get(&Semantic::Normals), "NORMAL".to_owned()),
+                    (uv_accessor.clone(), format!("TEXCOORD_{uv_set}")),
                 ] {
-                    if let Some(acc) = prim.get(&semantic)
+                    if let Some(acc) = accessor
                         && acc.count() != count
                     {
                         return Err(gerr(format!(
@@ -933,7 +1031,7 @@ fn load_bytes(
                     Some(acc) => read_indices(&buffers, &acc, &what)?,
                     None => (0..count as u32).collect(),
                 };
-                if indices.len() % 3 != 0 {
+                if mode == Mode::Triangles && indices.len() % 3 != 0 {
                     return Err(gerr(format!("{what}: index count is not a multiple of 3")));
                 }
                 if let Some(&bad) = indices.iter().find(|&&i| i as usize >= count) {
@@ -941,11 +1039,12 @@ fn load_bytes(
                         "{what}: index {bad} out of range ({count} vertices)"
                     )));
                 }
+                let indices = to_triangle_list(mode, indices);
                 let normals = match prim.get(&Semantic::Normals) {
                     Some(acc) => read_f32s::<3>(&buffers, &acc, &what)?,
                     None => compute_normals(&positions, &indices),
                 };
-                let uvs = match prim.get(&Semantic::TexCoords(0)) {
+                let uvs = match uv_accessor {
                     Some(acc) => read_f32s::<2>(&buffers, &acc, &what)?,
                     None => Vec::new(),
                 };

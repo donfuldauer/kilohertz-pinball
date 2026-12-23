@@ -713,6 +713,32 @@ fn flipper_stage_hints() {
     );
 }
 
+/// The simulation has room for 16 flippers and refuses a table with more.
+#[test]
+fn more_flippers_than_the_simulation_supports_are_refused() {
+    let text = table_text();
+    let start = text.find("[[flippers]]").unwrap();
+    let end = start + 1 + text[start + 1..].find("\n[[").unwrap();
+    let flipper = &text[start..end];
+    let with_flippers = |n: usize| {
+        let mut t = text.clone();
+        for i in text.matches("[[flippers]]").count()..n {
+            let id = format!("id = \"extra_{i}\"");
+            t.push('\n');
+            t.push_str(&flipper.replacen("id = \"lower_left\"", &id, 1));
+        }
+        t
+    };
+    let loaded = load(&with_flippers(16), &backglass_text()).unwrap();
+    assert_eq!(loaded.manifest.flippers.len(), 16);
+    expect_one(
+        &errors(&with_flippers(17), &backglass_text()),
+        "table.toml",
+        "flippers",
+        "too many flipper entries: 17 (max 16)",
+    );
+}
+
 #[test]
 fn diverters_and_persist_overflow() {
     let mut t = table_text();
