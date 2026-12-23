@@ -469,6 +469,38 @@ fn watcher_output_feeds_apply_reload() {
     assert_eq!(score(&h.cmd, 0), Some(2));
 }
 
+/// An in-place save truncates the file and then writes it. The empty file in
+/// between is not a script to load: loading it would drop the carried state.
+#[test]
+fn watcher_waits_for_the_write_after_a_truncate() {
+    const RULES: &[u8] = b"n = 0
+function on_tick() n = n + 1 pinball.set_score(1, n) end
+function on_save_state() return n end
+function on_restore_state(v) n = v end
+";
+    let dir = TempDir::new("watch_truncate");
+    let path = dir.path().join("rules.lua");
+    std::fs::write(&path, RULES).unwrap();
+    let mut w = ReloadWatcher::new(&path).unwrap();
+    let mut b = backend(RULES);
+    let mut h = Host::new(1);
+    for _ in 0..5 {
+        h.tick(&mut b);
+    }
+
+    let file = std::fs::File::create(&path).unwrap();
+    assert_eq!(w.force_check(), None, "the truncated file was delivered");
+    drop(file);
+
+    let edited = [RULES, b"-- edited\n"].concat();
+    std::fs::write(&path, &edited).unwrap();
+    let src = w.force_check().expect("the full write is delivered");
+    assert_eq!(src, edited);
+    b.apply_reload(&src).unwrap();
+    h.tick(&mut b);
+    assert_eq!(score(&h.cmd, 0), Some(6), "state carried across the save");
+}
+
 #[test]
 fn poll_without_changes_is_cheap_and_returns_valid_source_or_nothing() {
     let dir = TempDir::new("watch_idle");

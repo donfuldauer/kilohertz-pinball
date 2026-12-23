@@ -61,7 +61,7 @@ use super::prescan::precheck;
 use super::{DEPTH_FAULT, MAX_TABLE_ELEMENTS, MAX_TABLES, WasmConfig, load, memory};
 use crate::NameTables;
 use crate::budget::TickBudget;
-use ::wasmi::errors::LimiterError;
+use ::wasmi::errors::{ErrorKind, InstantiationError, LimiterError};
 use ::wasmi::{
     Caller, CompilationMode, Config, Engine, Error, Global, Linker, Memory, Module, Mutability,
     ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, Val, ValType,
@@ -737,8 +737,10 @@ impl WasmiBackend {
 /// `Runtime` with its fixed text); then the instrumentation's `why`
 /// ([`WHY_FUEL`] → `BudgetExceeded`, [`WHY_DEPTH`] → `Runtime(DEPTH_FAULT)`);
 /// then the wasmi trap (`OutOfFuel`, the backstop → `BudgetExceeded`; any
-/// other → `Runtime` with wasmtime's text for it; a non-trap error →
-/// `Runtime` with its message).
+/// other → `Runtime` with wasmtime's text for it; an active element segment
+/// outside its table is not a trap in wasmi but is one in wasmtime, so it
+/// gets that trap's text; any other non-trap error → `Runtime` with its
+/// message).
 fn classify(e: &Error, recorded: &mut Option<Recorded>, why: i32) -> ScriptError {
     match recorded.take() {
         Some(Recorded::OutOfFuel) => return ScriptError::BudgetExceeded,
@@ -750,7 +752,13 @@ fn classify(e: &Error, recorded: &mut Option<Recorded>, why: i32) -> ScriptError
         WHY_DEPTH => return ScriptError::Runtime(DEPTH_FAULT.to_owned()),
         _ => {}
     }
-    match e.as_trap_code() {
+    let trap = match e.kind() {
+        ErrorKind::Instantiation(InstantiationError::ElementSegmentDoesNotFit { .. }) => {
+            Some(TrapCode::TableOutOfBounds)
+        }
+        _ => e.as_trap_code(),
+    };
+    match trap {
         Some(TrapCode::OutOfFuel) => ScriptError::BudgetExceeded,
         Some(t) => ScriptError::Runtime(trap_text(t)),
         None => ScriptError::Runtime(e.to_string()),
@@ -1013,6 +1021,8 @@ mod tests {
             format!("(module {entry} (global (export \"__khz_fuel\") (mut i64) (i64.const 1)))")
                 .into_bytes(),
             wat::parse_str(format!("(module {entry})")).unwrap(),
+            format!("(module {entry} (table 1 funcref) (func $f) (elem (i32.const 1) $f))")
+                .into_bytes(),
         ];
         for m in &cases {
             let n = WasmScriptBackend::new(m, &names(), cfg(10_000)).map(drop);
