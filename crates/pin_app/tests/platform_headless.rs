@@ -263,7 +263,13 @@ fn run() -> pin_testmain::Outcome {
         Button::South,
         Button::East,
         Button::Back,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Button::Guide,
         Button::Start,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Button::LeftStick,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Button::RightStick,
         Button::LeftShoulder,
         Button::RightShoulder,
         Button::DPadDown,
@@ -309,11 +315,42 @@ fn run() -> pin_testmain::Outcome {
         let (_, profile) = routed.router().unwrap().gamepad(id.raw()).unwrap();
         assert_eq!(profile, "generic_gamepad");
 
+        // SDL 3.4 defers Guide up and suppresses a second press until
+        // delivery. Observe the actual virtual event, never a fixed delay.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let (_guide_watch, releases) = {
+            let (released, releases) = std::sync::mpsc::channel();
+            let watch = platform.events().add_event_watch(move |event| {
+                if let Event::GamepadButtonUp {
+                    which,
+                    button: Button::Guide,
+                    ..
+                } = event
+                    && which == id
+                {
+                    let _ = released.send(());
+                }
+            });
+            (watch, releases)
+        };
         let mut edge = |fwd: &mut EventForwarder, button, pressed| {
             js.set_virtual_button(virtual_button_index(&buttons, button), pressed)
                 .expect("virtual gamepad edge");
             platform.joystick().update();
             assert!(platform.pump(fwd, DRAIN).events > 0);
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if button == Button::Guide && !pressed {
+                let guard = std::time::Instant::now() + Duration::from_secs(5);
+                while releases.try_recv().is_err() {
+                    assert!(
+                        std::time::Instant::now() < guard,
+                        "missing virtual Guide up"
+                    );
+                    platform.joystick().update();
+                    platform.pump(fwd, DRAIN);
+                    std::thread::yield_now();
+                }
+            }
         };
         for pressed in [true, false] {
             edge(&mut routed, Button::DPadDown, pressed);
@@ -335,6 +372,93 @@ fn run() -> pin_testmain::Outcome {
             "D-pad down reaches the profile as Tilt on both edges",
             routed.router().unwrap().stats().edges == 2,
         );
+
+        // #542 D2, D31. Use both edges of the virtual controller through
+        // the real router. There is no output owner, sender or bridge here.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use pin_app::dof::{DofMapEntry, DofSourceKind, ResolvedDofMap};
+            use pin_app::feedback::FeedbackStatus;
+            use pin_app::ui::{AppConfig, Panel, SettingRow};
+            use pin_core::schema::table::DofElementType;
+            use std::os::unix::fs::DirBuilderExt;
+
+            let dir = std::env::temp_dir().join(format!("kp245_virtual_{}", std::process::id()));
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let path = dir.join("config.toml");
+            let mut config = AppConfig::default();
+            config.telemetry.enabled = false;
+            config.dof.enabled = false;
+            config.save(&path).unwrap();
+            let (mut menu, warnings) = MenuController::load(&path);
+            assert!(warnings.is_empty());
+            menu.set_pause(Arc::clone(&pause));
+            let map = ResolvedDofMap {
+                rom_name: String::new(),
+                table_name: String::new(),
+                entries: vec![DofMapEntry {
+                    source: DofSourceKind::Coil,
+                    id: 0,
+                    name: "mock".into(),
+                    element_type: DofElementType::S,
+                    number: 1,
+                }],
+            };
+            menu.set_feedback_context(Some(&map), FeedbackStatus::NoTelemetry);
+            routed.set_menu(menu);
+            let mut tap = |fwd: &mut EventForwarder, button| {
+                for pressed in [true, false] {
+                    edge(fwd, button, pressed);
+                    assert_eq!(rx.pop(), None, "leaked {button:?}, pressed={pressed}");
+                }
+                assert_eq!(fwd.router().unwrap().held().active_sources(), 0);
+            };
+            tap(&mut routed, Button::Guide);
+            assert!(routed.menu().unwrap().is_open());
+            assert!(pause.has_reason(PauseReason::Menu));
+            for _ in 0..6 {
+                tap(&mut routed, Button::RightStick);
+            }
+            assert_eq!(routed.menu().unwrap().menu().panel(), Panel::Cabinet);
+            for _ in 0..19 {
+                tap(&mut routed, Button::RightShoulder);
+            }
+            assert_eq!(
+                routed.menu().unwrap().menu().focused_setting(),
+                Some(SettingRow::FeedbackOutput(1))
+            );
+            tap(&mut routed, Button::South);
+            let saved = || {
+                let load = AppConfig::load(&path);
+                assert!(load.warnings.is_empty());
+                assert!(!load.config.telemetry.enabled && !load.config.dof.enabled);
+                assert_eq!(load.config.cabinet.feedback_bindings, ["S1=1"]);
+                load.config.cabinet.feedback_enabled
+            };
+            assert!(!saved());
+            tap(&mut routed, Button::LeftShoulder);
+            assert_eq!(
+                routed.menu().unwrap().menu().focused_setting(),
+                Some(SettingRow::FeedbackEnabled)
+            );
+            tap(&mut routed, Button::Start);
+            assert!(saved());
+            tap(&mut routed, Button::LeftStick);
+            assert!(!saved());
+            assert_eq!(routed.menu().unwrap().saves(), 3);
+            tap(&mut routed, Button::East);
+            assert_eq!(routed.menu().unwrap().menu().focus(), 0);
+            tap(&mut routed, Button::Guide);
+            assert!(!routed.menu().unwrap().is_open());
+            assert!(!pause.is_held());
+            routed.take_menu().unwrap();
+            check(
+                "Guide, Cabinet edits, releases and Action with no simulation leakage",
+                routed.stats().input_dropped == 0,
+            );
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+        }
 
         // A legacy binding makes a leaked Back press or release observable
         // in the router even while the pause holds back cabinet events.

@@ -40,6 +40,8 @@ use super::config::{FRAME_LIMIT_PRESETS_HZ, MAX_FRAME_LIMIT_HZ, MIN_FRAME_LIMIT_
 use super::live::InputMonitor;
 use super::panels;
 use super::scan::TableEntry;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::feedback::{FeedbackMap, FeedbackStatus, parse_bindings};
 use crate::orchestrator::CustomCameraParams as Custom;
 use crate::orchestrator::pause::SimInputs;
 use pin_core::input::{CabinetAxis, CabinetInput};
@@ -305,6 +307,12 @@ pub enum SettingRow {
     CabinetEyeY,
     /// `[cabinet] eye_z_m` (live).
     CabinetEyeZ,
+    /// Local opt-in for binary USB pulses.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    FeedbackEnabled,
+    /// Binding of one physical output, numbered 1 through 8.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    FeedbackOutput(u8),
 }
 
 /// Numeric range and step of a slider row.
@@ -373,7 +381,11 @@ impl SettingRow {
 
     /// Rows of the cabinet panel, in gamepad order (menu rows `1..`; #539
     /// KP-242). The monitor rows are the display panel's (same keys).
-    pub const CABINET: [SettingRow; 17] = [
+    pub const CABINET: [SettingRow; if cfg!(any(target_os = "linux", target_os = "macos")) {
+        26
+    } else {
+        17
+    }] = [
         SettingRow::CabinetSuggest,
         SettingRow::CabinetLayout,
         SettingRow::DisplayMode,
@@ -391,6 +403,24 @@ impl SettingRow {
         SettingRow::CabinetEyeX,
         SettingRow::CabinetEyeY,
         SettingRow::CabinetEyeZ,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackEnabled,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(1),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(2),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(3),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(4),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(5),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(6),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(7),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        SettingRow::FeedbackOutput(8),
     ];
 
     /// Row label.
@@ -456,6 +486,20 @@ impl SettingRow {
             SettingRow::CabinetEyeX => "Eye point x (m)",
             SettingRow::CabinetEyeY => "Eye point y (m)",
             SettingRow::CabinetEyeZ => "Eye point height (m)",
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            SettingRow::FeedbackEnabled => "USB feedback",
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            SettingRow::FeedbackOutput(channel) => match channel {
+                1 => "Output 1",
+                2 => "Output 2",
+                3 => "Output 3",
+                4 => "Output 4",
+                5 => "Output 5",
+                6 => "Output 6",
+                7 => "Output 7",
+                8 => "Output 8",
+                _ => "Invalid output",
+            },
         }
     }
 
@@ -670,6 +714,20 @@ impl SettingRow {
             SettingRow::CabinetEyeX | SettingRow::CabinetEyeY | SettingRow::CabinetEyeZ => {
                 format!("{:.2} m", self.number(c).unwrap_or(0.0))
             }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            SettingRow::FeedbackEnabled => if c.cabinet.feedback_enabled {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            SettingRow::FeedbackOutput(channel) => parse_bindings(&c.cabinet.feedback_bindings)
+                .and_then(|bindings| bindings.into_iter().find(|b| b.channel == channel))
+                .map_or_else(
+                    || "Unbound".to_owned(),
+                    |b| format!("{:?}{}", b.element_type, b.number),
+                ),
             SettingRow::UiScale => format!("{:.2}x", c.ui_scale),
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 format!("{:.0} %", self.number(c).unwrap_or(0.0) * 100.0)
@@ -1175,6 +1233,21 @@ pub struct MenuState {
     /// The connected displays with their reported physical sizes (#539
     /// KP-242: "Suggest layout" and the cabinet panel's display text).
     reports: Vec<DisplayReport>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) feedback: FeedbackInfo,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Debug, Default)]
+pub(super) struct FeedbackInfo {
+    pub(super) map: FeedbackMap,
+    pub(super) status: Option<FeedbackStatus>,
+    pub(super) held: bool,
+    pub(super) save_failed: bool,
+    pub(super) unconfirmed: bool,
+    pub(super) cleanup_warning: bool,
+    pub(super) refused: bool,
+    pub(super) edited: bool,
 }
 
 impl Default for MenuState {
@@ -1238,6 +1311,8 @@ impl MenuState {
             current_table: None,
             pacing_note: None,
             reports: Vec::new(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            feedback: FeedbackInfo::default(),
         }
     }
 
@@ -1845,6 +1920,11 @@ impl MenuState {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if row == SettingRow::FeedbackEnabled {
+                        self.set_feedback(!self.config.cabinet.feedback_enabled);
+                        return;
+                    }
                     self.step(row, 1);
                 }
             }
@@ -1879,6 +1959,12 @@ impl MenuState {
 
     /// One `Left` (`dir < 0`) or `Right` / `Select` (`dir > 0`) step of `row`.
     fn step(&mut self, row: SettingRow, dir: i32) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        match row {
+            SettingRow::FeedbackEnabled => return self.set_feedback(dir > 0),
+            SettingRow::FeedbackOutput(channel) => return self.step_output(channel, dir),
+            _ => {}
+        }
         let c = &self.config;
         let secondary = |current| {
             let choices: Vec<_> = std::iter::once(None)
@@ -2035,6 +2121,68 @@ impl MenuState {
         if let Some(ch) = change {
             self.set(ch);
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn set_feedback(&mut self, on: bool) {
+        let cabinet = &mut self.config.cabinet;
+        self.feedback.refused = on
+            && !parse_bindings(&cabinet.feedback_bindings)
+                .is_some_and(|bindings| self.feedback.map.accepts(&bindings));
+        if !self.feedback.refused && on != cabinet.feedback_enabled {
+            cabinet.feedback_enabled = on;
+            self.feedback.edited = true;
+            self.push_config_changed();
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn step_output(&mut self, channel: u8, dir: i32) {
+        let cabinet = &mut self.config.cabinet;
+        let Some(bindings) = parse_bindings(&cabinet.feedback_bindings) else {
+            return;
+        };
+        let index = bindings.iter().position(|b| b.channel == channel);
+        let current = index.map(|i| (bindings[i].element_type, bindings[i].number));
+        let choices: Vec<_> = std::iter::once(None)
+            .chain(
+                self.feedback
+                    .map
+                    .keys
+                    .iter()
+                    .copied()
+                    .filter(|key| {
+                        !bindings
+                            .iter()
+                            .any(|b| b.channel != channel && *key == (b.element_type, b.number))
+                    })
+                    .map(Some),
+            )
+            .collect();
+        // Never silently substitute another key for a stale assignment.
+        let next = if choices.contains(&current) {
+            cycle(&choices, current, dir)
+        } else {
+            None
+        };
+        if current == next {
+            return;
+        }
+        let saved = &mut cabinet.feedback_bindings;
+        if let Some((kind, number)) = next {
+            let value = format!("{kind:?}{number}={channel}");
+            if let Some(index) = index {
+                saved[index] = value;
+            } else {
+                saved.push(value);
+            }
+        } else if let Some(index) = index {
+            saved.remove(index);
+        }
+        cabinet.feedback_enabled = false;
+        self.feedback.refused = false;
+        self.feedback.edited = true;
+        self.push_config_changed();
     }
 
     /// Applies a direct edit (clamped), emitting [`UiCommand::ConfigChanged`]

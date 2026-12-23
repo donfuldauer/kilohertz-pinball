@@ -876,6 +876,29 @@ pub struct TelemetryLink {
 }
 
 impl TelemetryLink {
+    /// Open the same UDP path as [`open_telemetry`], with a nonblocking local
+    /// tap on the sender thread. It observes packets before each send and
+    /// `None` on idle passes, with the cumulative ring loss in both cases.
+    /// The tap is dropped before the final UDP drain. Join any local device
+    /// worker separately, before tearing down its platform services.
+    ///
+    /// # Errors
+    /// A bad endpoint, or a socket or thread that could not be created.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn open_with_tap(
+        endpoint: &str,
+        tap: impl FnMut(Option<&pin_audio::telemetry::Datagram>, u64) + Send + 'static,
+    ) -> Result<(TelemetryTx, Self), String> {
+        let dest = parse_telemetry_endpoint(endpoint)?;
+        let (tx, rx) = telemetry_channel(DEFAULT_TELEMETRY_RING_CAPACITY);
+        let sender = pin_audio::telemetry::TelemetrySender::new(rx, dest)
+            .map_err(|e| format!("telemetry endpoint {endpoint:?}: socket: {e}"))?;
+        let handle = sender
+            .spawn_with_tap(TELEMETRY_POLL, tap)
+            .map_err(|e| format!("telemetry: spawning the sender thread: {e}"))?;
+        Ok((tx, Self { handle, dest }))
+    }
+
     /// Where the datagrams go.
     pub fn destination(&self) -> SocketAddr {
         self.dest

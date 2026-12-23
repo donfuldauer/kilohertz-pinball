@@ -235,11 +235,16 @@ impl TelemetrySender {
     /// failed send (e.g. no listener on loopback) is counted in
     /// [`send_errors`](Self::send_errors) and skipped.
     pub fn pump(&mut self) -> usize {
+        self.pump_with(|_, _| {})
+    }
+
+    fn pump_with(&mut self, mut before_send: impl FnMut(&Datagram, &TelemetryReceiver)) -> usize {
         let limit = self.rx.rx.capacity();
         let mut n = 0;
         while n < limit
             && let Some(d) = self.rx.pop()
         {
+            before_send(&d, &self.rx);
             self.last = stamp(&d).or(self.last);
             self.send(&d);
             n += 1;
@@ -262,11 +267,15 @@ impl TelemetrySender {
     /// applies them over that tick's and takes the next tick over them.
     /// Before the first tick there is nothing to turn off.
     fn pump_or_hold(&mut self, now: Instant) -> usize {
+        self.pump_or_hold_with(now, Self::pump)
+    }
+
+    fn pump_or_hold_with(&mut self, now: Instant, pump: impl FnOnce(&mut Self) -> usize) -> usize {
         // Read before the pump: an empty ring then holds nothing pushed
         // before the hold, and an unchanged epoch after it means nothing
         // was pushed since.
         let epoch = self.rx.hold.epoch();
-        let n = self.pump();
+        let n = pump(self);
         if n > 0 || !is_held(epoch) || self.rx.hold.epoch() != epoch {
             return n;
         }
@@ -340,17 +349,54 @@ impl TelemetrySender {
     /// what the last one drove. A datagram can
     /// therefore leave up to `poll` after the sim pushed it: use
     /// `poll ≤ 1 ms` (one tick) in the app.
-    pub fn spawn(mut self, poll: Duration) -> io::Result<TelemetrySenderHandle> {
+    pub fn spawn(self, poll: Duration) -> io::Result<TelemetrySenderHandle> {
+        self.spawn_pumping(poll, |sender| sender.pump_or_hold(Instant::now()))
+    }
+
+    /// Like [`Self::spawn`], also observe each ring datagram on the sender thread
+    /// before its UDP send attempt, regardless of network success. An empty
+    /// pass reports `None`. Each observation includes the cumulative number
+    /// dropped by the producer, so even loss followed by silence is visible.
+    ///
+    /// The tap must be nonblocking. Hand off work to a bounded queue and
+    /// keep device I/O and joins elsewhere. The sender drops the tap before
+    /// its final UDP-only drain. Synthesized OFFs are UDP only.
+    pub fn spawn_with_tap(
+        self,
+        poll: Duration,
+        mut tap: impl FnMut(Option<&Datagram>, u64) + Send + 'static,
+    ) -> io::Result<TelemetrySenderHandle> {
+        self.spawn_pumping(poll, move |sender| {
+            sender.pump_tapped(Instant::now(), &mut tap)
+        })
+    }
+
+    fn pump_tapped(&mut self, now: Instant, tap: &mut impl FnMut(Option<&Datagram>, u64)) -> usize {
+        self.pump_or_hold_with(now, |sender| {
+            let count = sender.pump_with(|packet, rx| tap(Some(packet), rx.dropped()));
+            if count == 0 {
+                tap(None, sender.dropped());
+            }
+            count
+        })
+    }
+
+    fn spawn_pumping(
+        mut self,
+        poll: Duration,
+        mut pump: impl FnMut(&mut Self) -> usize + Send + 'static,
+    ) -> io::Result<TelemetrySenderHandle> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("pin-telemetry".into())
             .spawn(move || {
                 while !flag.load(Ordering::Acquire) {
-                    if self.pump_or_hold(Instant::now()) == 0 {
+                    if pump(&mut self) == 0 {
                         std::thread::park_timeout(poll);
                     }
                 }
+                drop(pump);
                 self.pump();
                 self.send_off();
                 self
@@ -394,6 +440,203 @@ impl Drop for TelemetrySenderHandle {
 mod tests {
     use super::super::{TelemetryEncoder, TelemetryState, decode_datagram};
     use super::*;
+
+    // #542 D. Check the exact two synthetic packets independently of the
+    // production encoder and consume them before reusing a listener.
+    fn expect_off(socket: &UdpSocket, tick: u64, session: Option<u64>) {
+        use pin_core::telemetry::{TelemetryKind, decode_datagram, decode_datagram_v2};
+        for (offset, count) in [(0, 180), (180, 108)] {
+            let mut buf = [0; 2048];
+            let len = socket.recv(&mut buf).unwrap();
+            let (header, entries) = match session {
+                None => decode_datagram(&buf[..len]).unwrap(),
+                Some(id) => {
+                    let (stamp, entries) = decode_datagram_v2(&buf[..len]).unwrap();
+                    assert_eq!(stamp.session_id, id);
+                    (stamp.header, entries)
+                }
+            };
+            assert_eq!((header.tick, header.flags, entries.len()), (tick, 0, count));
+            for (i, entry) in entries.iter().enumerate() {
+                let n = (offset + i) as u16;
+                let element = if n < 256 {
+                    (TelemetryKind::Coil, n)
+                } else {
+                    (TelemetryKind::Magnet, n - 256)
+                };
+                assert_eq!((entry.kind, entry.id), element);
+                assert_eq!(entry.value.to_bits(), 0);
+            }
+        }
+    }
+
+    /// #542 W1. The tap releases its captures *before* the bounded UDP-only
+    /// drain. Only that drain can send a packet queued by the tap's Drop.
+    #[test]
+    fn tap_closes_before_final_udp_drain() {
+        struct OnClose(TelemetryTx, Datagram);
+        impl Drop for OnClose {
+            fn drop(&mut self) {
+                assert!(self.0.push(&self.1));
+            }
+        }
+
+        let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+        listener
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (tx, rx) = telemetry_channel_unclamped(1);
+        let mut batch = DatagramBatch::new();
+        TelemetryEncoder::new().encode_tick(1, &TelemetryState::new(), &[], &mut batch);
+        let close = OnClose(tx, batch.datagrams()[0]);
+        let sender = TelemetrySender::new(rx, listener.local_addr().unwrap()).unwrap();
+        let handle = sender
+            .spawn_with_tap(Duration::from_millis(1), move |packet, lost| {
+                assert!(packet.is_none(), "observed the final UDP drain");
+                assert_eq!(lost, close.0.dropped());
+            })
+            .unwrap();
+        let sender = handle.stop().unwrap();
+        assert_eq!(
+            (sender.sent(), sender.send_errors(), sender.dropped()),
+            (3, 0, 0)
+        );
+        let mut buf = [0; 2048];
+        let n = listener.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], batch.datagrams()[0].as_bytes());
+        expect_off(&listener, 1, None);
+    }
+
+    /// #542 W1. An incompatible address family fails each UDP send.
+    /// The tap still sees both the dequeued packet and subsequent idle loss.
+    #[test]
+    fn tap_observes_loss_on_failed_send_and_idle() {
+        let (mut tx, rx) = telemetry_channel_unclamped(1);
+        let mut batch = DatagramBatch::new();
+        TelemetryEncoder::new().encode_tick(1, &TelemetryState::new(), &[], &mut batch);
+        assert!(!tx.push_batch(&batch));
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sender = TelemetrySender::with_socket(rx, socket, "[::1]:9".parse().unwrap());
+        let (events, seen) = std::sync::mpsc::channel();
+        let handle = sender
+            .spawn_with_tap(Duration::from_millis(1), move |packet, lost| {
+                events.send((packet.is_some(), lost)).unwrap();
+            })
+            .unwrap();
+        let guard = Duration::from_secs(5);
+        assert_eq!(seen.recv_timeout(guard).unwrap(), (true, 4));
+        assert_eq!(seen.recv_timeout(guard).unwrap(), (false, 4));
+        let sender = handle.stop().unwrap();
+        assert_eq!(
+            (sender.sent(), sender.send_errors(), sender.dropped()),
+            (0, 3, 4)
+        );
+    }
+
+    /// #542 D. Every idle pass, including a held one, observes the actual
+    /// ring. Synthetic hold, repeat and final shutdown never enter the tap.
+    #[test]
+    fn tapped_hold_requires_a_stable_drain_and_stops_independently() {
+        for session in [None, Some(83)] {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let (mut tx, rx) = telemetry_channel(5);
+            let hold = tx.hold().clone();
+            let mut sender = TelemetrySender::new(rx, socket.local_addr().unwrap()).unwrap();
+            let mut encoder =
+                session.map_or_else(TelemetryEncoder::new, TelemetryEncoder::with_session_id);
+            let t = Instant::now();
+            hold.set(true);
+            let mut idle = |packet: Option<&Datagram>, dropped| {
+                assert!(packet.is_none());
+                assert_eq!(dropped, 0);
+            };
+            assert_eq!(sender.pump_tapped(t, &mut idle), 0);
+            assert_eq!(sender.sent(), 0);
+            hold.set(false);
+            for tick in [9, 10] {
+                encoder.force_full_state();
+                let mut batch = DatagramBatch::new();
+                encoder.encode_tick(tick, &TelemetryState::new(), &[], &mut batch);
+                assert!(tx.push_batch(&batch));
+                hold.set(true);
+                let mut index = 0;
+                let mut tap = |d: Option<&Datagram>, loss| {
+                    assert_eq!(d.unwrap().as_bytes(), batch.datagrams()[index].as_bytes());
+                    assert_eq!(loss, 0);
+                    index += 1;
+                };
+                let before = sender.sent();
+                assert_eq!(sender.pump_tapped(t, &mut tap), 5);
+                assert_eq!((index, sender.sent()), (5, before + 5));
+                for d in batch.datagrams() {
+                    let mut buf = [0; 2048];
+                    let n = socket.recv(&mut buf).unwrap();
+                    assert_eq!(&buf[..n], d.as_bytes());
+                }
+                let mut observed = false;
+                assert_eq!(
+                    sender.pump_tapped(t, &mut |d, loss| {
+                        idle(d, loss);
+                        observed = true;
+                        hold.set(false);
+                        hold.set(true);
+                    }),
+                    0
+                );
+                assert!(observed);
+                assert_eq!(sender.sent(), before + 5, "epoch changed during drain");
+                assert_eq!(sender.pump_tapped(t, &mut idle), 0);
+                assert_eq!(sender.sent(), before + 7);
+                expect_off(&socket, tick, session);
+                assert_eq!(
+                    sender.pump_tapped(t + Duration::from_millis(999), &mut idle),
+                    0
+                );
+                assert_eq!(sender.sent(), before + 7);
+                assert_eq!(sender.pump_tapped(t + Duration::from_secs(1), &mut idle), 0);
+                assert_eq!(sender.sent(), before + 9);
+                expect_off(&socket, tick, session);
+                if tick == 9 {
+                    hold.set(false);
+                    assert_eq!(sender.pump_tapped(t + Duration::from_secs(2), &mut idle), 0);
+                    assert_eq!(sender.sent(), before + 9);
+                }
+            }
+            let handle = sender
+                .spawn_pumping(Duration::from_millis(1), move |s| {
+                    s.pump_tapped(t + Duration::from_secs(1), &mut idle)
+                })
+                .unwrap();
+            let final_sender = handle.stop().unwrap();
+            assert_eq!(
+                (
+                    final_sender.sent(),
+                    final_sender.send_errors(),
+                    final_sender.dropped()
+                ),
+                (20, 0, 0)
+            );
+            expect_off(&socket, 10, session);
+        }
+
+        let (_tx, rx) = telemetry_channel(5);
+        let sender = TelemetrySender::new(rx, "127.0.0.1:9").unwrap();
+        let sender = sender
+            .spawn_with_tap(Duration::from_millis(1), |packet, loss| {
+                assert!(packet.is_none());
+                assert_eq!(loss, 0);
+            })
+            .unwrap()
+            .stop()
+            .unwrap();
+        assert_eq!(
+            (sender.sent(), sender.send_errors(), sender.dropped()),
+            (0, 0, 0)
+        );
+    }
 
     #[test]
     fn ring_drops_and_sender_sends() {
