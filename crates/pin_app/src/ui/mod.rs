@@ -75,20 +75,22 @@ pub use app::{
 };
 pub use config::{
     AUTO_PROFILE, AppConfig, AudioConfig, CONFIG_FILE, CalibrationConfig, CameraPreset, ConfigLoad,
-    ConfigWarning, DEFAULT_DECODED_BUDGET_MIB, DEFAULT_TELEMETRY_ENDPOINT, DisplayMode, DofConfig,
-    MAX_CAMERA_OVERRIDES, MAX_CONFIG_BYTES, MAX_DECODED_BUDGET_MIB, MAX_ENDPOINT_BYTES,
-    MAX_TABLE_ID_BYTES, MIN_DECODED_BUDGET_MIB, NudgeCalibration, PipConfig, PipCorner,
+    ConfigWarning, DEFAULT_DECODED_BUDGET_MIB, DEFAULT_TELEMETRY_ENDPOINT, DisplayMode,
+    DisplayPacingConfig, DofConfig, FRAME_LIMIT_PRESETS_HZ, MAX_CAMERA_OVERRIDES, MAX_CONFIG_BYTES,
+    MAX_DECODED_BUDGET_MIB, MAX_ENDPOINT_BYTES, MAX_FRAME_LIMIT_HZ, MAX_TABLE_ID_BYTES,
+    MIN_DECODED_BUDGET_MIB, MIN_FRAME_LIMIT_HZ, NudgeCalibration, PipConfig, PipCorner,
     PlungerCalibration, ScoreDisplayKind, StagingMode, TRAIL_LENGTH_DEFAULT_MS,
     TRAIL_LENGTH_MAX_MS, TRAIL_LENGTH_MIN_MS, TelemetryConfig, TrailsColor, TrailsConfig,
-    is_override_table_id,
+    VsyncMode, is_override_table_id,
 };
 pub use live::{InputMonitor, MAX_INPUT_SOURCES, PlungerReading};
 pub use menu::{
-    GLOBAL_CAMERA_LABEL, InputRoute, LoadRefusal, MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE,
-    MENU_TOGGLE_BUTTON, MENU_TOGGLE_SCANCODE, MenuInput, MenuState, NumericRange, Panel,
-    SettingChange, SettingRow, TRAIL_PALETTE, TableLoadState, UiCommand, cabinet_menu_input,
-    default_profile_choices, is_menu_rescan_button, is_menu_rescan_key, is_menu_toggle_button,
-    is_menu_toggle_key, trail_color_choices, trail_color_label,
+    FRAME_LIMIT_CUSTOM_STEP_HZ, GLOBAL_CAMERA_LABEL, InputRoute, LoadRefusal, MENU_RESCAN_BUTTON,
+    MENU_RESCAN_SCANCODE, MENU_TOGGLE_BUTTON, MENU_TOGGLE_SCANCODE, MenuInput, MenuState,
+    NumericRange, Panel, SettingChange, SettingRow, TRAIL_PALETTE, TableLoadState, UiCommand,
+    cabinet_menu_input, clamp_frame_limit, default_profile_choices, frame_limit_text,
+    is_menu_rescan_button, is_menu_rescan_key, is_menu_toggle_button, is_menu_toggle_key,
+    step_frame_limit, trail_color_choices, trail_color_label,
 };
 pub use overlay::{
     MENU_PIXELS_PER_POINT, MenuDebugHooks, MenuFrames, MenuOverlay, menu_overlay_for,

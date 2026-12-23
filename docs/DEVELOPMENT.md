@@ -216,11 +216,13 @@ parallel. Each later unit owns **one panel file and one config file** and edits 
 | `menu.rs` | Root of the menu state machine: `MenuState`, `MenuInput`, `UiCommand`, `SettingRow`, the load lifecycle. The `menu::Panel` enum is the *shown* tabs (`Panel::ALL`). |
 | `panels/mod.rs` | The `panels::Panel` trait (`title`, `visible`, `nav_rows` for gamepad order, `row_count`, `draw`) and `ALL_PANELS`, the one registration list. |
 | `panels/{tables,display,input}.rs` | The three shown panels (widgets moved from `view.rs`, which only dispatches). |
+| `panels/display_pacing.rs` | The shown "Frame pacing" tab (KP-238, after Game): VSync, Variable refresh rate, Frame limit, FPS counter (`SettingRow::PACING`); a present-mode fallback reason shows beside VSync. |
 | `panels/{game,physics,audio,controls,cabinet}.rs` | Registered, empty and hidden (`visible() == false`): no tab, no navigation row, no snapshot. A unit fills its file and flips `visible()`. |
-| `panels/graphics.rs`, `panels/graphics_trails.rs`, `config/graphics_trails.rs`; `pin_render/src/trails/` | Ball trails (#534 KP-237): the shown Graphics tab (4th) with the rows Ball trails, Trail length, Trail opacity, Trail colour, Trail fade; `[graphics.trails]` keys `enabled` (default `false`), `length_ms` (50..=1000, 250), `opacity` (0..=1, 0.6), `color` (`"ball"` or `"#RRGGBB"`), `fade` (0..=1, 1), global, applied live, never written at defaults, unknown keys kept and warned as `graphics.trails.<key>`. `pin_render::trails`: the fixed per-ball history ring (`TrailHistory`), `TrailParams`, the depth-tested ribbon pass (`TrailRenderer`, between the PBR pass and post) and `render_offscreen` for tests. |
+| `panels/graphics.rs`, `panels/graphics_trails.rs`, `config/graphics_trails.rs`; `pin_render/src/trails/` | Ball trails (#534 KP-237): the shown Graphics tab (6th, after Frame pacing) with the rows Ball trails, Trail length, Trail opacity, Trail colour, Trail fade; `[graphics.trails]` keys `enabled` (default `false`), `length_ms` (50..=1000, 250), `opacity` (0..=1, 0.6), `color` (`"ball"` or `"#RRGGBB"`), `fade` (0..=1, 1), global, applied live, never written at defaults, unknown keys kept and warned as `graphics.trails.<key>`. `pin_render::trails`: the fixed per-ball history ring (`TrailHistory`), `TrailParams`, the depth-tested ribbon pass (`TrailRenderer`, between the PBR pass and post) and `render_offscreen` for tests. |
 | `config.rs` | Root of `config.toml`: `AppConfig`, the known-key lists, the registered M3 sections (`M3_SECTIONS`, `M3_F32_KEYS`) and `sanitize` order. Re-exports every public item, so `ui::config::*` paths are unchanged. |
 | `config/{display,camera,calibration,input,audio,telemetry,dof}.rs` | The existing sections (types, known keys, range checks). |
 | `config/{game,physics,graphics,controls,cabinet}.rs` | Registered empty sections: never written while empty, an empty table loads silently, unknown keys keep their own `extra` and warn as `<section>.<key>`. `[audio]` keeps `decoded_budget_mib`. |
+| `config/display_pacing.rs` | `[display_pacing]` (KP-238): `vsync` (`on` / `off` / `adaptive`), `vrr`, `frame_limit_hz` (`0` off or `30..=500`), `show_fps`; never written at its defaults. |
 | `config/overrides.rs` | Generic per-table overrides over `BTreeMap<String, T>`: `get_or`, `set`/`clear` (cap 256, ids 1..=128 bytes), `take_table` and `retain_valid` (bad entries dropped alone with a warning). The camera override is its first user. |
 | `config/{io,validate,warning}.rs` | Shared load/save (size cap, atomic durable write, symlink write-through, shortest round-trip `f32`), per-value validation and unknown-key preservation, `ConfigWarning`. |
 
@@ -229,6 +231,16 @@ The simulation and table generators build on `pin_core` and the domain libraries
 transitive dependencies and exercise CAD and portable play in isolation.
 The reference players add rendering, audio and device integration.
 Only `pin_app` (and `pin_render`'s window tests) use SDL video.
+
+Frame pacing on the render thread (KP-238, `crates/pin_app/src/orchestrator/`): `present.rs`
+holds `select_playfield_present_mode` (the playfield's mode from the VSync / VRR settings, with a
+fallback reason), the `FrameLimiter` (OS sleep, then at most 1 ms of spin; integer deadlines),
+the `PacingMeter` and the shutdown `pacing_line`; `hud_fps.rs` holds the `FpsCounter` (a fixed
+ring of 1024 present times) and the `FpsOverlay` drawn top-right over the playfield. The
+playfield surface is re-configured through `AppSurfaces::set_playfield_present_mode` /
+`SurfaceSet::set_playfield_present_mode` (`desired_maximum_frame_latency` stays 1); the backglass
+and score surfaces keep `choose_present_mode`. `F` (`keymap::FPS_COUNTER_SCANCODE`) toggles the
+counter for the session.
 
 ## Tests
 
@@ -979,6 +991,35 @@ thread rebases its clock on resume, so a pause adds no dropped ticks, `sim_ticks
 to the executed ticks plus the drops, and the shutdown line `pin_app: N sim ticks (D dropped)`
 counts no tick for the paused time. Pause never triggers in the 60 s latency run (no menu, no
 Pause key, the window keeps its focus).
+
+**Pacing run** (KP-238, #535): `scripts/windowed/kp238_pacing.sh <out_dir>`, the `windowed` job's
+step after the pause run (`PIN_FORCE_FALLBACK_ADAPTER=1`, out dir `target/windowed`). (a) The FPS
+counter, on the debug view (no `--table`, the opening Tables menu closed with `Esc`) in a 480x360
+Xvfb: the X root is captured with `[display_pacing] show_fps = false` and `true`; the counter
+rectangle (250x36 at the top-right corner) must differ by a mean luma above 0.03 and hold at least
+100 pixels of luma >= 0.9; `f` must hide it (fewer than 100 bright pixels, mean difference from
+"off" at most 0.01) and show it again. A second run (1280x720, `vsync = "off"` with `vrr = true`)
+steps the open menu to its Frame pacing tab with Return (Launch, Select on the tab bar) and
+captures it; the tab's region (120x26 at 562,81) must differ from the Tables-panel capture by a
+mean luma above 0.05 (it is now the highlighted tab), and the fallback reason must be
+printed exactly once (`pin_app: pacing: VSync Off ignores variable refresh rate; using <mode>`). (b) The frame-rate limit, on the same
+scene with `vsync = "off"` (the limiter alone paces it): the pacing line printed after the shutdown
+line (`pin_app: pacing: present_mode=<mode> frame_latency=<n> limit_hz=<n|off> presented=<n>
+window_ms=<n> fps=<f>`, the presents after a 1 s warm-up) gives the unlimited rate U and, for each
+limit L of 30, 60 and 120 with U >= 1.25 L, an `fps` within 2 % of L; 30 and 60 must meet the
+precondition, 120 is reported "untestable here: measured unlimited rate U fps" when lavapipe
+cannot reach it (the limiter's simulated-clock tests are its evidence). Every pacing line must show
+`frame_latency=1`. (c) The grey-box table in a 1280x720 Xvfb under limits 30, 60 and 120 (30 s runs, so the
+start-up, when lavapipe compiles its pipelines on every core, cannot dominate): the
+shutdown line's `N / (N + D)` must be at least 0.999, and the software-adapter warning appears at
+most once per run. (d) `scripts/windowed/run.sh` (the 60 s flipper-latency harness) with
+`[display_pacing] vsync = "on"` in the `config.toml` the app reads (a private `XDG_DATA_HOME`);
+its summary is copied in and it must pass. (e) The Independent Tester's
+`spec_pacing_windowed` tests, when present (`--ignored --test-threads=1`, `PIN_APP_BIN`,
+`KP_GREYBOX_BUNDLE`). Captures: `<out_dir>/frame_pacing_counter_off.png`,
+`frame_pacing_counter_on.png`, `frame_pacing_menu_tab.png`; values and result:
+`<out_dir>/pacing_summary.txt` (also in the job summary); logs, configs and the harness output:
+`<out_dir>/kp238/`.
 
 ### Presentation coverage (P5)
 

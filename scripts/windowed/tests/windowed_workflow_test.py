@@ -151,10 +151,58 @@ class WindowedWorkflowTest(unittest.TestCase):
         self.assertTrue(os.access(ROOT / "scripts" / "windowed" / "kp259_score_devices.sh", os.X_OK))
 
     def test_not_in_pr_checks(self):
-        ci = CI.read_text(encoding="utf-8")
-        needs = "\n".join(block("\n".join(block(ci, "pr-checks", 2)), "needs", 4))
-        self.assertNotIn("windowed", needs)
-        self.assertNotIn("windowed", "\n".join(block(ci, "pr-checks", 2)))
+        self.assert_not_in_pr_checks(CI.read_text(encoding="utf-8"))
+
+    def assert_not_in_pr_checks(self, ci):
+        lines = block(ci, "pr-checks", 2)
+        job = "\n".join(lines)
+        fields = [line for line in lines if line.startswith("    needs:")]
+        self.assertEqual(len(fields), 1, "one needs key in pr-checks")
+        inline = re.fullmatch(r"    needs:\s+\[([^\]]*)\]\s*(?:#.*)?", fields[0])
+        if inline:
+            needs = inline.group(1)
+            jobs = [item.strip() for item in needs.split(",")]
+        else:
+            needs = "\n".join(block(job, "needs", 4))
+            jobs = []
+            for line in needs.splitlines():
+                item = line.partition("#")[0].strip()
+                if item:
+                    self.assertTrue(item.startswith("- "), "expected a needs list item")
+                    jobs.append(item[2:].strip())
+        self.assertNotIn("windowed", needs, "windowed dependency")
+        self.assertEqual(sorted(jobs), ["citation-guard", "fmt"], "exact lint dependencies")
+        self.assertNotIn("windowed", job, "windowed reference in pr-checks")
+
+    def test_not_in_pr_checks_valid_needs(self):
+        for first, second in (("fmt", "citation-guard"), ("citation-guard", "fmt")):
+            for value in (f" [{first}, {second}]", f"\n      - {first}\n      - {second}"):
+                with self.subTest(value=value):
+                    self.assert_not_in_pr_checks(
+                        f"  pr-checks:\n    needs:{value}\n  other:\n    needs: [windowed]"
+                    )
+
+    def test_not_in_pr_checks_requires_job_and_needs(self):
+        sibling = "  other:\n    needs: [fmt, citation-guard]"
+        with self.assertRaisesRegex(AssertionError, "no `pr-checks:` at indent 2"):
+            self.assert_not_in_pr_checks(sibling)
+        for body in ("    runs-on: ubuntu-latest", "    # needs: [fmt, citation-guard]",
+                     "    env:\n      needs: [fmt, citation-guard]",
+                     "    needs: [fmt, citation-guard]\n    needs: []"):
+            with self.subTest(body=body), self.assertRaisesRegex(AssertionError, "one needs key"):
+                self.assert_not_in_pr_checks(f"  pr-checks:\n{body}\n{sibling}")
+
+    def test_not_in_pr_checks_rejects_wrong_dependencies(self):
+        for value in ("", " []", " [fmt]", " [citation-guard]", " [fmt, citation-guard, extra]",
+                      "\n      - fmt\n      - citation-guard\n      - fmt"):
+            with self.subTest(value=value), self.assertRaisesRegex(AssertionError, "exact lint dependencies"):
+                self.assert_not_in_pr_checks(f"  pr-checks:\n    needs:{value}")
+
+    def test_not_in_pr_checks_rejects_windowed(self):
+        with self.assertRaisesRegex(AssertionError, "windowed dependency"):
+            self.assert_not_in_pr_checks("  pr-checks:\n    needs: [fmt, citation-guard, windowed]")
+        with self.assertRaisesRegex(AssertionError, "windowed reference in pr-checks"):
+            self.assert_not_in_pr_checks("  pr-checks:\n    needs: [fmt, citation-guard]\n    name: windowed")
 
 
 class RunShPathsTest(unittest.TestCase):

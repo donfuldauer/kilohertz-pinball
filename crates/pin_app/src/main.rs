@@ -48,8 +48,15 @@
 //!   reached` and exits non-zero (as does asking for frames when nothing
 //!   renders). `--run-ms T` alone quits silently after T ms, as before.
 //!   After the shutdown line (`pin_app: N sim ticks (D dropped), F frames,
-//!   ...`) a render diagnostics line follows (`pin_app: render: gpu ready
-//!   after X ms, first frame after Y ms, ...`).
+//!   ...`) the pacing line follows (KP-238: `pin_app: pacing:
+//!   present_mode=<mode> frame_latency=<n> limit_hz=<n|off> presented=<n>
+//!   window_ms=<n> fps=<f>`, the playfield's presents after a 1 s warm-up),
+//!   then a render diagnostics line (`pin_app: render: gpu ready after X
+//!   ms, first frame after Y ms, ...`).
+//! * Frame pacing (KP-238): `[display_pacing]` in `config.toml` (and the
+//!   menu's Frame pacing tab) sets the playfield's VSync (On / Off /
+//!   Adaptive), variable refresh rate (ORed with `--vrr`), a frame-rate
+//!   limit and the FPS counter; `F` toggles the counter for the session.
 //! * `--latency-trace <file>`: records every delivered button
 //!   event's SDL timestamp, applying tick, first bat-move tick, the first
 //!   frame that drew it and that frame's present time, plus the presented
@@ -114,10 +121,11 @@ use pin_app::orchestrator::trace::{
 };
 use pin_app::orchestrator::{
     AudioConfig, AudioSink, AudioStats, CameraShare, ClosePolicy, DeviceStream, DropMonitor,
-    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits,
-    StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink,
-    TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget, open_telemetry,
-    parse_telemetry_endpoint, run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
+    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RenderPacing,
+    RunExit, RunLimits, StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats,
+    TelemetryLink, TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget,
+    open_telemetry, pacing_line, parse_telemetry_endpoint, run_headless, run_headless_table,
+    spawn_threads, ssf_playfield_mm,
 };
 use pin_app::platform::rumble::{RumbleCommand, RumbleDriver, RumbleOutput};
 use pin_app::platform::{
@@ -1474,6 +1482,9 @@ struct SwapContext<'a> {
     menu_share: &'a MenuShare,
     camera_share: &'a CameraShare,
     pause: &'a Arc<PauseState>,
+    /// Frame pacing (KP-238): the FPS counter flag and the pacing share
+    /// carry over to the new engine.
+    pacing: &'a RenderPacing,
     headless: bool,
     options: &'a EngineOptions,
 }
@@ -1550,7 +1561,16 @@ fn swap_table(
     let (input_tx, input_rx) = pin_core::spsc::channel(INPUT_RING_CAPACITY);
     let (window_tx, window_rx) = pin_core::spsc::channel(WINDOW_RING_CAPACITY);
     forwarder.replace_channels(input_tx, window_tx);
-    let gpu = render_gpu(cx.platform, cx.guards, cx.options.vrr)?;
+    // The current `[display_pacing]` settings (KP-238).
+    let pacing_settings = forwarder
+        .menu()
+        .map(|m| m.config().display_pacing.clone())
+        .unwrap_or_else(|| cx.pacing.settings.clone());
+    let gpu = render_gpu(
+        cx.platform,
+        cx.guards,
+        cx.options.vrr || pacing_settings.vrr,
+    )?;
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
     // The old render thread is joined: the new one takes this first.
@@ -1575,6 +1595,10 @@ fn swap_table(
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
     cfg.pause = Some(Arc::clone(cx.pause));
+    cfg.render.pacing = Some(RenderPacing {
+        settings: pacing_settings,
+        ..cx.pacing.clone()
+    });
     attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
 }
@@ -1789,6 +1813,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let pause = Arc::new(PauseState::new());
     menu.set_pause(Arc::clone(&pause));
     forwarder.set_pause(Arc::clone(&pause));
+    // Frame pacing (KP-238): the `[display_pacing]` settings and `--vrr`
+    // for the render thread; the FPS counter key toggles the session flag
+    // (seeded from `show_fps`, never written to config.toml).
+    let pacing = RenderPacing::new(applied.display_pacing.clone(), options.vrr);
+    forwarder.set_fps_counter(Arc::clone(&pacing.show_fps));
     if limits.is_bounded() {
         // A scripted run (--run-frames/--run-ticks/--run-ms) must end by
         // itself: focus loss never pauses it (KP-223).
@@ -1825,7 +1854,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
     if let Some(t) = table.as_mut() {
         cabinet.attach(t);
     }
-    let gpu = render_gpu(&platform, &guards, options.vrr)?;
+    let gpu = render_gpu(
+        &platform,
+        &guards,
+        options.vrr || applied.display_pacing.vrr,
+    )?;
     // Declared before `threads`: dropped after the audio thread was joined.
     let (mut audio_device, sink) = audio_output(&platform, headless, options.mixer);
     let (
@@ -1849,6 +1882,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
     cfg.pause = Some(Arc::clone(&pause));
+    cfg.render.pacing = Some(pacing.clone());
     attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
@@ -1941,6 +1975,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             menu_share: &menu_share,
                             camera_share: &camera_share,
                             pause: &pause,
+                            pacing: &pacing,
                             headless,
                             options: &options,
                         };
@@ -2105,6 +2140,8 @@ fn run_app(args: &[String]) -> Result<(), String> {
             forwarder.stats().input_dropped,
             audio.haptic_events
         );
+        // KP-238: the playfield's pacing, right after the shutdown line.
+        eprintln!("{}", pacing_line(&pacing.share.summary()));
         eprintln!("{}", stats.render_diagnostics());
         if let Some(reader) = profiler.as_ref().filter(|_| options.profiler_hud) {
             for line in hud_lines(&reader.snapshot()) {

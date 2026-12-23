@@ -444,5 +444,16 @@ fn t25_graphics_panel_is_visible() {
     }
     assert!(visible_panels().any(|p| p.title() == "Graphics"));
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
-    assert_eq!(shown, ["Tables", "Display", "Input", "Game", "Graphics"]);
+    // KP-238 shows the Frame pacing tab after Game, before Graphics.
+    assert_eq!(
+        shown,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics"
+        ]
+    );
 }
