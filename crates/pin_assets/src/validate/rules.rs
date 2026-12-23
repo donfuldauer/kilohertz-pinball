@@ -50,6 +50,14 @@ pub(super) const MAX_SPLINE_POINTS: usize = 4096;
 /// [`guide_lint::MAX_SPLINE_LENGTH_M`] it keeps the guide lints' work linear
 /// (4.1-H follow-up, Subphase 4.3); a playfield is about 1 m long.
 const MAX_SPLINE_COORD_M: f32 = 10.0;
+/// Most spline length in a whole table (m), by the same estimate as
+/// [`guide_lint::MAX_SPLINE_LENGTH_M`], and most through-points. The guide
+/// build and lints cost time per metre and per point, so the per-spline
+/// limits alone let a manifest within its size limit hold thousands of
+/// near-maximum splines (R11). Shipped tables have under 5 m and about 100
+/// points in all.
+const MAX_TOTAL_SPLINE_LENGTH_M: f32 = 200.0;
+const MAX_TOTAL_SPLINE_POINTS: usize = 16_384;
 /// Through-point spacing ratio above which a spline gets a warning.
 const SPACING_RATIO_WARN: f32 = 3.0;
 /// Addressable persistent keys (`HostView::persist`).
@@ -109,6 +117,12 @@ pub(super) struct Checker<'v> {
     ids: TableIds,
     /// Suggestion work left for this manifest ([`suggest_within`]).
     suggest_budget: u64,
+    /// Length (m) and through-points of the splines built so far
+    /// ([`Checker::charge_spline`]).
+    spline_length_m: f32,
+    spline_points: usize,
+    /// The table-wide spline limit was passed (and reported).
+    splines_over: bool,
 }
 
 /// A ball profile the table names, for guide lint (c).
@@ -166,6 +180,9 @@ impl<'v> Checker<'v> {
             warnings: Vec::new(),
             ids: TableIds::default(),
             suggest_budget: SUGGEST_WORK_BUDGET,
+            spline_length_m: 0.0,
+            spline_points: 0,
+            splines_over: false,
         }
     }
 
@@ -885,6 +902,34 @@ impl<'v> Checker<'v> {
         );
     }
 
+    /// Counts a spline against the table-wide limits; `false` once they are
+    /// passed. Called before the guide build and the lints, the costly part.
+    fn charge_spline(&mut self, s: &SplineDef, length_m: f32) -> bool {
+        if self.splines_over {
+            return false;
+        }
+        self.spline_length_m += length_m;
+        self.spline_points += s.points.len();
+        let what = if self.spline_length_m > MAX_TOTAL_SPLINE_LENGTH_M {
+            format!("at most {MAX_TOTAL_SPLINE_LENGTH_M} m of splines")
+        } else if self.spline_points > MAX_TOTAL_SPLINE_POINTS {
+            format!("at most {MAX_TOTAL_SPLINE_POINTS} spline through-points")
+        } else {
+            return true;
+        };
+        self.splines_over = true;
+        self.err(
+            TABLE_FILE,
+            "splines",
+            format!(
+                "a table may have {what} in all; spline {:?} goes past that \
+                 ({:.1} m, {} points so far)",
+                s.id, self.spline_length_m, self.spline_points
+            ),
+        );
+        false
+    }
+
     /// A checker without a bundle, for [`super::check_spline`].
     pub(super) fn detached() -> Self {
         Checker {
@@ -893,6 +938,9 @@ impl<'v> Checker<'v> {
             warnings: Vec::new(),
             ids: TableIds::default(),
             suggest_budget: SUGGEST_WORK_BUDGET,
+            spline_length_m: 0.0,
+            spline_points: 0,
+            splines_over: false,
         }
     }
 
@@ -1048,6 +1096,9 @@ impl<'v> Checker<'v> {
         let length: f32 = guide_lint::segment_lengths(&spline).iter().sum();
         if length > guide_lint::MAX_SPLINE_LENGTH_M {
             self.length_error(&p, length);
+            return None;
+        }
+        if !self.charge_spline(s, length) {
             return None;
         }
         // The near-cusp lint reads the centerline before `Wireform::new`

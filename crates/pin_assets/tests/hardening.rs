@@ -354,3 +354,54 @@ fn n9_physical_parameters_must_be_positive() {
         assert!(has(&e, path, text), "{path}: {e:?}");
     }
 }
+
+/// `table.toml` with one level guide per entry of `guides` (points in mm).
+fn with_guides(guides: &[Vec<[f32; 3]>]) -> String {
+    let mut t = table_text();
+    for (i, points) in guides.iter().enumerate() {
+        t.push_str(&format!(
+            "\n[[splines]]\nid = \"extra{i}\"\nkind = \"guide\"\nlayer = 0\npoints = {points:?}\n"
+        ));
+    }
+    t
+}
+
+/// The table-wide spline limit is reported once, however many splines are
+/// past it, and per-spline errors are still collected after it.
+fn assert_over_total(guides: &[Vec<[f32; 3]>], needle: &str) {
+    let mut guides = guides.to_vec();
+    guides.push(vec![[0.0; 3]]);
+    let e = errors_for(&with_guides(&guides));
+    let total: Vec<_> = e.iter().filter(|e| e.path == "splines").collect();
+    assert_eq!(total.len(), 1, "{e:?}");
+    assert!(total[0].message.contains(needle), "{e:?}");
+    // The fixture's own wireform is `splines[0]`.
+    let last = format!("splines[{}].points", guides.len());
+    assert!(has(&e, &last, "at least 2 points"), "{e:?}");
+    assert_eq!(e.len(), 2, "{e:?}");
+}
+
+#[test]
+fn total_spline_length_is_bounded() {
+    // Straight 18 m guides, each within the 65 m limit of one spline.
+    let guides = |n: usize| -> Vec<Vec<[f32; 3]>> {
+        (0..n)
+            .map(|i| {
+                let y = i as f32 * 100.0;
+                vec![[-9000.0, y, 0.0], [9000.0, y, 0.0]]
+            })
+            .collect()
+    };
+    // With the fixture's 0.7 m wireform, eleven are 198.7 m and twelve 216.7 m.
+    let ok = with_guides(&guides(11));
+    let files = with_file(&bundle_files(), "table.toml", ok.as_bytes());
+    load_table(&open(zip_of(&files)).unwrap()).unwrap();
+    assert_over_total(&guides(14), "at most 200 m");
+}
+
+#[test]
+fn total_spline_points_are_bounded() {
+    // Five short guides of 4000 points, each within the 4096 of one spline.
+    let guide: Vec<[f32; 3]> = (0..4000).map(|k| [k as f32 * 0.1, 0.0, 0.0]).collect();
+    assert_over_total(&vec![guide; 5], "at most 16384");
+}

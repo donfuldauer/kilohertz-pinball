@@ -76,6 +76,8 @@ loader) before shipping.
 - At most **4096 through-points per spline**; split longer rails.
 - Every through-point within **10 m** of the origin, and a spline at most
   **65 m** long (errors).
+- All splines of a table together: at most **200 m** and **16 384
+  through-points** (one error at `splines`).
 - Keep the through-point spacing below the smallest radius of curvature
   and roughly even (ratio ≤ 3), or the loader warns.
 - Guides whose ends are within 1 µm are snapped closed; a closed guide needs
