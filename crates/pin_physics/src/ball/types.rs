@@ -255,7 +255,10 @@ pub struct ForceContext<'a> {
 /// A hook implements [`force`](Self::force) (the 2.2 signature) or
 /// [`force_in`](Self::force_in) (with the [`ForceContext`]); the solver calls
 /// `force_in`, once per ball sub-step, in ball-handle order, after gravity,
-/// and adds the result (N) times `h / m` to the ball's velocity. Per-ball
+/// and adds the result (N) times `h / m` to the ball's velocity. For a ball
+/// that a guide carries through the step (a through-floor lift) it calls
+/// `force_in` once for the whole step and drops the result, so that state
+/// which changes with time goes on. Per-ball
 /// state keyed by [`BallHandle`] must be reset in
 /// [`ball_added`](Self::ball_added): a handle is reused by the next ball added
 /// after a removal. None of these may allocate once the hook is registered.

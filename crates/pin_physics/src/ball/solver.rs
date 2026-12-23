@@ -2450,6 +2450,23 @@ impl BallSolver {
                 continue;
             };
             if std::mem::take(&mut self.guided[i]) {
+                // The guide moves the ball, so no force acts on it, but the
+                // hooks still see the tick: their per-ball state goes on.
+                if let Some(profile) = self.profiles.get(ball.profile.index()) {
+                    let ctx = ForceContext {
+                        magnets: &self.magnets,
+                        step_index: self.steps,
+                        tick_dt: dt,
+                        tick_time: 0.0,
+                        sim_time: self.elapsed,
+                        substep: 0,
+                        substeps: 1,
+                        gravity: self.cfg.gravity,
+                    };
+                    for hook in &mut self.hooks {
+                        let _ = hook.force_in(&ctx, BallHandle(i as u8), ball, profile, dt);
+                    }
+                }
                 continue;
             }
             if ball.position != self.last_position[i] {
