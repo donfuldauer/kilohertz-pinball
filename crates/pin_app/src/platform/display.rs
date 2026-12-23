@@ -306,6 +306,7 @@ impl DisplayTopologyManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn display(index: usize, w: u32, h: u32) -> DisplayInfo {
         DisplayInfo {
@@ -368,6 +369,49 @@ mod tests {
         b[55] = 0;
         assert_eq!(edid_preferred_mode(&b), None);
         assert_eq!(edid_preferred_mode(&b[..60]), None);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn impl_cabinet_edid_arbitrary_prefixes(
+            bytes in proptest::collection::vec(any::<u8>(), 256),
+        ) {
+            // Every prefix reaches the decoder, including the 71/72-byte boundary.
+            let w = u16::from_le_bytes([bytes[56], bytes[58] >> 4]);
+            let h = u16::from_le_bytes([bytes[59], bytes[61] >> 4]);
+            let timing = bytes[54..56] != [0, 0] && w != 0 && h != 0;
+            for len in 0..=bytes.len() {
+                let expected = (len >= 72 && timing).then_some((u32::from(w), u32::from(h)));
+                prop_assert_eq!(edid_preferred_mode(&bytes[..len]), expected, "length {}", len);
+            }
+        }
+
+        #[test]
+        fn impl_cabinet_edid_active_dimensions(
+            width in 1u16..=4095,
+            height in 1u16..=4095,
+            mut bytes in proptest::collection::vec(any::<u8>(), 72..=256),
+        ) {
+            for (w, h) in [(width, height), (0, height), (width, 0), (4095, 1), (1, 4095)] {
+                // Keep the arbitrary blanking bits and all unrelated bytes intact.
+                let [w_low, w_high] = w.to_le_bytes();
+                let [h_low, h_high] = h.to_le_bytes();
+                bytes[56] = w_low;
+                bytes[58] = (w_high << 4) | (bytes[58] & 0x0f);
+                bytes[59] = h_low;
+                bytes[61] = (h_high << 4) | (bytes[61] & 0x0f);
+                for clock in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+                    bytes[54..56].copy_from_slice(&clock);
+                    let valid = clock != [0, 0] && w != 0 && h != 0;
+                    let expected = valid.then_some((u32::from(w), u32::from(h)));
+                    prop_assert_eq!(edid_preferred_mode(&bytes[..71]), None);
+                    prop_assert_eq!(edid_preferred_mode(&bytes[..72]), expected);
+                    prop_assert_eq!(edid_preferred_mode(&bytes), expected, "clock {:?}", clock);
+                }
+            }
+        }
     }
 
     /// Requirement 2: sysfs reading is best effort (a missing directory
