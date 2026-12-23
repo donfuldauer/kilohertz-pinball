@@ -11,6 +11,7 @@ use pin_core::ids::{CoilId, SwitchId};
 use pin_core::schema::table::MechKind;
 use pin_physics::ball::BallHandle;
 use pin_physics::mech::MechSpec;
+use pin_physics::world::layers;
 use proptest::prelude::*;
 use util::*;
 
@@ -43,6 +44,23 @@ fn capture(t: &mut Table) -> BallHandle {
     assert_eq!(t.mechs.vuk_ball(0), Some(h), "captured");
     assert!(t.closed(SW));
     h
+}
+
+#[test]
+fn only_a_ball_on_the_capture_layer_blocks_the_hold_point() {
+    // A layer-1 shelf 20 mm up carries another ball over the scoop.
+    let shelf = (v(0.0, 0.0, 0.019), v(0.1, 0.1, 0.001), layers::UPPER_DECK);
+    for (layer, captured) in [(1, true), (0, false)] {
+        let spec = MechSpec::new(MechKind::Vuk, Vec3::ZERO);
+        let mut t = Table::new(&[spec], world(&[shelf]), 0.0);
+        let other = t.ball(0.0, 0.0, Vec3::ZERO);
+        let b = t.solver.ball_mut(other).unwrap();
+        b.layer = layer;
+        b.position.z = 0.02 + radius(STEEL);
+        let h = t.ball(0.0, 0.0, Vec3::ZERO);
+        t.tick();
+        assert_eq!(t.mechs.vuk_ball(0), captured.then_some(h), "layer {layer}");
+    }
 }
 
 #[test]

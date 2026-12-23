@@ -205,6 +205,45 @@ fn every_successive_shot_spins_the_spinner() {
     }
 }
 
+/// The flap still falls to hanging after it has turned hundreds of times: a
+/// large total angle must not swallow the slow motion near upright.
+#[test]
+fn spinner_hangs_after_many_turns() {
+    for seed in [0u32, 7] {
+        let spec = MechSpec::new(MechKind::Spinner, Vec3::ZERO);
+        let mut t = Table::new(&[spec], world(&[]), 0.0);
+        for shot in 0..40u32 {
+            // Speeds spread over 2..5 m/s.
+            let u = (shot + 1000 * seed).wrapping_mul(2_654_435_761) >> 8;
+            let speed = 2.0 + 3.0 * (u as f32 / 16_777_216.0);
+            let before = t.mechs.spinner_pulses(0);
+            let h = t.ball(0.0, -0.08, v(0.0, speed, 0.0));
+            for k in 0..4000 {
+                if k == 150 {
+                    t.solver.remove_ball(h);
+                }
+                t.tick();
+            }
+            assert!(
+                t.mechs.spinner_pulses(0) > before,
+                "seed {seed} shot {shot}"
+            );
+            // Pivot friction lets a flap near upright only creep at first.
+            let upright = |t: &Table| libm::cosf(t.mechs.spinner_state(0).unwrap().0) < 0.0;
+            let mut extra = 0;
+            while upright(&t) && extra < 10_000 {
+                t.tick();
+                extra += 1;
+            }
+            assert!(
+                !upright(&t),
+                "seed {seed}: upside down after shot {shot}: {:?}",
+                t.mechs.spinner_state(0)
+            );
+        }
+    }
+}
+
 #[test]
 fn ball_spins_the_spinner() {
     let spec = MechSpec::new(MechKind::Spinner, Vec3::ZERO).with_switch(SwitchId(SPIN_SW));

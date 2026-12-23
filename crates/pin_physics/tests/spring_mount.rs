@@ -110,6 +110,31 @@ fn shared_impulses_stops_and_relative_motion_casts() {
     assert_eq!(s.velocity_at(0, DT, Vec3::ZERO), -Vec3::X);
 }
 
+/// A stationary sphere 0.5 mm beyond the travel stop is never reached, from
+/// whatever time in the tick the cast starts.
+#[test]
+fn cast_never_hits_beyond_the_travel_stop() {
+    let travel_m = 0.002;
+    let radius = 0.0135;
+    let center = Vec3::X * (travel_m + radius + 5.0e-4);
+    for i in 0..200 {
+        let speed = 4.0 + i as f32 * 0.0173;
+        let mut s = mounted(SpringParams {
+            stiffness_n_m: 0.1,
+            damping_ns_m: 0.0,
+            travel_m,
+            ..params()
+        });
+        s.nudge(Vec3::X * -speed);
+        s.begin_tick(DT);
+        for k in 1..50 {
+            let time = k as f32 * 9.7e-6;
+            let hit = s.cast_sphere(0, time, center, radius, Vec3::ZERO, DT - time);
+            assert!(hit.is_none(), "speed {speed}, from {time}: {hit:?}");
+        }
+    }
+}
+
 #[test]
 fn fast_ball_conserves_axial_momentum_and_rebounds_deterministically() {
     let trial = || {

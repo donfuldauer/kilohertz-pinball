@@ -100,8 +100,8 @@
 //! * **VUK.** A ball on the capture `layer` whose centre is within `radius`
 //!   (horizontally) of the scoop, not below its floor and at most 3 mm above
 //!   the rest height (`position.z + r`) is captured when no other ball
-//!   overlaps that hold point. The switch closes on capture and opens on
-//!   the first powered tick. A [through-floor lift](pin_core::schema::physics::through_playfield_lift)
+//!   on that layer overlaps that hold point. The switch closes on capture and
+//!   opens on the first powered tick. A [through-floor lift](pin_core::schema::physics::through_playfield_lift)
 //!   guides the ball to rest and back up under gravity before releasing it at
 //!   the lip. Other scoops hold at rest and eject immediately.
 //!   While the coil is on, the held ball is moved to `position +
@@ -733,7 +733,7 @@ impl MechSet {
     #[must_use]
     pub fn spinner_state(&self, index: usize) -> Option<(f32, f32)> {
         match self.mechs.get(index).map(|m| &m.part) {
-            Some(Part::Spinner(s)) => Some((s.angle, s.omega)),
+            Some(Part::Spinner(s)) => Some((s.total_angle(), s.omega)),
             _ => None,
         }
     }
@@ -1141,9 +1141,11 @@ impl MechSet {
             let horizontal = libm::sqrtf(d.x * d.x + d.y * d.y);
             let hold = v.position + Vec3::Z * r;
             // The hold point must be free: no other ball overlaps it (the
-            // capture moves the ball there).
+            // capture moves the ball there). Balls on other layers cannot
+            // collide with it.
             let free = solver.balls().all(|(o, ob)| {
                 o == h
+                    || ob.layer != b.layer
                     || solver
                         .profiles()
                         .get(ob.profile.index())

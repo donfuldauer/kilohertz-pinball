@@ -268,6 +268,31 @@ fn thing_flip_fires_again_on_a_later_trigger() {
 }
 
 #[test]
+fn thing_flip_accepts_a_trigger_on_the_first_released_tick() {
+    let c = thing(0.0, 30.0);
+    let a = run_thing(
+        &c,
+        &[
+            (5, TRIGGER, true),
+            (30, TRIGGER, false),
+            (35, TRIGGER, true),
+        ],
+        300,
+    );
+    let b = run_manual(&[(5, 65)], 300);
+    assert_eq!(first_diff(&a, &b), None);
+    // With a delay the coil is released in between.
+    let c = thing(10.0, 30.0);
+    let a = run_thing(&c, &[(5, TRIGGER, true), (45, TRIGGER, true)], 300);
+    let b = run_manual(&[(15, 45), (55, 85)], 300);
+    assert_eq!(first_diff(&a, &b), None);
+    // The last held tick is still part of the running schedule.
+    let a = run_thing(&c, &[(5, TRIGGER, true), (44, TRIGGER, true)], 300);
+    let b = run_manual(&[(15, 45)], 300);
+    assert_eq!(first_diff(&a, &b), None);
+}
+
+#[test]
 fn thing_flip_is_deterministic() {
     let c = thing(17.0, 33.0);
     let edges = [
