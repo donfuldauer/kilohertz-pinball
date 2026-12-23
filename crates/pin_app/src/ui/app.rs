@@ -683,6 +683,22 @@ impl MenuController {
         }
     }
 
+    /// Updates the input panel's plunger and nudge readings from the input
+    /// router; an open menu is republished when they changed.
+    pub(crate) fn set_live_readings(&mut self, router: &InputRouter) {
+        let monitor = self.menu.monitor_mut();
+        let before = (monitor.plunger(), monitor.nudge());
+        let (raw, out, rest) = router.plunger_reading();
+        monitor.set_plunger_raw(raw);
+        monitor.set_plunger(out, rest);
+        monitor.set_nudge(router.nudge_reading());
+        if self.menu.is_open()
+            && before != (self.menu.monitor().plunger(), self.menu.monitor().nudge())
+        {
+            self.changed();
+        }
+    }
+
     /// The menu state, for the event forwarder's resume.
     pub(crate) fn menu_state_mut(&mut self) -> &mut MenuState {
         &mut self.menu

@@ -349,3 +349,131 @@ fn plunger_calibration_from_the_settings_is_applied() {
     r.f.forward(&key(true, Scancode::Escape, 6 * MS));
     assert!(plunger_at(&mut r, 0.2, 7 * MS) > 0.1);
 }
+
+/// The axis events in `events`, as (timestamp, axis, value).
+fn axis_events(events: &[InputEvent]) -> Vec<(u64, CabinetAxis, f32)> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            InputEventKind::Axis { axis, value } => Some((e.timestamp_ns, axis, value)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Opening the menu gives the simulation a neutral axis; closing it gives
+/// back what the player still holds, at the latest value moved to under the
+/// menu, whether or not the menu paused the game.
+#[test]
+fn held_axis_resumes_at_its_latest_value_when_the_menu_closes() {
+    for config in ["", MENU_KEEPS_RUNNING] {
+        for (sdl, axis) in [
+            (Axis::TriggerLeft, CabinetAxis::LeftFlipper),
+            (Axis::LeftY, CabinetAxis::Plunger),
+            (Axis::RightX, CabinetAxis::NudgeX),
+        ] {
+            for (moved, want) in [(None, 1.0), (Some(16384), 0.5), (Some(0), 0.0)] {
+                let what = format!("{config:?} {axis:?} {moved:?}");
+                let mut r = rig(config);
+                r.f.forward(&stick(sdl, 32767, MS));
+                drain(&mut r.rx);
+                r.f.forward(&key(true, Scancode::Escape, 2 * MS));
+                assert_eq!(drain(&mut r.rx), [InputEvent::axis(2 * MS, axis, 0.0)]);
+                if let Some(v) = moved {
+                    r.f.forward(&stick(sdl, v, 3 * MS));
+                }
+                r.f.poll(4 * MS);
+                assert_eq!(drain(&mut r.rx), [], "{what}: the menu is open");
+                r.f.forward(&key(true, Scancode::Escape, 5 * MS));
+                r.f.poll(6 * MS);
+                let got = axis_events(&drain(&mut r.rx));
+                if want == 0.0 {
+                    assert_eq!(got, [], "{what}");
+                    continue;
+                }
+                assert_eq!(got.len(), 1, "{what}: {got:?}");
+                assert_eq!((got[0].0, got[0].1), (5 * MS, axis), "{what}");
+                assert!((got[0].2 - want).abs() < 0.02, "{what}: {got:?}");
+                // The menu knows the simulation holds it again.
+                r.f.forward(&key(true, Scancode::Escape, 7 * MS));
+                assert_eq!(drain(&mut r.rx), [InputEvent::axis(7 * MS, axis, 0.0)]);
+            }
+        }
+    }
+}
+
+/// A menu visit inside a manual pause changes nothing for the simulation:
+/// an axis held throughout stays held through this resume and a later one,
+/// and one moved under the menu resumes at its latest value.
+#[test]
+fn held_axis_survives_a_menu_visit_during_a_manual_pause() {
+    for config in ["", MENU_KEEPS_RUNNING] {
+        for moved in [None, Some(16384)] {
+            let mut r = rig(config);
+            r.f.forward(&stick(Axis::TriggerLeft, 32767, 1));
+            r.f.forward(&key(true, Scancode::P, 2));
+            r.f.forward(&key(true, Scancode::Escape, 3));
+            if let Some(v) = moved {
+                r.f.forward(&stick(Axis::TriggerLeft, v, 4));
+            }
+            r.f.forward(&key(true, Scancode::Escape, 5));
+            drain(&mut r.rx);
+            r.f.forward(&key(true, Scancode::P, 6));
+            let got = axis_events(&drain(&mut r.rx));
+            assert_eq!(got.len(), usize::from(moved.is_some()), "{got:?}");
+            let slot = CabinetAxis::ALL
+                .iter()
+                .position(|a| *a == CabinetAxis::LeftFlipper)
+                .unwrap();
+            let want = if moved.is_some() { 0.5 } else { 1.0 };
+            assert!((r.f.sim_given().axes[slot] - want).abs() < 0.01);
+            r.f.forward(&key(true, Scancode::P, 7));
+            r.f.forward(&key(true, Scancode::P, 8));
+            assert_eq!(drain(&mut r.rx), [], "a later pause changes nothing");
+        }
+    }
+}
+
+/// Under a menu that keeps the game running, a nudge key tapped is a pulse
+/// that is not sent at the close, and a flipper key still held is not
+/// pressed again; the held analog axis alone comes back.
+#[test]
+fn closing_the_menu_restores_neither_nudge_pulses_nor_buttons() {
+    let router = InputRouter::with_keyboard_profile(
+        pin_input::profiles::builtin_profile("xarcade_keyboard").unwrap(),
+    );
+    let mut r = rig_with(MENU_KEEPS_RUNNING, router);
+    r.f.forward(&key(true, Scancode::LShift, MS));
+    r.f.forward(&stick(Axis::TriggerLeft, 32767, 2 * MS));
+    r.f.forward(&key(true, Scancode::Escape, 3 * MS));
+    r.f.forward(&key(true, Scancode::Right, 4 * MS));
+    drain(&mut r.rx);
+    r.f.forward(&key(true, Scancode::Escape, 5 * MS));
+    let got = drain(&mut r.rx);
+    assert_eq!(
+        got,
+        [InputEvent::axis(5 * MS, CabinetAxis::LeftFlipper, 1.0)]
+    );
+}
+
+/// With two gamepads on one axis the simulation gets back the value it had
+/// before the menu: the latest one, whichever gamepad sent it.
+#[test]
+fn closing_the_menu_restores_the_latest_of_two_gamepads() {
+    let mut r = rig(MENU_KEEPS_RUNNING);
+    let trigger = |which, value, timestamp| Event::GamepadAxisMotion {
+        timestamp,
+        which: JoystickId::new(which),
+        axis: Axis::TriggerLeft,
+        value,
+    };
+    r.f.forward(&trigger(3, 8192, 1));
+    r.f.forward(&trigger(4, 32767, 2));
+    r.f.forward(&key(true, Scancode::Escape, 3));
+    drain(&mut r.rx);
+    r.f.forward(&key(true, Scancode::Escape, 4));
+    assert_eq!(
+        drain(&mut r.rx),
+        [InputEvent::axis(4, CabinetAxis::LeftFlipper, 1.0)]
+    );
+}

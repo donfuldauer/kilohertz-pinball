@@ -7,7 +7,9 @@
 //! under `CARGO_TARGET_TMPDIR`.
 
 use pin_app::platform::{EventForwarder, InputRouter};
-use pin_app::ui::{AppConfig, MenuController, MenuInput, Panel, SettingChange, cabinet_menu_input};
+use pin_app::ui::{
+    AppConfig, MenuController, MenuInput, MenuShare, Panel, SettingChange, cabinet_menu_input,
+};
 use pin_core::spsc::{SpscConsumer, channel};
 use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use proptest::prelude::*;
@@ -278,6 +280,84 @@ fn opening_neutralises_a_held_axis() {
         drain(&mut rx),
         [InputEvent::axis(240, CabinetAxis::LeftFlipper, 1.0)]
     );
+}
+
+fn pad_axis(axis: Axis, value: i16, ts: u64) -> Event {
+    Event::GamepadAxisMotion {
+        timestamp: ts,
+        which: JoystickId::new(3),
+        axis,
+        value,
+    }
+}
+
+/// The input panel's plunger readings come from the router's plunger
+/// filter, with the menu closed and open: the raw stick value, the filtered
+/// position, the tracked rest and the speed of the last release. What the
+/// render thread draws has them too.
+#[test]
+fn input_panel_shows_the_plunger_filter_readings() {
+    const MS: u64 = 1_000_000;
+    for open in [false, true] {
+        let d = fresh_dir("plunger_readings");
+        let (mut f, _rx) = forwarder(&d, true);
+        let share = MenuShare::new();
+        f.menu_mut().unwrap().set_share(share.clone());
+        if open {
+            f.forward(&key(true, Scancode::Escape, MS, false));
+        }
+        let reading = |f: &EventForwarder| f.menu().unwrap().menu().monitor().plunger();
+        // At rest a little above nominal 0, long enough for a pull to count.
+        for i in 0..100 {
+            f.forward(&pad_axis(Axis::LeftY, 500, (2 + i) * MS));
+        }
+        let p = reading(&f);
+        assert!((p.raw - 500.0 / 32767.0).abs() < 1e-3, "{open}: {p:?}");
+        assert_eq!(p.position, 0.0, "{open}: inside the deadzone");
+        assert!(p.rest > 0.0 && p.rest <= p.raw, "{open}: {p:?}");
+        // Held half way: raw is the stick, position is without deadzone.
+        for i in 0..5 {
+            f.forward(&pad_axis(Axis::LeftY, 16384, (110 + i) * MS));
+        }
+        f.poll(116 * MS);
+        let p = reading(&f);
+        assert!((p.raw - 0.5).abs() < 1e-3, "{open}: {p:?}");
+        assert!(p.position > 0.45 && p.position < 0.495, "{open}: {p:?}");
+        assert_eq!(p.last_release, None);
+        f.forward(&pad_axis(Axis::LeftY, 0, 125 * MS));
+        f.forward(&pad_axis(Axis::LeftY, 0, 126 * MS));
+        let p = reading(&f);
+        assert_eq!((p.raw, p.position), (0.0, 0.0), "{open}");
+        let speed = p.last_release.expect("the release is kept");
+        assert!((speed - 45.5).abs() < 1.0, "0.5 in 11 ms: {speed}");
+        if open {
+            let shown = share.take().expect("an open menu is republished");
+            assert_eq!(shown.monitor().plunger(), p);
+        }
+    }
+}
+
+/// The nudge readings show the analog nudge with the menu closed and open;
+/// a digital nudge shows over it and ends by itself.
+#[test]
+fn input_panel_shows_the_nudge() {
+    const MS: u64 = 1_000_000;
+    let d = fresh_dir("nudge_readings");
+    let (mut f, _rx) = forwarder(&d, false);
+    f.set_router(InputRouter::with_keyboard_profile(
+        pin_input::profiles::builtin_profile("xarcade_keyboard").unwrap(),
+    ));
+    let nudge = |f: &EventForwarder| f.menu().unwrap().menu().monitor().nudge();
+    f.forward(&pad_axis(Axis::RightX, 32767, MS));
+    assert_eq!(nudge(&f), [1.0, 0.0]);
+    f.forward(&key(true, Scancode::Escape, 2 * MS, false));
+    f.forward(&pad_axis(Axis::RightX, 0, 3 * MS));
+    assert_eq!(nudge(&f), [0.0, 0.0]);
+    f.forward(&pad_axis(Axis::RightX, 16384, 4 * MS));
+    f.forward(&key(true, Scancode::Left, 5 * MS, false));
+    assert!(nudge(&f)[0] < 0.0, "{:?}", nudge(&f));
+    f.poll(1_000 * MS);
+    assert!((nudge(&f)[0] - 0.5).abs() < 1e-3, "{:?}", nudge(&f));
 }
 
 /// "settings round-trip through config.toml": a change writes
