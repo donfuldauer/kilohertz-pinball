@@ -1,0 +1,188 @@
+//! What the simulation holds after a pause, a menu or a table swap must
+//! match what the player holds, through the real `EventForwarder`,
+//! `InputRouter` and `MenuController`.
+//!
+//! GPU-free, no SDL init, no sleeping and no wall-clock assertions: SDL
+//! events are built as plain values. Config files live under
+//! `CARGO_TARGET_TMPDIR`.
+
+use pin_app::orchestrator::SimLoop;
+use pin_app::orchestrator::pause::PauseState;
+use pin_app::platform::{EventForwarder, InputRouter};
+use pin_app::ui::MenuController;
+use pin_core::spsc::{SpscConsumer, channel};
+use pin_core::{
+    CabinetAxis, FrameStateSnapshot, InputEvent, InputEventKind, SimStep, TripleBuffer,
+};
+use sdl3::event::Event;
+use sdl3::gamepad::Axis;
+use sdl3::joystick::JoystickId;
+use sdl3::keyboard::{Mod, Scancode};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const MS: u64 = 1_000_000;
+
+struct TestDir(PathBuf);
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh_dir() -> TestDir {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "pause_input_handoff_{}_{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    TestDir(d)
+}
+
+struct Rig {
+    f: EventForwarder,
+    rx: SpscConsumer<InputEvent>,
+    pause: Arc<PauseState>,
+    _dir: TestDir,
+}
+
+/// A forwarder with `router`, a menu on `config` and a pause state, wired
+/// as the app wires them.
+fn rig_with(config: &str, router: InputRouter) -> Rig {
+    let dir = fresh_dir();
+    let path = dir.0.join("config.toml");
+    std::fs::write(&path, config).unwrap();
+    let (itx, rx) = channel(64);
+    let mut f = EventForwarder::new(itx, channel(8).0);
+    f.set_router(router);
+    let pause = Arc::new(PauseState::new());
+    let (mut menu, warnings) = MenuController::load(path);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    menu.set_pause(Arc::clone(&pause));
+    f.set_menu(menu);
+    f.set_pause(Arc::clone(&pause));
+    Rig {
+        f,
+        rx,
+        pause,
+        _dir: dir,
+    }
+}
+
+fn key(down: bool, sc: Scancode, timestamp: u64) -> Event {
+    if down {
+        Event::KeyDown {
+            timestamp,
+            window_id: 1,
+            keycode: None,
+            scancode: Some(sc),
+            keymod: Mod::NOMOD,
+            repeat: false,
+            which: 0,
+            raw: 0,
+        }
+    } else {
+        Event::KeyUp {
+            timestamp,
+            window_id: 1,
+            keycode: None,
+            scancode: Some(sc),
+            keymod: Mod::NOMOD,
+            repeat: false,
+            which: 0,
+            raw: 0,
+        }
+    }
+}
+
+fn stick(axis: Axis, value: i16, timestamp: u64) -> Event {
+    Event::GamepadAxisMotion {
+        timestamp,
+        which: JoystickId::new(3),
+        axis,
+        value,
+    }
+}
+
+fn drain(rx: &mut SpscConsumer<InputEvent>) -> Vec<InputEvent> {
+    std::iter::from_fn(|| rx.pop()).collect()
+}
+
+/// Records every `NudgeX` value the simulation is given.
+#[derive(Default)]
+struct NudgeLog(Vec<f32>);
+
+impl SimStep for NudgeLog {
+    fn step_1ms(&mut self, _: u64, inputs: &[InputEvent], _: &mut FrameStateSnapshot) {
+        for e in inputs {
+            if let InputEventKind::Axis {
+                axis: CabinetAxis::NudgeX,
+                value,
+            } = e.kind
+            {
+                self.0.push(value);
+            }
+        }
+    }
+}
+
+/// The `NudgeX` values the simulation sees when `events` arrive during a
+/// manual pause that ends at 200 ms, with the shipped nudge-key profile.
+fn nudges_after_pause(events: &[Event]) -> Vec<f32> {
+    let router = InputRouter::with_keyboard_profile(
+        pin_input::profiles::builtin_profile("xarcade_keyboard").unwrap(),
+    );
+    let Rig {
+        mut f,
+        rx,
+        pause,
+        _dir,
+    } = rig_with("", router);
+    let (writer, _reader) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut lp = SimLoop::new(NudgeLog::default(), rx, writer);
+    lp.set_timed_nudges(f.clock_nudges());
+    f.forward(&key(true, Scancode::P, MS));
+    assert!(pause.is_held());
+    for e in events {
+        f.forward(e);
+    }
+    f.poll(100 * MS);
+    f.forward(&key(true, Scancode::P, 200 * MS));
+    assert!(!pause.is_held());
+    for ms in 201..600 {
+        f.poll(ms * MS);
+        lp.run_ticks(1);
+    }
+    std::mem::take(&mut lp.sim_mut().0)
+}
+
+/// A digital nudge is a short pulse: tapped while the game is held it is
+/// over at the resume, not a constant shove.
+#[test]
+fn nudge_key_tapped_while_paused_is_gone_at_resume() {
+    let tap = [
+        key(true, Scancode::Right, 2 * MS),
+        key(false, Scancode::Right, 3 * MS),
+    ];
+    let got = nudges_after_pause(&tap);
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// An analog nudge axis is a position: it resumes at its latest value, also
+/// when a nudge key was tapped after it moved.
+#[test]
+fn analog_nudge_moved_while_paused_resumes_at_its_latest_value() {
+    let got = nudges_after_pause(&[
+        stick(Axis::RightX, 8192, 2 * MS),
+        stick(Axis::RightX, 16384, 3 * MS),
+        key(true, Scancode::Right, 4 * MS),
+        key(false, Scancode::Right, 5 * MS),
+    ]);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!((got[0] - 0.5).abs() < 0.01, "{got:?}");
+}

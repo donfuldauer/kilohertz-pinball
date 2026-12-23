@@ -281,7 +281,8 @@ struct InputPath {
     // from an axis value (an analog device can report the same number).
     presses: Option<SpscProducer<Option<pin_input::NudgeDirection>>>,
     /// What the simulation was given: every event enqueued or retained for
-    /// a retry (KP-223).
+    /// a retry (KP-223), except digital nudge presses: a pulse returns to
+    /// 0 by itself on the sim clock, so it is never a state to restore.
     given: SimInputs,
     /// The input state as the events say: `given` plus what arrived while
     /// gated.
@@ -372,7 +373,9 @@ impl InputPath {
     /// or dropped).
     ///
     /// While gated (the game is held, KP-223) nothing is pushed: `ev` only
-    /// updates the current input state, and `false` is returned.
+    /// updates the current input state, and `false` is returned. A digital
+    /// nudge (`press` set) is a short pulse, not a state: made while gated
+    /// it is lost.
     fn push(
         &mut self,
         stats: &mut ForwardStats,
@@ -380,15 +383,19 @@ impl InputPath {
         press: Option<pin_input::NudgeDirection>,
     ) -> bool {
         if self.gated {
-            self.current.apply(&ev);
+            if press.is_none() {
+                self.current.apply(&ev);
+            }
             self.suppressed += 1;
             return false;
         }
         let clear = self.retry(stats);
         if clear && self.send(ev, press) {
             stats.input_forwarded += 1;
-            self.given.apply(&ev);
-            self.current.apply(&ev);
+            if press.is_none() {
+                self.given.apply(&ev);
+                self.current.apply(&ev);
+            }
             return true;
         }
         match release_key(&ev) {
@@ -517,7 +524,8 @@ impl EventForwarder {
     }
 
     /// What the simulation was last given (every event enqueued, or
-    /// retained for a retry, since the last channel change).
+    /// retained for a retry, since the last channel change), except
+    /// digital nudge pulses, which end by themselves.
     pub fn sim_given(&self) -> SimInputs {
         self.input.given
     }
