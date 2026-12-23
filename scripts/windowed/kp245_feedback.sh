@@ -357,6 +357,39 @@ for before, after, label, rect in [
     print(label, end=" ")
     changed(before, after, rect, 40)
 
+# A partly scrolled row can pass the broad highlight and change checks.
+# Find the entire selection inside the viewport, allowing it to touch either edge.
+incomplete = []
+for name, data in images.items():
+    if name == "playfield":
+        continue
+    rows = []
+    for y in range(253, 462):
+        line = region(data, (90, y, 240, y+1))
+        blue = sum(65 <= b <= 215 and g >= r+10 and b >= g+18 and b >= r+40
+                   for r,g,b in zip(line[::3], line[1::3], line[2::3]))
+        if blue >= 6:
+            rows.append(y)
+    print(name, "focused label rows", len(rows), "limit 19 contiguous", rows)
+    if len(rows) != 19 or rows[-1] - rows[0] != 18:
+        incomplete.append(name + " focus")
+
+    # Measure label and value separately, excluding arrows and neighboring rows.
+    if name not in ("unbound", "mapped", "cleared", "remapped", "last", "clamped"):
+        continue
+    label = "Output 8" if name in ("last", "clamped") else "Output 1"
+    if name in ("mapped", "remapped"):
+        value = ("S1", 321, 346, 115, 11)
+    else:
+        value = ("Unbound", 321, 390, 115, 12)
+    for text, left, right, green, minimum in [(label, 92, 153, 160, 14), value]:
+        count = sum(any(g >= green for g in region(data, (left, y, right, y+1))[1::3])
+                    for y in rows)
+        print(name, text, "ink rows", count, "minimum", minimum)
+        if count < minimum:
+            incomplete.append(name + " " + text)
+require(not incomplete, "clipped selected controls: " + ", ".join(incomplete))
+
 print("PASS: presented images, inert settings and launch logs checked")
 PY
 mkdir regression
