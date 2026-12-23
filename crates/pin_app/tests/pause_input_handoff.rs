@@ -12,7 +12,8 @@ use pin_app::platform::{EventForwarder, InputRouter};
 use pin_app::ui::MenuController;
 use pin_core::spsc::{SpscConsumer, channel};
 use pin_core::{
-    CabinetAxis, FrameStateSnapshot, InputEvent, InputEventKind, SimStep, TripleBuffer,
+    CabinetAxis, CabinetInput, FrameStateSnapshot, InputEvent, InputEventKind, SimStep,
+    TripleBuffer,
 };
 use sdl3::event::Event;
 use sdl3::gamepad::Axis;
@@ -185,4 +186,59 @@ fn analog_nudge_moved_while_paused_resumes_at_its_latest_value() {
     ]);
     assert_eq!(got.len(), 1, "{got:?}");
     assert!((got[0] - 0.5).abs() < 0.01, "{got:?}");
+}
+
+fn rig(config: &str) -> Rig {
+    rig_with(config, InputRouter::new())
+}
+
+fn press(ts: u64, input: CabinetInput) -> InputEvent {
+    InputEvent::button(ts, input, true)
+}
+
+fn release(ts: u64, input: CabinetInput) -> InputEvent {
+    InputEvent::button(ts, input, false)
+}
+
+/// The press that closes the menu belongs to the menu: the simulation gets
+/// that button only when it is released and pressed again.
+#[test]
+fn press_that_closes_the_menu_is_withheld_until_pressed_again() {
+    let mut r = rig("");
+    r.f.forward(&key(true, Scancode::Escape, 1));
+    r.f.forward(&key(false, Scancode::Escape, 2));
+    assert!(r.f.menu().unwrap().is_open() && r.pause.is_held());
+    // Action is Back, which closes the menu from the tab bar.
+    r.f.forward(&key(true, Scancode::A, 3));
+    assert!(!r.f.menu().unwrap().is_open() && !r.pause.is_held());
+    assert_eq!(drain(&mut r.rx), []);
+    // A later pause does not bring the withheld press back.
+    r.f.forward(&key(true, Scancode::P, 4));
+    r.f.forward(&key(true, Scancode::P, 5));
+    assert_eq!(drain(&mut r.rx), []);
+    r.f.forward(&key(false, Scancode::A, 6));
+    r.f.forward(&key(true, Scancode::A, 7));
+    assert_eq!(
+        drain(&mut r.rx).last(),
+        Some(&press(7, CabinetInput::Action))
+    );
+}
+
+/// A button the simulation held before the pause, pressed again under the
+/// menu, is released at the resume and stays withheld through later pauses.
+#[test]
+fn button_pressed_again_under_the_menu_is_released_and_withheld() {
+    let mut r = rig("");
+    r.f.forward(&key(true, Scancode::LShift, 1));
+    r.f.forward(&key(true, Scancode::P, 2));
+    r.f.forward(&key(true, Scancode::Escape, 3));
+    r.f.forward(&key(false, Scancode::LShift, 4));
+    r.f.forward(&key(true, Scancode::LShift, 5));
+    r.f.forward(&key(true, Scancode::Escape, 6));
+    drain(&mut r.rx);
+    r.f.forward(&key(true, Scancode::P, 7));
+    assert_eq!(drain(&mut r.rx), [release(7, CabinetInput::LeftFlipper)]);
+    r.f.forward(&key(true, Scancode::P, 8));
+    r.f.forward(&key(true, Scancode::P, 9));
+    assert_eq!(drain(&mut r.rx), []);
 }

@@ -540,7 +540,8 @@ impl EventForwarder {
     /// sends the differences between what the simulation was last given
     /// and the current input state, stamped `now_ns`: with the menu
     /// closed the target buttons are the router's held buttons (the
-    /// current state without a router) and every event goes through the
+    /// current state without a router) less those whose press the menu
+    /// consumed (they need a new press), and every event goes through the
     /// menu (which remembers what the sim holds); with it open nothing is
     /// held for the sim. Axes resume at their latest value.
     fn sync_pause(&mut self, now_ns: u64) {
@@ -565,6 +566,8 @@ impl EventForwarder {
                 .as_ref()
                 .map_or(target.buttons, |r| r.held().pressed_mask())
         };
+        let menu_buttons = self.menu.as_ref().map_or(0, |m| m.menu().menu_buttons());
+        target.buttons &= !menu_buttons;
         let given = self.input.given;
         let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
         reconcile(&given, &target, now_ns, &mut |ev| match menu.as_mut() {
@@ -575,6 +578,9 @@ impl EventForwarder {
                 Self::push_input(input, stats, ev);
             }
         });
+        if let Some(m) = menu.as_mut() {
+            m.menu_state_mut().set_menu_buttons(menu_buttons);
+        }
     }
 
     /// With a pause state: the Pause host action (module docs). A

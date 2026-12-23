@@ -666,6 +666,11 @@ impl MenuController {
         }
     }
 
+    /// The menu state, for the event forwarder's resume.
+    pub(crate) fn menu_state_mut(&mut self) -> &mut MenuState {
+        &mut self.menu
+    }
+
     /// Applies a menu input that did not come from a cabinet button (what
     /// the egui widgets produce; [`MenuInput::Toggle`] works like
     /// [`toggle`](Self::toggle)). `ts_ns` stamps any release it causes.
