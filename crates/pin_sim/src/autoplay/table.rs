@@ -187,8 +187,12 @@ impl TableInfo {
     /// [`SimError::Asset`] when the bundle does not load or validate,
     /// [`SimError::Build`] for an unreadable `layout.toml`.
     pub fn load(bundle: &Path) -> Result<TableInfo, SimError> {
-        let vfs = Vfs::open(bundle)?;
-        let table = load_table(&vfs)?;
+        TableInfo::from_vfs(&Vfs::open(bundle)?)
+    }
+
+    /// [`load`](Self::load) from an open [`Vfs`].
+    pub(crate) fn from_vfs(vfs: &Vfs) -> Result<TableInfo, SimError> {
+        let table = load_table(vfs)?;
         let m = &table.manifest;
         let cab_numbers: Vec<u16> = CabinetInput::ALL
             .iter()
