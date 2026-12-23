@@ -1062,3 +1062,31 @@ fn unusable_outputs_are_refused_before_the_soak() {
     }
     assert!(!root.join("new").exists(), "the check creates nothing");
 }
+
+/// A flag directly after a flag that takes a path is a missing value, not
+/// a file or folder of that name.
+#[test]
+fn a_flag_is_not_taken_as_a_path_value() {
+    for bad in [
+        &["soak", "b", "--out", "--no-tick-budget"][..],
+        &[
+            "soak",
+            "b",
+            "--out",
+            "o",
+            "--record-games",
+            "0",
+            "--record-dir",
+            "--no-tick-budget",
+        ],
+        &["b", "--ticks", "1", "--record-inputs", "--idle"],
+        &["b", "--replay-inputs", "--idle"],
+        &["b", "--replay-game", "--idle"],
+    ] {
+        let e = main_with_args(&args(bad)).unwrap_err();
+        assert_eq!(e.exit_code(), 2, "{bad:?}: {e}");
+        assert!(e.to_string().contains("needs a value"), "{bad:?}: {e}");
+    }
+    let a = parse_soak_args(&args(&["b", "--out", "./--odd"])).unwrap();
+    assert_eq!(a.out.to_str(), Some("./--odd"));
+}

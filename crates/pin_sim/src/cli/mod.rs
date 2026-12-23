@@ -13,7 +13,8 @@
 //! [`Simulation::state_hash`](crate::Simulation::state_hash)) on stdout;
 //! diagnostics go to stderr. `S` is decimal or `0x` hex (default
 //! [`DEFAULT_SEED`](crate::DEFAULT_SEED)). Exit code 0 on success, 2 for bad
-//! arguments, 1 for any other failure.
+//! arguments, 1 for any other failure. In every form a flag's value cannot
+//! begin with `--` (that is a missing value); write such a path as `./--name`.
 //!
 //! [`run`] does the work on the calling thread; the binary calls it on a
 //! thread with [`SIM_THREAD_STACK_BYTES`] of stack (enough for a Wasm
@@ -141,6 +142,13 @@ pub enum Command {
     },
 }
 
+/// The value after a flag: the next argument, or `None` when there is none
+/// or it is itself a flag (a path that begins with `--` is given as
+/// `./--name`).
+fn flag_value<'a>(it: &mut core::slice::Iter<'a, String>) -> Option<&'a String> {
+    it.next().filter(|v| !v.starts_with("--"))
+}
+
 fn parse_u64(flag: &str, v: &str) -> Result<u64, CliError> {
     let r = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
         Some(hex) => u64::from_str_radix(hex, 16),
@@ -163,7 +171,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, CliError> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |flag: &str| {
-            it.next()
+            flag_value(&mut it)
                 .cloned()
                 .ok_or_else(|| CliError::Usage(format!("{flag} needs a value")))
         };
@@ -508,7 +516,7 @@ pub fn parse_soak_args(args: &[String]) -> Result<SoakArgs, CliError> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |flag: &str| {
-            it.next()
+            flag_value(&mut it)
                 .cloned()
                 .ok_or_else(|| soak_usage(format!("{flag} needs a value")))
         };
@@ -799,8 +807,7 @@ pub fn parse_replay_game_args(args: &[String]) -> Result<Option<(PathBuf, PathBu
     while let Some(a) = it.next() {
         match a.as_str() {
             "--replay-game" => {
-                let v = it
-                    .next()
+                let v = flag_value(&mut it)
                     .ok_or_else(|| CliError::Usage("--replay-game needs a value".into()))?;
                 if file.replace(PathBuf::from(v)).is_some() {
                     return Err(CliError::Usage("--replay-game given twice".into()));
