@@ -248,3 +248,21 @@ test('unplugging a pad releases its buttons and a new connection starts fresh',t
   poll();
   assert.deepEqual(sent,[['left_flipper',true],['left_flipper',false],['left_flipper',true]]);
 });
+
+for(const mapping of ['standard',''])
+  test('a saved pad button replaces the default, mapping '+JSON.stringify(mapping),t=>{
+    const {sent,set,poll}=gamepad(t,{mapping,saved:{launch:2}});
+    set(0,true);
+    poll();
+    assert.deepEqual(sent,[]);
+    set(2,true);
+    poll();
+    assert.deepEqual(sent,[['launch',true]]);
+  });
+
+test('actions without a saved button keep the standard default',t=>{
+  const {sent,set,poll}=gamepad(t,{saved:{launch:2}});
+  set(4,true);
+  poll();
+  assert.deepEqual(sent,[['left_flipper',true]]);
+});

@@ -146,7 +146,7 @@ export function inputs(options) {
       if (!pad?.connected) continue;
       const prefix='gamepad'+pad.index+':';
       seen.add(prefix);
-      const map=pad.mapping==='standard'?standardPad:config.pad;
+      const map=pad.mapping==='standard'?{...standardPad,...config.pad}:config.pad;
       for (const [name,index] of Object.entries(map)) {
         const id=prefix+name,down=!!pad.buttons[index]?.pressed;
         if (down===pressed.has(id)) continue;
