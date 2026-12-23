@@ -38,8 +38,10 @@
 //!   distance, ties to the lowest slot) when the switch has a position:
 //!   its own zone centre, else, for a switch declared without a zone, the
 //!   position of the mech it belongs to (a bumper ring, a VUK switch). Only
-//!   a switch with neither is credited to every ball on the table. Either
-//!   way a closing counts once in [`GameOutcome::switch_hits`].
+//!   a switch with neither is credited to every ball on the table. A trough
+//!   switch that closes as a ball drains belongs to that ball, so it is
+//!   credited to none of the balls still on the table. In every case
+//!   a closing counts once in [`GameOutcome::switch_hits`].
 //! * **Long ball:** a ball past the age limit is not reported at once. The
 //!   finding it would raise (same tick, subject and detail) is held for its
 //!   ball slot together with a verdict on the 60 s window at that tick:
@@ -281,6 +283,9 @@ pub struct GameMonitor<'t> {
     tracks: [Option<Track>; MAX_BALLS],
     prev_bits: [u64; 4],
     escaped_seen: u32,
+    drained_seen: u32,
+    /// The trough switches, as switch bits.
+    trough_bits: [u64; 4],
     faults_seen: u32,
     shots: Vec<ShotProgress>,
     shot_counts: Vec<u64>,
@@ -343,6 +348,13 @@ impl<'t> GameMonitor<'t> {
             .collect();
         hit_switches.sort_unstable_by_key(|h| h.0);
         hit_switches.dedup_by_key(|h| h.0);
+        let mut trough_bits = [0u64; 4];
+        for s in &info.switches {
+            let n = s.id.index();
+            if s.kind == SwitchKind::Trough && n < 256 {
+                trough_bits[n / 64] |= 1u64 << (n % 64);
+            }
+        }
         let hit_row = hit_switches.last().map_or(0, |h| h.0 + 1);
         Self {
             info,
@@ -351,6 +363,8 @@ impl<'t> GameMonitor<'t> {
             tracks: [None; MAX_BALLS],
             prev_bits: sim.switch_bits(),
             escaped_seen: sim.counters().balls_escaped,
+            drained_seen: sim.counters().balls_drained,
+            trough_bits,
             // Zero, not the current count: a fault in `on_init` happened
             // before the monitor existed and is still reported.
             faults_seen: 0,
@@ -667,10 +681,20 @@ impl<'t> GameMonitor<'t> {
             *r = n & !p;
         }
         self.prev_bits = bits;
+        let drained = sim.counters().balls_drained;
+        let ball_drained = drained > self.drained_seen;
+        self.drained_seen = drained;
         if rising == [0; 4] {
             return;
         }
-        self.credit_hits(&rising, tick);
+        let mut on_table = rising;
+        if ball_drained {
+            // The drained ball closed the trough, not one still in play.
+            for (r, t) in on_table.iter_mut().zip(self.trough_bits) {
+                *r &= !t;
+            }
+        }
+        self.credit_hits(&on_table, tick);
         for k in 0..self.shot_switches.len() {
             let sw = self.shot_switches[k];
             if !bit(&rising, sw.index()) {
