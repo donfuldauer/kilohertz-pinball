@@ -1000,6 +1000,14 @@ impl EventForwarder {
             p.advance_countdown(now_ns);
         }
         self.sync_pause(now_ns);
+        self.update_readings();
+    }
+
+    /// Shows the router's plunger and nudge in the menu's input panel.
+    fn update_readings(&mut self) {
+        if let (Some(m), Some(r)) = (self.menu.as_mut(), self.router.as_ref()) {
+            m.set_live_readings(r);
+        }
     }
 
     /// Sets the SDL window ids of the plan's windows, in plan order; window
@@ -1034,6 +1042,7 @@ impl EventForwarder {
         let t = self.forward_inner(event);
         // A menu toggle may have set or cleared the menu's pause reason.
         self.sync_pause(event.get_timestamp());
+        self.update_readings();
         t
     }
 
