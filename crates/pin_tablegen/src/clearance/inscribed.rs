@@ -46,6 +46,12 @@ const MAX_START_SIDE: f64 = 256.0;
 /// on a plateau at the ball's radius after about 10^5 cells.
 const MAX_CELLS: usize = 2_000_000;
 
+/// Most pieces the edges of a polygon may split into where collinear edges
+/// overlap: nested overlaps make a number of pieces quadratic in the edges,
+/// and matching the pieces is quadratic in their number. An outline without
+/// partial overlaps has one piece per edge.
+const MAX_PIECES: usize = 4096;
+
 /// Coincidence tolerance (m) of edge endpoints and of collinearity.
 const TOL: f64 = 1.0e-9;
 /// Width (m) of the radius bracket at which [`fits`] calls a circle that
@@ -62,9 +68,16 @@ pub(super) struct Boundary<'a> {
 }
 
 impl<'a> Boundary<'a> {
-    /// The boundary of `poly` (finite coordinates). Pieces keep the order
-    /// of the edges they come from (deterministic).
+    /// [`Boundary::build`] of a polygon within [`MAX_PIECES`].
+    #[cfg(test)]
     pub fn new(poly: &'a Polygon) -> Boundary<'a> {
+        Boundary::build(poly).unwrap()
+    }
+
+    /// The boundary of `poly` (finite coordinates), or `None` when its
+    /// edges split into more than [`MAX_PIECES`] pieces. Pieces keep the
+    /// order of the edges they come from (deterministic).
+    pub fn build(poly: &'a Polygon) -> Option<Boundary<'a>> {
         let pts = &poly.points;
         let n = pts.len();
         let edges: Vec<(DVec2, DVec2)> = (0..n)
@@ -99,6 +112,9 @@ impl<'a> Boundary<'a> {
                 prev = p;
             }
             pieces.push((prev, b));
+            if pieces.len() > MAX_PIECES {
+                return None;
+            }
         }
         // Keep one copy of every piece of odd multiplicity.
         let same = |p: DVec2, q: DVec2| p.distance(q) <= TOL;
@@ -120,7 +136,7 @@ impl<'a> Boundary<'a> {
                 segs.push((a, b));
             }
         }
-        Boundary { poly, segs }
+        Some(Boundary { poly, segs })
     }
 
     /// The boundary's segments.
@@ -203,8 +219,9 @@ struct Search<'a> {
 
 impl<'a> Search<'a> {
     /// The first grid over `poly`, or `None` for a polygon with fewer than
-    /// 3 points, non-finite coordinates or no interior (no boundary left
-    /// once retraced edges cancel).
+    /// 3 points, non-finite coordinates, no interior (no boundary left
+    /// once retraced edges cancel) or no [`Boundary`] (too many pieces; the
+    /// validator reports such an area before searching it).
     fn new(poly: &'a Polygon) -> Option<Search<'a>> {
         let pts = &poly.points;
         if pts.len() < 3 || !pts.iter().all(|p| p.is_finite()) {
@@ -221,7 +238,7 @@ impl<'a> Search<'a> {
         if !extent.is_finite() || extent <= 0.0 {
             return None;
         }
-        let boundary = Boundary::new(poly);
+        let boundary = Boundary::build(poly)?;
         if boundary.segs.is_empty() {
             return None;
         }

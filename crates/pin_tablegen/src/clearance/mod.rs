@@ -21,7 +21,9 @@
 //! A profile without entries may be anywhere. An entry's area must hold
 //! its profile's ball: when the largest circle inside it (the even-odd
 //! region's, so retraced edges do not count) is narrower than the ball
-//! diameter, that is an error at `balls.restrict[i].area`. The verdict is
+//! diameter, that is an error at `balls.restrict[i].area`; so is an area of
+//! more than 1024 points, or one with so many edges overlapping along the
+//! same line that they split into more than 4096 pieces. The verdict is
 //! decided with a 1 µm radius bracket (a ball up to 1 µm wider in radius,
 //! 2 µm in diameter, than the largest circle still fits; a search that
 //! cannot decide within its cell budget reports nothing); only
@@ -399,6 +401,11 @@ fn mm(m: f64) -> String {
     format!("{:.1} mm", m * 1.0e3)
 }
 
+/// Most points of a restriction's area. The work on an area grows with the
+/// square of its points and a bundle is untrusted, so a larger outline is an
+/// error; real ones have a few dozen points.
+const MAX_AREA_POINTS: usize = 1024;
+
 /// What is wrong with a restriction's area.
 enum Problem {
     /// Malformed polygon (the text completes "the area ... ").
@@ -422,13 +429,20 @@ fn declared_balls(table: &LoadedTable, sink: &mut Sink) -> Vec<Ball> {
             areas.push(None);
             continue;
         }
+        // An outline over the limit is reported below and never analysed.
         let points: Vec<DVec2> = r
             .area
             .iter()
+            .take(MAX_AREA_POINTS)
             .map(|p| DVec2::new(f64::from(p[0]), f64::from(p[1])) * 1.0e-3)
             .collect();
         let poly = Polygon { points };
-        let problem = if poly.points.len() < 3 {
+        let problem = if r.area.len() > MAX_AREA_POINTS {
+            Some(format!(
+                "has {} points, at most {MAX_AREA_POINTS}",
+                r.area.len()
+            ))
+        } else if poly.points.len() < 3 {
             Some(format!(
                 "needs at least 3 points, got {}",
                 poly.points.len()
@@ -437,6 +451,8 @@ fn declared_balls(table: &LoadedTable, sink: &mut Sink) -> Vec<Ball> {
             Some("has a non-finite coordinate".to_owned())
         } else if !poly.has_filled_area() {
             Some("has no area".to_owned())
+        } else if inscribed::Boundary::build(&poly).is_none() {
+            Some("has too many edges that overlap along the same line".to_owned())
         } else {
             None
         };
