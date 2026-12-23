@@ -8,6 +8,8 @@
 
 mod sim_support;
 
+use pin_core::SimStep;
+use pin_core::input::{CabinetAxis, InputEvent};
 use pin_sim::{SimConfig, Simulation};
 use sim_support::*;
 
@@ -287,6 +289,61 @@ fn captive_ball_switch_opens_when_the_ball_is_held_away_from_home() {
         assert!(y > 0.308, "still held up: {y}");
         assert_eq!(sim.switch_hits("newton_sw"), Some(1));
         assert_eq!(sim.switch_closed("newton_sw"), Some(false));
+    });
+}
+
+/// A cabinet jerked down the table for `ticks` at `deflection` of full
+/// nudge travel: the free ball's and the captive ball's speed changes.
+fn jerk_down(sim: &mut Simulation, deflection: f32, ticks: u32) -> (f32, f32) {
+    let free = sim
+        .spawn_ball("standard_steel", [0.15, 0.30, 0.0135], [0.0; 3])
+        .unwrap();
+    sim.advance(1);
+    let v0 = sim.ball(free).unwrap().velocity_m_s[1];
+    let mut out = *sim.snapshot();
+    for _ in 0..ticks {
+        let t = sim.tick() + 1;
+        let ev = InputEvent::axis(t * 1_000_000 - 500_000, CabinetAxis::NudgeY, -deflection);
+        sim.step_1ms(t, &[ev], &mut out);
+    }
+    let dv = sim.ball(free).unwrap().velocity_m_s[1] - v0;
+    let captive = captive_speed(sim);
+    let t = sim.tick() + 1;
+    let ev = InputEvent::axis(t * 1_000_000 - 500_000, CabinetAxis::NudgeY, 0.0);
+    sim.step_1ms(t, &[ev], &mut out);
+    sim.remove_ball(free);
+    (dv, captive)
+}
+
+/// The captive ball feels a nudge along its path like a free ball does.
+#[test]
+fn nudge_moves_the_captive_ball_like_a_free_ball() {
+    let b = pitched("mech_newton_nudge", 6.5);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        sim.advance(50);
+        let (free, captive) = jerk_down(&mut sim, 1.0, 5);
+        assert!(free > 0.1, "the free ball felt the nudge ({free})");
+        assert!((captive - free).abs() < 0.02, "{captive} vs {free}");
+        // Hard enough to throw the captive ball: one closure.
+        sim.advance(3000);
+        assert_eq!(sim.switch_hits("newton_sw"), Some(1));
+        assert_eq!(sim.switch_closed("newton_sw"), Some(false));
+    });
+}
+
+/// One tick of half deflection (the autoplay bot's nudge) moves the captive
+/// ball too little to close its switch, even along its path.
+#[test]
+fn a_small_nudge_does_not_close_the_captive_ball_switch() {
+    let b = pitched("mech_newton_small_nudge", 6.5);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        sim.advance(50);
+        let (_, captive) = jerk_down(&mut sim, 0.5, 1);
+        assert!(captive > 0.01, "it moved: {captive}");
+        sim.advance(1000);
+        assert_eq!(sim.switch_hits("newton_sw"), Some(0));
     });
 }
 

@@ -1014,6 +1014,49 @@ hit_switch = "wall_hit"
         }
     }
 
+    /// The drawn flap turns by `ω·dt` a tick however many turns it has
+    /// made: the unwrapped angle no longer resolves that step in an `f32`.
+    #[cfg(feature = "native-backends")]
+    #[test]
+    fn spinner_slot_turns_smoothly_after_very_many_turns() {
+        let b = bundle();
+        let path = b.0.join("table.toml");
+        let mut manifest = std::fs::read_to_string(&path).unwrap();
+        manifest.push_str(
+            r#"
+[[mechs]]
+id = "flap"
+kind = "spinner"
+position = [300.0, 600.0, 0.0]
+"#,
+        );
+        std::fs::write(path, manifest).unwrap();
+        let mut sim = Simulation::load(&b.0, crate::SimConfig::default()).unwrap();
+        let i = (0..sim.mechs.len())
+            .rfind(|&i| sim.mechs.kind(i) == Some(pin_core::schema::table::MechKind::Spinner))
+            .unwrap();
+        let axis = sim.mechs.spinner_pivot_axis(i).unwrap().1;
+        let mut out = Box::new(FrameStateSnapshot::default());
+        let mut tick = 0;
+        while sim.mechs.spinner_state(i).unwrap().0 < 2.0e5 * core::f32::consts::TAU {
+            tick += 1;
+            sim.mechs.set_spinner_speed(i, 60_000.0);
+            sim.step_1ms(tick, &[], &mut out);
+        }
+        let mut prev = None;
+        for _ in 0..50 {
+            tick += 1;
+            sim.mechs.set_spinner_speed(i, 10.0);
+            sim.step_1ms(tick, &[], &mut out);
+            let a = recovered_angle(out.dynamic_meshes[i].orientation, axis);
+            if let Some(p) = prev {
+                let step = wrap(a - p);
+                assert!((step - 0.010).abs() < 1e-3, "tick {tick}: step {step}");
+            }
+            prev = Some(a);
+        }
+    }
+
     #[cfg(feature = "native-backends")]
     #[test]
     fn last_commands_hold_the_last_tick_queue_only() {
