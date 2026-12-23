@@ -614,9 +614,9 @@ fn unanswered_selection(menu: &MenuController) -> Option<&Path> {
 /// directory entry on a case-insensitive volume), which the start-up
 /// comparison ([`config_alias`]) cannot know. Then the trace is not
 /// published either: `--latency-trace: <dest> is the configuration file:
-/// the trace was not published`. The configuration's recovery copy
-/// ([`AppConfig::recovery_path`], which a malformed configuration's load
-/// makes) is compared the same way (gate 163 round 14, review comment
+/// the trace was not published`. The configuration's recovery copies
+/// ([`AppConfig::recovery_paths`], which a malformed configuration's load
+/// makes) are compared the same way (gate 163 round 14, review comment
 /// 4713880930): `... is the configuration recovery copy: the trace was not
 /// published`.
 ///
@@ -672,24 +672,24 @@ fn finish_trace(
 /// gives `--latency-trace: <dest> is the configuration file`; distinct
 /// files, or either path missing (or unreadable), give `None`.
 ///
-/// The configuration's recovery copy ([`AppConfig::recovery_path`]) is
+/// The configuration's recovery copies ([`AppConfig::recovery_paths`]) are
 /// compared the same way (gate 163 round 14, review comment 4713880930):
 /// the same file gives `--latency-trace: <dest> is the configuration
 /// recovery copy`.
 fn config_identity_alias(dest: &Path, config: &Path) -> Option<String> {
     let dm = std::fs::metadata(dest).ok()?;
-    let backup = AppConfig::recovery_path(config);
-    [
-        (Some(config), "the configuration file"),
-        (backup.as_deref(), "the configuration recovery copy"),
-    ]
-    .into_iter()
-    .find_map(|(p, what)| {
-        let p = p?;
-        let pm = std::fs::metadata(p).ok()?;
-        same_file(&dm, dest, &pm, p)
-            .then(|| format!("--latency-trace: {} is {what}", dest.display()))
-    })
+    let backups = AppConfig::recovery_paths(config);
+    std::iter::once((config, "the configuration file"))
+        .chain(
+            backups
+                .iter()
+                .map(|b| (b.as_path(), "the configuration recovery copy")),
+        )
+        .find_map(|(p, what)| {
+            let pm = std::fs::metadata(p).ok()?;
+            same_file(&dm, dest, &pm, p)
+                .then(|| format!("--latency-trace: {} is {what}", dest.display()))
+        })
 }
 
 /// The `config.toml` path of this run: the `--config <file>`
@@ -798,8 +798,8 @@ fn same_entry_ignoring_case(a: &Path, b: &Path) -> bool {
 /// save is protected too), or `config` is one of the trace's sibling
 /// temp-file names (`.kp-trace.<pid>.<n>.part` beside `dest`, which the
 /// commit would move away). The text is `--latency-trace: <dest> is the
-/// configuration file`. A `dest` that is the configuration's recovery copy
-/// ([`AppConfig::recovery_path`], the same [`is_config_path`] test; gate
+/// configuration file`. A `dest` that is a recovery copy of the configuration
+/// ([`AppConfig::recovery_paths`], the same [`is_config_path`] test; gate
 /// 163 round 14, review comment 4713880930) gives `--latency-trace: <dest>
 /// is the configuration recovery copy`. `None` for a separate destination.
 fn config_alias(
@@ -816,9 +816,12 @@ fn config_alias(
     if is_config_path(dest, dest_meta, config) {
         return refuse();
     }
-    // The recovery copy a malformed configuration's load makes (gate 163
+    // The recovery copies a malformed configuration's load makes (gate 163
     // round 14, review comment 4713880930).
-    if AppConfig::recovery_path(config).is_some_and(|b| is_config_path(dest, dest_meta, &b)) {
+    if AppConfig::recovery_paths(config)
+        .iter()
+        .any(|b| is_config_path(dest, dest_meta, b))
+    {
         return Some(format!(
             "--latency-trace: {} is the configuration recovery copy",
             dest.display()
@@ -4170,6 +4173,35 @@ mod tests {
         assert_eq!(std::fs::read(&other).unwrap(), b"csv,trace\n");
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "wireframe = [\n");
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "wireframe = [\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second recovery name, and the recovery names next to the file a
+    /// symlinked configuration points to, are refused like `<config>.bak`.
+    #[test]
+    fn every_config_recovery_copy_is_refused_as_the_trace_destination() {
+        let dir = fresh_dir("recovery_names");
+        let cfg = dir.join("session.toml");
+        let refused = |config: &std::path::Path, trace: &std::path::Path| {
+            let (c, t) = (config.to_str().unwrap(), trace.to_str().unwrap());
+            assert_eq!(
+                open_latency_trace(&args(&["--config", c, "--latency-trace", t]))
+                    .expect_err("refused"),
+                format!("--latency-trace: {t} is the configuration recovery copy")
+            );
+        };
+        let bak2 = dir.join("session.toml.bak2");
+        refused(&cfg, &bak2);
+        std::fs::write(&bak2, "mine = [").unwrap();
+        refused(&cfg, &bak2);
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.toml");
+            std::os::unix::fs::symlink("session.toml", &link).unwrap();
+            for name in ["link.toml.bak2", "session.toml.bak", "session.toml.bak2"] {
+                refused(&link, &dir.join(name));
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

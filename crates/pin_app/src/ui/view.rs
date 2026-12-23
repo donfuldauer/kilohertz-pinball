@@ -13,14 +13,17 @@
 //!   the same per frame as a screenful;
 //! * uploaded preview textures are a least-recently-used cache under
 //!   [`PREVIEW_TEXTURE_BUDGET_BYTES`] (the table focused this frame is always
-//!   kept), and textures of tables no longer listed are dropped each frame in
+//!   kept), and textures of tables no longer listed, or whose preview a rescan
+//!   changed, are dropped each frame in
 //!   time linear in the cache and the table count.
 
 use super::menu::{MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MenuInput, MenuState, Panel};
 use super::panels::{self, PanelCtx};
+use super::scan::{PreviewArt, TableStatus};
 use pin_render::ui::{egui, show_overlay};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Most bytes (`width × height × 4`, summed) of preview textures the menu
 /// keeps uploaded: 64 MiB = 256 thumbnails of 256². Older textures are
@@ -66,6 +69,8 @@ fn card_texture(ctx: &egui::Context, image: &pin_assets::ImageData) -> Option<eg
 /// One uploaded preview texture.
 struct CachedPreview {
     tex: egui::TextureHandle,
+    /// The pixels it was uploaded from (shared with the table list).
+    rgba: Arc<[u8]>,
     /// `width × height × 4`.
     bytes: u64,
     /// [`MenuView::frame`] of the last frame that showed it.
@@ -177,16 +182,32 @@ impl MenuView {
         out
     }
 
-    /// Drops the textures of tables that are no longer listed: one pass
-    /// over the tables (a set of their paths) and one over the cache.
+    /// Drops the textures of tables that are no longer listed or whose
+    /// preview changed (a rescan): one pass over the tables (a map from
+    /// their paths) and one over the cache. Pixels are compared only when
+    /// the shared buffer is another one, i.e. once per rescan.
     fn prune_previews(&mut self, state: &MenuState) {
         if self.previews.is_empty() {
             return;
         }
-        let listed: HashSet<&Path> = state.tables().iter().map(|t| t.path.as_path()).collect();
+        let listed: HashMap<&Path, &PreviewArt> = state
+            .tables()
+            .iter()
+            .filter_map(|t| match &t.status {
+                TableStatus::Ready(info) => Some((t.path.as_path(), info.preview.as_ref()?)),
+                _ => None,
+            })
+            .collect();
         let mut freed = 0;
         self.previews.retain(|p, c| {
-            let keep = listed.contains(p.as_path());
+            let keep = listed.get(p.as_path()).is_some_and(|art| {
+                c.tex.size() == [art.width as usize, art.height as usize]
+                    && (Arc::ptr_eq(&c.rgba, &art.rgba) || c.rgba == art.rgba)
+            });
+            if keep && let Some(art) = listed.get(p.as_path()) {
+                // Equal pixels in a new buffer: share it from now on.
+                c.rgba = Arc::clone(&art.rgba);
+            }
             if !keep {
                 freed += c.bytes;
             }
@@ -218,7 +239,7 @@ impl MenuView {
         &mut self,
         ctx: &egui::Context,
         path: &Path,
-        art: &super::scan::PreviewArt,
+        art: &PreviewArt,
     ) -> egui::TextureId {
         let frame = self.frame;
         if let Some(c) = self.previews.get_mut(path) {
@@ -241,6 +262,7 @@ impl MenuView {
             path.to_path_buf(),
             CachedPreview {
                 tex,
+                rgba: Arc::clone(&art.rgba),
                 bytes,
                 last_used: frame,
             },
