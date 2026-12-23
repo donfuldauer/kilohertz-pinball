@@ -7,12 +7,16 @@ mod sim_support;
 use glam::Vec3;
 use pin_core::{
     TableManifest,
-    input::{CabinetInput, InputEvent},
+    input::{CabinetAxis, CabinetInput, InputEvent},
+    sim::SimStep,
+    snapshot::FrameStateSnapshot,
 };
 use pin_sim::{
     SimConfig, Simulation,
     alloc_guard::{CountingAlloc, count_allocs_split, is_installed},
-    replay::{Recorder, replay},
+    autoplay::{Bot, BotConfig, NudgeConfig, SkillLevel},
+    replay::{GameOp, Recorder, apply_game_op, replay},
+    tick::NUDGE_DV_PER_TICK,
 };
 use sim_support::{on_sim_thread, scratch_dir};
 use std::{fs, path::Path};
@@ -254,5 +258,96 @@ fn vertical_travel_cannot_cross_the_glass() {
             .expect("travel through glass accepted")
             .to_string();
         assert!(err.contains("glass.toml height"), "{err}");
+    });
+}
+
+fn suspension(sim: &Simulation) -> [(f32, f32); 3] {
+    std::array::from_fn(|i| sim.spring_set().axis_state(0, i).unwrap())
+}
+
+/// Sky Deck's shipped suspension: linear y, linear x, then yaw.
+fn load_shipped(name: &str) -> Simulation {
+    let dir = scratch_dir(name);
+    build(&dir, None, false, false);
+    Simulation::load(&dir.join("bundle"), SimConfig::default()).unwrap()
+}
+
+#[test]
+fn recorded_nudge_moves_the_suspension_like_the_nudge_axes() {
+    on_sim_thread(|| {
+        let mut by_input = load_shipped("nudge_input");
+        let mut by_op = load_shipped("nudge_op");
+        let mut out = FrameStateSnapshot::default();
+        by_input.step_1ms(
+            1,
+            &[
+                InputEvent::axis(0, CabinetAxis::NudgeX, 1.0),
+                InputEvent::axis(0, CabinetAxis::NudgeY, -0.5),
+            ],
+            &mut out,
+        );
+        let dv = [NUDGE_DV_PER_TICK, -0.5 * NUDGE_DV_PER_TICK, 0.0];
+        apply_game_op(&mut by_op, GameOp::Nudge { dv }).unwrap();
+        by_op.step_1ms(1, &[], &mut out);
+        assert_eq!(
+            by_op.mech_set().tilt_bob().velocity(),
+            by_input.mech_set().tilt_bob().velocity()
+        );
+        let moved = suspension(&by_op);
+        assert_eq!(moved, suspension(&by_input));
+        assert!(moved[0].1 > 0.0 && moved[1].1 < 0.0, "{moved:?}");
+    });
+}
+
+#[test]
+fn bot_nudge_moves_the_suspension() {
+    on_sim_thread(|| {
+        let mut sim = load_shipped("nudge_bot");
+        let config = BotConfig {
+            nudge: NudgeConfig {
+                after_rest_ms: 0,
+                strength: 1.0,
+                ..NudgeConfig::default()
+            },
+            ..BotConfig::default()
+        };
+        let mut bot = Bot::new(1, SkillLevel::Standard).with_config(config);
+        assert_eq!(suspension(&sim), [(0.0, 0.0); 3]);
+        bot.tick(&mut sim);
+        assert_eq!(bot.stats().nudges, 1);
+        let [y, x, yaw] = suspension(&sim);
+        assert_eq!((y.1, x.1.abs(), yaw.1), (0.0, NUDGE_DV_PER_TICK, 0.0));
+    });
+}
+
+/// A recording may hold any finite velocity change, any number of times.
+#[test]
+fn extreme_recorded_nudges_leave_the_suspension_finite_and_within_its_stops() {
+    on_sim_thread(|| {
+        let mut sim = load_shipped("nudge_extreme");
+        let max = f32::MAX;
+        sim.spawn_ball("standard_steel", [0.350, 0.6455, 0.016], [0., 2., 0.])
+            .unwrap();
+        for tick in 0..200 {
+            let sign = if tick % 3 == 0 { -1.0 } else { 1.0 };
+            for dv in [[max, max, max], [max, -max, 0.0], [0.0, max, 0.0]] {
+                for _ in 0..=tick % 4 {
+                    let dv = dv.map(|v| v * sign);
+                    apply_game_op(&mut sim, GameOp::Nudge { dv }).unwrap();
+                    let state = suspension(&sim);
+                    assert!(state.iter().all(|(x, v)| x.is_finite() && v.is_finite()));
+                }
+            }
+            sim.advance(1);
+            let [y, x, yaw] = suspension(&sim);
+            assert!([y.1, x.1, yaw.1].iter().all(|v| v.is_finite()));
+            assert!(y.0.abs() <= 0.008001 && x.0.abs() <= 0.006001);
+            assert!(yaw.0.abs() <= 12.001_f32.to_radians());
+        }
+        // Left alone, the springs return to rest.
+        sim.advance(2000);
+        for (x, v) in suspension(&sim) {
+            assert!(x.abs() < 1e-5 && v.abs() < 1e-3, "residual {x}, {v}");
+        }
     });
 }
