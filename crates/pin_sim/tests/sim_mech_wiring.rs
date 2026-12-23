@@ -10,6 +10,7 @@ mod sim_support;
 
 use pin_core::SimStep;
 use pin_core::input::{CabinetAxis, InputEvent};
+use pin_sim::replay::{GameOp, GameRecording};
 use pin_sim::{SimConfig, Simulation};
 use sim_support::*;
 
@@ -446,5 +447,35 @@ fn automatic_thing_flip_is_a_haptic_event() {
         // `left_flipper_coil` is coil 1.
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].1, 1, "{seen:?}");
+    });
+}
+
+/// Nudges in one tick add up. A recorded game may hold any finite nudge, so
+/// the sum must not overflow: it would leave the captive ball (which, unlike
+/// a free ball, cannot escape and be removed) in a non-finite state for good.
+#[test]
+fn huge_nudges_in_one_tick_leave_the_captive_ball_and_tilt_bob_finite() {
+    let b = bundle("mech_huge_nudges", "function on_tick() end\n");
+    on_sim_thread(move || {
+        for dv in [
+            [f32::MAX, 0.0, 0.0],
+            [0.0, -f32::MAX, 0.0],
+            [f32::MAX, f32::MAX, -f32::MAX],
+        ] {
+            let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+            let mut rec = GameRecording::new(sim.config().seed, sim.table_hash());
+            rec.ticks = 100;
+            for tick in [10, 10, 11, 12] {
+                rec.ops.push((tick, GameOp::Nudge { dv }));
+            }
+            let rec = GameRecording::from_bytes(&rec.to_bytes()).expect("a valid recording");
+            GameRecording::play(&mut sim, &rec).unwrap();
+            let chain = sim.solver().newton_chain(0);
+            let (t, speed) = (chain.ball_t(0), chain.ball_speed(0));
+            assert!(t.is_finite() && speed.is_finite(), "{dv:?}: {t} {speed}");
+            let bob = sim.mech_set().tilt_bob();
+            assert!(bob.offset().is_finite(), "{dv:?}: {:?}", bob.offset());
+            assert!(bob.velocity().is_finite(), "{dv:?}: {:?}", bob.velocity());
+        }
     });
 }

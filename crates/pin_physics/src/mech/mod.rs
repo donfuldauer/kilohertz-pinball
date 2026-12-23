@@ -693,11 +693,12 @@ impl MechSet {
     }
 
     /// Cabinet velocity change (m/s, solver frame), applied at the next
-    /// [`pre_step`](Self::pre_step). Several nudges between ticks add.
-    /// Non-finite input is ignored.
+    /// [`pre_step`](Self::pre_step). Several nudges between ticks add,
+    /// each component of the sum limited to 1000 km/s so that it stays
+    /// finite. Non-finite input is ignored.
     pub fn nudge(&mut self, impulse_m_s: Vec3) {
         if impulse_m_s.is_finite() {
-            self.pending_nudge += impulse_m_s;
+            self.pending_nudge = tilt::add_nudge(self.pending_nudge, impulse_m_s);
         }
     }
 
