@@ -298,6 +298,10 @@ pub(crate) struct NewtonBinding {
     /// Collision layer of the captive ball (the mech's `layer`, default 0),
     /// published with it in the snapshot.
     pub layer: u8,
+    /// The switch: closed by a strike, until the chain has settled.
+    pub closed: bool,
+    /// Consecutive ticks the chain has been slow while `closed`.
+    pub slow_ticks: u32,
 }
 
 /// What a dynamic mesh slot reads each tick (see [`SlotPlan`]).

@@ -1332,6 +1332,8 @@ impl Simulation {
                         chain: index,
                         switch: mech.switch,
                         layer: def.layer.unwrap_or(0),
+                        closed: false,
+                        slow_ticks: 0,
                     });
                 }
                 _ => {}

@@ -1,7 +1,7 @@
 //! Subphase 2.5 integration obligations: the mechs 2.4 leaves inert are wired
 //! by the simulation: a gate's colliders open while its coil is held, a diverter's
 //! `<id>` colliders are solid only while it is on, and a `newton_ball`
-//! becomes a captive ball whose switch closes while it moves.
+//! becomes a captive ball whose switch closes once per strike.
 //!
 //! The fixture's glb names its two posts `posts[0]` and `posts[1]`, so a gate
 //! mech named `posts[0]` and a diverter named `posts[1]` bind to them.
@@ -155,6 +155,138 @@ fn newton_ball_switch_closes_when_struck() {
         sim.advance(200);
         assert!(sim.switch_hits("newton_sw").unwrap() >= 1);
         assert_eq!(sim.solver().newton_chain_count(), 1);
+    });
+}
+
+/// The bundle with idle rules on a playfield mounted at `pitch_deg` (the
+/// default cabinet's body is level).
+fn pitched(tag: &str, pitch_deg: f32) -> ScratchDir {
+    let table: String = (fixture_table_toml() + EXTRA)
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("pitch_deg") {
+                format!("pitch_deg = {pitch_deg:?}\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    let cabinet = format!(
+        "schema_version = 1\npreset = \"classic_standard\"\n[mount]\npitch_deg = {pitch_deg:?}\n"
+    );
+    fixture_variant(
+        tag,
+        &[
+            ("table.toml", Some(table.as_bytes())),
+            ("rules.lua", Some(b"function on_tick() end\n")),
+            ("cabinet.toml", Some(cabinet.as_bytes())),
+        ],
+    )
+}
+
+/// Rolls a ball at speed `v` into the captive ball from below and takes it
+/// away as soon as the captive ball moves.
+fn strike_captive(sim: &mut Simulation, v: f32) {
+    let h = sim
+        .spawn_ball("standard_steel", [0.257, 0.270, 0.0135], [0.0, v, 0.0])
+        .unwrap();
+    let before = captive_speed(sim);
+    let mut n = 0;
+    while captive_speed(sim) < before + 0.05 {
+        sim.advance(1);
+        n += 1;
+        assert!(n < 200, "never struck");
+    }
+    assert!(sim.remove_ball(h));
+}
+
+fn captive_speed(sim: &Simulation) -> f32 {
+    sim.solver().newton_chain(0).ball_speed(0)
+}
+
+/// Up a pitched table the captive ball slows to a stop, rolls back and
+/// rebounds off its near stop: one strike all the same.
+#[test]
+fn one_strike_closes_the_captive_ball_switch_once() {
+    let b = pitched("mech_newton_once", 6.5);
+    on_sim_thread(move || {
+        for v in [0.3f32, 0.4, 0.5, 0.7, 1.0, 1.5] {
+            let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+            sim.advance(50);
+            for strike in 1..=2 {
+                strike_captive(&mut sim, v);
+                assert_eq!(sim.switch_closed("newton_sw"), Some(true));
+                sim.advance(3000);
+                assert_eq!(sim.switch_hits("newton_sw"), Some(strike), "striker {v}");
+                assert_eq!(sim.switch_closed("newton_sw"), Some(false), "striker {v}");
+            }
+        }
+    });
+}
+
+/// A second strike while the captive ball still moves joins the first.
+#[test]
+fn restriking_a_moving_captive_ball_stays_one_closure() {
+    let b = pitched("mech_newton_restrike", 6.5);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        sim.advance(50);
+        strike_captive(&mut sim, 0.5);
+        // On its way back down.
+        while captive_speed(&sim) > -0.1 {
+            sim.advance(1);
+        }
+        strike_captive(&mut sim, 0.5);
+        sim.advance(3000);
+        assert_eq!(sim.switch_hits("newton_sw"), Some(1));
+        assert_eq!(sim.switch_closed("newton_sw"), Some(false));
+    });
+}
+
+/// Nothing rolls the captive ball back on a level table: its switch opens
+/// where the ball slows down, and the next strike counts.
+#[test]
+fn captive_ball_switch_opens_on_a_level_table() {
+    let b = pitched("mech_newton_level", 0.0);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        assert_eq!(sim.solver().config().gravity.y, 0.0);
+        sim.advance(50);
+        strike_captive(&mut sim, 0.5);
+        assert_eq!(sim.switch_closed("newton_sw"), Some(true));
+        sim.advance(10_000);
+        assert_eq!(sim.switch_hits("newton_sw"), Some(1));
+        assert_eq!(sim.switch_closed("newton_sw"), Some(false));
+    });
+}
+
+/// A free ball stuck below the raised captive ball keeps it from rolling
+/// home: the switch must not stay closed for as long as it is stuck.
+#[test]
+fn captive_ball_switch_opens_when_the_ball_is_held_away_from_home() {
+    let b = pitched("mech_newton_blocked", 6.5);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        sim.advance(50);
+        strike_captive(&mut sim, 0.7);
+        while sim.solver().newton_chain(0).ball_position(0).y < 0.315 {
+            sim.advance(1);
+        }
+        let mut last = None;
+        for _ in 0..1000 {
+            // A fresh resting ball in the same place every tick.
+            if let Some(h) = last.take() {
+                sim.remove_ball(h);
+            }
+            last = sim
+                .spawn_ball("standard_steel", [0.257, 0.285, 0.0135], [0.0; 3])
+                .ok();
+            sim.advance(1);
+        }
+        let y = sim.solver().newton_chain(0).ball_position(0).y;
+        assert!(y > 0.308, "still held up: {y}");
+        assert_eq!(sim.switch_hits("newton_sw"), Some(1));
+        assert_eq!(sim.switch_closed("newton_sw"), Some(false));
     });
 }
 

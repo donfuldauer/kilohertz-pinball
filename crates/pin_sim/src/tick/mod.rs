@@ -21,11 +21,11 @@ use pin_core::snapshot::{
     MeshTransform, NEWTON_SWING_RANGE_RAD,
 };
 use pin_core::{CabinetAxis, HostCtx, SwitchEdge, TableScriptBackend};
-use pin_physics::ball::{BallHandle as PhysHandle, Geometry};
+use pin_physics::ball::{BallHandle as PhysHandle, Geometry, NewtonChain};
 use pin_physics::world::layers;
 
 use crate::alloc_guard::ExemptScope;
-use crate::sim::{PendingEdge, Simulation, SlotPlan, SlotSource, bit, set_bit};
+use crate::sim::{NewtonBinding, PendingEdge, Simulation, SlotPlan, SlotSource, bit, set_bit};
 
 /// Seconds per tick.
 pub const DT: f32 = 0.001;
@@ -35,7 +35,18 @@ pub const DT: f32 = 0.001;
 pub const NUDGE_DV_PER_TICK: f32 = 0.03;
 
 /// Speed (m/s) above which a captive Newton ball closes its mech's switch.
+/// The switch then stays closed until the chain has settled, so the ball's
+/// turnaround up a pitched table and its rebounds off the near stop belong
+/// to the strike that caused them (see [`NEWTON_SETTLED_SPEED`]).
 pub const NEWTON_SWITCH_SPEED: f32 = 0.05;
+
+/// A struck captive Newton ball has settled, and its switch opens, once it
+/// can no longer pass this speed (m/s) without a new strike: neither now nor
+/// by rolling down the rest of its path. A ball held up away from its rest
+/// end has settled when it has been this slow for longer than gravity takes
+/// to turn a free one around. Below [`NEWTON_SWITCH_SPEED`], so that the last
+/// roll home cannot close the switch again.
+pub const NEWTON_SETTLED_SPEED: f32 = 0.04;
 
 /// Angle (rad) about its hinge axis that an open gate's dynamic mesh slot
 /// publishes; a closed gate publishes 0.
@@ -95,6 +106,38 @@ pub fn axis_angle_quat(axis: Vec3, angle_rad: f32) -> [f32; 4] {
     } else {
         IDENTITY_QUAT
     }
+}
+
+/// Advances the switch latch of a captive chain by one tick: closed by a
+/// ball faster than [`NEWTON_SWITCH_SPEED`], open again once the chain has
+/// settled ([`NEWTON_SETTLED_SPEED`]).
+fn update_newton_switch(
+    n: &mut NewtonBinding,
+    chain: &NewtonChain,
+    gravity: Vec3,
+    rolling_resistance: f32,
+) {
+    if !n.closed {
+        n.closed = (0..chain.len()).any(|i| chain.ball_speed(i).abs() > NEWTON_SWITCH_SPEED);
+        n.slow_ticks = 0;
+        return;
+    }
+    let slow = (0..chain.len()).all(|i| chain.ball_speed(i).abs() <= NEWTON_SETTLED_SPEED);
+    n.slow_ticks = if slow {
+        n.slow_ticks.saturating_add(1)
+    } else {
+        0
+    };
+    // Whether any ball can still get fast on its own. A NaN counts as
+    // settled, as it never closes the switch either.
+    n.closed = (0..chain.len()).any(|i| {
+        let u = chain.ball_speed(i);
+        let (a, d) = chain.ball_descent(i, gravity, rolling_resistance);
+        // A free ball is slow for at most `2·v/a` around its turnaround (two
+        // ticks more for the discrete steps); one slow for longer is held.
+        let held = n.slow_ticks as f32 * DT > 2.0 * NEWTON_SETTLED_SPEED / a + 2.0 * DT;
+        u * u + 2.0 * a * d > NEWTON_SETTLED_SPEED * NEWTON_SETTLED_SPEED && !held
+    });
 }
 
 impl Simulation {
@@ -347,12 +390,12 @@ impl Simulation {
                 set_bit(&mut bits, s.index(), g.open);
             }
         }
-        for n in &self.newtons {
+        let cfg = self.solver.config();
+        for n in &mut self.newtons {
             if let Some(s) = n.switch {
                 let chain = self.solver.newton_chain(n.chain);
-                let moving =
-                    (0..chain.len()).any(|i| chain.ball_speed(i).abs() > NEWTON_SWITCH_SPEED);
-                set_bit(&mut bits, s.index(), moving);
+                update_newton_switch(n, chain, cfg.gravity, cfg.rolling_resistance);
+                set_bit(&mut bits, s.index(), n.closed);
             }
         }
         self.phys_bits = bits;
