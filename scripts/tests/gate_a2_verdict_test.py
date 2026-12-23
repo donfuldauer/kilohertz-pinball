@@ -415,6 +415,13 @@ class VerdictTest(unittest.TestCase):
             {"kind": "EndlessBall", "subject": "y", "game": 2, "tick": 9, "detail": "d"})
         self.check_fail("feature_lab", "A2.1a zero stuck/endless/escaped/non-finite balls [standard]")
 
+    def test_a_game_without_a_ball_fails(self):
+        self.out.reports[("feature_lab", "standard")]["findings"].append(
+            {"kind": "NoBall", "subject": "game start", "game": 2, "tick": 9, "detail": "d"})
+        rows = self.check_fail(
+            "feature_lab", "A2.1a zero stuck/endless/escaped/non-finite balls [standard]")
+        self.assertIn("NoBall=1", [r for r in rows if r[0] == "FAIL"][0][3])
+
     def test_escaped_counter(self):
         self.out.reports[("sky_deck", "novice")]["counters"]["balls_escaped"] = 1
         self.check_fail("sky_deck", "A2.1a zero stuck/endless/escaped/non-finite balls [novice]")

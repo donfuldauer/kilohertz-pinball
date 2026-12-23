@@ -53,7 +53,7 @@ MEDIAN_MIN_TICKS = 60_000
 MEDIAN_MAX_TICKS = 360_000
 TICKS_PER_S = 1000.0
 # FindingKind::fails_soak, grouped by criterion.
-BALL_KINDS = ("StuckBall", "EndlessBall", "EscapedBall", "NonFinite")
+BALL_KINDS = ("StuckBall", "EndlessBall", "EscapedBall", "NonFinite", "NoBall")
 # FindingKind::LongBall: a ball past the 300 s endless limit that later
 # drained naturally after broad play. Reported, never failing
 # (LongBall reporting for drained long balls).
