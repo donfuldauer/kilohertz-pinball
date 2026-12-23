@@ -266,6 +266,7 @@ fn run() -> pin_testmain::Outcome {
         Button::Start,
         Button::LeftShoulder,
         Button::RightShoulder,
+        Button::DPadDown,
     ];
     let desc = VirtualJoystickDescription::new()
         .name("kHz virtual cabinet")
@@ -291,6 +292,72 @@ fn run() -> pin_testmain::Outcome {
     // Opening also emits initial-state events; discard them.
     drain(&mut irx);
     let js = platform.joystick().open(id).expect("open joystick");
+
+    // KP-262. Use fresh rings so pause reconciliation sees only the routed pad.
+    {
+        use pin_app::orchestrator::pause::{PauseReason, PauseState};
+        use pin_app::platform::InputRouter;
+        use std::sync::Arc;
+
+        let (tx, mut rx) = channel(INPUT_RING_CAPACITY);
+        let (windows, _window_rx) = channel(WINDOW_RING_CAPACITY);
+        let mut routed = EventForwarder::new(tx, windows);
+        let pause = Arc::new(PauseState::new());
+        routed.set_pause(Arc::clone(&pause));
+        routed.set_router(InputRouter::new());
+        routed.gamepad_added(id.raw(), None);
+        let (_, profile) = routed.router().unwrap().gamepad(id.raw()).unwrap();
+        assert_eq!(profile, "generic_gamepad");
+
+        let mut edge = |fwd: &mut EventForwarder, button, pressed| {
+            js.set_virtual_button(virtual_button_index(&buttons, button), pressed)
+                .expect("virtual gamepad edge");
+            platform.joystick().update();
+            assert!(platform.pump(fwd, DRAIN).events > 0);
+        };
+        for pressed in [true, false] {
+            edge(&mut routed, Button::DPadDown, pressed);
+            assert_eq!(
+                rx.pop().map(|e| e.kind),
+                Some(InputEventKind::Button {
+                    input: CabinetInput::Tilt,
+                    pressed,
+                })
+            );
+            assert_eq!(rx.pop(), None);
+            assert_eq!(
+                routed.router().unwrap().held().is_held(CabinetInput::Tilt),
+                pressed
+            );
+            assert!(!pause.is_held());
+        }
+        check(
+            "D-pad down reaches the profile as Tilt on both edges",
+            routed.router().unwrap().stats().edges == 2,
+        );
+
+        // A legacy binding makes a leaked Back press or release observable
+        // in the router even while the pause holds back cabinet events.
+        let legacy = pin_input::parse_profile(
+            "id = 'old_pad'\nname = 'Old pad'\n[buttons]\ntilt = 'button:back'",
+        )
+        .expect("legacy Back binding");
+        let router = routed.router_mut().unwrap();
+        router.add_gamepad_with_profile(id.raw(), &legacy).unwrap();
+        let before = router.stats();
+        for (pressed, paused) in [(true, true), (false, true), (true, false), (false, false)] {
+            edge(&mut routed, Button::Back, pressed);
+            assert_eq!(pause.has_reason(PauseReason::Manual), paused);
+            assert_eq!(pause.is_held(), paused);
+            assert_eq!(routed.router().unwrap().stats(), before);
+            assert_eq!(routed.router().unwrap().held().active_sources(), 0);
+            assert_eq!(rx.pop(), None);
+        }
+        check(
+            "Back pauses and resumes without a cabinet input",
+            routed.stats().input_dropped == 0,
+        );
+    }
 
     let rs = virtual_button_index(&buttons, Button::RightShoulder);
     js.set_virtual_button(rs, true).expect("press");
