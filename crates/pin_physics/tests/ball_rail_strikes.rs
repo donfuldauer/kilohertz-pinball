@@ -1,4 +1,6 @@
 //! A ball struck by another ball while it lies on or near a wireform.
+#[path = "ball_seam_ref.rs"]
+mod reference;
 #[path = "ball_util.rs"]
 mod util;
 
@@ -7,8 +9,11 @@ use std::sync::{Arc, Mutex};
 use glam::Vec3;
 use pin_core::BallProfile;
 use pin_core::fmath::max_f32;
-use pin_physics::ball::{Ball, BallEvents, BallHandle, ExternalForce, Geometry, Magnet};
+use pin_physics::ball::{
+    Ball, BallEvents, BallHandle, ExternalForce, Geometry, Magnet, MovingBodies, NewtonChain,
+};
 use pin_physics::world::{CubicSpline, Wireform};
+use reference::{Slab, SlabBody};
 use util::*;
 
 /// Sums the durations the solver integrates each ball's forces over.
@@ -126,6 +131,73 @@ fn forces_act_for_exactly_one_tick_when_a_ball_is_struck_near_rails() {
                 (share - 1.0).abs() < 1.0e-3,
                 "{hit_us} us, ball {i}: {share} of dt"
             );
+        }
+    }
+}
+
+/// A ball held `lift` above its resting place on rails is driven down onto
+/// them at `speed` by a captive ball or by a moving plate, both of which stop
+/// before they could squeeze it into the rails. Returns the deepest
+/// penetration into a rail and the final height.
+fn driven_onto_rails(gauge: f32, lift: f32, speed: f32, by_captive: bool) -> (f32, f32) {
+    let r = radius(STEEL);
+    let gap = 0.0003;
+    let world = empty_world();
+    let line = CubicSpline::interpolate(&[Vec3::ZERO, v(0.5, 0.0, 0.0), v(1.0, 0.0, 0.0)]).unwrap();
+    let wires = [Wireform::new(line, &[0.0; 3], gauge, Vec3::Z).unwrap()];
+    let g = Geometry {
+        world: &world,
+        guides: &[],
+        wireforms: &wires,
+    };
+    let rails = wires[0].closest_on_rails(v(0.5, 0.0, 0.03), None);
+    let half = (rails[0].point.y - rails[1].point.y).abs() * 0.5;
+    let z = rails[0].point.z + (r * r - half * half).sqrt() + lift;
+    let p = v(0.5, 0.0, z);
+    let mut s = solver();
+    let a = s.add_ball(ball_at(STEEL, p, Vec3::ZERO)).unwrap();
+    let mut plate = Slab::default();
+    if by_captive {
+        let from = p + Vec3::Z * (2.0 * r + gap);
+        let path = CubicSpline::interpolate(&[from, from - Vec3::Z * (gap + lift)]).unwrap();
+        let c = s.add_newton_chain(NewtonChain::new(path, STEEL, &[0.0]).unwrap());
+        s.newton_chain_mut(c).strike(0, speed);
+    } else {
+        plate.bodies.push(SlabBody::new(
+            p + Vec3::Z * (r + gap + 0.002),
+            v(0.05, 0.05, 0.002),
+            -Vec3::Z * speed,
+        ));
+    }
+    let mut ev = BallEvents::new();
+    let mut depth = 0.0f32;
+    for tick in 1..=30 {
+        if speed * DT * tick as f32 > gap + lift {
+            for b in &mut plate.bodies {
+                b.velocity = Vec3::ZERO;
+            }
+        }
+        let mut sets: [&mut dyn MovingBodies; 1] = [&mut plate];
+        s.step_with_bodies(&g, &mut sets, DT, &mut ev);
+        let q = s.ball(a).unwrap().position;
+        for c in wires[0].closest_on_rails(q, None) {
+            depth = max_f32(depth, r - c.distance);
+        }
+    }
+    (depth, s.ball(a).unwrap().position.z)
+}
+
+#[test]
+fn a_ball_struck_by_a_captive_ball_or_a_moving_body_stays_on_its_rails() {
+    let limit = radius(STEEL) / 16.0;
+    for by_captive in [true, false] {
+        for gauge in [0.013f32, 0.02, 0.022] {
+            for (lift, speed) in [(0.002, 2.0), (0.003, 3.0), (0.005, 4.0), (0.005, 5.0)] {
+                let (depth, z) = driven_onto_rails(gauge, lift, speed, by_captive);
+                let label = format!("captive {by_captive}, gauge {gauge}, {lift} m, {speed} m/s");
+                assert!(depth < limit, "{label}: {depth} m into a rail");
+                assert!(z > 0.0, "{label}: fell through to z {z}");
+            }
         }
     }
 }

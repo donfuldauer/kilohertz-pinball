@@ -50,10 +50,11 @@ pub fn ball_from_state(state: &BallState) -> Ball {
 
 /// Overwrites every field of ball `h` with `state` (a teleport, as
 /// [`BallSolver::ball_mut`] documents). Returns `false`, changing nothing,
-/// for an empty slot, a non-finite state, an orientation of zero length (its
-/// squared length is zero in `f32`, so it cannot be normalised), a layer
-/// above 7, or a profile the solver does not know. Any other orientation is
-/// stored as given, unit length or not.
+/// for an empty slot, a non-finite state, an orientation that cannot be
+/// normalised (its squared length underflows or overflows in `f32`, or is
+/// within a factor of two of doing so), a layer above 7, or a profile the
+/// solver does not know. Any other orientation is stored as given, unit
+/// length or not.
 pub fn set_ball_state(solver: &mut BallSolver, h: BallHandle, state: &BallState) -> bool {
     if !state_is_valid(solver, state) {
         return false;
@@ -104,7 +105,9 @@ fn state_is_valid(solver: &BallSolver, s: &BallState) -> bool {
         p.mass_kg.is_finite() && p.mass_kg > 0.0 && p.radius_m().is_finite() && p.radius_m() > 0.0
     });
     let [x, y, z, w] = s.orientation;
-    let oriented = quat_ops::length_squared(Quat::from_xyzw(x, y, z, w)) > 0.0;
+    // The first rotation step rounds before it normalises, hence the factor.
+    let q2 = quat_ops::length_squared(Quat::from_xyzw(x, y, z, w));
+    let oriented = (q2 * 0.5).is_normal() && (q2 * 2.0).is_normal();
     finite && oriented && s.layer <= 7 && profile_ok
 }
 
@@ -367,6 +370,27 @@ mod tests {
             );
             let after = ball_state(&s, h).unwrap().orientation;
             assert!(after.iter().all(|c| c.is_finite()), "{q:?} -> {after:?}");
+        }
+    }
+
+    #[test]
+    fn orientation_whose_squared_length_leaves_f32_is_refused() {
+        let mut s = solver();
+        let h = spawn_ball(&mut s, ProfileId(0), 0, [0.0; 3], [0.0; 3]).unwrap();
+        let before = *s.ball(h).unwrap();
+        for q in [
+            [1.0e20, 0.0, 0.0, 0.0],
+            [1.5e19, 0.0, 1.5e19, 0.0],
+            [0.0, 1.8446e19, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0e-20],
+        ] {
+            let state = BallState {
+                orientation: q,
+                angular_velocity_rad_s: [0.0, 0.0, 10.0],
+                ..BallState::default()
+            };
+            assert!(!set_ball_state(&mut s, h, &state), "{q:?}");
+            assert_eq!(*s.ball(h).unwrap(), before);
         }
     }
 
