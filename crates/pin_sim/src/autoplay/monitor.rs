@@ -70,7 +70,9 @@
 //! # Shots
 //!
 //! Each `[[shots]]` entry is credited when its switches close in order
-//! within its window (`window_ticks` from the first to the last). Partial
+//! within its window (`window_ticks` from the first to the last), whatever
+//! other closings, also of its own switches, come between them; a completion
+//! starts the shot afresh. Partial
 //! progress belongs to one ball: it is cleared for every shot whenever a
 //! ball leaves the table (drained or escaped) and whenever a new ball
 //! appears (a serve or a multiball add), so a sequence is never completed
@@ -208,10 +210,46 @@ struct Pending {
     stats: (usize, u64, u64),
 }
 
-#[derive(Copy, Clone, Debug, Default)]
+/// The partial progress of one shot. Entry `k` is for the first `k` switches
+/// of its sequence: the latest tick at which a run of closings that completed
+/// them in order began (entry 0 is unused). The latest start leaves the most
+/// of the window, so no other run needs remembering.
+#[derive(Clone, Debug)]
 struct ShotProgress {
-    next: usize,
-    start: u64,
+    starts: Vec<Option<u64>>,
+}
+
+impl ShotProgress {
+    fn new(len: usize) -> Self {
+        Self {
+            starts: vec![None; len],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.starts.fill(None);
+    }
+
+    /// Advances every partial run that waits for `sw`, closed at `tick`;
+    /// returns whether the shot is complete (which clears the progress).
+    fn close(&mut self, sequence: &[SwitchId], window_ticks: u64, sw: SwitchId, tick: u64) -> bool {
+        // Longest first, so one closing advances each run by one switch.
+        for k in (0..sequence.len()).rev() {
+            if sequence[k] != sw {
+                continue;
+            }
+            let start = if k == 0 { Some(tick) } else { self.starts[k] };
+            let Some(start) = start.filter(|&s| tick.saturating_sub(s) <= window_ticks) else {
+                continue;
+            };
+            if k + 1 == sequence.len() {
+                self.clear();
+                return true;
+            }
+            self.starts[k + 1] = Some(start);
+        }
+        false
+    }
 }
 
 /// What one game produced.
@@ -316,7 +354,11 @@ impl<'t> GameMonitor<'t> {
             // Zero, not the current count: a fault in `on_init` happened
             // before the monitor existed and is still reported.
             faults_seen: 0,
-            shots: vec![ShotProgress::default(); info.shots.len()],
+            shots: info
+                .shots
+                .iter()
+                .map(|s| ShotProgress::new(s.sequence.len()))
+                .collect(),
             shot_counts: vec![0; info.shots.len()],
             shot_switches,
             mode_last,
@@ -635,22 +677,8 @@ impl<'t> GameMonitor<'t> {
                 continue;
             }
             for (i, shot) in self.info.shots.iter().enumerate() {
-                let prog = &mut self.shots[i];
-                if prog.next > 0 && tick.saturating_sub(prog.start) > shot.window_ticks {
-                    prog.next = 0;
-                }
-                if shot.sequence.get(prog.next) == Some(&sw) {
-                    if prog.next == 0 {
-                        prog.start = tick;
-                    }
-                    prog.next += 1;
-                } else if shot.sequence.first() == Some(&sw) {
-                    prog.next = 1;
-                    prog.start = tick;
-                }
-                if prog.next == shot.sequence.len() && !shot.sequence.is_empty() {
+                if self.shots[i].close(&shot.sequence, shot.window_ticks, sw, tick) {
                     self.shot_counts[i] += 1;
-                    prog.next = 0;
                 }
             }
         }
@@ -660,7 +688,7 @@ impl<'t> GameMonitor<'t> {
     /// escaped or was served; see the module docs, "Shots"). Completed
     /// shots stay counted.
     fn clear_shot_progress(&mut self) {
-        self.shots.fill(ShotProgress::default());
+        self.shots.iter_mut().for_each(ShotProgress::clear);
     }
 
     /// Clears slot `slot`'s hit counts for a new ball seen at `tick`.
