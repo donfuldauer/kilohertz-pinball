@@ -2,12 +2,13 @@
 //! decoder never queues stale draws or holds the slot lock while decoding.
 //! On the browser, misses beyond the preload budget decode just the sought
 //! frame, once per frame change. Portable tables should prefer resident SD.
+//! A frame that cannot be decoded is not tried again while it is shown: the
+//! last good picture of the same playback run stands in for it.
 use super::{Clip, SLOTS, VideoFrame};
 use std::sync::{Arc, Mutex, atomic::AtomicU32};
 
 /// Clip time (ms) one forward step of playback skips at most, exclusive: a
 /// presentation rate down to about 10 Hz still plays on.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_SKIP_MS: u64 = 100;
 
 #[derive(Clone)]
@@ -30,7 +31,6 @@ impl Request {
     /// at 60 fps but a visible jump at 10 fps. A step backwards is always a
     /// seek, also when a repeating scene wraps to the clip's start: the last
     /// picture must not flash over the new pass.
-    #[cfg(not(target_arch = "wasm32"))]
     fn plays_on_to(&self, clip: &Arc<Clip>, index: usize) -> bool {
         Arc::ptr_eq(&self.clip, clip)
             && index.checked_sub(self.index).is_some_and(|step| {
@@ -56,6 +56,8 @@ impl Request {
 
 struct Sample {
     request: Request,
+    /// The picture to show for `request`: its own, or an older one of the
+    /// same playback run when it could not be decoded.
     frame: Option<VideoFrame>,
 }
 
@@ -90,6 +92,30 @@ impl Slot {
             Arc::ptr_eq(&r.clip, &request.clip)
                 && (self.run_start..=r.index).contains(&request.index)
         })
+    }
+
+    /// The newest picture up to frame `index` of `clip` that belongs to the
+    /// current run or to the frame just before `index`.
+    fn newest(&self, clip: &Arc<Clip>, index: usize) -> Option<VideoFrame> {
+        [&self.next, &self.current]
+            .into_iter()
+            .flatten()
+            .filter(|s| {
+                s.request.index <= index
+                    && (self.in_run(&s.request)
+                        || (Arc::ptr_eq(&s.request.clip, clip)
+                            && s.request.index.checked_add(1) == Some(index)))
+            })
+            .filter_map(|s| Some((s.request.index, s.frame.as_ref()?)))
+            .max_by_key(|(i, _)| *i)
+            .map(|(_, frame)| frame.clone())
+    }
+
+    /// Lets the last good picture stand in for a frame that failed to decode.
+    fn hold_if_failed(&self, sample: &mut Sample) {
+        if sample.frame.is_none() {
+            sample.frame = self.newest(&sample.request.clip, sample.request.index);
+        }
     }
 }
 
@@ -171,7 +197,14 @@ impl Cache {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let sample = request.decode();
+            let mut sample = request.decode();
+            if sample.frame.is_none() {
+                sample.frame = state
+                    .current
+                    .take()
+                    .filter(|s| s.request.plays_on_to(clip, index))
+                    .and_then(|s| s.frame);
+            }
             let frame = sample.frame.clone();
             state.current = Some(sample);
             frame
@@ -181,16 +214,7 @@ impl Cache {
             // Keep the adjacent frame, or the newest one of this playback
             // run, visible while a decode is in flight, but never show
             // frames from another clip or before a seek.
-            let visible = [&state.next, &state.current]
-                .into_iter()
-                .flatten()
-                .filter(|s| {
-                    state.in_run(&s.request)
-                        || (Arc::ptr_eq(&s.request.clip, clip)
-                            && s.request.index.checked_add(1) == Some(index))
-                })
-                .max_by_key(|s| s.request.index)
-                .and_then(|s| s.frame.clone());
+            let visible = state.newest(clip, index);
             state.pending = Some(request);
             let _ = self.wake.try_send(());
             visible
@@ -232,12 +256,13 @@ fn decode_pair(
             drop(guard);
             #[cfg(test)]
             let _completion = pause.map(WorkerPause::wait);
-            let sample = decode(request.clone());
+            let mut sample = decode(request.clone());
             let mut guard = slots.lock().expect("video slots");
             let state = &mut guard[slot];
             if !state.in_run(&request) {
                 return;
             }
+            state.hold_if_failed(&mut sample);
             state.current = Some(sample);
             if state.wants(&request) {
                 state.pending = None;
@@ -251,11 +276,12 @@ fn decode_pair(
     }
     revision.fetch_add(1, std::sync::atomic::Ordering::Release);
     if next.index < next.clip.data.frames.len() {
-        let sample = decode(next);
+        let mut sample = decode(next);
         let mut guard = slots.lock().expect("video slots");
         let state = &mut guard[slot];
         // Playback may have advanced to the prefetched frame while decoding.
         if state.wants(&request) || state.in_run(&sample.request) {
+            state.hold_if_failed(&mut sample);
             state.next = Some(sample);
             revision.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
@@ -548,6 +574,79 @@ mod tests {
             run(&cache, Request::decode);
             let shown = cache.sample(0, &clip, to).unwrap();
             assert_eq!(usize::from(shown.image().pixel(0, 0)[0]), to);
+        }
+    }
+
+    /// Decodes like [`Request::decode`], except that the `bad` frames fail.
+    fn failing(bad: &[usize]) -> impl FnMut(Request) -> Sample {
+        move |request| {
+            if bad.contains(&request.index) {
+                Sample {
+                    request,
+                    frame: None,
+                }
+            } else {
+                request.decode()
+            }
+        }
+    }
+
+    fn shown(cache: &Cache, clip: &Arc<Clip>, index: usize) -> Option<u8> {
+        cache
+            .sample(0, clip, index)
+            .map(|f| f.image().pixel(0, 0)[0])
+    }
+
+    #[test]
+    fn video_failed_prefetch_holds_the_last_good_frame() {
+        let clip = stream();
+        let cache = empty();
+        let mut decode = failing(&[5, 6]);
+        let mut decoded = Vec::new();
+        assert_eq!(shown(&cache, &clip, 4), None);
+        for index in 4..=7 {
+            run(&cache, |request| {
+                decoded.push(request.index);
+                decode(request)
+            });
+            // Decoded, and again while the picture stays on the frame.
+            let held = if index == 7 { 7 } else { 4 };
+            assert_eq!(shown(&cache, &clip, index), Some(held), "frame {index}");
+            assert_eq!(shown(&cache, &clip, index), Some(held), "frame {index}");
+            assert!(
+                cache.slots.lock().unwrap()[0].pending.is_none(),
+                "frame {index} is not decoded again"
+            );
+            // The next frame, before the worker gets to it.
+            let next = if index >= 6 { index as u8 + 1 } else { 4 };
+            assert_eq!(shown(&cache, &clip, index + 1), Some(next));
+        }
+        assert_eq!(decoded, [4, 5, 6, 7, 8], "each frame decoded once");
+    }
+
+    #[test]
+    fn video_failed_frame_after_a_skip_holds_the_last_good_frame() {
+        let clip = stream_at(60, 40);
+        let cache = empty();
+        assert_eq!(shown(&cache, &clip, 4), None);
+        run(&cache, Request::decode);
+        assert_eq!(shown(&cache, &clip, 7), Some(5));
+        run(&cache, failing(&[7, 8]));
+        assert_eq!(shown(&cache, &clip, 7), Some(5));
+        assert_eq!(shown(&cache, &clip, 9), Some(5));
+    }
+
+    #[test]
+    fn video_failed_frame_after_a_seek_or_clip_change_shows_nothing() {
+        let clip = stream();
+        let other = stream();
+        for (target, index) in [(&clip, 9), (&clip, 1), (&other, 4)] {
+            let cache = empty();
+            assert_eq!(shown(&cache, &clip, 4), None);
+            run(&cache, Request::decode);
+            assert_eq!(shown(&cache, target, index), None);
+            run(&cache, failing(&[index]));
+            assert_eq!(shown(&cache, target, index), None);
         }
     }
 }
