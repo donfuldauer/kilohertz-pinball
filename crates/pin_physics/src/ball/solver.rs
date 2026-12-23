@@ -4,7 +4,9 @@
 //!
 //! * every ball has its own number of sub-steps, chosen from its own speed
 //!   and radius at the start of the tick, so a ball's trajectory does not
-//!   depend on balls it does not touch;
+//!   depend on balls it does not touch (a large ball near a body that is
+//!   struck and a ball that is struck near a wireform get a finer grid for
+//!   the rest of the tick);
 //! * at each sub-step boundary of a ball its contacts are gathered,
 //!   penetrations are projected out, forces are integrated (gravity, magnets,
 //!   external hooks) and the touching contacts are solved at velocity level;
@@ -281,6 +283,9 @@ struct Scratch {
     /// integrated (negative: how far short of it). 0 unless the grid was
     /// refined mid-tick (see `refine_substeps`); the next boundaries make up for it.
     prepaid: f32,
+    /// Another ball gave this one an impact since the event loop last
+    /// looked (see `BallSolver::refine_on_rails`).
+    struck: bool,
     events: u8,
     frozen: bool,
     /// Captive balls (chain, ball, path speed bits) whose cast this ball
@@ -313,6 +318,7 @@ impl Scratch {
         h: 0.0,
         t0: 0.0,
         prepaid: 0.0,
+        struck: false,
         events: 0,
         frozen: false,
         passed: [(0, 0, 0); MAX_PASSED_CAPTIVES],
@@ -1674,6 +1680,8 @@ impl BallSolver {
                 ContactKind::Ball(j) => {
                     // A pair of two members is handled once, by the lower.
                     if !(members[j] && j < i) && self.pair_hit(i, j, sc, false, min, events) {
+                        sc[i].struck = true;
+                        sc[j].struck = true;
                         // `j` need not have a boundary now: its passes are stale.
                         sc[j].cache = Cache::Dirty;
                         sc[j].clear_passes();
@@ -2372,6 +2380,8 @@ impl BallSolver {
         if applied {
             sc[i].clear_passes();
             sc[j].clear_passes();
+            sc[i].struck = true;
+            sc[j].struck = true;
         }
         sc[i].count_event();
         sc[j].count_event();
@@ -2706,6 +2716,15 @@ impl BallSolver {
                     }
                 }
             }
+            if !geo.wireforms.is_empty() {
+                for j in 0..MAX_BALLS {
+                    if std::mem::take(&mut sc[j].struck) {
+                        let added = self.refine_on_rails(geo, bounds, j, now, dt, sc);
+                        budget = budget
+                            .saturating_add(added * (2 * u32::from(MAX_EVENTS_PER_SUBSTEP) + 4));
+                    }
+                }
+            }
             budget = budget.saturating_sub(1);
             if budget == 0 {
                 break;
@@ -2794,6 +2813,63 @@ impl BallSolver {
         sc[i].k = 1;
         sc[i].n_sub = n;
         n - left
+    }
+
+    /// After another ball struck ball `i` at `now`: near a wireform it gets
+    /// a finer sub-step grid for the rest of the tick when it now travels
+    /// more than `RAIL_TRAVEL_FRACTION · r` between the boundaries of the
+    /// grid planned from its speed at the start of the tick. Rails have no
+    /// cast, so a ball at rest that is struck would otherwise move freely
+    /// into or through them until its next boundary. The new grid starts
+    /// with a boundary at `now`, which solves the rails the ball touches
+    /// before it moves. Returns the number of boundaries added.
+    fn refine_on_rails(
+        &self,
+        geo: &Geometry<'_>,
+        bounds: &Bounds,
+        i: usize,
+        now: f32,
+        dt: f32,
+        sc: &mut [Scratch; MAX_BALLS],
+    ) -> u32 {
+        let s = sc[i];
+        let remaining = dt - now;
+        let (Some(ball), false) = (self.slots[i], s.frozen) else {
+            return 0;
+        };
+        if remaining.is_nan() || remaining <= 0.0 {
+            return 0;
+        }
+        let r = s.body.radius;
+        let mask = layers::layer_bit(ball.layer);
+        let end = ball.position + ball.velocity * remaining;
+        let on_rails = (0..geo.wireforms.len()).any(|wi| {
+            self.wireform_mask(wi) & mask != 0
+                && near(bounds.wires.get(wi), ball.position, end, 2.0 * r)
+        });
+        if !on_rails {
+            return 0;
+        }
+        let speed = ball.velocity.length() + self.cfg.gravity.length() * remaining;
+        let wanted = libm::ceilf(speed * remaining / (RAIL_TRAVEL_FRACTION * r));
+        let left = s.n_sub.saturating_sub(s.k) + 1;
+        let cap = self.cfg.max_substeps.max(1);
+        if !wanted.is_finite() || wanted <= left as f32 || s.n_sub >= cap {
+            return 0;
+        }
+        let n = (wanted as u32).min(cap - s.n_sub + left);
+        let h = remaining / n as f32;
+        if n <= left || h.is_nan() || h <= 0.0 || h >= s.h {
+            return 0;
+        }
+        // Boundaries at now, now + h, ..., the last interval ends at dt.
+        sc[i].prepaid += s.horizon(dt) - now;
+        sc[i].t0 = now;
+        sc[i].h = h;
+        sc[i].k = 0;
+        sc[i].n_sub = n;
+        sc[i].cache = Cache::Dirty;
+        n + 1 - left
     }
 
     fn update_sensors(&mut self, events: &mut BallEvents) {
