@@ -203,6 +203,9 @@ configured to send telemetry (KP-006). It is not part of the wire contract.
   (`pin-telemetry`, polling every 1 ms) for each table it starts, before the
   sim thread runs (so the first tick is the full state "on table load"), and
   stops it after the sim thread was joined, so every queued datagram is sent.
+  The sender then sends every coil and magnet as off, in the same two
+  datagrams as for a pause (below), so nothing stays energised after a table
+  or the engine ends; if no tick was sent, it sends nothing.
   Picking another table in the browser repeats this, from tick 0. At exit the
   engine prints `pin_app: telemetry: <sent> datagrams sent to <addr>
   (<dropped> dropped, <send errors> send errors, <forced> full states
