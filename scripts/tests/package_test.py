@@ -364,6 +364,13 @@ class BundleTest(PackageCase):
         self.package(LINUX)
         self.assertNotIn(".DS_Store", self.bundle_names()["greybox"])
 
+    def test_windows_junk_is_skipped_in_any_case(self):
+        """The same rule as the loader: Windows names in any ASCII case, the others exactly."""
+        for name in ("Thumbs.db", "THUMBS.DB", "Desktop.ini", "display/desktop.INI", "__MACOSX/a"):
+            self.assertTrue(pkgmod.is_os_junk(name), name)
+        for name in (".ds_store", "__macosx/a", "thumbs.db.png", "des\u212atop.ini"):
+            self.assertFalse(pkgmod.is_os_junk(name), name)
+
     def test_bundles_are_byte_identical_across_runs(self):
         out2 = self.tmp / "out2"
         self.package(LINUX)

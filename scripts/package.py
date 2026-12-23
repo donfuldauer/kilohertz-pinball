@@ -137,8 +137,10 @@ LIMIT_ENTRIES = 10_000
 RATIO_FLOOR = 1 << 20
 ARCHIVE_RATIO_FLOOR = 8 << 20
 
-# OS metadata the loader ignores; never packed into a bundle.
-OS_JUNK_NAMES = frozenset((".DS_Store", "Thumbs.db", "desktop.ini"))
+# OS metadata the loader ignores; never packed into a bundle. As in the loader,
+# the Windows names (listed in lower case) match in any ASCII case.
+OS_JUNK_NAMES = frozenset((".DS_Store",))
+OS_JUNK_NAMES_ANY_CASE = frozenset(("thumbs.db", "desktop.ini"))
 OS_JUNK_DIRS = frozenset(("__MACOSX",))
 
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
@@ -203,7 +205,8 @@ def check_entry_name(name):
 def is_os_junk(rel):
     """True for OS metadata files and folders the loader ignores."""
     parts = rel.split("/")
-    return parts[0] in OS_JUNK_DIRS or parts[-1] in OS_JUNK_NAMES
+    return (parts[0] in OS_JUNK_DIRS or parts[-1] in OS_JUNK_NAMES
+            or (parts[-1].isascii() and parts[-1].lower() in OS_JUNK_NAMES_ANY_CASE))
 
 
 def validate_bundle_zip(path):
