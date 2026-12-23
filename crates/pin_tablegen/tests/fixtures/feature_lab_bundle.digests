@@ -76,6 +76,6 @@ media/feature_lab/sfx_final.wav 38444 c17310c145ee99e7
 media/feature_lab/sfx_mode.wav 48044 7c955c30b01fdb7e
 media/feature_lab/sfx_pass.wav 36044 7267069f504b7c97
 playfield.glb 399196 d49334e9a32ccd83
-rules.lua 24112 e3e03cb049e96e11
-rules.wasm 21909 a885f7d85d0651de
+rules.lua 24134 409cc5665b87ca29
+rules.wasm 21665 67498ec85d794530
 table.toml 17515 e36d75d9e2d4ab43
