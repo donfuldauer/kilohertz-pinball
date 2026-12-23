@@ -455,7 +455,7 @@ fn builtin_mappers_translate_every_binding() {
 }
 
 // ---------------------------------------------------------------------------
-// Generic presets reproduce the 1.3 defaults (deliverable 1, notes)
+// Generic presets reproduce the 1.3 defaults with the KP-262 gamepad Tilt binding.
 // ---------------------------------------------------------------------------
 
 /// `pin_app::platform::keymap::key_input` as merged by Subphase 1.3.
@@ -473,7 +473,7 @@ fn keymap_1_3_key(scancode: u32) -> Option<CabinetInput> {
     })
 }
 
-/// `pin_app::platform::keymap::gamepad_button_input` (1.3), by SDL index.
+/// SDL button indices with Tilt on D-pad down (12) and Back (4) reserved for Pause.
 fn keymap_1_3_button(i: usize) -> Option<CabinetInput> {
     Some(match i {
         9 => CabinetInput::LeftFlipper,
@@ -483,7 +483,7 @@ fn keymap_1_3_button(i: usize) -> Option<CabinetInput> {
         0 => CabinetInput::Launch,
         1 => CabinetInput::Action,
         6 => CabinetInput::Start,
-        4 => CabinetInput::Tilt,
+        12 => CabinetInput::Tilt,
         _ => return None,
     })
 }
@@ -529,7 +529,7 @@ fn generic_keyboard_equals_the_1_3_default_keymap() {
 }
 
 #[test]
-fn generic_gamepad_equals_the_1_3_default_buttons() {
+fn generic_gamepad_equals_the_1_3_default_buttons_with_tilt_on_dpad_down() {
     let m = ProfileMapper::new(builtin("generic_gamepad"));
     for i in 0..BUTTON_COUNT {
         for pressed in [true, false] {

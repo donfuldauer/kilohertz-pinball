@@ -70,9 +70,8 @@
 //! [`keymap::key_host_action`], [`keymap::button_host_action`]) toggles the
 //! manual pause reason before the input router sees it (never a cabinet
 //! input, never forwarded; without a pause state it is still consumed).
-//! The gamepad tilt moved from Back to D-pad down: with the menu closed a
-//! D-pad down event reaches the device profiles as their tilt button
-//! ([`keymap::TILT_PROFILE_BUTTON`]). The playfield window's focus and
+//! With the menu closed, the router receives D-pad down unchanged. Both
+//! shipped gamepad profiles bind it to Tilt. The playfield window's focus and
 //! minimise events drive the focus reason at every [`EventForwarder::poll`]
 //! (after the whole event batch, so focus moving between the app's own
 //! windows never pauses): it is set while `[game] pause_on_focus_loss` is on
@@ -605,38 +604,6 @@ impl EventForwarder {
         true
     }
 
-    /// The physical tilt button ([`keymap::TILT_BUTTON`]) as the device
-    /// profiles' tilt button ([`keymap::TILT_PROFILE_BUTTON`]); every other
-    /// event unchanged.
-    fn profile_event(event: &Event) -> std::borrow::Cow<'_, Event> {
-        use sdl3::gamepad::Button;
-        match *event {
-            Event::GamepadButtonDown {
-                timestamp,
-                which,
-                button,
-            } if gamepad_button(button) == Some(keymap::TILT_BUTTON) => {
-                std::borrow::Cow::Owned(Event::GamepadButtonDown {
-                    timestamp,
-                    which,
-                    button: Button::Back,
-                })
-            }
-            Event::GamepadButtonUp {
-                timestamp,
-                which,
-                button,
-            } if gamepad_button(button) == Some(keymap::TILT_BUTTON) => {
-                std::borrow::Cow::Owned(Event::GamepadButtonUp {
-                    timestamp,
-                    which,
-                    button: Button::Back,
-                })
-            }
-            _ => std::borrow::Cow::Borrowed(event),
-        }
-    }
-
     /// Starts stamping (#147): creates a receipt-stamp ring of
     /// `RECEIPT_STAMP_RING_CAPACITY` and, from now on, reads `clock` (the
     /// app passes `SDL_GetTicksNS`) at each push into the input ring and
@@ -991,8 +958,6 @@ impl EventForwarder {
             return Translated::Ignored;
         }
         let t = translate(event);
-        let routed = Self::profile_event(event);
-        let event: &Event = &routed;
         if let Some(router) = self.router.as_mut() {
             let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
             let mut last = None;
