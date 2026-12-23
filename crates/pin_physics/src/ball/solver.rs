@@ -464,8 +464,8 @@ pub struct BallSolver {
     /// small advances of a tick do not accumulate rounding.
     carry: [Vec3; MAX_BALLS],
     /// Position at the end of the last step; a ball moved from outside
-    /// (teleport) drops its compensation term and, beyond contact range,
-    /// its support directions and contact impulses.
+    /// (teleport) drops its compensation term and, beyond its radius, its
+    /// support directions and contact impulses.
     last_position: [Vec3; MAX_BALLS],
     collider_materials: Vec<Material>,
     collider_response: Vec<(Option<SwitchId>, Option<f32>)>,
@@ -2588,10 +2588,13 @@ impl BallSolver {
             }
             if ball.position != self.last_position[i] {
                 self.carry[i] = Vec3::ZERO;
-                // Further than contact range: a teleport. What supported
-                // the ball before does not support it here. (A mechanism
-                // that holds a ball in place writes smaller corrections.)
-                if ball.position.distance_squared(self.last_position[i]) > TOUCH_TOL * TOUCH_TOL {
+                // Further than a ball radius: a teleport. What supported the
+                // ball before does not support it here. (A mechanism that
+                // holds a ball in place writes smaller corrections when
+                // another ball pushes it.)
+                let r = self.pdata.get(ball.profile.index());
+                let r = r.map_or(0.0, |p| p.body.radius);
+                if ball.position.distance_squared(self.last_position[i]) > r * r {
                     self.touch[i].clear();
                     self.warm[i].clear();
                 }

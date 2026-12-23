@@ -4,6 +4,7 @@
 mod util;
 
 use glam::Vec3;
+use pin_core::fmath::min_f32;
 use pin_physics::ball::{BallEvents, BallHandle, BallSolver, Geometry};
 use pin_physics::world::{
     CubicSpline, GuideCurve, StaticWorld, StaticWorldBuilder, Wireform, layers,
@@ -23,7 +24,7 @@ fn closest_pair(s: &BallSolver) -> f32 {
     let mut least = f32::INFINITY;
     for i in 0..p.len() {
         for j in i + 1..p.len() {
-            least = least.min(p[i].distance(p[j]));
+            least = min_f32(least, p[i].distance(p[j]));
         }
     }
     least
@@ -59,7 +60,7 @@ fn coincident_balls_part_at_once_without_added_speed() {
             let dv = b[0].velocity.distance(b[1].velocity);
             assert!(dv < 0.05, "{label}: relative speed {dv} at tick {tick}");
             if std::ptr::eq(world, &floor) {
-                let low = b[0].position.z.min(b[1].position.z);
+                let low = min_f32(b[0].position.z, b[1].position.z);
                 assert!(low > r - 1.0e-5, "{label}: centre at z = {low}");
             }
         }

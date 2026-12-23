@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use glam::Vec3;
 use pin_core::BallProfile;
+use pin_core::fmath::max_f32;
 use pin_physics::ball::{Ball, BallEvents, BallHandle, ExternalForce, Geometry, Magnet};
 use pin_physics::world::{CubicSpline, Wireform};
 use util::*;
@@ -57,7 +58,7 @@ fn on_rails(gauge: f32, dir: Vec3, speed: f32, struck: bool) -> (f32, f32) {
         s.step(&g, DT, &mut ev);
         let q = s.ball(a).unwrap().position;
         for c in wires[0].closest_on_rails(q, None) {
-            depth = depth.max(r - c.distance);
+            depth = max_f32(depth, r - c.distance);
         }
     }
     (depth, s.ball(a).unwrap().position.z)
