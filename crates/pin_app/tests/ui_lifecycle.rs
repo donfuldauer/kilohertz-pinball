@@ -181,7 +181,13 @@ fn tab_bar_navigation_wraps_and_back_closes() {
     m.apply(MenuInput::Right);
     assert_eq!(m.panel(), Panel::Graphics);
     m.apply(MenuInput::Right);
+    assert_eq!(m.panel(), Panel::Cabinet);
+    assert_eq!(m.focus(), 0);
+    m.apply(MenuInput::Right);
     assert_eq!(m.panel(), Panel::Tables);
+    m.apply(MenuInput::Left);
+    assert_eq!(m.panel(), Panel::Cabinet);
+    assert_eq!(m.focus(), 0);
     m.apply(MenuInput::Left);
     assert_eq!(m.panel(), Panel::Graphics);
     m.apply(MenuInput::Left);

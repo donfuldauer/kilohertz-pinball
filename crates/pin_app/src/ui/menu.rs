@@ -5,7 +5,7 @@
 //! ## Navigation model
 //! Each panel is a list of rows. Row 0 is the tab bar; `Left`/`Right` (or
 //! `Select`) there switch panels. In the table browser rows `1..` are the
-//! (filtered) tables; `Select` loads the focused one. In the display and input
+//! (filtered) tables; `Select` loads the focused one. In settings
 //! panels rows `1..` are [`SettingRow`]s; `Left`/`Right` step the value and
 //! `Select` cycles choices / toggles switches. `Back` on a row returns focus
 //! to the tab bar; `Back` on the tab bar closes the menu. Mouse clicks and
@@ -31,7 +31,7 @@
 
 use super::config::overrides;
 use super::config::{
-    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
+    AUTO_PROFILE, AppConfig, CabinetConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
     MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
     MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, TRAIL_LENGTH_MAX_MS,
     TRAIL_LENGTH_MIN_MS, TrailsColor, is_override_table_id,
@@ -45,6 +45,9 @@ use crate::orchestrator::pause::SimInputs;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
 use pin_render::post::{AaCapabilities, RenderQuality};
+use pin_render::topology::{
+    DisplayReport, LayoutSuggestion, Rotation, SurfaceRole, suggest_layout,
+};
 use std::path::{Path, PathBuf};
 
 mod quality;
@@ -107,17 +110,20 @@ pub enum Panel {
     Pacing,
     /// Graphics options (#534 KP-237: the ball trails).
     Graphics,
+    /// Home-cabinet display layout (#539 KP-242).
+    Cabinet,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 6] = [
+    pub const ALL: [Panel; 7] = [
         Panel::Tables,
         Panel::Display,
         Panel::Input,
         Panel::Game,
         Panel::Pacing,
         Panel::Graphics,
+        Panel::Cabinet,
     ];
 
     /// Number of panels.
@@ -132,6 +138,7 @@ impl Panel {
             Panel::Game => "Game",
             Panel::Pacing => "Frame pacing",
             Panel::Graphics => "Graphics",
+            Panel::Cabinet => "Cabinet",
         }
     }
 
@@ -143,6 +150,7 @@ impl Panel {
             Panel::Game => 3,
             Panel::Pacing => 4,
             Panel::Graphics => 5,
+            Panel::Cabinet => 6,
         }
     }
 
@@ -157,7 +165,7 @@ impl Panel {
     }
 }
 
-/// One editable setting row of the display or input panel.
+/// One editable row of a settings panel.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SettingRow {
     /// [`AppConfig::display_mode`].
@@ -269,6 +277,34 @@ pub enum SettingRow {
     /// [`DisplayPacingConfig::show_fps`](super::config::DisplayPacingConfig):
     /// the FPS and frame-time counter on/off (KP-238; applied live).
     ShowFps,
+    /// Cabinet panel action (#539 KP-242): apply the layout suggested for
+    /// the connected displays (mode, monitors, layout, rotations, mirrors).
+    CabinetSuggest,
+    /// `[cabinet] layout`: cycles the layout presets and "custom"; a preset
+    /// sets the roles' rotations and mirrors.
+    CabinetLayout,
+    /// `[cabinet] playfield_rotation` (0/90/180/270; live).
+    CabinetPlayfieldRotation,
+    /// `[cabinet] playfield_mirror` (live).
+    CabinetPlayfieldMirror,
+    /// `[cabinet] backglass_rotation` (0/90/180/270; live).
+    CabinetBackglassRotation,
+    /// `[cabinet] backglass_mirror` (live).
+    CabinetBackglassMirror,
+    /// `[cabinet] score_rotation` (0/90/180/270; live).
+    CabinetScoreRotation,
+    /// `[cabinet] score_mirror` (live).
+    CabinetScoreMirror,
+    /// `[cabinet] panel_width_mm` (0 = reported / auto-fit; live).
+    CabinetPanelWidth,
+    /// `[cabinet] panel_height_mm` (0 = reported / auto-fit; live).
+    CabinetPanelHeight,
+    /// `[cabinet] eye_x_m` (live).
+    CabinetEyeX,
+    /// `[cabinet] eye_y_m` (live).
+    CabinetEyeY,
+    /// `[cabinet] eye_z_m` (live).
+    CabinetEyeZ,
 }
 
 /// Numeric range and step of a slider row.
@@ -335,6 +371,28 @@ impl SettingRow {
         SettingRow::ShowFps,
     ];
 
+    /// Rows of the cabinet panel, in gamepad order (menu rows `1..`; #539
+    /// KP-242). The monitor rows are the display panel's (same keys).
+    pub const CABINET: [SettingRow; 17] = [
+        SettingRow::CabinetSuggest,
+        SettingRow::CabinetLayout,
+        SettingRow::DisplayMode,
+        SettingRow::PlayfieldDisplay,
+        SettingRow::CabinetPlayfieldRotation,
+        SettingRow::CabinetPlayfieldMirror,
+        SettingRow::BackglassDisplay,
+        SettingRow::CabinetBackglassRotation,
+        SettingRow::CabinetBackglassMirror,
+        SettingRow::ScoreDisplayMonitor,
+        SettingRow::CabinetScoreRotation,
+        SettingRow::CabinetScoreMirror,
+        SettingRow::CabinetPanelWidth,
+        SettingRow::CabinetPanelHeight,
+        SettingRow::CabinetEyeX,
+        SettingRow::CabinetEyeY,
+        SettingRow::CabinetEyeZ,
+    ];
+
     /// Row label.
     pub const fn label(self) -> &'static str {
         match self {
@@ -385,6 +443,19 @@ impl SettingRow {
             SettingRow::Vrr => "Variable refresh rate",
             SettingRow::FrameLimit => "Frame limit",
             SettingRow::ShowFps => "FPS counter",
+            SettingRow::CabinetSuggest => "Suggest layout",
+            SettingRow::CabinetLayout => "Layout preset",
+            SettingRow::CabinetPlayfieldRotation => "Playfield rotation",
+            SettingRow::CabinetPlayfieldMirror => "Playfield mirror",
+            SettingRow::CabinetBackglassRotation => "Backglass rotation",
+            SettingRow::CabinetBackglassMirror => "Backglass mirror",
+            SettingRow::CabinetScoreRotation => "Score display rotation",
+            SettingRow::CabinetScoreMirror => "Score display mirror",
+            SettingRow::CabinetPanelWidth => "Playfield panel width (mm)",
+            SettingRow::CabinetPanelHeight => "Playfield panel height (mm)",
+            SettingRow::CabinetEyeX => "Eye point x (m)",
+            SettingRow::CabinetEyeY => "Eye point y (m)",
+            SettingRow::CabinetEyeZ => "Eye point height (m)",
         }
     }
 
@@ -447,6 +518,19 @@ impl SettingRow {
                 f64::from(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S),
                 1.0,
             ),
+            SettingRow::CabinetPanelWidth | SettingRow::CabinetPanelHeight => {
+                r(0.0, f64::from(CabinetConfig::MAX_PANEL_MM), 5.0)
+            }
+            SettingRow::CabinetEyeX | SettingRow::CabinetEyeY => r(
+                f64::from(-CabinetConfig::MAX_EYE_COORD_M),
+                f64::from(CabinetConfig::MAX_EYE_COORD_M),
+                0.01,
+            ),
+            SettingRow::CabinetEyeZ => r(
+                f64::from(CabinetConfig::MIN_EYE_Z_M),
+                f64::from(CabinetConfig::MAX_EYE_Z_M),
+                0.01,
+            ),
             _ => None,
         }
     }
@@ -479,6 +563,11 @@ impl SettingRow {
             SettingRow::TrailsOpacity => c.graphics.trails.opacity.into(),
             SettingRow::TrailsFade => c.graphics.trails.fade.into(),
             SettingRow::ResumeCountdown => c.game.resume_countdown_s.into(),
+            SettingRow::CabinetPanelWidth => c.cabinet.panel_width_mm.into(),
+            SettingRow::CabinetPanelHeight => c.cabinet.panel_height_mm.into(),
+            SettingRow::CabinetEyeX => c.cabinet.eye_x_m.into(),
+            SettingRow::CabinetEyeY => c.cabinet.eye_y_m.into(),
+            SettingRow::CabinetEyeZ => c.cabinet.eye_z_m.into(),
             _ => return None,
         })
     }
@@ -556,6 +645,31 @@ impl SettingRow {
                 "Off"
             }
             .to_owned(),
+            SettingRow::CabinetSuggest => "Apply".to_owned(),
+            SettingRow::CabinetLayout => pin_render::topology::preset_by_id(&c.cabinet.layout)
+                .map_or("Custom", |p| p.name)
+                .to_owned(),
+            SettingRow::CabinetPlayfieldRotation
+            | SettingRow::CabinetBackglassRotation
+            | SettingRow::CabinetScoreRotation => {
+                let role = cabinet_row_role(self).unwrap_or(SurfaceRole::Playfield);
+                format!("{}°", c.cabinet.rotation(role).degrees())
+            }
+            SettingRow::CabinetPlayfieldMirror
+            | SettingRow::CabinetBackglassMirror
+            | SettingRow::CabinetScoreMirror => {
+                let role = cabinet_row_role(self).unwrap_or(SurfaceRole::Playfield);
+                if c.cabinet.mirror(role) { "On" } else { "Off" }.to_owned()
+            }
+            SettingRow::CabinetPanelWidth | SettingRow::CabinetPanelHeight => {
+                match self.number(c).unwrap_or(0.0) {
+                    0.0 => "Reported / auto-fit".to_owned(),
+                    v => format!("{v:.0} mm"),
+                }
+            }
+            SettingRow::CabinetEyeX | SettingRow::CabinetEyeY | SettingRow::CabinetEyeZ => {
+                format!("{:.2} m", self.number(c).unwrap_or(0.0))
+            }
             SettingRow::UiScale => format!("{:.2}x", c.ui_scale),
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 format!("{:.0} %", self.number(c).unwrap_or(0.0) * 100.0)
@@ -733,6 +847,43 @@ pub enum SettingChange {
     FrameLimit(u32),
     /// FPS counter on/off (KP-238).
     ShowFps(bool),
+    /// Apply the layout suggested for the connected displays
+    /// ([`MenuState::set_display_reports`]; #539 KP-242). Without reported
+    /// displays a notice says so and nothing changes.
+    CabinetSuggest,
+    /// `[cabinet] layout`: a preset id (its transforms are applied) or
+    /// `"custom"`; an unknown id is ignored.
+    CabinetLayout(String),
+    /// A role's rotation in degrees (0/90/180/270; other values ignored).
+    CabinetRotation(SurfaceRole, u16),
+    /// A role's mirror.
+    CabinetMirror(SurfaceRole, bool),
+    /// Playfield panel width, mm (0, or clamped to 50..=5000; below 50 is 0).
+    CabinetPanelWidth(f32),
+    /// Playfield panel height, mm (0, or clamped to 50..=5000; below 50 is 0).
+    CabinetPanelHeight(f32),
+    /// Eye point x, m (clamped to ±10).
+    CabinetEyeX(f32),
+    /// Eye point y, m (clamped to ±10).
+    CabinetEyeY(f32),
+    /// Eye point height, m (clamped to 0.05..=10).
+    CabinetEyeZ(f32),
+}
+
+/// The role a cabinet rotation / mirror row edits.
+pub fn cabinet_row_role(row: SettingRow) -> Option<SurfaceRole> {
+    match row {
+        SettingRow::CabinetPlayfieldRotation | SettingRow::CabinetPlayfieldMirror => {
+            Some(SurfaceRole::Playfield)
+        }
+        SettingRow::CabinetBackglassRotation | SettingRow::CabinetBackglassMirror => {
+            Some(SurfaceRole::Backglass)
+        }
+        SettingRow::CabinetScoreRotation | SettingRow::CabinetScoreMirror => {
+            Some(SurfaceRole::Score)
+        }
+        _ => None,
+    }
 }
 
 /// The colours the Trail colour row cycles through after the ball's own
@@ -808,6 +959,11 @@ impl SettingChange {
                 // Saturating cast; NaN → 0 (clamped to 0..=3 on apply).
                 SettingChange::ResumeCountdown(value.round() as u8)
             }
+            SettingRow::CabinetPanelWidth => SettingChange::CabinetPanelWidth(v),
+            SettingRow::CabinetPanelHeight => SettingChange::CabinetPanelHeight(v),
+            SettingRow::CabinetEyeX => SettingChange::CabinetEyeX(v),
+            SettingRow::CabinetEyeY => SettingChange::CabinetEyeY(v),
+            SettingRow::CabinetEyeZ => SettingChange::CabinetEyeZ(v),
             _ => return None,
         })
     }
@@ -1016,6 +1172,9 @@ pub struct MenuState {
     /// Why the playfield's present mode differs from the VSync setting
     /// (KP-238), shown beside the VSync row; set by the render thread.
     pacing_note: Option<String>,
+    /// The connected displays with their reported physical sizes (#539
+    /// KP-242: "Suggest layout" and the cabinet panel's display text).
+    reports: Vec<DisplayReport>,
 }
 
 impl Default for MenuState {
@@ -1030,6 +1189,16 @@ impl Default for MenuState {
 fn step_value(v: f64, dir: i32, r: NumericRange) -> f64 {
     let steps = (v / r.step).round() + f64::from(dir.signum());
     (steps * r.step).clamp(r.min, r.max)
+}
+
+/// A panel side from the menu: below [`CabinetConfig::MIN_PANEL_MM`] is 0
+/// ("reported / auto-fit"), otherwise whole millimetres.
+fn panel_mm(v: f32) -> f32 {
+    if v < CabinetConfig::MIN_PANEL_MM {
+        0.0
+    } else {
+        v.round()
+    }
 }
 
 fn cycle<T: Copy + PartialEq>(all: &[T], cur: T, dir: i32) -> T {
@@ -1068,6 +1237,7 @@ impl MenuState {
             load_id: 0,
             current_table: None,
             pacing_note: None,
+            reports: Vec::new(),
         }
     }
 
@@ -1291,6 +1461,57 @@ impl MenuState {
     /// existing ones.
     pub fn set_display_count(&mut self, n: u32) {
         self.display_count = n.clamp(1, MAX_DISPLAY_INDEX + 1);
+    }
+
+    /// Sets the connected displays and their reported physical sizes (#539
+    /// KP-242), and the monitor count ([`set_display_count`](Self::set_display_count))
+    /// from them (at least 1). Emits nothing.
+    pub fn set_display_reports(&mut self, reports: Vec<DisplayReport>) {
+        self.reports = reports;
+        self.set_display_count(self.reported_monitor_ids().len() as u32);
+    }
+
+    // A platform report carries the actual monitor key. Like the layout
+    // suggestion, offer each reported index once, in report order.
+    fn reported_monitor_ids(&self) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for report in &self.reports {
+            if let Ok(id) = u32::try_from(report.info.index)
+                && id <= MAX_DISPLAY_INDEX
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    fn monitor_choices(&self) -> Vec<u32> {
+        let mut ids = self.reported_monitor_ids();
+        if ids.is_empty() {
+            // Legacy callers supply just a count, always at least one.
+            ids.extend(0..self.display_count);
+        }
+        ids
+    }
+
+    /// The connected displays ([`set_display_reports`](Self::set_display_reports)).
+    pub fn display_reports(&self) -> &[DisplayReport] {
+        &self.reports
+    }
+
+    /// The reported physical size (mm) of the playfield monitor, if known.
+    pub fn reported_playfield_mm(&self) -> Option<[f32; 2]> {
+        let i = self.config.playfield_display as usize;
+        self.reports
+            .iter()
+            .find(|r| r.info.index == i)
+            .and_then(|r| r.physical_mm)
+    }
+
+    /// The layout "Suggest layout" would apply for the connected displays.
+    pub fn suggested_layout(&self) -> Option<LayoutSuggestion> {
+        suggest_layout(&self.reports)
     }
 
     /// Replaces the settings (e.g. after the app loaded `config.toml`).
@@ -1615,7 +1836,12 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input | Panel::Game | Panel::Pacing | Panel::Graphics => {
+            Panel::Display
+            | Panel::Input
+            | Panel::Game
+            | Panel::Pacing
+            | Panel::Graphics
+            | Panel::Cabinet => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1654,10 +1880,28 @@ impl MenuState {
     /// One `Left` (`dir < 0`) or `Right` / `Select` (`dir > 0`) step of `row`.
     fn step(&mut self, row: SettingRow, dir: i32) {
         let c = &self.config;
-        let n = self.display_count;
-        let monitors: Vec<Option<u32>> = std::iter::once(None).chain((0..n).map(Some)).collect();
+        let secondary = |current| {
+            let choices: Vec<_> = std::iter::once(None)
+                .chain(self.monitor_choices().into_iter().map(Some))
+                .collect();
+            cycle(&choices, current, dir)
+        };
         let change = if let Some(r) = row.range() {
-            let v = step_value(row.number(c).unwrap_or(r.min), dir, r);
+            let cur = row.number(c).unwrap_or(r.min);
+            let v = match row {
+                // From "reported / auto-fit" (0) up: the reported size,
+                // else the smallest valid size.
+                SettingRow::CabinetPanelWidth | SettingRow::CabinetPanelHeight
+                    if cur == 0.0 && dir > 0 =>
+                {
+                    let k = usize::from(row == SettingRow::CabinetPanelHeight);
+                    self.reported_playfield_mm()
+                        .map_or(f64::from(CabinetConfig::MIN_PANEL_MM), |mm| {
+                            f64::from(mm[k]).round()
+                        })
+                }
+                _ => step_value(cur, dir, r),
+            };
             SettingChange::number(row, v)
         } else {
             match row {
@@ -1667,20 +1911,20 @@ impl MenuState {
                     dir,
                 ))),
                 SettingRow::PlayfieldDisplay => {
-                    let all: Vec<u32> = (0..n).collect();
-                    let cur = c.playfield_display.min(n - 1);
+                    let all = self.monitor_choices();
+                    let cur = if all.contains(&c.playfield_display) {
+                        c.playfield_display
+                    } else {
+                        all[all.len() - 1]
+                    };
                     Some(SettingChange::PlayfieldDisplay(cycle(&all, cur, dir)))
                 }
-                SettingRow::BackglassDisplay => Some(SettingChange::BackglassDisplay(cycle(
-                    &monitors,
-                    c.backglass_display.filter(|i| *i < n),
-                    dir,
+                SettingRow::BackglassDisplay => Some(SettingChange::BackglassDisplay(secondary(
+                    c.backglass_display,
                 ))),
-                SettingRow::ScoreDisplayMonitor => Some(SettingChange::ScoreDisplayMonitor(cycle(
-                    &monitors,
-                    c.score_display_monitor.filter(|i| *i < n),
-                    dir,
-                ))),
+                SettingRow::ScoreDisplayMonitor => Some(SettingChange::ScoreDisplayMonitor(
+                    secondary(c.score_display_monitor),
+                )),
                 SettingRow::BackglassPipCorner => Some(SettingChange::BackglassPipCorner(cycle(
                     &PipCorner::ALL,
                     c.backglass_pip.corner,
@@ -1763,6 +2007,28 @@ impl MenuState {
                     dir,
                 ))),
                 SettingRow::ShowFps => Some(SettingChange::ShowFps(!c.display_pacing.show_fps)),
+                SettingRow::CabinetSuggest => Some(SettingChange::CabinetSuggest),
+                SettingRow::CabinetLayout => {
+                    let all = CabinetConfig::layout_choices();
+                    let cur = all
+                        .iter()
+                        .copied()
+                        .find(|id| *id == c.cabinet.layout)
+                        .unwrap_or(CabinetConfig::CUSTOM_LAYOUT);
+                    Some(SettingChange::CabinetLayout(
+                        cycle(&all, cur, dir).to_owned(),
+                    ))
+                }
+                SettingRow::CabinetPlayfieldRotation
+                | SettingRow::CabinetBackglassRotation
+                | SettingRow::CabinetScoreRotation => cabinet_row_role(row).map(|role| {
+                    let next = cycle(&Rotation::ALL, c.cabinet.rotation(role), dir);
+                    SettingChange::CabinetRotation(role, next.degrees())
+                }),
+                SettingRow::CabinetPlayfieldMirror
+                | SettingRow::CabinetBackglassMirror
+                | SettingRow::CabinetScoreMirror => cabinet_row_role(row)
+                    .map(|role| SettingChange::CabinetMirror(role, !c.cabinet.mirror(role))),
                 _ => None,
             }
         };
@@ -1910,6 +2176,38 @@ impl MenuState {
                 c.display_pacing.frame_limit_hz = clamp_frame_limit(hz)
             }
             SettingChange::ShowFps(on) => c.display_pacing.show_fps = on,
+            SettingChange::CabinetSuggest => match suggest_layout(&self.reports) {
+                Some(sug) => {
+                    CabinetConfig::apply_suggestion(c, &sug);
+                    self.notice = Some(format!(
+                        "Layout \"{}\" applied; the monitors apply at the next start",
+                        sug.preset.name
+                    ));
+                }
+                None => self.notice = Some("no displays reported".to_owned()),
+            },
+            SettingChange::CabinetLayout(id) => c.cabinet.apply_preset(&id),
+            SettingChange::CabinetRotation(role, deg) => {
+                if let Some(rotation) = Rotation::from_degrees(deg) {
+                    let mut t = c.cabinet.transform(role);
+                    t.rotation = rotation;
+                    c.cabinet.set_transform(role, t);
+                }
+            }
+            SettingChange::CabinetMirror(role, on) => {
+                let mut t = c.cabinet.transform(role);
+                t.mirror = on;
+                c.cabinet.set_transform(role, t);
+            }
+            SettingChange::CabinetPanelWidth(v) => {
+                c.cabinet.panel_width_mm = panel_mm(clamp(v, SettingRow::CabinetPanelWidth));
+            }
+            SettingChange::CabinetPanelHeight(v) => {
+                c.cabinet.panel_height_mm = panel_mm(clamp(v, SettingRow::CabinetPanelHeight));
+            }
+            SettingChange::CabinetEyeX(v) => c.cabinet.eye_x_m = clamp(v, SettingRow::CabinetEyeX),
+            SettingChange::CabinetEyeY(v) => c.cabinet.eye_y_m = clamp(v, SettingRow::CabinetEyeY),
+            SettingChange::CabinetEyeZ(v) => c.cabinet.eye_z_m = clamp(v, SettingRow::CabinetEyeZ),
         }
         let extra = std::mem::take(&mut self.config.extra);
         let changed = self.config != before;

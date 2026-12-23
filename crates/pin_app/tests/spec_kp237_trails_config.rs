@@ -426,8 +426,7 @@ proptest! {
 
 // ---- 25. panels -------------------------------------------------------------
 
-/// Test 25: the Graphics panel is listed and visible; the other empty M3 panels stay hidden
-/// (the Game panel is no longer empty: KP-223 #520 shows it).
+/// Test 25: Graphics and Cabinet are visible, with all three empty panels hidden.
 #[test]
 fn t25_graphics_panel_is_visible() {
     let g = ALL_PANELS
@@ -435,7 +434,19 @@ fn t25_graphics_panel_is_visible() {
         .find(|p| p.title() == "Graphics")
         .expect("Graphics panel");
     assert!(g.visible());
-    for name in ["Physics", "Audio", "Controls", "Cabinet"] {
+    assert_eq!(ALL_PANELS.len(), 10);
+    let cabinet = ALL_PANELS
+        .iter()
+        .find(|p| p.title() == "Cabinet")
+        .expect("Cabinet panel");
+    assert!(cabinet.visible());
+    let hidden: Vec<_> = ALL_PANELS
+        .iter()
+        .filter(|p| !p.visible())
+        .map(|p| p.title())
+        .collect();
+    assert_eq!(hidden, ["Physics", "Audio", "Controls"]);
+    for name in ["Physics", "Audio", "Controls"] {
         let p = ALL_PANELS
             .iter()
             .find(|p| p.title() == name)
@@ -453,7 +464,8 @@ fn t25_graphics_panel_is_visible() {
             "Input",
             "Game",
             "Frame pacing",
-            "Graphics"
+            "Graphics",
+            "Cabinet",
         ]
     );
 }

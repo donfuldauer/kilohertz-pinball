@@ -162,10 +162,9 @@ proptest! {
     }
 }
 
-/// Requirement 9: the Game tab is shown after Input (then Frame pacing,
-/// KP-238, and Graphics, which KP-237 #534 shows in registry order), its
-/// three rows are reached by the gamepad in order, and each row changes the
-/// config.
+/// Requirement 9: Game follows Input, ahead of Frame pacing, Graphics and
+/// Cabinet. The gamepad reaches its three rows in order and each changes
+/// the config.
 #[test]
 fn game_tab_rows_in_gamepad_order_and_each_changes_the_config() {
     assert_eq!(
@@ -176,15 +175,18 @@ fn game_tab_rows_in_gamepad_order_and_each_changes_the_config() {
             Panel::Input,
             Panel::Game,
             Panel::Pacing,
-            Panel::Graphics
+            Panel::Graphics,
+            Panel::Cabinet
         ]
     );
     assert_eq!(Panel::Input.next(), Panel::Game);
     // KP-238: the Frame pacing tab follows Game, then Graphics (KP-237 #534).
     assert_eq!(Panel::Game.next(), Panel::Pacing);
     assert_eq!(Panel::Pacing.next(), Panel::Graphics);
-    assert_eq!(Panel::Graphics.next(), Panel::Tables);
-    assert_eq!(Panel::Tables.prev(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.prev(), Panel::Graphics);
     assert_eq!(Panel::Graphics.prev(), Panel::Pacing);
     assert_eq!(Panel::Pacing.prev(), Panel::Game);
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
@@ -196,7 +198,8 @@ fn game_tab_rows_in_gamepad_order_and_each_changes_the_config() {
             "Input",
             "Game",
             "Frame pacing",
-            "Graphics"
+            "Graphics",
+            "Cabinet"
         ]
     );
     assert!(GamePanel.visible());

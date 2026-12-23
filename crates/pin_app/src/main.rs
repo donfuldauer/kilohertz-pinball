@@ -133,6 +133,7 @@ use pin_app::platform::{
     Platform, PlatformConfig, WINDOW_RING_CAPACITY, WindowGuard,
 };
 use pin_app::profiler::{Profiler, ProfilerReader, hud_lines};
+use pin_app::ui::config::{CabinetConfig, DisplayMode};
 use pin_app::ui::{
     AppConfig, AppSetting, MenuController, MenuShare, TableLoadState, browser_dir,
     changed_settings, config_path_arg, default_config_path, keyboard_router,
@@ -147,7 +148,7 @@ use pin_render::gpu::{
     GpuOptions, PRESENTER_JOIN_TIMEOUT, SurfaceOptions, SurfaceSource, create_instance,
     create_surface,
 };
-use pin_render::topology::WindowEvent;
+use pin_render::topology::{TopologyError, TopologyPlan, WindowEvent};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -1032,6 +1033,23 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
     })))
 }
 
+/// Seed a new render thread at startup or after joining the old thread
+/// during a table swap. Both slots are consumed, so the preset alone
+/// would lose the cabinet transforms and physical calibration on reload.
+fn select_table_camera(
+    camera: &CameraShare,
+    preset: pin_app::orchestrator::CameraPreset,
+    menu: Option<&MenuController>,
+    playfield_mm: Option<[f32; 2]>,
+) {
+    if let Some(menu) = menu {
+        camera.select_with_custom(preset, menu.config().custom_camera());
+        camera.set_cabinet(&menu.config().cabinet, playfield_mm);
+    } else {
+        camera.select(preset);
+    }
+}
+
 /// Applies a settings change from the menu (issue #84): live where the app
 /// can (the input profile replaces the keyboard router, first releasing
 /// everything the old one holds at the current SDL time; the camera preset
@@ -1042,18 +1060,27 @@ fn apply_config_change(
     platform: &Platform,
     forwarder: &mut EventForwarder,
     camera: &CameraShare,
+    running_mode: DisplayMode,
+    playfield_mm: Option<[f32; 2]>,
     applied: &mut AppConfig,
     new: AppConfig,
 ) {
     for s in changed_settings(applied, &new) {
         if s == AppSetting::CameraPreset {
             // The menu's settings are `new`; its current table picks the
-            // override.
-            let effective = forwarder
+            // override. In cabinet mode the default preset is the Cabinet
+            // camera (#539 KP-242).
+            let chosen = forwarder
                 .menu()
                 .and_then(MenuController::current_table)
                 .map_or(new.camera_preset, |id| new.camera_for(id));
+            let effective = CabinetConfig::effective_camera_preset(running_mode, chosen);
             camera.select_with_custom(effective.to_view(), new.custom_camera());
+        }
+        if s == AppSetting::Cabinet {
+            // #539 KP-242: the Cabinet camera and the backglass / score
+            // windows follow at once.
+            camera.set_cabinet(&new.cabinet, playfield_mm);
         }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
@@ -1494,6 +1521,8 @@ struct SwapContext<'a> {
     guards: &'a [WindowGuard],
     menu_share: &'a MenuShare,
     camera_share: &'a CameraShare,
+    /// Size of the panel that owns the existing playfield window.
+    playfield_mm: Option<[f32; 2]>,
     pause: &'a Arc<PauseState>,
     /// Frame pacing (KP-238): the FPS counter flag and the pacing share
     /// carry over to the new engine.
@@ -1587,13 +1616,7 @@ fn swap_table(
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
     // The old render thread is joined: the new one takes this first.
-    cx.camera_share.select_with_custom(
-        camera,
-        forwarder
-            .menu()
-            .map(|m| m.config().custom_camera())
-            .unwrap_or_default(),
-    );
+    select_table_camera(cx.camera_share, camera, forwarder.menu(), cx.playfield_mm);
     let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
@@ -1727,6 +1750,33 @@ fn run_ended(quit: bool, running: &Threads) -> bool {
     quit || running.close_requested() || running.thread_exited()
 }
 
+/// Keep the automatic desktop layout when available. Both strict and fitted
+/// cabinet plans carry the primary roles' transforms, never those of insets.
+fn startup_window_plan(
+    manager: &DisplayTopologyManager,
+    applied: &AppConfig,
+    first_plan: Option<TopologyPlan>,
+) -> Result<TopologyPlan, TopologyError> {
+    if let Some(plan) = first_plan {
+        return Ok(plan);
+    }
+    let mut plan = match manager.plan_or_fit(&applied.topology_mode()) {
+        Ok(plan) => plan,
+        Err(e) => {
+            eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
+            return manager.plan_one_window();
+        }
+    };
+    if applied.display_mode == DisplayMode::Multi {
+        for window in &mut plan.windows {
+            if let Some(role) = window.primary_role() {
+                window.transform = applied.cabinet.transform(role);
+            }
+        }
+    }
+    Ok(plan)
+}
+
 fn run_app(args: &[String]) -> Result<(), String> {
     reject_table_equals(args)?;
     // config.toml first: its settings shape the windows.
@@ -1785,7 +1835,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     });
 
     let mut platform = Platform::init(PlatformConfig { headless }).map_err(|e| e.to_string())?;
-    let manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
+    let mut manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
     let first_plan = if headless {
         None
     } else {
@@ -1793,16 +1843,34 @@ fn run_app(args: &[String]) -> Result<(), String> {
     };
     applied = menu.config().clone();
     options.fresh_gutter = first_plan.is_some();
-    let plan = first_plan
-        .map_or_else(|| manager.plan_or_fit(&applied.topology_mode()), Ok)
-        .or_else(|e| {
-            eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
-            manager.plan_one_window()
-        })
-        .map_err(|e| e.to_string())?;
-    menu.set_display_count(u32::try_from(manager.displays().len()).unwrap_or(u32::MAX));
+    let plan = startup_window_plan(&manager, &applied, first_plan).map_err(|e| e.to_string())?;
+    // The displays with their reported physical sizes (#539 KP-242; also
+    // the monitor count).
+    menu.set_display_reports(manager.reports());
+    // The display mode the windows were created for: the cabinet-mode
+    // default camera follows it, not a mode edited in the menu since.
+    let running_mode = applied.display_mode;
+    // Even if the menu chooses a new monitor for the next start, scale
+    // this run's camera to the panel carrying the playfield window.
+    let playfield = plan.windows[0].display;
     let created = DisplayTopologyManager::create_windows(platform.video(), &plan)
         .map_err(|e| e.to_string())?;
+    // One line per window (#539 KP-242: the windowed cabinet evidence reads
+    // the bounds and role transforms).
+    for (i, w) in plan.windows.iter().enumerate() {
+        let b = w.bounds;
+        eprintln!(
+            "pin_app: window {i}: {:?} at {},{} {}x{} rotation={} mirror={}",
+            w.primary_role()
+                .unwrap_or(pin_render::topology::SurfaceRole::Playfield),
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            w.transform.rotation.degrees(),
+            w.transform.mirror
+        );
+    }
     let ids: Vec<u32> = created.iter().map(|w| w.id()).collect();
     // The platform's keeper owns the windows from here on; the guards keep
     // each one alive while this function or a surface (or presenter thread)
@@ -1846,9 +1914,14 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // thread takes the preset in effect before its first frame.
     menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
     let camera_share = CameraShare::new();
-    camera_share.select_with_custom(
-        menu.effective_camera().to_view(),
-        menu.config().custom_camera(),
+    let start_camera =
+        CabinetConfig::effective_camera_preset(running_mode, menu.effective_camera());
+    eprintln!("pin_app: camera: {}", start_camera.label());
+    select_table_camera(
+        &camera_share,
+        start_camera.to_view(),
+        Some(&menu),
+        manager.physical_mm(playfield),
     );
     menu.set_share(menu_share.clone());
     if browser.is_some() {
@@ -1916,6 +1989,20 @@ fn run_app(args: &[String]) -> Result<(), String> {
             menu.refresh_quality_adapter();
         }
         let outcome = platform.pump(&mut forwarder, PUMP_TIMEOUT);
+        if outcome.displays_changed
+            && let Some(menu) = forwarder.menu_mut()
+        {
+            // Update the suggestion and calibration, leaving the player's
+            // assignments and the open windows alone until the next start.
+            match manager.refresh(platform.video()) {
+                Ok(()) => {
+                    menu.set_display_reports(manager.reports());
+                    camera_share
+                        .set_cabinet(&menu.config().cabinet, manager.physical_mm(playfield));
+                }
+                Err(e) => eprintln!("pin_app: could not refresh displays: {e}"),
+            }
+        }
         if let Some(new) = forwarder
             .menu_mut()
             .and_then(MenuController::take_config_change)
@@ -1924,7 +2011,15 @@ fn run_app(args: &[String]) -> Result<(), String> {
             if let Some((_, worker)) = &browser {
                 worker.set_decoded_budget_bytes(new.audio.decoded_budget_bytes());
             }
-            apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
+            apply_config_change(
+                &platform,
+                &mut forwarder,
+                &camera_share,
+                running_mode,
+                manager.physical_mm(playfield),
+                &mut applied,
+                new,
+            );
         }
         camera_share.publish_buttons(forwarder.router().map(|r| r.held()));
         // The pause lines the windowed pause harness reads (KP-223).
@@ -1977,7 +2072,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
                         let table_id = app.manifest.meta.id.clone();
                         let camera = forwarder.menu().map_or_else(
                             || pin_app::ui::CameraPreset::default().to_view(),
-                            |m| m.config().camera_for(&table_id).to_view(),
+                            |m| {
+                                CabinetConfig::effective_camera_preset(
+                                    running_mode,
+                                    m.config().camera_for(&table_id),
+                                )
+                                .to_view()
+                            },
                         );
                         let name = path.file_name().map_or_else(
                             || path.display().to_string(),
@@ -1990,6 +2091,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             guards: &guards,
                             menu_share: &menu_share,
                             camera_share: &camera_share,
+                            playfield_mm: manager.physical_mm(playfield),
                             pause: &pause,
                             pacing: &pacing,
                             headless,
@@ -2197,6 +2299,170 @@ mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// KP-242: fitting an inset must keep both assigned monitors and their
+    /// distinct transforms. Only unusable settings get one recovery window.
+    #[test]
+    fn impl_cabinet_startup_keeps_primary_transforms_when_fitting_insets() {
+        use super::{
+            AppConfig, CabinetConfig, DisplayMode, DisplayTopologyManager, startup_window_plan,
+        };
+        use pin_render::topology::SurfaceRole::{Backglass, Playfield, Score};
+        use pin_render::topology::{
+            DisplayInfo, DisplayReport, Rect, RoleTransform, Rotation, TopologyError,
+        };
+
+        let report = |index, bounds, mm| DisplayReport {
+            info: DisplayInfo {
+                index,
+                bounds,
+                refresh_hz: 60.0,
+                content_scale: 1.0,
+            },
+            physical_mm: Some(mm),
+        };
+        let secondary = Rect::new(-1280, 0, 1280, 720);
+        // At 7680 the default 4:3 backglass is too tall. The 4:1 score
+        // needs a still wider playfield before it too requires fitting.
+        for (width, own, inset, pip) in [
+            (1920, Score, Backglass, Rect::new(1440, 0, 480, 360)),
+            (7680, Score, Backglass, Rect::new(7032, 0, 648, 486)),
+            (18432, Backglass, Score, Rect::new(17784, 918, 648, 162)),
+        ] {
+            let screen = Rect::new(0, -100, width, 1080);
+            let manager = DisplayTopologyManager::from_reports(&[
+                report(4, secondary, [400.0, 225.0]),
+                report(7, screen, [960.0, 540.0]),
+            ]);
+            let mut config = AppConfig {
+                display_mode: DisplayMode::Multi,
+                playfield_display: 7,
+                backglass_display: (own == Backglass).then_some(4),
+                score_display_monitor: (own == Score).then_some(4),
+                cabinet: CabinetConfig {
+                    playfield_rotation: 90,
+                    playfield_mirror: true,
+                    backglass_rotation: 180,
+                    score_rotation: 270,
+                    score_mirror: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let strict = CabinetConfig::plan(&config, manager.displays());
+            let plan = startup_window_plan(&manager, &config, None).unwrap();
+            if width == 1920 {
+                assert_eq!(strict, Ok(plan.clone()));
+            } else {
+                assert_eq!(strict, Err(TopologyError::InvalidPip(inset)));
+            }
+            assert_eq!(plan.windows.len(), 2);
+            let pf = &plan.windows[0];
+            let other = &plan.windows[1];
+            assert_eq!((pf.display, pf.bounds), (7, screen));
+            assert_eq!(manager.physical_mm(pf.display), Some([960.0, 540.0]));
+            assert_eq!((other.display, other.bounds), (4, secondary));
+            assert!(pf.borderless_fullscreen && other.borderless_fullscreen);
+            assert_eq!(
+                pf.viewports.as_slice(),
+                &[(Playfield, Rect::new(0, 0, width, 1080)), (inset, pip)]
+            );
+            assert_eq!(
+                other.viewports.as_slice(),
+                &[(own, Rect::new(0, 0, 1280, 720))]
+            );
+            assert_eq!(
+                (pf.transform.rotation, pf.transform.mirror),
+                (Rotation::Deg90, true)
+            );
+            let expected = if own == Backglass {
+                (Rotation::Deg180, false)
+            } else {
+                (Rotation::Deg270, true)
+            };
+            assert_eq!((other.transform.rotation, other.transform.mirror), expected);
+            // Inset settings cannot alter either window or its viewports.
+            config.cabinet.set_transform(inset, RoleTransform::NONE);
+            assert_eq!(startup_window_plan(&manager, &config, None), Ok(plan));
+
+            // An invalid assignment recovers on the first reported display,
+            // without applying the rejected cabinet's primary transform.
+            config.backglass_display = Some(7);
+            let recovery = startup_window_plan(&manager, &config, None).unwrap();
+            assert_eq!(recovery.windows[0].display, 4);
+            assert_eq!(recovery.windows[0].transform, RoleTransform::NONE);
+            assert_eq!(manager.plan_one_window(), Ok(recovery));
+
+            config.display_mode = DisplayMode::Single;
+            let single = startup_window_plan(&manager, &config, None).unwrap();
+            assert_eq!(single.windows[0].transform, RoleTransform::NONE);
+            if width == 1920 {
+                assert_eq!(manager.plan(&config.topology_mode()), Ok(single));
+            } else {
+                assert_eq!(single.windows[0].display, 4);
+                assert_eq!(manager.plan_one_window(), Ok(single));
+            }
+        }
+    }
+
+    /// KP-242: a browser swap starts a new render thread after the last
+    /// one has consumed both camera slots. Pending monitor edits apply on
+    /// restart, while presentation changes and new scale reports apply now.
+    #[test]
+    fn impl_cabinet_table_swap_republishes_the_active_panel_and_transforms() {
+        use pin_app::orchestrator::{CameraPreset, CameraShare};
+        use pin_app::platform::DisplayTopologyManager;
+        use pin_app::ui::{MenuController, MenuInput, SettingChange};
+        use pin_render::topology::SurfaceRole;
+
+        let dir = fresh_dir("cabinet_swap");
+        let mut menu = MenuController::load(dir.join("config.toml")).0;
+        let share = CameraShare::new();
+        let manager =
+            DisplayTopologyManager::from_mock("1080x1920+0+0/530x940,1280x720+1080+0/400x225")
+                .unwrap();
+        menu.set_display_reports(manager.reports());
+        let active = menu.config().playfield_display as usize;
+        super::select_table_camera(
+            &share,
+            CameraPreset::Cabinet,
+            Some(&menu),
+            manager.physical_mm(active),
+        );
+        assert_eq!(share.take(), Some(CameraPreset::Cabinet));
+        assert_eq!(share.take_cabinet().unwrap().1, Some([530.0, 940.0]));
+        assert!(share.take_cabinet().is_none());
+
+        menu.toggle(1, &mut |_| {});
+        for change in [
+            SettingChange::PlayfieldDisplay(1),
+            SettingChange::CabinetRotation(SurfaceRole::Playfield, 90),
+            SettingChange::CabinetRotation(SurfaceRole::Backglass, 180),
+            SettingChange::CabinetMirror(SurfaceRole::Score, true),
+            SettingChange::CabinetEyeZ(0.8),
+        ] {
+            menu.apply(MenuInput::Set(change), 2, &mut |_| {});
+        }
+        assert_eq!(menu.reported_playfield_mm(), Some([400.0, 225.0]));
+        let refreshed =
+            DisplayTopologyManager::from_mock("1080x1920+0+0/540x960,1280x720+1080+0/400x225")
+                .unwrap();
+        menu.set_display_reports(refreshed.reports());
+        super::select_table_camera(
+            &share,
+            CameraPreset::TopDown,
+            Some(&menu),
+            refreshed.physical_mm(active),
+        );
+        assert_eq!(share.take(), Some(CameraPreset::TopDown));
+        let (cabinet, mm) = share.take_cabinet().unwrap();
+        assert_eq!(mm, Some([540.0, 960.0]));
+        assert_eq!(cabinet.playfield_rotation, 90);
+        assert_eq!(cabinet.backglass_rotation, 180);
+        assert!(cabinet.score_mirror);
+        assert_eq!(cabinet.eye_z_m, 0.8);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn fresh_score_tracks_lcd_aspect_without_changing_dmd_or_saved_layouts() {

@@ -806,7 +806,7 @@ proptest! {
 // ---- Requirement 4: menu ---------------------------------------------------
 
 /// Req 4: the Frame pacing tab is shown right after Game (then Graphics,
-/// #534 KP-237), with its four rows reached by the gamepad in order.
+/// then Cabinet), with its four rows reached by the gamepad in order.
 #[test]
 fn req4_menu_tab_and_gamepad_order() {
     assert_eq!(Panel::ALL[4], Panel::Pacing);
@@ -820,7 +820,8 @@ fn req4_menu_tab_and_gamepad_order() {
             "Input",
             "Game",
             "Frame pacing",
-            "Graphics"
+            "Graphics",
+            "Cabinet"
         ]
     );
     assert_eq!(panel_for(Panel::Pacing).title(), "Frame pacing");

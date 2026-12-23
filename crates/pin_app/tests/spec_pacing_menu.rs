@@ -65,37 +65,51 @@ fn pacing_tab_is_shown_after_the_existing_ones() {
     let labels: Vec<&str> = Panel::ALL.iter().map(|p| p.label()).collect();
     assert_eq!(
         labels,
-        ["Tables", "Display", "Input", "Game", TAB, "Graphics"]
+        [
+            "Tables", "Display", "Input", "Game", TAB, "Graphics", "Cabinet"
+        ]
     );
     assert_eq!(Panel::Pacing.label(), TAB);
     assert_eq!(Panel::ALL[4], Panel::Pacing);
     assert_eq!(Panel::Game.next(), Panel::Pacing);
     let shown: Vec<&str> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
-    for hidden in ["Physics", "Audio", "Controls", "Cabinet"] {
+    assert_eq!(Panel::ALL[5], Panel::Graphics);
+    assert_eq!(Panel::ALL[6], Panel::Cabinet);
+    for hidden in ["Physics", "Audio", "Controls"] {
         assert!(!shown.contains(&hidden), "{hidden} is shown: {shown:?}");
     }
     // Tab order by Right from Tables wraps through the new tab.
     let mut m = MenuState::new(AppConfig::default());
     m.apply(MenuInput::Toggle);
     let mut seen = vec![m.panel().label()];
-    for _ in 0..6 {
+    for _ in 0..7 {
         m.apply(MenuInput::Right);
+        assert_eq!(m.focus(), 0);
         seen.push(m.panel().label());
     }
     assert_eq!(
         seen,
         [
-            "Tables", "Display", "Input", "Game", TAB, "Graphics", "Tables"
+            "Tables", "Display", "Input", "Game", TAB, "Graphics", "Cabinet", "Tables"
         ]
     );
-    // And Left from Tables reaches it second, after Graphics.
+    // Left from Tables reaches Frame pacing third, through Cabinet and Graphics.
     let mut m = MenuState::new(AppConfig::default());
     m.apply(MenuInput::Toggle);
-    m.apply(MenuInput::Left);
-    assert_eq!(m.panel(), Panel::Graphics);
-    m.apply(MenuInput::Left);
-    assert_eq!(m.panel(), Panel::Pacing);
+    for expected in [
+        Panel::Cabinet,
+        Panel::Graphics,
+        Panel::Pacing,
+        Panel::Game,
+        Panel::Input,
+        Panel::Display,
+        Panel::Tables,
+    ] {
+        m.apply(MenuInput::Left);
+        assert_eq!(m.panel(), expected);
+        assert_eq!(m.focus(), 0);
+    }
 }
 
 /// Requirement 4 (gamepad): Down from the tab bar reaches every row exactly

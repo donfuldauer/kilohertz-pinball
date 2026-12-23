@@ -23,7 +23,10 @@
 //!   score view (formatted by [`format_score`] / [`score_lines`]).
 //! * **Routing** ([`display_routes`], [`DisplaySet`]): each display is drawn
 //!   into its viewport in the topology plan: a PiP rectangle on the playfield
-//!   window or a dedicated window.
+//!   window or a dedicated window. A dedicated window with a rotated or
+//!   mirrored role ([`RoleTransform`](crate::topology::RoleTransform), #539
+//!   KP-242) is laid out for the rotated size in a layout texture and copied
+//!   onto the window by [`TransformBlit`]; a PiP is never transformed.
 //! * **Render to texture** ([`BackglassTexture`], [`ScoreTexture`];
 //!   KP-017): the translite and the score display drawn by the
 //!   renderers above into their own sampleable [`DISPLAY_TEXTURE_FORMAT`]
@@ -73,6 +76,9 @@ mod lcd;
 mod media;
 pub use media::{MediaHardware, SceneAudioAction, SceneAudioCue};
 mod quad;
+pub use quad::TransformBlit;
+#[cfg(not(target_arch = "wasm32"))]
+pub use quad::render_transformed_to_image;
 mod routing;
 mod scene;
 mod score;
@@ -131,6 +137,13 @@ pub fn shader_sources() -> [(&'static str, String); 2] {
         ("display_quads", quad::quad_shader_source()),
         ("dmd", dmd::dmd_shader_source()),
     ]
+}
+
+/// WGSL source of the native-only role-transform blit ([`TransformBlit`],
+/// #539 KP-242), for naga validation in tests. Not part of the browser
+/// shader inventory (the browser shows one window, never transformed).
+pub fn transform_blit_shader_source() -> &'static str {
+    quad::transform_blit_shader_source()
 }
 use std::collections::BTreeMap;
 

@@ -84,13 +84,10 @@ fn walk(label: &str) -> (Vec<SettingRow>, Vec<usize>) {
     (rows, focus)
 }
 
-/// The Game tab is shown, after Tables, Display and Input, and no other tab
-/// appeared besides Frame pacing (KP-238) and Graphics, which KP-237 (#534)
-/// shows after it (registry order).
+/// Game stays fourth. Frame pacing, Graphics and Cabinet follow it.
 #[test]
 fn game_tab_is_shown_after_the_existing_ones() {
     let labels: Vec<&str> = Panel::ALL.iter().map(|p| p.label()).collect();
-    // KP-238 added the Frame pacing tab after Game.
     assert_eq!(
         labels,
         [
@@ -99,7 +96,8 @@ fn game_tab_is_shown_after_the_existing_ones() {
             "Input",
             "Game",
             "Frame pacing",
-            "Graphics"
+            "Graphics",
+            "Cabinet",
         ]
     );
     let shown: Vec<&str> = visible_panels().map(|p| p.title()).collect();
@@ -131,13 +129,13 @@ fn other_panels_are_unchanged() {
     assert_eq!(&focus[..14], &(1..=14).collect::<Vec<_>>()[..]);
     let (rows, _) = walk("Tables");
     assert!(rows.is_empty());
-    // Tab order by Right from Tables, wrapping through Game, (KP-238)
-    // Frame pacing and (KP-237 #534) Graphics.
+    // Right from Tables wraps after Cabinet.
     let mut m = MenuState::new(AppConfig::default());
     m.apply(MenuInput::Toggle);
     let mut seen = vec![m.panel().label()];
-    for _ in 0..6 {
+    for _ in 0..7 {
         m.apply(MenuInput::Right);
+        assert_eq!(m.focus(), 0);
         seen.push(m.panel().label());
     }
     assert_eq!(
@@ -149,7 +147,8 @@ fn other_panels_are_unchanged() {
             "Game",
             "Frame pacing",
             "Graphics",
-            "Tables"
+            "Cabinet",
+            "Tables",
         ]
     );
 }

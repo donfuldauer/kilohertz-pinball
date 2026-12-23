@@ -90,6 +90,7 @@ use crate::ui::{MenuOverlay, MenuState, VsyncMode};
 use arrayvec::ArrayVec;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::triple_buffer::TripleReader;
+use pin_render::displays::TransformBlit;
 use pin_render::displays::{DisplayRoute, MAX_PERSIST_KEYS, MAX_PLAYERS};
 use pin_render::gpu::{
     GpuContext, LayerCompositor, LayerTarget, PRESENTER_JOIN_TIMEOUT, SurfaceOptions,
@@ -97,7 +98,7 @@ use pin_render::gpu::{
     lean_quality_for, wgpu,
 };
 use pin_render::post::RenderQuality;
-use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
+use pin_render::topology::{Rect, RoleTransform, SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -481,6 +482,84 @@ struct Slot {
     route_size: (u32, u32),
     renderer: TableRenderer,
     kind: SlotKind,
+    /// The role transform of a dedicated backglass / score window (#539
+    /// KP-242; identity for the playfield, whose rotation is the Cabinet
+    /// camera's): its renderer is laid out at
+    /// [`RoleTransform::layout_size`] and its frames go through `layout`.
+    transform: RoleTransform,
+    /// The layout texture and blit of a transformed frame (a mirrored
+    /// Cabinet playfield or a transformed secondary window); created on the
+    /// first transformed frame and again only when its size changes.
+    layout: Option<Box<LayoutTarget>>,
+}
+
+/// A frame drawn untransformed into `texture` and copied onto the window by
+/// `blit` (#539 KP-242).
+struct LayoutTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    blit: TransformBlit,
+}
+
+impl LayoutTarget {
+    /// A layout texture of `size` and `format` (with the frame's layer view
+    /// formats and usages, sampled by the blit) and a blit into `format`.
+    fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        layers: LayerTarget,
+        size: (u32, u32),
+    ) -> LayoutTarget {
+        let view_formats = layers.view_formats();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("role layout frame"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | layers.extra_usages(),
+            view_formats: &view_formats,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut blit = TransformBlit::new(device, format);
+        blit.set_source(device, &view);
+        LayoutTarget {
+            texture,
+            view,
+            blit,
+        }
+    }
+
+    /// `slot` (an existing target, kept when its size and format match) or
+    /// a new one.
+    fn ensure<'a>(
+        slot: &'a mut Option<Box<LayoutTarget>>,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        layers: LayerTarget,
+        size: (u32, u32),
+    ) -> &'a mut LayoutTarget {
+        let want = wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        };
+        let stale = slot
+            .as_ref()
+            .is_none_or(|t| t.texture.size() != want || t.texture.format() != format);
+        if stale {
+            *slot = Some(Box::new(LayoutTarget::new(device, format, layers, size)));
+        }
+        slot.as_deref_mut().expect("layout target just set")
+    }
 }
 
 /// The routes a slot draws (#115 KP-034): the routes of its
@@ -541,6 +620,8 @@ pub struct AppSurfaces {
     /// Draw the PiPs of displays shown on the 3D backbox too (`config.toml`
     /// `show_pip`, #115 KP-034; default off).
     show_pip: bool,
+    /// A cabinet presentation was applied ([`set_cabinet`](Self::set_cabinet)).
+    cabinet_applied: bool,
     /// The FPS counter (KP-238), painted over the playfield before the
     /// menu while `fps_visible`.
     fps: Option<Box<FpsOverlay>>,
@@ -571,14 +652,34 @@ impl PlayfieldCamera {
             self.size = size;
         }
         self.rig.update(snap.tick, renderer.camera_balls(snap));
+        // A mirrored Cabinet view (#539 KP-242) is rendered unmirrored (a
+        // mirrored projection would reverse the triangle winding and cull
+        // the wrong faces) and flipped afterwards by the slot's
+        // role-transform blit ([`PlayfieldCamera::frame_transform`]).
+        let mut camera = self.rig.camera();
+        if CameraRig::camera_is_mirrored(&camera) {
+            CameraRig::mirror_camera_x(&mut camera);
+        }
         if std::mem::take(&mut self.cut) {
-            renderer.set_camera(self.rig.camera());
+            renderer.set_camera(camera);
         } else {
-            renderer.advance_camera(self.rig.camera());
+            renderer.advance_camera(camera);
         }
         if let Some(buttons) = &self.buttons {
             let (start, action) = buttons.read();
             renderer.set_cabinet_buttons(start, action);
+        }
+    }
+}
+
+impl PlayfieldCamera {
+    /// The transform of the playfield frame (#539 KP-242): a horizontal
+    /// mirror while the rig shows a mirrored Cabinet view, else none (the
+    /// Cabinet camera's rotation is in its projection).
+    fn frame_transform(&self) -> RoleTransform {
+        RoleTransform {
+            mirror: self.rig.mirrored(),
+            ..RoleTransform::NONE
         }
     }
 }
@@ -860,6 +961,7 @@ impl AppSurfaces {
             displays: Box::default(),
             camera: None,
             show_pip: false,
+            cabinet_applied: false,
             fps: None,
             fps_visible: false,
         };
@@ -1040,6 +1142,8 @@ impl AppSurfaces {
                 route_size: (w, h),
                 renderer,
                 kind,
+                transform: RoleTransform::NONE,
+                layout: None,
             });
         }
         Ok(())
@@ -1319,18 +1423,21 @@ impl AppSurfaces {
                             t.presenter.handoff().set_size((w, h));
                         }
                     }
-                    if let Err(e) = s.renderer.resize(w, h) {
+                    // A transformed secondary window is laid out at the
+                    // rotated size (#539 KP-242).
+                    let (lw, lh) = s.transform.layout_size((w, h));
+                    if let Err(e) = s.renderer.resize(lw, lh) {
                         eprintln!("pin_app: resize window {}: {e}", s.window);
                     }
                     s.routes = slot_routes(
                         s.window,
                         &s.planned,
                         s.planned_size,
-                        (w, h),
+                        (lw, lh),
                         self.show_pip,
                         &s.renderer,
                     );
-                    s.route_size = (w, h);
+                    s.route_size = (lw, lh);
                 }
             }
             WindowEventKind::Minimized | WindowEventKind::Hidden => s.minimized = true,
@@ -1581,6 +1688,89 @@ impl AppSurfaces {
                 &s.renderer,
             );
         }
+    }
+
+    /// Applies the cabinet presentation (#539 KP-242): the Cabinet camera's
+    /// eye, rotation, playfield panel (the entered size, else
+    /// `reported_playfield_mm`) and mirror go to the camera rig at once
+    /// ([`CabinetConfig::apply_to_rig`](crate::ui::config::CabinetConfig::apply_to_rig)),
+    /// and every dedicated backglass / score window takes its role's
+    /// transform: its renderer and routes are laid out at
+    /// [`RoleTransform::layout_size`] and its frames are rotated and
+    /// mirrored onto the window. PiPs are never transformed. Allocates
+    /// nothing per frame.
+    pub fn set_cabinet(
+        &mut self,
+        cabinet: &crate::ui::config::CabinetConfig,
+        reported_playfield_mm: Option<[f32; 2]>,
+    ) {
+        if let Some(c) = &mut self.camera {
+            let before = (
+                c.rig.cabinet(),
+                c.rig.cabinet_panel(),
+                c.rig.cabinet_mirror(),
+            );
+            cabinet.apply_to_rig(&mut c.rig, reported_playfield_mm);
+            let after = (
+                c.rig.cabinet(),
+                c.rig.cabinet_panel(),
+                c.rig.cabinet_mirror(),
+            );
+            c.cut |= c.rig.preset() == CameraPreset::Cabinet && before != after;
+        }
+        for s in &mut self.slots {
+            if s.role == SurfaceRole::Playfield {
+                continue;
+            }
+            let t = cabinet.transform(s.role);
+            if t == s.transform {
+                continue;
+            }
+            s.transform = t;
+            let window = (s.pixel_size.0.max(1), s.pixel_size.1.max(1));
+            let (lw, lh) = t.layout_size(window);
+            if let Err(e) = s.renderer.resize(lw, lh) {
+                eprintln!("pin_app: lay out window {}: {e}", s.window);
+            }
+            s.routes = slot_routes(
+                s.window,
+                &s.planned,
+                s.planned_size,
+                (lw, lh),
+                self.show_pip,
+                &s.renderer,
+            );
+            s.route_size = (lw, lh);
+            if t.is_identity() {
+                s.layout = None;
+            }
+        }
+        self.cabinet_applied = true;
+    }
+
+    /// Whether a cabinet presentation was applied
+    /// ([`set_cabinet`](Self::set_cabinet)).
+    pub fn cabinet_applied(&self) -> bool {
+        self.cabinet_applied
+    }
+
+    /// The role transform of each retained window, in slot order:
+    /// `(window, role, transform)` (#539 KP-242; the playfield's is the
+    /// Cabinet camera's mirror).
+    pub fn slot_transforms(&self) -> Vec<(usize, SurfaceRole, RoleTransform)> {
+        self.slots
+            .iter()
+            .map(|s| {
+                let t = if s.role == SurfaceRole::Playfield {
+                    self.camera
+                        .as_deref()
+                        .map_or(RoleTransform::NONE, PlayfieldCamera::frame_transform)
+                } else {
+                    s.transform
+                };
+                (s.window, s.role, t)
+            })
+            .collect()
     }
 
     /// Whether PiPs of displays on the backbox are drawn
@@ -1849,6 +2039,17 @@ impl AppSurfaces {
             window: s.window,
             routes: &s.routes,
         };
+        // #539 KP-242: a transformed frame is drawn into the slot's layout
+        // texture and blitted onto the window.
+        let transform = match &camera {
+            Some(c) if s.role == SurfaceRole::Playfield => c.frame_transform(),
+            _ if s.role == SurfaceRole::Playfield => RoleTransform::NONE,
+            _ => s.transform,
+        };
+        let shape = FrameShape {
+            transform,
+            layout: &mut s.layout,
+        };
         match &mut s.kind {
             SlotKind::Direct(d) => render_direct(
                 device,
@@ -1864,6 +2065,7 @@ impl AppSurfaces {
                 fps,
                 camera,
                 on_present,
+                shape,
             ),
             SlotKind::Threaded(t) => {
                 let st = render_threaded(
@@ -1878,6 +2080,7 @@ impl AppSurfaces {
                     when,
                     menu,
                     camera,
+                    shape,
                 );
                 if t.dead {
                     eprintln!(
@@ -2009,6 +2212,86 @@ fn encode_frame(
         target.routes,
         snap,
     );
+}
+
+/// How a slot's frame is shaped (#539 KP-242): its role transform and the
+/// slot's layout target.
+struct FrameShape<'a> {
+    transform: RoleTransform,
+    layout: &'a mut Option<Box<LayoutTarget>>,
+}
+
+/// [`encode_frame`] into `frame` (texture and view), through the slot's
+/// layout texture when `shape` has a transform (#539 KP-242): the frame is
+/// drawn untransformed at the renderer's size into the layout texture and
+/// blitted onto `frame` rotated and mirrored. A transformed playfield
+/// (the mirrored Cabinet view) draws its PiPs afterwards, straight onto
+/// `frame`, so a PiP is never transformed. The identity transform draws
+/// straight into `frame`, exactly as before.
+#[allow(clippy::too_many_arguments)]
+fn encode_shaped_frame(
+    timer: Option<&mut GpuFrameTimer>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    gpu_lock: &Mutex<()>,
+    encoder: &mut wgpu::CommandEncoder,
+    (frame, view): (&wgpu::Texture, &wgpu::TextureView),
+    layers: &mut LayerCompositor,
+    renderer: &mut TableRenderer,
+    target: FrameTarget<'_>,
+    snap: &FrameStateSnapshot,
+    shape: FrameShape<'_>,
+) {
+    if shape.transform.is_identity() {
+        *shape.layout = None;
+        encode_frame(
+            timer, device, queue, gpu_lock, encoder, frame, view, layers, renderer, target, snap,
+        );
+        return;
+    }
+    let size = frame.size();
+    let window = (size.width, size.height);
+    let lt = LayoutTarget::ensure(
+        shape.layout,
+        device,
+        frame.format(),
+        layers.target(),
+        renderer.size(),
+    );
+    let playfield = target.role == SurfaceRole::Playfield;
+    let first = FrameTarget {
+        routes: if playfield { &[] } else { target.routes },
+        ..target
+    };
+    encode_frame(
+        timer,
+        device,
+        queue,
+        gpu_lock,
+        encoder,
+        &lt.texture,
+        &lt.view,
+        layers,
+        renderer,
+        first,
+        snap,
+    );
+    lt.blit
+        .encode(queue, encoder, view, window, shape.transform);
+    if playfield && target.routes.iter().any(|r| r.window == target.window) {
+        renderer.encode_composited(
+            device,
+            queue,
+            encoder,
+            frame,
+            view,
+            layers,
+            false,
+            target.window,
+            target.routes,
+            snap,
+        );
+    }
 }
 
 /// The format a menu overlay paints a direct frame of `layers` in: the
@@ -2405,6 +2688,7 @@ fn render_direct(
     fps: Option<&mut FpsOverlay>,
     camera: Option<&mut PlayfieldCamera>,
     on_present: &mut dyn FnMut(),
+    shape: FrameShape<'_>,
 ) -> SurfaceStatus {
     if d.needs_configure {
         if !configure_surface(device, &d.surface, &d.config, gpu_lock) {
@@ -2434,18 +2718,18 @@ fn render_direct(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("table frame"),
     });
-    encode_frame(
+    encode_shaped_frame(
         timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
         &mut encoder,
-        &frame.texture,
-        &view,
+        (&frame.texture, &view),
         &mut d.layers,
         renderer,
         target,
         snap,
+        shape,
     );
     paint_fps(
         queue,
@@ -2494,6 +2778,7 @@ fn render_threaded(
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
     camera: Option<&mut PlayfieldCamera>,
+    shape: FrameShape<'_>,
 ) -> SurfaceStatus {
     let handoff = t.presenter.handoff();
     let mut frame = match handoff.try_take_free() {
@@ -2504,7 +2789,9 @@ fn render_threaded(
             return SurfaceStatus::Skipped;
         }
     };
-    let size = renderer.size();
+    // The window's size: the renderer's, unrotated for a transformed
+    // window (#539 KP-242; `layout_size` is its own inverse).
+    let size = shape.transform.layout_size(renderer.size());
     if frame.size() != size || frame.payload().is_none() {
         // A stale-size (or new) slot: a texture of the current size.
         frame.set_payload(offscreen_frame_texture(device, t.draw_format, size), size);
@@ -2521,18 +2808,18 @@ fn render_threaded(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("presenter-thread frame"),
     });
-    encode_frame(
+    encode_shaped_frame(
         timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
         &mut encoder,
-        tex,
-        &view,
+        (tex, &view),
         &mut t.layers,
         renderer,
         target,
         snap,
+        shape,
     );
     paint_menu(queue, &mut encoder, tex, &view, t.layers.target(), menu);
     // Submitted before the post: the presenter's copy, submitted later on

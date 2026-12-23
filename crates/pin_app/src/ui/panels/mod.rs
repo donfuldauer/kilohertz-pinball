@@ -3,10 +3,9 @@
 //! Every panel implements [`Panel`]: its tab title, whether it is shown,
 //! the setting rows the gamepad navigates (rows `1..`; row 0 is the tab bar)
 //! and the egui widgets of its body. [`ALL_PANELS`] is the one list of
-//! panels; the Game panel (KP-223), the Frame pacing panel (KP-238) and
-//! the Graphics panel (#534 KP-237) are shown, after Input in registry
-//! order; the Physics, Audio, Controls and Cabinet panels are registered
-//! there but hidden (`visible() == false`) until the M3 unit
+//! panels. Game (KP-223), Frame pacing (KP-238), Graphics (#534 KP-237)
+//! and Cabinet (#539 KP-242) follow Input in that order. Physics, Audio
+//! and Controls stay registered but hidden (`visible() == false`) until the M3 unit
 //! that owns each fills its `panels/<name>.rs`. Hidden panels appear in no
 //! tab bar, no navigation order and no snapshot.
 //!
@@ -33,7 +32,7 @@ mod physics;
 mod tables;
 
 pub use audio::AudioPanel;
-pub use cabinet::CabinetPanel;
+pub use cabinet::{CabinetPanel, REFERENCE_PLAYFIELD_M, cabinet_info_lines};
 pub use controls::ControlsPanel;
 pub use display::{DisplayPanel, display_rows};
 pub use display_pacing::DisplayPacingPanel;
@@ -85,8 +84,8 @@ pub trait Panel: Sync {
     fn draw(&self, _ui: &mut egui::Ui, _ctx: &mut PanelCtx<'_>) {}
 }
 
-/// Every panel, in registration order: the shown ones in tab order,
-/// then the hidden ones awaiting their M3 unit. A later unit fills its own
+/// Every panel in registration order. Filtering out hidden panels gives
+/// the tab order. A later unit fills its own
 /// `panels/<name>.rs`; this list does not change when it does.
 pub static ALL_PANELS: [&dyn Panel; 10] = [
     &TablesPanel,
@@ -115,6 +114,7 @@ pub fn panel_for(p: MenuPanel) -> &'static dyn Panel {
         MenuPanel::Game => &GamePanel,
         MenuPanel::Pacing => &DisplayPacingPanel,
         MenuPanel::Graphics => &GraphicsPanel,
+        MenuPanel::Cabinet => &CabinetPanel,
     }
 }
 

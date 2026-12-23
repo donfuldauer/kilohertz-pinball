@@ -251,6 +251,12 @@ fn layout_inside(size: [u32; 2], ppp: f32) {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
+            // #539 KP-242: the Cabinet tab shows its layout rows.
+            Panel::Cabinet => {
+                for t in ["Suggest layout", "Layout preset", "Playfield rotation"] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
         }
         // Every text fits inside the panel's inner margin (nothing relies on
         // clipping, e.g. a badge row that failed to wrap).
