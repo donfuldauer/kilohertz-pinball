@@ -10,8 +10,8 @@
 //!
 //! | list | effect |
 //! |---|---|
-//! | `coil_pulses (coil, ms)` | a flipper coil is energised for `ms` ticks from this tick (from tick 1 for `on_init`); mech coils ([`MechSet::fire_coil`](pin_physics::mech::MechSet::fire_coil)); a gate's coil opens it for `ms` ticks; a haptic impulse |
-//! | `coil_holds (coil, on)` | flipper hold, [`MechSet::hold_coil`](pin_physics::mech::MechSet::hold_coil), gate hold; a haptic impulse when switched on |
+//! | `coil_pulses (coil, ms)` | a flipper coil is energised for `ms` ticks from this tick (from tick 1 for `on_init`); mech coils ([`MechSet::fire_coil`](pin_physics::mech::MechSet::fire_coil)); a gate's coil opens it for `ms` ticks; a haptic impulse (for a flipper coil only when it energises the flipper) |
+//! | `coil_holds (coil, on)` | flipper hold, [`MechSet::hold_coil`](pin_physics::mech::MechSet::hold_coil), gate hold; a haptic impulse when switched on (not when already held) |
 //! | `magnets (magnet, power)` | the solver magnet's power (clamped `0..=1`) |
 //! | `zippers (flipper, on)` | [`FlipperSet::set_zipper`](pin_physics::flipper::FlipperSet::set_zipper) |
 //! | `diverters (diverter, on)` | enables the diverter's `on` colliders and disables its `off` ones (or the reverse) |
@@ -29,6 +29,7 @@
 //! when a script faults must win over anything it queued before. A script that
 //! wants to pulse a coil it has just released does so on the next tick.
 
+use pin_core::CoilId;
 use pin_physics::ball::Ball;
 
 use crate::sim::{Simulation, set_bit};
@@ -38,6 +39,32 @@ fn unit(v: f32) -> f32 {
 }
 
 impl Simulation {
+    /// Whether `coil` drives a flipper: its haptic impulse is the flipper's
+    /// energise edge (`collect_flipper_haptics`), not the command.
+    fn is_flipper_coil(&self, coil: CoilId) -> bool {
+        self.drives.iter().any(|d| d.coil == coil)
+    }
+
+    /// A haptic impulse for every coil that this tick's `coil_holds` leave
+    /// held and that was not held before them. Releasing and holding a coil
+    /// again in one tick never switches it off, so it counts as held.
+    fn collect_hold_haptics(&mut self) {
+        for i in 0..self.cmd.coil_holds.len() {
+            let (coil, on) = self.cmd.coil_holds[i];
+            let last = !self.cmd.coil_holds[i + 1..].iter().any(|h| h.0 == coil);
+            if !last {
+                continue;
+            }
+            let word = &mut self.held_coils[coil.index() / 64];
+            let b = 1u64 << (coil.index() % 64);
+            let was = *word & b != 0;
+            *word = if on { *word | b } else { *word & !b };
+            if on && !was && !self.is_flipper_coil(coil) {
+                self.push_haptic(coil.0);
+            }
+        }
+    }
+
     /// Applies the command queue: tick step 3, or after `on_init` in
     /// `load`. The queue is not cleared here: step 2 of the next tick
     /// clears it, so [`Simulation::last_commands`] shows what was applied.
@@ -61,7 +88,7 @@ impl Simulation {
                 }
             }
             self.mechs.fire_coil(coil, ms);
-            if ms > 0 {
+            if ms > 0 && !self.is_flipper_coil(coil) {
                 self.push_haptic(coil.0);
             }
         }
@@ -84,10 +111,8 @@ impl Simulation {
                 }
             }
             self.mechs.hold_coil(coil, on);
-            if on {
-                self.push_haptic(coil.0);
-            }
         }
+        self.collect_hold_haptics();
         for &(magnet, power) in &self.cmd.magnets {
             if let Some(&(_, sid)) = self.magnets.iter().find(|(m, _)| *m == magnet) {
                 self.solver.set_magnet_power(sid, power);

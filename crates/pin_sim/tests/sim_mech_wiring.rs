@@ -10,6 +10,7 @@ mod sim_support;
 
 use pin_core::SimStep;
 use pin_core::input::{CabinetAxis, InputEvent};
+use pin_sim::replay::{GameOp, GameRecording};
 use pin_sim::{SimConfig, Simulation};
 use sim_support::*;
 
@@ -447,4 +448,115 @@ fn automatic_thing_flip_is_a_haptic_event() {
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].1, 1, "{seen:?}");
     });
+}
+
+/// Nudges in one tick add up. A recorded game may hold any finite nudge, so
+/// the sum must not overflow: it would leave the captive ball (which, unlike
+/// a free ball, cannot escape and be removed) in a non-finite state for good.
+#[test]
+fn huge_nudges_in_one_tick_leave_the_captive_ball_and_tilt_bob_finite() {
+    let b = bundle("mech_huge_nudges", "function on_tick() end\n");
+    on_sim_thread(move || {
+        for dv in [
+            [f32::MAX, 0.0, 0.0],
+            [0.0, -f32::MAX, 0.0],
+            [f32::MAX, f32::MAX, -f32::MAX],
+        ] {
+            let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+            let mut rec = GameRecording::new(sim.config().seed, sim.table_hash());
+            rec.ticks = 100;
+            for tick in [10, 10, 11, 12] {
+                rec.ops.push((tick, GameOp::Nudge { dv }));
+            }
+            let rec = GameRecording::from_bytes(&rec.to_bytes()).expect("a valid recording");
+            GameRecording::play(&mut sim, &rec).unwrap();
+            let chain = sim.solver().newton_chain(0);
+            let (t, speed) = (chain.ball_t(0), chain.ball_speed(0));
+            assert!(t.is_finite() && speed.is_finite(), "{dv:?}: {t} {speed}");
+            let bob = sim.mech_set().tilt_bob();
+            assert!(bob.offset().is_finite(), "{dv:?}: {:?}", bob.offset());
+            assert!(bob.velocity().is_finite(), "{dv:?}: {:?}", bob.velocity());
+        }
+    });
+}
+
+/// `(tick, source)` of every haptic event of the first `ticks` ticks.
+fn haptic_sources(tag: &str, rules: &str, ticks: usize) -> Vec<(u64, u16)> {
+    let b = bundle(tag, rules);
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..ticks {
+            sim.advance(1);
+            seen.extend(sim.haptic_events().iter().map(|h| (h.tick, h.source)));
+        }
+        assert!(!sim.script_faulted(), "{:?}", sim.script_error());
+        seen
+    })
+}
+
+// `left_flipper_coil` is coil 1, `gate_coil` coil 4.
+
+#[test]
+fn commanded_flip_is_one_haptic_event() {
+    for (tag, call) in [
+        ("flip_pulse", "pinball.pulse_coil(c, 40)"),
+        ("flip_hold", "pinball.hold_coil(c, true)"),
+    ] {
+        let rules = format!(
+            "function on_tick()\n  local c = pinball.coil.left_flipper_coil\n  \
+             if pinball.tick() == 5 then {call} end\nend\n"
+        );
+        assert_eq!(haptic_sources(tag, &rules, 100), [(5, 1)], "{call}");
+    }
+}
+
+#[test]
+fn holding_a_held_coil_is_no_haptic_event_until_it_was_released() {
+    let rules = r#"
+function on_tick()
+  local t, c = pinball.tick(), pinball.coil.gate_coil
+  if t == 10 then
+    pinball.hold_coil(c, false)
+  elseif t == 15 then
+    -- Released and held again before the physics: the coil never went off.
+    pinball.hold_coil(c, false)
+    pinball.hold_coil(c, true)
+  else
+    pinball.hold_coil(c, true)
+  end
+end
+"#;
+    assert_eq!(haptic_sources("rehold", rules, 20), [(1, 4), (11, 4)]);
+}
+
+#[test]
+fn pulse_and_hold_of_a_coil_in_one_tick_is_one_haptic_event() {
+    let rules = r#"
+function on_tick()
+  if pinball.tick() == 3 then
+    pinball.pulse_coil(pinball.coil.gate_coil, 30)
+    pinball.hold_coil(pinball.coil.gate_coil, true)
+  end
+end
+"#;
+    assert_eq!(haptic_sources("pulse_hold", rules, 50), [(3, 4)]);
+}
+
+#[test]
+fn newton_ball_path_length_is_checked_at_load() {
+    for (length, ok) in [
+        ("5000.0", true),
+        ("0.0", false),
+        ("-50.0", false),
+        ("1.0e30", false),
+    ] {
+        let table = (fixture_table_toml() + EXTRA)
+            .replace("length = 50.0\n", &format!("length = {length}\n"));
+        let b = fixture_variant("newton_length", &[("table.toml", Some(table.as_bytes()))]);
+        on_sim_thread(move || {
+            let r = Simulation::load(&b, SimConfig::default());
+            assert_eq!(r.is_ok(), ok, "length {length}: {:?}", r.err());
+        });
+    }
 }

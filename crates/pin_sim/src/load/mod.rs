@@ -1321,7 +1321,10 @@ impl Simulation {
                 MechKind::NewtonBall => {
                     let angle = def.angle_deg.unwrap_or(90.0).to_radians();
                     let dir = Vec3::new(libm::cosf(angle), libm::sinf(angle), 0.0);
-                    let len = def.length.unwrap_or(DEFAULT_NEWTON_PATH_MM) * 1.0e-3;
+                    let len_mm = def.length.unwrap_or(DEFAULT_NEWTON_PATH_MM);
+                    pin_assets::validate::check_newton_path_mm(len_mm)
+                        .map_err(|e| build_err(format!("newton_ball {}: {e}", mech.name)))?;
+                    let len = len_mm * 1.0e-3;
                     let r = builtin_profile("standard_steel").map_or(0.0135, |p| p.radius_m());
                     let start = spec.position + Vec3::Z * r;
                     let path = CubicSpline::interpolate(&[start, start + dir * len])
@@ -1542,6 +1545,7 @@ impl Simulation {
             snapshot: FrameStateSnapshot::default(),
             events: BallEvents::new(),
             haptics: ArrayVec::new(),
+            held_coils: vec![0; crate::sim::HELD_COIL_WORDS],
             out_scenes: ArrayVec::new(),
             out_sounds: ArrayVec::new(),
             out_scores: ArrayVec::new(),

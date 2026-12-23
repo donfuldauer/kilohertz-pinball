@@ -818,3 +818,26 @@ fn degenerate_backbox_cameras_are_refused() {
         "must differ from position",
     );
 }
+
+#[test]
+fn newton_ball_path_length_must_be_positive_and_at_most_5_m() {
+    let with = |length: &str| {
+        table_text()
+            + &format!(
+                "\n[[mechs]]\nid = \"captive\"\nkind = \"newton_ball\"\n\
+                 position = [257.0, 300.0, 0.0]\nlength = {length}\n"
+            )
+    };
+    let index = table_text().matches("\n[[mechs]]").count();
+    for length in ["0.0", "-50.0", "5000.1", "1.0e30"] {
+        expect_one(
+            &errors(&with(length), &backglass_text()),
+            "table.toml",
+            &format!("mechs[{index}].length"),
+            "greater than 0 and at most 5000 mm",
+        );
+    }
+    for length in ["0.1", "50.0", "5000.0"] {
+        load(&with(length), &backglass_text()).unwrap();
+    }
+}
