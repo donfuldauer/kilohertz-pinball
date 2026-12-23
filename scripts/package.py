@@ -143,7 +143,7 @@ OS_JUNK_NAMES = frozenset((".DS_Store",))
 OS_JUNK_NAMES_ANY_CASE = frozenset(("thumbs.db", "desktop.ini"))
 OS_JUNK_DIRS = frozenset(("__MACOSX",))
 
-VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]*$")
+VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]*")
 
 
 class UsageError(Exception):
@@ -744,7 +744,7 @@ def parse_args(argv):
 def resolve_version(args):
     """The package version (flag or Cargo.toml), validated for file names."""
     version = args.version if args.version is not None else workspace_version()
-    if not VERSION_RE.match(version):
+    if not VERSION_RE.fullmatch(version):
         raise UsageError(f"--version {version!r}: use letters, digits, '.', '+', '_' or '-'")
     return version
 
@@ -763,7 +763,7 @@ def do_list(args, version):
 
 
 CHECK_READ_CAP = LIMIT_FILE
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 SIGNATURE_PREFIX = f"{APP_NAME}/Contents/_CodeSignature/"
 
 
@@ -872,7 +872,7 @@ def _check_manifest_doc(doc, version, target, problems):
         prev = path
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             problems.append(f"{MANIFEST_NAME}: {path}: size {size!r} is not a non-negative integer")
-        if not isinstance(digest, str) or not _HEX64.match(digest):
+        if not isinstance(digest, str) or not _HEX64.fullmatch(digest):
             problems.append(f"{MANIFEST_NAME}: {path}: sha256 {digest!r} is not 64 lowercase hex digits")
         files[path] = (size, digest)
     return files

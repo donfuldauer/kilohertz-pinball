@@ -265,6 +265,10 @@ class LayoutTest(PackageCase):
                          "--bundle-dir", self.bundles)
         self.assertEqual(p.returncode, 2, p.stderr)
 
+    def test_version_with_trailing_newline_is_usage_error(self):
+        p = self.run_pkg("--target", LINUX, "--out", self.out, "--list", "--version", "1.2.3\n")
+        self.assertEqual(p.returncode, 2, p.stdout)
+
     def test_rerun_replaces_package_dir(self):
         self.package(LINUX)
         stray = self.pkgdir(LINUX) / "stray.txt"
@@ -748,6 +752,11 @@ class CheckTest(PackageCase):
                 (self.out / "PACKAGE_MANIFEST.json").write_text(pristine)
                 self.edit_manifest(fn)
                 self.assertNotIn("CHECK OK", self.check(LINUX, 1).stdout)
+
+    def test_manifest_digest_with_trailing_newline(self):
+        self.package(LINUX)
+        self.edit_manifest(lambda d: d["files"][0].__setitem__("sha256", d["files"][0]["sha256"] + "\n"))
+        self.assertIn("not 64 lowercase hex digits", self.check(LINUX, 1).stderr)
 
     def test_layout_missing_and_unexpected_paths(self):
         """KP-060: a required path missing or an unplanned path present -> exit 1."""
