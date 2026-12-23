@@ -1087,8 +1087,13 @@ the separate calibration fixture.
 In the player, choose the title from the table list. Press **1** to start and
 **Space** to launch. Use the two Shift keys for flippers where fitted. On the web
 the same actions are available through **Start game**, **Launch** and the two
-flipper pads. With a gamepad, use the left stick to pull the plunger and the
-right stick to nudge. The apron cards give the local rules and price.
+flipper pads. In the desktop player, a gamepad's left stick pulls the plunger and
+its right stick nudges. The web player reads gamepad buttons only, not the sticks:
+the lower-face button launches, the shoulder buttons work the flippers (or nudge a
+table without bats) and the triggers the upper flippers. The right-face button is
+the table action, Start starts, Back tilts, the upper-face button opens the quick
+menu and left or right on the D-pad changes the camera. Change the buttons under
+**Map gamepad buttons** in the menu. The apron cards give the local rules and price.
 
 Build and play a source example from the repository root with dependencies
 fetched. The builder copies the committed guest into each game. After editing
