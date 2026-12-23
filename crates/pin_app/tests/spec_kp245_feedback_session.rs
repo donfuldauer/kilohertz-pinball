@@ -227,6 +227,8 @@ fn same_sender_preserves_every_packet_while_banks_change() {
     let mut owner = trace.sessions();
     let mut tap = owner.tap().unwrap();
     let (idle, pass) = mpsc::sync_channel(0);
+    let seen = Arc::new(AtomicU64::new(0));
+    let tapped = seen.clone();
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_read_timeout(Some(GUARD)).unwrap();
     let endpoint = socket.local_addr().unwrap();
@@ -235,6 +237,8 @@ fn same_sender_preserves_every_packet_while_banks_change() {
             tap(packet, drops);
             if packet.is_none() {
                 let _ = idle.try_send(());
+            } else {
+                tapped.fetch_add(1, Ordering::Relaxed);
             }
         })
         .unwrap();
@@ -280,7 +284,33 @@ fn same_sender_preserves_every_packet_while_banks_change() {
     trace.closed('B', 6);
     let report = link.stop();
     assert_eq!(sent, 14);
-    assert_eq!(report.sent, sent);
+    assert_eq!(seen.load(Ordering::Relaxed), sent);
+    assert_eq!(report.sent, sent + 2);
+    // #542 D. The final tick was 5 in v2 session 47. Only UDP receives
+    // these last 256 coil and 32 magnet entries, all at positive zero.
+    for (base, count) in [(0, 180), (180, 108)] {
+        let mut bytes = [0; 2048];
+        let len = socket.recv(&mut bytes).unwrap();
+        assert_eq!(len, 24 + 8 * count);
+        assert_eq!(&bytes[..6], b"PNTL\x02\x00");
+        assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]) as usize, count);
+        assert_eq!(&bytes[8..16], &5_u64.to_le_bytes());
+        assert_eq!(&bytes[16..24], &47_u64.to_le_bytes());
+        for (i, entry) in bytes[24..len].chunks_exact(8).enumerate() {
+            let index = base + i;
+            let (kind, id) = if index < 256 {
+                (1, index)
+            } else {
+                (4, index - 256)
+            };
+            assert_eq!(entry, [kind, 0, id as u8, 0, 0, 0, 0, 0]);
+        }
+    }
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        socket.recv(&mut [0; 2048]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
     assert_eq!(
         (report.send_errors, report.ring_dropped, tx.dropped()),
         (0, 0, 0)

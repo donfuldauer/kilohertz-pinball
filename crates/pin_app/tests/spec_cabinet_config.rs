@@ -571,15 +571,31 @@ const CABINET_ROWS: [SettingRow; 17] = [
     SettingRow::CabinetEyeZ,
 ];
 
+// #542 B. Keep the display-only sequence for the per-setting edit oracle.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const FEEDBACK_ROWS: [SettingRow; 9] = [
+    SettingRow::FeedbackEnabled,
+    SettingRow::FeedbackOutput(1),
+    SettingRow::FeedbackOutput(2),
+    SettingRow::FeedbackOutput(3),
+    SettingRow::FeedbackOutput(4),
+    SettingRow::FeedbackOutput(5),
+    SettingRow::FeedbackOutput(6),
+    SettingRow::FeedbackOutput(7),
+    SettingRow::FeedbackOutput(8),
+];
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const FEEDBACK_ROWS: [SettingRow; 0] = [];
+
 /// Gamepad walk: Down through the open panel, the distinct focused setting
 /// rows in order.
-fn walk(m: &mut MenuState) -> Vec<SettingRow> {
+fn walk(m: &mut MenuState, expected_rows: &[SettingRow]) -> Vec<SettingRow> {
     let mut rows = Vec::new();
     for step in 1..=m.row_count() + 3 {
         m.apply(MenuInput::Down);
-        let expected = step.min(17);
+        let expected = step.min(expected_rows.len());
         assert_eq!(m.focus(), expected);
-        assert_eq!(m.focused_setting(), Some(CABINET_ROWS[expected - 1]));
+        assert_eq!(m.focused_setting(), Some(expected_rows[expected - 1]));
         match m.focused_setting() {
             Some(r) if rows.last() != Some(&r) => rows.push(r),
             _ => {}
@@ -598,13 +614,27 @@ fn req8_cabinet_rows_reachable_by_gamepad_in_order() {
          score_display_monitor = 2\n[cabinet]\nplayfield_rotation = 90\nscore_mirror = true\n",
     );
     assert_eq!(multi.warnings, []);
+    let expected_rows = [CABINET_ROWS.as_slice(), FEEDBACK_ROWS.as_slice()].concat();
+    let (panel_count, menu_count) = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        (26, 27)
+    } else {
+        (17, 18)
+    };
     for cfg in [AppConfig::default(), multi.config] {
         let state = MenuState::new(cfg.clone());
         let p = panel_for(Panel::Cabinet);
         let rows = p.nav_rows(&state).to_vec();
         assert!(!rows.is_empty(), "the Cabinet panel has rows");
-        assert_eq!(rows, CABINET_ROWS);
-        assert_eq!(p.row_count(&state), 17);
+        assert_eq!(rows, expected_rows);
+        assert_eq!(rows[..17], CABINET_ROWS);
+        assert_eq!(p.row_count(&state), panel_count);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            assert_eq!(rows[17].label(), "USB feedback");
+            for channel in 1..=8 {
+                assert_eq!(rows[17 + channel].label(), format!("Output {channel}"));
+            }
+        }
         assert_eq!(rows[0].label(), "Suggest layout");
         assert_eq!(rows[1].label(), "Layout preset");
         assert_eq!(p.nav_rows(&state).to_vec(), rows, "stable across calls");
@@ -613,15 +643,15 @@ fn req8_cabinet_rows_reachable_by_gamepad_in_order() {
         sorted.dedup();
         assert_eq!(sorted.len(), rows.len(), "distinct rows: {rows:?}");
         let mut m = open_on(cfg, "Cabinet");
-        assert_eq!(m.row_count(), 18);
-        assert_eq!(walk(&mut m), rows);
+        assert_eq!(m.row_count(), menu_count);
+        assert_eq!(walk(&mut m, &expected_rows), rows);
         assert_eq!(m.focus(), rows.len(), "focus stops at the last row");
-        for focus in (0usize..17).rev() {
+        for focus in (0usize..panel_count).rev() {
             m.apply(MenuInput::Up);
             assert_eq!(m.focus(), focus);
             assert_eq!(
                 m.focused_setting(),
-                focus.checked_sub(1).map(|i| CABINET_ROWS[i])
+                focus.checked_sub(1).map(|i| expected_rows[i])
             );
         }
         m.apply(MenuInput::Up);

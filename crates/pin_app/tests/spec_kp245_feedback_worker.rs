@@ -342,6 +342,40 @@ fn expect_udp(socket: &UdpSocket, packet: &Datagram) {
     assert_eq!(&bytes[..len], packet.as_bytes());
 }
 
+// #542 D, protocol §§8–9. These two records belong only to UDP. Check
+// their complete wire contents and empty the socket before a second link.
+fn terminal_off(socket: &UdpSocket, tick: u64, session: Option<u64>) {
+    let header = if session.is_some() { 24 } else { 16 };
+    for (base, count) in [(0, 180), (180, 108)] {
+        let mut bytes = [0; 2048];
+        let len = socket.recv(&mut bytes).unwrap();
+        assert_eq!(len, header + 8 * count);
+        assert_eq!(&bytes[..4], b"PNTL");
+        assert_eq!(bytes[4], if session.is_some() { 2 } else { 1 });
+        assert_eq!(bytes[5], 0);
+        assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]) as usize, count);
+        assert_eq!(&bytes[8..16], &tick.to_le_bytes());
+        if let Some(id) = session {
+            assert_eq!(&bytes[16..24], &id.to_le_bytes());
+        }
+        for (i, entry) in bytes[header..len].chunks_exact(8).enumerate() {
+            let index = base + i;
+            let (kind, id) = if index < 256 {
+                (1, index)
+            } else {
+                (4, index - 256)
+            };
+            assert_eq!(entry, [kind, 0, id as u8, 0, 0, 0, 0, 0]);
+        }
+    }
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        socket.recv(&mut [0; 2048]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    socket.set_nonblocking(false).unwrap();
+}
+
 struct Taps {
     idle: mpsc::Receiver<(ThreadId, u64, bool)>,
     packets: mpsc::Receiver<(ThreadId, Vec<u8>, u64, bool)>,
@@ -366,9 +400,9 @@ fn tap(mut input: FeedbackInput) -> (impl FnMut(Option<&Datagram>, u64) + Send +
 /// #542 W1/W2. Compare the plain link and the tapped link with identical v1 and v2 bytes.
 #[test]
 fn loopback_full_chunks_delta_fanout_and_bound_reports_are_ordered() {
-    for mut encoder in [
-        TelemetryEncoder::new(),
-        TelemetryEncoder::with_session_id(90),
+    for (mut encoder, session) in [
+        (TelemetryEncoder::new(), None),
+        (TelemetryEncoder::with_session_id(90), Some(90)),
     ] {
         let full = encode(&mut encoder, 10, &lit());
         let delta = encode(&mut encoder, 900, &TelemetryState::new());
@@ -386,9 +420,10 @@ fn loopback_full_chunks_delta_fanout_and_bound_reports_are_ordered() {
             }
         }
         let baseline = plain.stop();
+        terminal_off(&udp, 900, session);
         assert_eq!(
             (baseline.sent, baseline.send_errors, baseline.ring_dropped),
-            (6, 0, 0)
+            (8, 0, 0)
         );
 
         let Rig {
@@ -415,6 +450,7 @@ fn loopback_full_chunks_delta_fanout_and_bound_reports_are_ordered() {
             trace.reports(&expected);
         }
         let report = link.stop();
+        terminal_off(&udp, 900, session);
         assert_eq!(report.sent, baseline.sent);
         assert_eq!(report.send_errors, baseline.send_errors);
         assert_eq!(report.ring_dropped, baseline.ring_dropped);
@@ -496,9 +532,14 @@ fn local_failure_cannot_stop_udp_or_reconnect() {
         );
     }
     let report = link.stop();
+    terminal_off(&udp, 1, None);
+    assert_eq!(
+        taps.packets.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    );
     assert_eq!(
         (report.sent, report.send_errors, report.ring_dropped),
-        (5, 0, 0)
+        (7, 0, 0)
     );
 }
 
@@ -535,13 +576,14 @@ fn producer_loss_reaches_packet_and_idle_taps_without_affecting_udp() {
     expect_udp(&udp, &packet);
     assert_eq!(receive(&taps.packets), refused);
     let stopped = handle.stop().unwrap();
+    terminal_off(&udp, 1, None);
     assert_eq!(
         taps.packets.try_recv(),
         Err(mpsc::TryRecvError::Disconnected)
     );
     assert_eq!(
         (stopped.sent(), stopped.send_errors(), stopped.dropped()),
-        (2, 0, 1)
+        (4, 0, 1)
     );
 }
 
