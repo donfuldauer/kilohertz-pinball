@@ -271,6 +271,7 @@ fn impl_cabinet_blit_has_source_after_binding_and_rebinding() {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         blit.set_source(device, &view);
