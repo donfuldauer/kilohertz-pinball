@@ -623,27 +623,67 @@ fn a_b_save_failure_needs_renewed_enable_and_does_not_rewrite_prior_consent() {
     ui.focus(18);
     file.block_save();
     ui.press(RightUpper);
-    assert!(ui.menu.last_save_error().is_some());
+    let assert_unconfirmed = |controller: &MenuController| {
+        let reason = controller.last_save_error().expect("missing save error");
+        assert!(!reason.trim().is_empty());
+        assert!(!controller.config().cabinet.feedback_enabled);
+        assert_eq!(controller.menu().setting_text(FeedbackEnabled), "Off");
+    };
+    assert_unconfirmed(&ui.menu);
     if let Some(change) = ui.menu.take_config_change() {
         assert!(!change.cabinet.feedback_enabled);
     }
     ui.menu.set_feedback_context(Some(&map()), Off);
-    assert!(ui.menu.last_save_error().is_some());
+    assert_unconfirmed(&ui.menu);
     file.restore();
     assert_eq!(file.load(), disabled);
+
     ui.focus(2);
+    assert_eq!(
+        ui.menu.menu().focused_setting(),
+        Some(SettingRow::CabinetLayout)
+    );
+    let saves = ui.menu.saves();
     ui.press(RightUpper);
+    assert_eq!(ui.menu.saves(), saves + 1);
     let unrelated = file.load();
     assert_ne!(unrelated, disabled);
     assert!(!unrelated.cabinet.feedback_enabled);
     assert_eq!(unrelated.cabinet.feedback_bindings, ["S1=1"]);
-    assert!(!file.controller().config().cabinet.feedback_enabled);
+    assert_eq!(ui.menu.config(), &unrelated);
+    assert_unconfirmed(&ui.menu);
+
+    // The file is valid, but the controller must still report unconfirmed consent.
+    let (reloaded, warnings) = MenuController::load(&file.0);
+    let [ConfigWarning::InvalidValue { key, message }] = warnings.as_slice() else {
+        panic!("expected one invalid consent warning, got {warnings:?}");
+    };
+    assert_eq!(key, "cabinet.feedback_enabled");
+    assert!(!message.trim().is_empty());
+    assert_eq!(reloaded.config(), &unrelated);
+    assert_unconfirmed(&reloaded);
+
     ui.focus(18);
     ui.press(LeftUpper);
+    assert_unconfirmed(&ui.menu);
+    assert_eq!(ui.menu.config(), &unrelated);
+    assert_eq!(file.load(), unrelated);
+
+    let mut expected = unrelated;
+    expected.cabinet.feedback_enabled = true;
+    let saves = ui.menu.saves();
     ui.press(RightUpper);
+    assert_eq!(ui.menu.saves(), saves + 1);
     let enabled = file.load();
     assert!(enabled.cabinet.feedback_enabled);
+    assert_eq!(enabled, expected);
+    assert_eq!(ui.menu.config(), &expected);
+    assert_eq!(ui.text(FeedbackEnabled), "On");
     assert!(ui.menu.last_save_error().is_none());
+    let recovered = file.controller();
+    assert_eq!(recovered.config(), &expected);
+    assert!(recovered.last_save_error().is_none());
+
     for row in [18, 19] {
         let mut ui = Controls::cabinet(&file);
         ui.menu.set_feedback_context(Some(&map()), Armed);
