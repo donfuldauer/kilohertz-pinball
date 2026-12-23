@@ -2149,6 +2149,15 @@ impl BallSolver {
                     });
                 if partners[j] {
                     self.advance_ball(j, me.t, sc);
+                    // The solve sweeps the partner's list too: the balls in
+                    // it also change velocity now.
+                    for c in &lists[j] {
+                        if let ContactKind::Ball(k) = c.kind
+                            && c.depth >= -c.active_eps
+                        {
+                            self.advance_ball(k, me.t, sc);
+                        }
+                    }
                 }
             }
         }
