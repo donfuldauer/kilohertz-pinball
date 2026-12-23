@@ -5,8 +5,8 @@
 //! * every ball has its own number of sub-steps, chosen from its own speed
 //!   and radius at the start of the tick, so a ball's trajectory does not
 //!   depend on balls it does not touch (a large ball near a body that is
-//!   struck and a ball that is struck near a wireform get a finer grid for
-//!   the rest of the tick);
+//!   struck and a ball that another ball, a captive ball or a moving body
+//!   strikes near a wireform get a finer grid for the rest of the tick);
 //! * at each sub-step boundary of a ball its contacts are gathered,
 //!   penetrations are projected out, forces are integrated (gravity, magnets,
 //!   external hooks) and the touching contacts are solved at velocity level;
@@ -286,8 +286,8 @@ struct Scratch {
     /// integrated (negative: how far short of it). 0 unless the grid was
     /// refined mid-tick (see `refine_substeps`); the next boundaries make up for it.
     prepaid: f32,
-    /// Another ball gave this one an impact since the event loop last
-    /// looked (see `BallSolver::refine_on_rails`).
+    /// Another ball (free or captive) or a moving body gave this one an
+    /// impulse since the event loop last looked (see `BallSolver::refine_on_rails`).
     struck: bool,
     events: u8,
     frozen: bool,
@@ -1790,9 +1790,10 @@ impl BallSolver {
             }
             match c.kind {
                 ContactKind::Surface(target, material) => {
-                    self.surface_hit(
+                    let hit = self.surface_hit(
                         i, &me, c.normal, c.point, target, material, false, min, bodies, events,
                     );
+                    sc[i].struck |= hit && matches!(target, ImpactTarget::Body { .. });
                 }
                 ContactKind::Ball(j) => {
                     // A pair of two members is handled once, by the lower.
@@ -1805,7 +1806,7 @@ impl BallSolver {
                     }
                 }
                 ContactKind::Chain(ci, bi) => {
-                    self.chain_hit(i, &me, ci, bi, c.normal, false, min, events);
+                    sc[i].struck |= self.chain_hit(i, &me, ci, bi, c.normal, false, min, events);
                 }
             }
         }
@@ -2351,6 +2352,7 @@ impl BallSolver {
                 sc[j].cache = Cache::Dirty;
                 // Ball `i`'s own records are handled by `static_event`.
                 if moved[j] {
+                    sc[j].struck = true;
                     sc[j].clear_passes();
                 }
             }
@@ -2421,6 +2423,7 @@ impl BallSolver {
                     i, normal, point, target, material, sc, lists, bodies, events,
                 );
                 impulse = applied;
+                sc[i].struck |= applied;
             }
             StaticEvent::Chain(ci, bi) => {
                 if let Some(ball) = self.slots[i] {
@@ -2431,6 +2434,7 @@ impl BallSolver {
                         let persistent = rests_on(&self.touch[i], normal);
                         applied = self.chain_hit(i, &me, ci, bi, normal, persistent, 0.0, events);
                         impulse = applied;
+                        sc[i].struck |= applied;
                         add_touch(&mut self.touch[i], normal, true);
                         // Nothing to apply: the captive moves away at least as
                         // fast as the ball follows. If it still has the speed
@@ -2959,10 +2963,11 @@ impl BallSolver {
         n - left
     }
 
-    /// After another ball struck ball `i` at `now`: near a wireform it gets
-    /// a finer sub-step grid for the rest of the tick when it now travels
-    /// more than `RAIL_TRAVEL_FRACTION · r` between the boundaries of the
-    /// grid planned from its speed at the start of the tick. Rails have no
+    /// After another ball (free or captive) or a moving body struck ball `i`
+    /// at `now`: near a wireform it gets a finer sub-step grid for the rest
+    /// of the tick when it now travels more than `RAIL_TRAVEL_FRACTION · r`
+    /// between the boundaries of the grid planned from its speed at the
+    /// start of the tick. Rails have no
     /// cast, so a ball at rest that is struck would otherwise move freely
     /// into or through them until its next boundary. The new grid starts
     /// with a boundary at `now`, which solves the rails the ball touches
