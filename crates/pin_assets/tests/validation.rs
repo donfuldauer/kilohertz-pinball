@@ -747,3 +747,48 @@ fn backglass_backbox_layer_is_4_to_7() {
         load(&table_text(), &bg).unwrap();
     }
 }
+
+#[test]
+fn score_display_sizes_the_renderer_cannot_build_are_refused() {
+    for (table, from, field, bad, ok) in [
+        ("dmd", "width = 128", "width", [0, 15, 513], [16, 512]),
+        ("dmd", "height = 32", "height", [0, 7, 257], [8, 256]),
+        ("lcd", "width = 1920", "width", [0, 15, 8193], [16, 8192]),
+        ("lcd", "height = 1080", "height", [0, 15, 8193], [16, 8192]),
+    ] {
+        for v in bad {
+            bg_err(
+                &[(from, &format!("{field} = {v}"))],
+                &format!("score_display.{table}.{field}"),
+                &format!("got {v}"),
+            );
+        }
+        for v in ok {
+            let bg = bg_with(&[(from, &format!("{field} = {v}"))]);
+            load(&table_text(), &bg).unwrap();
+        }
+    }
+}
+
+#[test]
+fn degenerate_backbox_cameras_are_refused() {
+    for bad in ["0.0", "-35.0", "180.0", "720.0"] {
+        bg_err(
+            &[("fov_deg = 35.0", &format!("fov_deg = {bad}"))],
+            "backbox.camera.fov_deg",
+            "between 0 and 180",
+        );
+    }
+    for ok in ["1.0", "179.0"] {
+        let bg = bg_with(&[("fov_deg = 35.0", &format!("fov_deg = {ok}"))]);
+        load(&table_text(), &bg).unwrap();
+    }
+    bg_err(
+        &[(
+            "look_at = [0.0, 0.0, 300.0]",
+            "look_at = [0.0, -600.0, 300.0]",
+        )],
+        "backbox.camera.look_at",
+        "must differ from position",
+    );
+}

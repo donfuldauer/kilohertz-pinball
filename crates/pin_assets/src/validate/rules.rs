@@ -60,6 +60,12 @@ const MAX_TOTAL_SPLINE_LENGTH_M: f32 = 200.0;
 const MAX_TOTAL_SPLINE_POINTS: usize = 16_384;
 /// Through-point spacing ratio above which a spline gets a warning.
 const SPACING_RATIO_WARN: f32 = 3.0;
+/// Score display sizes the renderer can build. They restate the bounds of
+/// `DmdSpec::new` and `LcdSpec::new` in `pin_render`, which this crate does
+/// not depend on; keep them equal.
+const DMD_WIDTH: core::ops::RangeInclusive<u32> = 16..=512;
+const DMD_HEIGHT: core::ops::RangeInclusive<u32> = 8..=256;
+const LCD_SIDE: core::ops::RangeInclusive<u32> = 16..=8192;
 /// Addressable persistent keys (`HostView::persist`).
 const MAX_PERSIST_KEYS: usize = 64;
 
@@ -1317,7 +1323,47 @@ impl<'v> Checker<'v> {
             ),
             _ => {}
         }
+        let dmd = sd.dmd.iter().flat_map(|d| {
+            [
+                ("dmd.width", d.width, DMD_WIDTH),
+                ("dmd.height", d.height, DMD_HEIGHT),
+            ]
+        });
+        let lcd = sd.lcd.iter().flat_map(|l| {
+            [
+                ("lcd.width", l.width, LCD_SIDE),
+                ("lcd.height", l.height, LCD_SIDE),
+            ]
+        });
+        for (field, v, range) in dmd.chain(lcd) {
+            if !range.contains(&v) {
+                self.err(
+                    f,
+                    format!("score_display.{field}"),
+                    format!("{field} must be {range:?}, got {v}"),
+                );
+            }
+        }
         if let Some(bb) = &b.backbox {
+            let c = &bb.camera;
+            if !(c.fov_deg > 0.0 && c.fov_deg < 180.0) {
+                self.err(
+                    f,
+                    "backbox.camera.fov_deg",
+                    format!(
+                        "fov_deg must be between 0 and 180 (exclusive), got {}",
+                        c.fov_deg
+                    ),
+                );
+            }
+            // Compared in metres, as the renderer sees them.
+            if mm3_to_m(c.position) == mm3_to_m(c.look_at) {
+                self.err(
+                    f,
+                    "backbox.camera.look_at",
+                    format!("look_at must differ from position, got {}", fmt3(c.look_at)),
+                );
+            }
             self.file_exists(f, "backbox.scene", &bb.scene);
             if !(4..=7).contains(&bb.collision_layer) {
                 self.err(
