@@ -16,6 +16,13 @@ export const standardPad = Object.freeze({
   previous:14, next:15, menu:3,
 });
 
+// The standard buttons still in force beside a saved mapping. A button the
+// player assigned stops doing its default job, so one press never fires both.
+export function padDefaults(saved) {
+  const taken=Object.values(saved);
+  return Object.fromEntries(Object.entries(standardPad).filter(([,button])=>!taken.includes(button)));
+}
+
 export function zone(x, y, width, height) {
   if (Math.min(x,y,width-x,height-y) < 12) return null;
   if (y > height * .72 && Math.abs(x / width - .5) < .13) return 'launch';
@@ -146,7 +153,7 @@ export function inputs(options) {
       if (!pad?.connected) continue;
       const prefix='gamepad'+pad.index+':';
       seen.add(prefix);
-      const map=pad.mapping==='standard'?{...standardPad,...config.pad}:config.pad;
+      const map=pad.mapping==='standard'?{...padDefaults(config.pad),...config.pad}:config.pad;
       for (const [name,index] of Object.entries(map)) {
         const id=prefix+name,down=!!pad.buttons[index]?.pressed;
         if (down===pressed.has(id)) continue;

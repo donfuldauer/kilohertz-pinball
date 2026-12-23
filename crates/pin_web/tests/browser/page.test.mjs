@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {padDefaults} from '../../www/input.js';
 
 // main.js boots the whole page on import, so run only the functions under test.
 const source=fs.readFileSync(new URL('../../www/main.js',import.meta.url),'utf8');
@@ -109,4 +110,19 @@ test('a gesture leaves paused or muted sound off',async t=>{
   await muted.gesture(true);
   await muted.gesture(true);
   assert.deepEqual(muted.states(),[]);
+});
+
+test('the gamepad settings show which defaults a saved button displaces',()=>{
+  const inputs={launch:{},left_flipper:{},right_flipper:{}},config={pad:{}};
+  const show=new Function('padInputs','config','padDefaults',lift('showPadDefaults')+'return showPadDefaults;')(
+    new Map(Object.entries(inputs)),config,padDefaults);
+  const shown=()=>Object.values(inputs).map(input=>input.placeholder);
+  show();
+  assert.deepEqual(shown(),['0','4','5']);
+  config.pad.launch=4;
+  show();
+  assert.deepEqual(shown().slice(1),['None','5']);
+  delete config.pad.launch;
+  show();
+  assert.deepEqual(shown(),['0','4','5']);
 });

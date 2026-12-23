@@ -1114,7 +1114,8 @@ the lower-face button launches, the shoulder buttons work the flippers (or nudge
 table without bats) and the triggers the upper flippers. The right-face button is
 the table action, Start starts, Back tilts, the upper-face button opens the quick
 menu and left or right on the D-pad changes the camera. Change the buttons under
-**Map gamepad buttons** in the menu. The apron cards give the local rules and price.
+**Map gamepad buttons** in the menu; a button you assign there no longer does its
+standard job. The apron cards give the local rules and price.
 
 Build and play a source example from the repository root with dependencies
 fetched. The builder copies the committed guest into each game. After editing

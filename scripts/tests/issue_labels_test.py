@@ -61,6 +61,16 @@ class CommandLine(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertEqual(self.run_main(*argv), (2, []))
 
+    def test_skip_if_without_a_label_is_rejected_without_a_write(self):
+        for argv in (
+            ("100", "+x", "--skip-if"),
+            ("100", "+x", "--skip-if", ""),
+            ("100", "+x", "--skip-if", "--repo", "o/r"),
+            ("100", "+x", "--skip-if", "other", "--skip-if"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_main(*argv), (2, []))
+
     def test_documented_forms_still_work(self):
         self.assertEqual(self.run_main("100", "+x", f"-{HOLD}"), (0, [["x"]]))
         self.assertEqual(self.run_main("100", "+x", "--skip-if", HOLD), (0, []))

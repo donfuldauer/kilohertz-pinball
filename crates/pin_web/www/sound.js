@@ -58,8 +58,11 @@ export function audio(report) {
     if(!mixer || muted) return;
     const tracks=game.tracks(false);
     if(tracks.length) mixer.tracks(tracks);
-    trigger(mixer,game.cues());
-    const mechanics=game.mechanics();
+    // Taking the mechanical cues empties the game's queue, so do it every time.
+    const cues=game.cues(),mechanics=game.mechanics();
+    // A stopped context would keep one-shot cues and sound them all on resume.
+    if(context.state!=='running') return;
+    trigger(mixer,cues);
     if(mechanics.length) mixer.mechanics(mechanics);
   }
   function trigger(player,cues) {

@@ -15,6 +15,9 @@
 //!   which is unsigned on disk, as signed `v - 128`) maps to
 //!   `v / 2^(b-1)`, computed in `f64` and rounded once to `f32`. Hence
 //!   `i16::MIN` → `-1.0` and `i16::MAX` → `32767 / 32768`.
+//! * `WAVE_FORMAT_EXTENSIBLE` PCM with fewer valid bits than its container
+//!   (e.g. 24 in 32) keeps them in the container's high bits, so it is read
+//!   as PCM of the container's width.
 //! * 32-bit float PCM is copied as is.
 //! * Vorbis is decoded to `i16` by `lewton` and converted like 16-bit PCM.
 //! * Mono stays mono (one `f32` per frame, [`Sample::channels`] `== 1`; the
@@ -95,7 +98,7 @@
 //! tone440_mono_22k.ogg`.
 
 use std::fmt;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -851,12 +854,58 @@ fn map_hound(e: hound::Error) -> DecodeError {
     }
 }
 
+/// Offset of the `wValidBitsPerSample` field of a `WAVE_FORMAT_EXTENSIBLE`
+/// PCM file that states fewer valid bits than its container holds; `None` for
+/// every other file. Walks the chunks as hound does (no pad bytes).
+fn padded_pcm_valid_bits_at(bytes: &[u8]) -> Option<usize> {
+    let mut at = 12usize;
+    loop {
+        let head = bytes.get(at..)?.get(..8)?;
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+        at += 8;
+        match &head[..4] {
+            b"fmt " => break,
+            b"data" => return None,
+            _ => at = at.checked_add(usize::try_from(len).ok()?)?,
+        }
+    }
+    let fmt = bytes.get(at..)?.get(..40)?;
+    let field = |i: usize| u16::from_le_bytes([fmt[i], fmt[i + 1]]);
+    let (tag, channels, block, container) = (field(0), field(2), field(12), field(14));
+    let (valid, subformat) = (field(18), field(24));
+    let padded = tag == 0xFFFE
+        && subformat == 1
+        && (1..container).contains(&valid)
+        && u32::from(block) * 8 == u32::from(channels) * u32::from(container);
+    padded.then_some(at + 18)
+}
+
 fn decode_wav<S: FrameSink>(
     bytes: &[u8],
     dst: u32,
     open: impl FnOnce(&Layout) -> Result<S, S::Error>,
 ) -> Result<S, S::Error> {
-    let reader = hound::WavReader::new(Cursor::new(bytes)).map_err(map_hound)?;
+    match padded_pcm_valid_bits_at(bytes) {
+        // hound takes padded samples from the container's low bits. Show it
+        // the container width (`wBitsPerSample`, 4 bytes earlier) as the
+        // valid width, so it reads whole containers.
+        Some(at) => {
+            let container = &bytes[at - 4..at - 2];
+            let patched = bytes[..at].chain(container).chain(&bytes[at + 2..]);
+            decode_wav_from(patched, bytes.len(), dst, open)
+        }
+        None => decode_wav_from(Cursor::new(bytes), bytes.len(), dst, open),
+    }
+}
+
+/// [`decode_wav`] over a reader of `file_len` bytes.
+fn decode_wav_from<R: Read, S: FrameSink>(
+    source: R,
+    file_len: usize,
+    dst: u32,
+    open: impl FnOnce(&Layout) -> Result<S, S::Error>,
+) -> Result<S, S::Error> {
+    let reader = hound::WavReader::new(source).map_err(map_hound)?;
     let spec = reader.spec();
     let channels = usize::from(spec.channels);
     check_rate_and_channels(spec.sample_rate, channels)?;
@@ -874,7 +923,7 @@ fn decode_wav<S: FrameSink>(
     // Never trust the header beyond what the bytes can hold (and the
     // resampler caps the first reservation anyway).
     let bytes_per_frame = (usize::from(spec.bits_per_sample.div_ceil(8)).max(1) * channels) as u64;
-    let expected = frames.min(bytes.len() as u64 / bytes_per_frame);
+    let expected = frames.min(file_len as u64 / bytes_per_frame);
     let layout = Layout {
         channels,
         src: spec.sample_rate,
@@ -1103,6 +1152,66 @@ mod tests {
             }
             assert_eq!(d[0], -1.0);
             assert_eq!(d[4], 0.5);
+        }
+    }
+
+    /// A mono 48 kHz `WAVE_FORMAT_EXTENSIBLE` PCM file whose samples have
+    /// `valid` bits in `container`-bit words; `data` is the raw data chunk.
+    fn extensible_wav(container: u16, valid: u16, data: &[u8]) -> Vec<u8> {
+        let block = container / 8;
+        let mut v = b"RIFF".to_vec();
+        v.extend_from_slice(&(60 + data.len() as u32).to_le_bytes());
+        v.extend_from_slice(b"WAVEfmt ");
+        v.extend_from_slice(&40u32.to_le_bytes());
+        v.extend_from_slice(&0xFFFEu16.to_le_bytes());
+        v.extend_from_slice(&1u16.to_le_bytes());
+        v.extend_from_slice(&48_000u32.to_le_bytes());
+        v.extend_from_slice(&(48_000 * u32::from(block)).to_le_bytes());
+        v.extend_from_slice(&block.to_le_bytes());
+        v.extend_from_slice(&container.to_le_bytes());
+        v.extend_from_slice(&22u16.to_le_bytes());
+        v.extend_from_slice(&valid.to_le_bytes());
+        v.extend_from_slice(&4u32.to_le_bytes());
+        v.extend_from_slice(b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71");
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        v.extend_from_slice(data);
+        v
+    }
+
+    #[test]
+    fn valid_bits_are_the_high_bits_of_a_wider_container() {
+        for (container, valid) in [
+            (32u16, 24u16),
+            (32, 20),
+            (32, 16),
+            (24, 20),
+            (24, 16),
+            (16, 12),
+            // No padding (0 means "not stated").
+            (32, 32),
+            (24, 24),
+            (16, 16),
+            (32, 0),
+        ] {
+            let used = if valid == 0 { container } else { valid };
+            let one_lsb = 1i32 << (32 - used);
+            let words = [1 << 30, -(1 << 30), 1 << 29, i32::MIN, one_lsb];
+            let width = usize::from(container / 8);
+            let data: Vec<u8> = words
+                .iter()
+                .flat_map(|w| w.to_le_bytes()[4 - width..].to_vec())
+                .collect();
+            let bytes = extensible_wav(container, valid, &data);
+            let lsb = (1.0 / f64::from(1u32 << (used - 1))) as f32;
+            assert_eq!(
+                decode(&bytes, 48_000).unwrap().data(),
+                [0.5, -0.5, 0.25, -1.0, lsb],
+                "{valid} bits in {container}"
+            );
+            for cut in 0..bytes.len() {
+                assert!(decode(&bytes[..cut], 48_000).is_err(), "cut at {cut}");
+            }
         }
     }
 
