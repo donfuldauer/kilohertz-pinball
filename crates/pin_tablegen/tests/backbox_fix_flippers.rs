@@ -443,6 +443,34 @@ fn dense_angles(side: &str) -> Vec<f32> {
         .collect()
 }
 
+/// The box path's angles: rest, mid and end of stroke, and the bat level,
+/// where the tip reaches furthest sideways (every stroke passes through
+/// level, so a bat that only hits the wall there hits it in play).
+fn box_angles(side: &str) -> [f32; 4] {
+    let (rest, sweep) = rest_sweep(side);
+    let level = if side == "left" { 0.0 } else { 180.0 };
+    [rest, rest + 0.5 * sweep, rest + sweep, level]
+}
+
+/// A bat that clears the side wall at rest, mid and end of stroke but
+/// touches it when level is refused, on either side.
+#[test]
+fn a_bat_that_touches_the_box_wall_only_when_level_is_refused() {
+    let (u, v, len) = (141.65956f32, 183.91452f32, 53.773243f32);
+    for (side, u) in [("left", u), ("right", -u)] {
+        let angles = box_angles(side);
+        assert!(oracle(RECT, [u, v], len, &angles[..3]) > 0.1);
+        let m = oracle(RECT, [u, v], len, &angles);
+        assert!(m < -1e-3, "{side}: clearance {m}");
+        let e = flipper(None, side, [u, v], len).unwrap_err();
+        assert_eq!(e.element, "backbox.flippers[0]", "{e}");
+        // 0.01 mm further from the wall it fits at every angle.
+        let u = u - 0.01f32.copysign(u);
+        assert!(oracle(RECT, [u, v], len, &angles) > 1e-3);
+        flipper(None, side, [u, v], len).unwrap();
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
@@ -507,9 +535,9 @@ proptest! {
         }
     }
 
-    /// The box path (no outline): rest, mid and end of stroke, the whole
-    /// body against the box walls, agrees with the generator (the box is
-    /// convex, so the end discs decide).
+    /// The box path (no outline): rest, mid and end of stroke and the bat
+    /// level ([`box_angles`]), the whole body against the box walls, agrees
+    /// with the generator (the box is convex, so the end discs decide).
     #[test]
     fn box_check_matches_the_disc_oracle(
         left in any::<bool>(),
@@ -518,9 +546,8 @@ proptest! {
         len in 30.0f32..100.0,
     ) {
         let side = if left { "left" } else { "right" };
-        let (rest, sweep) = rest_sweep(side);
         let r = flipper(None, side, [u, v], len);
-        let m = oracle(RECT, [u, v], len, &[rest, rest + 0.5 * sweep, rest + sweep]);
+        let m = oracle(RECT, [u, v], len, &box_angles(side));
         if m > 1e-3 {
             prop_assert!(r.is_ok(), "clearance {} but {:?}", m, r.err());
         } else if m < -1e-3 {
