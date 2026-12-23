@@ -3,7 +3,8 @@
 //! Owner: Subphase 2.5. Stub created by Subphase 1.1.
 //!
 //! Tick step 3: everything the script queued in step 2 (or in
-//! `on_init`) is applied in list order. The queue is kept until the next
+//! `on_init`) is applied list by list, in the order of the table below, and
+//! each list in the order it was queued. The queue is kept until the next
 //! tick's step 2 clears it (before the first script call), so
 //! [`Simulation::last_commands`] can show it read-only. Nothing allocates.
 //!
@@ -19,6 +20,14 @@
 //! | `scores (player, score)` | stored for [`Simulation::score`] (0-based players below [`MAX_PLAYERS`](crate::MAX_PLAYERS); the host only stores what scripts report) |
 //! | `persist_writes (key, value)` | `HostView::persist` |
 //! | `display_scenes`, `sounds`, `scores` | also copied (replacing the previous tick's) for [`Simulation::display_scenes`], [`Simulation::sound_commands`] and [`Simulation::score_reports`]: output only, never read back by the sim (Subphase 6.0 routes them to the displays and the mixer) |
+//!
+//! **Pulses before holds.** Every `coil_pulses` entry of a tick is applied
+//! before any `coil_holds` entry, whatever the order of the calls. Releasing
+//! a coil also ends its pulse, so a release queued in the same tick as a
+//! pulse of the same coil always cancels the pulse, even when the script
+//! pulsed the coil after releasing it. This is deliberate: the releases queued
+//! when a script faults must win over anything it queued before. A script that
+//! wants to pulse a coil it has just released does so on the next tick.
 
 use pin_physics::ball::Ball;
 

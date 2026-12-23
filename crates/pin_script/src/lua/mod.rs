@@ -130,6 +130,11 @@ pub const GC_STEP_KBYTES: i32 = 16;
 /// `persist_get(key)`, `switch(id)`, `tick()`, `balls_in_play()`,
 /// `random(n)` / `random(m, n)`, plus the name tables `pinball.sw`,
 /// `pinball.coil`, … (see [`NameTables`]).
+///
+/// `hold_coil(coil, false)` also ends a pulse of the coil. A tick's pulses
+/// are applied before its holds and releases, so a release cancels a pulse of
+/// the same coil queued in the same tick, whatever the order of the calls: to
+/// pulse a coil just released, do so on the next tick.
 pub struct LuaScriptBackend {
     // Field order: the state drops before the bridge it references.
     vm: Vm,

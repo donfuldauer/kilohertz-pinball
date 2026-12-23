@@ -133,6 +133,9 @@ modes = ["standard", "practice", "arcade", "one_ball", "tournament"]
 - `max_players` is the number of players the engine runs, and each player's score is
   shown. Older reel and tally tables get the same four-player score display as any
   other table. `meta.players_max` is not used for engine flow.
+- Two balls that drain on the same or on consecutive ticks close a trough or drain
+  switch only once. Count balls with `pinball.balls_in_play()`, never by counting
+  the closings of these switches.
 - Slow motion: once armed, the Arcade Super Slow-Motion power-up also triggers when a
   live ball closes an outlane switch or enters the drain zone (`drain_switch`) moving
   down-table. Name the outlane and drain switches for it to work.
@@ -222,6 +225,12 @@ Rules run under the sandbox and budgets below.
 - **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
   instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
   stays at 1 M instructions and 16 MiB.
+- **A coil release beats a pulse in the same tick.** `hold_coil(coil, false)`
+  also ends the coil's pulse. Each tick applies all `pulse_coil` calls first
+  and all `hold_coil` calls after them, whatever order the script made them
+  in. A release therefore cancels a pulse of the same coil queued in the same
+  tick, even one queued after it. To pulse a coil you have just released, wait
+  for the next tick. Lua and Wasm rules behave the same.
 - **Strings over 64 KiB.** Creating a string longer than 64 KiB raises a Lua
   error (a `Runtime` fault, not a memory abort). The cap bounds the cost of
   `..`, `==`, `string.rep`, `upper`, `find` and every other per-byte operation.

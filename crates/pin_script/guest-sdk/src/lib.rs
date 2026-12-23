@@ -54,7 +54,7 @@
 //!
 //! ```text
 //! pulse_coil(coil: i32, ms: i32)          ms in 0..=65535
-//! hold_coil(coil: i32, on: i32)
+//! hold_coil(coil: i32, on: i32)           0 also cancels this tick's pulses of the coil
 //! set_magnet(magnet: i32, power: f32)     power in [0, 1]
 //! set_zipper(flipper: i32, closed: i32)
 //! set_diverter(diverter: i32, on: i32)
@@ -222,12 +222,12 @@ pub enum Kind {
     PersistKey = 10,
 }
 
-/// Pulses `coil` for `ms` milliseconds.
+/// Pulses `coil` for `ms` milliseconds. Lost if the same tick also releases `coil`, before or after ([`hold_coil`]).
 pub fn pulse_coil(coil: u16, ms: u16) {
     raw::pulse_coil(i32::from(coil), i32::from(ms));
 }
 
-/// Holds (`on`) or releases `coil`.
+/// Holds (`on`) or releases `coil`. A release also ends its pulse, even one queued later in the same tick: pulse on the next tick instead.
 pub fn hold_coil(coil: u16, on: bool) {
     raw::hold_coil(i32::from(coil), i32::from(on));
 }
