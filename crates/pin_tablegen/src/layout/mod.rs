@@ -1055,13 +1055,28 @@ impl Builder<'_> {
         extras: Extras,
     ) -> Result<(), GenError> {
         let (v, i) = (mesh.positions.len() as u64, mesh.indices.len() as u64);
-        self.vertices += v;
-        self.indices += i;
+        (self.vertices, self.indices, self.bin_bytes) = self.budget(&name, v, i)?;
+        self.nodes.push(Node {
+            name,
+            mesh,
+            material,
+            extras,
+        });
+        Ok(())
+    }
+
+    /// The glb's vertex, index and geometry byte totals with a further node
+    /// `name` of `v` vertices and `i` indices; an error naming its element
+    /// when they pass a budget. Takes counts, so that a large mesh can be
+    /// refused before it is built.
+    fn budget(&self, name: &str, v: u64, i: u64) -> Result<(u64, u64, u64), GenError> {
+        let vertices = self.vertices + v;
+        let indices = self.indices + i;
         // Positions and normals (12 bytes each per vertex), u32 indices,
         // and with the art the floor's and decks' UVs (8 bytes per vertex).
-        self.bin_bytes += 24 * v + 4 * i;
-        if self.art && glb::takes_art_uvs(&name) {
-            self.bin_bytes += 8 * v;
+        let mut bin_bytes = self.bin_bytes + 24 * v + 4 * i;
+        if self.art && glb::takes_art_uvs(name) {
+            bin_bytes += 8 * v;
         }
         let n = self.nodes.len() + 1;
         let l = &self.limits;
@@ -1070,37 +1085,31 @@ impl Builder<'_> {
                 "{n} nodes, more than the {} meshes a playfield.glb may have",
                 l.max_meshes.min(l.max_nodes)
             ))
-        } else if self.vertices > l.max_vertices {
+        } else if vertices > l.max_vertices {
             Some(format!(
-                "{} vertices, more than the {} a playfield.glb may have",
-                self.vertices, l.max_vertices
+                "{vertices} vertices, more than the {} a playfield.glb may have",
+                l.max_vertices
             ))
-        } else if self.indices > l.max_indices {
+        } else if indices > l.max_indices {
             Some(format!(
-                "{} indices, more than the {} a playfield.glb may have",
-                self.indices, l.max_indices
+                "{indices} indices, more than the {} a playfield.glb may have",
+                l.max_indices
             ))
-        } else if self.bin_bytes > l.max_buffer_bytes {
+        } else if bin_bytes > l.max_buffer_bytes {
             Some(format!(
-                "{} bytes of geometry, more than the {} a playfield.glb may have",
-                self.bin_bytes, l.max_buffer_bytes
+                "{bin_bytes} bytes of geometry, more than the {} a playfield.glb may have",
+                l.max_buffer_bytes
             ))
         } else {
             None
         };
         if let Some(m) = over {
             return Err(GenError::new(
-                element_of(&name),
+                element_of(name),
                 format!("the layout needs {m}; use fewer or smaller elements"),
             ));
         }
-        self.nodes.push(Node {
-            name,
-            mesh,
-            material,
-            extras,
-        });
-        Ok(())
+        Ok((vertices, indices, bin_bytes))
     }
 
     fn playfield(&mut self) -> Result<(), GenError> {
@@ -1378,6 +1387,10 @@ impl Builder<'_> {
                 let gauge = mm_to_m(spline.gauge.unwrap_or(0.0));
                 let wf = Wireform::new(centre.clone(), &roll, gauge, Vec3::Z)
                     .map_err(|err| bad(format!("does not construct: {err}")))?;
+                // Rolls are unbounded, so refuse by the sample count before
+                // sampling.
+                let (v, n) = wire_mesh_size(&wf);
+                self.budget(&e, v, n)?;
                 wire_mesh(&wf)
             }
             SplineKind::Guide => {
@@ -1692,10 +1705,10 @@ fn loader_points(s: &SplineDef) -> (Vec<Vec3>, bool) {
     (pts, closed)
 }
 
-/// Rail sample parameters along a wireform: dense enough that the tube axes
+/// Rail sample intervals per segment of a wireform: dense enough that the tube axes
 /// stay within the facet tolerance of the rails, both for centre-line
 /// curvature and for the rails swinging about it as the roll changes.
-fn wire_samples(wf: &Wireform) -> Vec<f32> {
+fn wire_steps(wf: &Wireform) -> Vec<usize> {
     /// Roll probes per segment for the roll-variation estimate.
     const ROLL_PROBES: usize = 32;
     let centre = wf.centerline();
@@ -1707,7 +1720,7 @@ fn wire_samples(wf: &Wireform) -> Vec<f32> {
     } else {
         f64::INFINITY
     };
-    let samples_per_segment: Vec<usize> = centre
+    centre
         .segments()
         .iter()
         .enumerate()
@@ -1733,14 +1746,25 @@ fn wire_samples(wf: &Wireform) -> Vec<f32> {
                 4096
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Rail sample parameters along a wireform ([`wire_steps`] per segment).
+fn wire_samples(wf: &Wireform) -> Vec<f32> {
     let mut ts = vec![0.0f32];
-    for (i, &k) in samples_per_segment.iter().enumerate() {
+    for (i, &k) in wire_steps(wf).iter().enumerate() {
         for j in 1..=k {
             ts.push(i as f32 + j as f32 / k as f32);
         }
     }
     ts
+}
+
+/// Vertex and index counts of [`wire_mesh`], without building it.
+fn wire_mesh_size(wf: &Wireform) -> (u64, u64) {
+    let steps: u64 = wire_steps(wf).iter().map(|&k| k as u64).sum();
+    let around = 2 * WIRE_SIDES as u64;
+    (around * (steps + 1), 6 * around * steps)
 }
 
 /// Two visual rail tubes along a wireform, sampled by [`wire_samples`].
