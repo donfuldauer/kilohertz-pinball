@@ -522,7 +522,7 @@ impl MenuController {
         let pad = (screen.h / 48).max(1) as i32;
         let width = ((w - 0.78 * h) * 0.5 - pad as f32)
             .min(0.22 * w)
-            .min(0.6 * h);
+            .min(crate::platform::MAX_PIP_WIDTH_PER_HEIGHT * h);
         if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
             return None;
         }

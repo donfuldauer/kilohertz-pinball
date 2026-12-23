@@ -27,6 +27,7 @@ pub mod keymap;
 pub mod rumble;
 mod window_keeper;
 
+pub(crate) use display::MAX_PIP_WIDTH_PER_HEIGHT;
 pub use display::{DisplayTopologyManager, PlatformWindow, window_title};
 pub use events::{EventForwarder, ForwardStats, Translated, translate};
 pub use held_inputs::{

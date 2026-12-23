@@ -140,7 +140,6 @@ use pin_render::gpu::{
     create_surface,
 };
 use pin_render::topology::WindowEvent;
-use pin_render::topology::{DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, TopologyMode};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -1763,14 +1762,10 @@ fn run_app(args: &[String]) -> Result<(), String> {
     applied = menu.config().clone();
     options.fresh_gutter = first_plan.is_some();
     let plan = first_plan
-        .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
+        .map_or_else(|| manager.plan_or_fit(&applied.topology_mode()), Ok)
         .or_else(|e| {
             eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
-            manager.plan(&TopologyMode::SingleMonitor {
-                display: manager.displays().first().map_or(0, |d| d.index),
-                backglass: DEFAULT_BACKGLASS_PIP,
-                score: DEFAULT_SCORE_PIP,
-            })
+            manager.plan_one_window()
         })
         .map_err(|e| e.to_string())?;
     menu.set_display_count(u32::try_from(manager.displays().len()).unwrap_or(u32::MAX));
