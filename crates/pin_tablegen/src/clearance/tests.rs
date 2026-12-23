@@ -587,7 +587,10 @@ fn square_sweep_has_one_transition_at_the_ball_diameter() {
 
 mod inscribed_circle {
     use super::super::geom::Polygon;
-    use super::super::inscribed::{Boundary, Fit, fits, largest_inscribed_diameter};
+    use super::super::inscribed::{
+        Boundary, Fit, Work, fits, fits_within, largest_inscribed_diameter,
+        largest_inscribed_within,
+    };
     use glam::DVec2;
     use pin_core::fmath::{max_f64, min_f64};
     use proptest::prelude::*;
@@ -741,6 +744,40 @@ mod inscribed_circle {
         let d = largest_inscribed_diameter(&frame, PREC);
         let want = 0.02 * core::f64::consts::SQRT_2 / (1.0 + core::f64::consts::SQRT_2) * 2.0;
         assert!(d <= want + 1e-12 && d >= want - TOL, "{d} vs {want}");
+    }
+
+    /// Ordinary areas take a small part of a table's work budget, and a
+    /// search stops, undecided, soon after the budget is gone.
+    #[test]
+    fn work_is_counted_and_bounded() {
+        let limit = super::super::MAX_AREA_WORK;
+        let round = |n: usize| Polygon {
+            points: (0..n)
+                .map(|i| {
+                    let a = core::f64::consts::TAU * i as f64 / n as f64;
+                    DVec2::new(0.2 * libm::cos(a), 0.3 * libm::sin(a))
+                })
+                .collect(),
+        };
+        for area in [
+            rect(0.0, 0.0, 0.03, 0.4),
+            rect(0.1, 0.1, 0.3, 0.3),
+            round(64),
+        ] {
+            let mut work = Work::new(limit);
+            assert_eq!(fits_within(&area, 0.027, &mut work), Fit::Fits);
+            largest_inscribed_within(&area, PREC, &mut work);
+            assert!(work.spent() < limit / 1000, "{}", work.spent());
+        }
+        // The slowest four-cornered area: a strip 1.5 µm too narrow.
+        let strip = rect(0.0, 0.0, 0.026_998_5, 0.5);
+        let mut work = Work::new(limit);
+        assert_ne!(fits_within(&strip, 0.027, &mut work), Fit::Undecided);
+        let full = work.spent();
+        assert!(full < limit / 20, "{full}");
+        let mut work = Work::new(full / 2);
+        assert_eq!(fits_within(&strip, 0.027, &mut work), Fit::Undecided);
+        assert!(work.exhausted() && work.spent() < full / 2 + 100);
     }
 
     /// CodeRabbit 4622606025: the verdict is exact, not a lower bound

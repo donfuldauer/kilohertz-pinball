@@ -960,3 +960,41 @@ fn restriction_area_with_too_many_overlapping_edges_is_an_error() {
     assert!(e[0].starts_with("balls.restrict[0].area: "), "{e:?}");
     assert!(e[0].contains("overlap"), "{e:?}");
 }
+
+/// A `length` mm strip of 1024 points, `gap_um` µm narrower than the steel
+/// ball: about the most work the inscribed-circle search can be given.
+fn hostile_strip(length: f32, gap_um: f32) -> Vec<[f32; 2]> {
+    let ball = pin_core::profiles::builtin_profile(STEEL).unwrap();
+    let w = ball.diameter_m * 1.0e3 - gap_um * 1.0e-3;
+    let x = |i: usize| length * i as f32 / 511.0;
+    (0..512)
+        .map(|i| [x(i), 0.0])
+        .chain((0..512).rev().map(|i| [x(i), w]))
+        .collect()
+}
+
+/// The work on all areas together is bounded: a table of many areas that
+/// are each costly to decide is refused, with one error at the entry where
+/// the budget ran out, always the same one.
+#[test]
+fn restriction_areas_share_one_work_budget() {
+    let strip = restrict(STEEL, &[0], &hostile_strip(500.0, 1.5));
+    let open = restrict(STEEL, &[0], &[[0.0, 0.0], [500.0, 0.0], [500.0, 500.0]]);
+    let mut entries = vec![open];
+    entries.extend(std::iter::repeat_n(strip, 40));
+    let base = base_with(&[STEEL], entries, "");
+    let run = || {
+        let r = check(&layout_with(""), &base, "area_budget");
+        assert!(!r.is_ok());
+        r.errors
+            .into_iter()
+            .filter(|e| e.message.contains("too much work"))
+            .collect::<Vec<_>>()
+    };
+    let e = run();
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].feature, Feature::Restriction);
+    assert_eq!(e[0].file, "table.toml");
+    assert_eq!(e[0].path, format!("{}.area", e[0].name));
+    assert_eq!(run(), e);
+}

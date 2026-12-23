@@ -395,22 +395,22 @@ fn window_surface([x0, y0, x1, y1]: [f32; 4], z: f32, slope: f32) -> Mesh {
 }
 
 /// A window floor in a table without a `cabinet.toml`: checked against the
-/// table's `pitch` (degrees) and the classic cabinet's depth.
+/// default cabinet's `pitch` (degrees) and depth.
 fn window_mesh(
     e: &str,
     outline: &[[f32; 2]],
     z: f32,
     slope: f32,
     bounds: [f32; 2],
-    pitch: f32,
+    pitch: f64,
 ) -> Result<Mesh, GenError> {
     let rect = window_rect(e, outline, z, bounds)?;
-    // At table pitch p, the y tangent in world-up coordinates is
+    // At pitch p, the y tangent in world-up coordinates is
     // sin(p) + slope * cos(p). A reverse deck must fall towards +y.
-    if !slope.is_finite() || !pitch.is_finite() || slope >= -libm::tanf(pitch.to_radians()) {
+    if !slope.is_finite() || f64::from(slope) >= -libm::tan(pitch.to_radians()) {
         return Err(GenError::new(
             e,
-            "window slope_y must reverse the table pitch",
+            format!("window slope_y must reverse the default cabinet's {pitch:.2} degree pitch"),
         ));
     }
     let far = z + slope * (rect[3] - rect[1]);
@@ -1283,7 +1283,11 @@ impl Builder<'_> {
             mesh = match &self.cabinet {
                 Some(c) => mounted_window_mesh(&e, &outline, d.z, d.slope_y, bounds, c)?,
                 None => {
-                    let pitch = self.base.meta.pitch_deg;
+                    // The simulation mounts such a table in the default
+                    // preset, whatever `meta.pitch_deg` says.
+                    let c = CabinetGeometry::default_preset()
+                        .map_err(|m| GenError::new(CABINET_FILE, format!("default preset: {m}")))?;
+                    let pitch = playfield_attitude(&c).pitch_rad.to_degrees();
                     window_mesh(&e, &outline, d.z, d.slope_y, bounds, pitch)?
                 }
             };
