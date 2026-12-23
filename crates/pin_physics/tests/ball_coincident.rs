@@ -1,14 +1,17 @@
 //! Balls added at exactly the same point part at once, along a surface
 //! rather than into it.
+#[path = "ball_seam_ref.rs"]
+mod reference;
 #[path = "ball_util.rs"]
 mod util;
 
 use glam::Vec3;
-use pin_core::fmath::min_f32;
-use pin_physics::ball::{BallEvents, BallHandle, BallSolver, Geometry};
+use pin_core::fmath::{max_f32, min_f32};
+use pin_physics::ball::{BallEvents, BallHandle, BallSolver, Geometry, MovingBodies, NewtonChain};
 use pin_physics::world::{
     CubicSpline, GuideCurve, StaticWorld, StaticWorldBuilder, Wireform, layers,
 };
+use reference::{Slab, SlabBody};
 use util::*;
 
 fn pitched_solver() -> BallSolver {
@@ -204,4 +207,112 @@ fn parting_is_deterministic() {
         state_bits(&s)
     };
     assert_eq!(run(), run());
+}
+
+#[test]
+fn a_ball_at_the_centre_of_a_captive_ball_is_parted_at_once() {
+    let floor = floor_world();
+    let g = Geometry::new(&floor);
+    let r = radius(STEEL);
+    for (label, mut s, up) in [
+        ("level", solver(), 0.0),
+        ("pitched", pitched_solver(), 0.0),
+        ("pitched, 1 mm above the floor", pitched_solver(), 1.0e-3),
+    ] {
+        let at = v(0.0, 0.0, r + up);
+        let path = CubicSpline::interpolate(&[at, at + Vec3::Y * 0.05]).unwrap();
+        let c = s.add_newton_chain(NewtonChain::new(path, STEEL, &[0.0]).unwrap());
+        let centre = s.newton_chain(c).ball_position(0);
+        let h = s.add_ball(ball_at(STEEL, centre, Vec3::ZERO)).unwrap();
+        let mut ev = BallEvents::new();
+        for tick in 1..=1000 {
+            s.step(&g, DT, &mut ev);
+            let b = s.ball(h).unwrap();
+            let d = b.position.distance(s.newton_chain(c).ball_position(0));
+            assert!(d > 2.0 * r - 2.0e-5, "{label}: {d} m apart at tick {tick}");
+            assert!(b.position.z > r - 1.0e-5, "{label}: {b:?} at tick {tick}");
+            if tick == 1 {
+                assert!(b.velocity.length() < 0.05, "{label}: {b:?}");
+            }
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Obstacle {
+    Body,
+    Captive,
+    Wire,
+}
+
+/// An obstacle `gap` up the table from two balls at one point: they part
+/// across the table, neither into it nor past it.
+#[test]
+fn coincident_balls_do_not_part_into_a_body_a_captive_ball_or_a_wireform() {
+    let floor = floor_world();
+    let rc = radius(STEEL);
+    for obstacle in [Obstacle::Body, Obstacle::Captive, Obstacle::Wire] {
+        for pair in [
+            [STEEL, STEEL],
+            [MINI, JUMBO],
+            [JUMBO, MINI],
+            [POWERBALL, JUMBO],
+        ] {
+            for gap in [0.001f32, 0.003, 0.010] {
+                let r = max_f32(radius(pair[0]), radius(pair[1]));
+                let near = r + gap;
+                let mut s = solver();
+                let mut slab = Slab::default();
+                let mut wires = vec![];
+                match obstacle {
+                    Obstacle::Body => slab.bodies.push(SlabBody::new(
+                        v(0.0, near + 0.001, 0.05),
+                        v(0.2, 0.001, 0.05),
+                        Vec3::ZERO,
+                    )),
+                    Obstacle::Captive => {
+                        let at = v(0.0, near + rc, r);
+                        let path = CubicSpline::interpolate(&[at, at + Vec3::Y * 0.05]).unwrap();
+                        s.add_newton_chain(NewtonChain::new(path, STEEL, &[0.0]).unwrap());
+                    }
+                    Obstacle::Wire => {
+                        let at = v(0.0, near + 0.01, r);
+                        let line =
+                            CubicSpline::interpolate(&[at - Vec3::X * 0.5, at, at + Vec3::X * 0.5])
+                                .unwrap();
+                        wires.push(Wireform::new(line, &[0.0; 3], 0.02, Vec3::Z).unwrap());
+                    }
+                }
+                let g = Geometry {
+                    world: &floor,
+                    guides: &[],
+                    wireforms: &wires,
+                };
+                for p in pair {
+                    s.add_ball(ball_at(p, v(0.0, 0.0, r), Vec3::ZERO)).unwrap();
+                }
+                let mut ev = BallEvents::new();
+                for tick in 1..=100 {
+                    let mut sets: [&mut dyn MovingBodies; 1] = [&mut slab];
+                    s.step_with_bodies(&g, &mut sets, DT, &mut ev);
+                    for (_, b) in s.balls() {
+                        let away = match obstacle {
+                            Obstacle::Body => slab.bodies[0].closest(0.0, b.position).distance,
+                            Obstacle::Captive => {
+                                b.position.distance(s.newton_chain(0).ball_position(0)) - rc
+                            }
+                            Obstacle::Wire => {
+                                let [p, q] = wires[0].closest_on_rails(b.position, None);
+                                min_f32(p.distance, q.distance)
+                            }
+                        };
+                        let depth = radius(b.profile) - away;
+                        let label = format!("{obstacle:?} {pair:?}, gap {gap}, tick {tick}");
+                        assert!(depth < 1.0e-4, "{label}: {depth} m inside");
+                        assert!(b.position.y < near, "{label}: past it, {b:?}");
+                    }
+                }
+            }
+        }
+    }
 }

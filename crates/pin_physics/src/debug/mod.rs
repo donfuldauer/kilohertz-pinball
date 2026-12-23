@@ -374,6 +374,27 @@ mod tests {
     }
 
     #[test]
+    fn orientation_whose_squared_length_leaves_f32_is_refused() {
+        let mut s = solver();
+        let h = spawn_ball(&mut s, ProfileId(0), 0, [0.0; 3], [0.0; 3]).unwrap();
+        let before = *s.ball(h).unwrap();
+        for q in [
+            [1.0e20, 0.0, 0.0, 0.0],
+            [1.5e19, 0.0, 1.5e19, 0.0],
+            [0.0, 1.8446e19, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0e-20],
+        ] {
+            let state = BallState {
+                orientation: q,
+                angular_velocity_rad_s: [0.0, 0.0, 10.0],
+                ..BallState::default()
+            };
+            assert!(!set_ball_state(&mut s, h, &state), "{q:?}");
+            assert_eq!(*s.ball(h).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn flipper_and_mech_views() {
         let cfg = FlipperConfig {
             id: FlipperId(3),

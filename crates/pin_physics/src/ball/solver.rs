@@ -3110,11 +3110,11 @@ impl BallSolver {
     /// at `now`: near a wireform it gets a finer sub-step grid for the rest
     /// of the tick when it now travels more than `RAIL_TRAVEL_FRACTION · r`
     /// between the boundaries of the grid planned from its speed at the
-    /// start of the tick. Rails have no
-    /// cast, so a ball at rest that is struck would otherwise move freely
-    /// into or through them until its next boundary. The new grid starts
-    /// with a boundary at `now`, which solves the rails the ball touches
-    /// before it moves. Returns the number of boundaries added.
+    /// start of the tick. Rails have no cast, so a ball at rest that is
+    /// struck would otherwise move freely into or through them until its
+    /// next boundary. The new grid starts with a boundary at `now`, which
+    /// solves the rails the ball touches before it moves. Returns the number
+    /// of boundaries added.
     fn refine_on_rails(
         &self,
         geo: &Geometry<'_>,
