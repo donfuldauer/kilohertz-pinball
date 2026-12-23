@@ -435,6 +435,9 @@ pub struct EventForwarder {
     focus: FocusTracker,
     /// Whether focus loss may pause at all (`false` in bounded runs).
     focus_pause: bool,
+    /// The input ring leads to a new simulation that was not yet sent what
+    /// the player holds ([`EventForwarder::replace_channels`]).
+    new_sim: bool,
 }
 
 /// Focus of the app's windows, from their window events (KP-223).
@@ -486,6 +489,7 @@ impl EventForwarder {
             pause: None,
             focus: FocusTracker::default(),
             focus_pause: true,
+            new_sim: false,
         }
     }
 
@@ -544,21 +548,28 @@ impl EventForwarder {
     /// consumed (they need a new press), and every event goes through the
     /// menu (which remembers what the sim holds); with it open nothing is
     /// held for the sim. Axes resume at their latest value.
+    ///
+    /// A new simulation ([`replace_channels`](Self::replace_channels)) gets
+    /// the same differences, with the axes the router holds, as soon as the
+    /// game is not held and the menu is closed.
     fn sync_pause(&mut self, now_ns: u64) {
-        let Some(pause) = self.pause.as_ref() else {
-            return;
-        };
-        let held = pause.is_held();
-        if held == self.input.gated {
-            return;
-        }
-        if held {
+        if self.pause.as_ref().is_some_and(|p| p.is_held()) {
             self.input.gated = true;
             return;
         }
-        self.input.gated = false;
+        let was_gated = std::mem::replace(&mut self.input.gated, false);
         let menu_open = self.menu.as_ref().is_some_and(MenuController::is_open);
+        let new_sim = self.new_sim && !menu_open;
+        if !was_gated && !new_sim {
+            return;
+        }
         let mut target = self.input.current;
+        if new_sim {
+            self.new_sim = false;
+            if let Some(r) = self.router.as_ref() {
+                target.axes = r.held_axes();
+            }
+        }
         target.buttons = if menu_open {
             0
         } else {
@@ -713,7 +724,10 @@ impl EventForwarder {
     /// its held inputs and gamepads), the registered windows and the
     /// counters are kept; the old producers are dropped, and so are any
     /// releases retained for the old ring (the simulation that saw their
-    /// presses is gone). With receipt stamping enabled a fresh pair of
+    /// presses is gone). The new simulation was given nothing, so the next
+    /// [`poll`](Self::poll) or [`forward`](Self::forward) with the menu
+    /// closed and the game not held sends it the buttons and axes the
+    /// router holds. With receipt stamping enabled a fresh pair of
     /// stamp rings is created for the new input ring (the old ones, and
     /// untaken old consumers, are dropped); take their consumers with
     /// [`take_receipt_stamps`](Self::take_receipt_stamps) and
@@ -727,6 +741,7 @@ impl EventForwarder {
         // The new simulation was given nothing; a hold still in force keeps
         // the gate closed until the resume reconciles against that.
         self.input.gated = self.pause.as_ref().is_some_and(|p| p.is_held());
+        self.new_sim = true;
         self.window = window;
         if let Some(clock) = self.stamp_clock {
             self.install_stamp_ring(clock);

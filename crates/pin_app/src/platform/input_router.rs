@@ -335,6 +335,19 @@ impl InputRouter {
         &self.held
     }
 
+    /// The value each cabinet axis is held at by the routed gamepads, in
+    /// [`CabinetAxis::ALL`] order: 0.0 when none drives it, the value of the
+    /// lowest device number when several do.
+    pub(super) fn held_axes(&self) -> [f32; CabinetAxis::ALL.len()] {
+        std::array::from_fn(|slot| {
+            self.pads
+                .iter()
+                .filter_map(|p| p.emitted[slot].map(|v| (p.device, v)))
+                .min_by_key(|(d, _)| *d)
+                .map_or(0.0, |(_, v)| v)
+        })
+    }
+
     /// Counters so far.
     pub fn stats(&self) -> RouterStats {
         self.stats

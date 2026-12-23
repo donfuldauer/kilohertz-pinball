@@ -264,3 +264,51 @@ fn menu_opened_after_a_pause_releases_a_flipper_still_held() {
     assert_eq!(drain(&mut r.rx), []);
     assert_eq!(r.f.sim_given().buttons, 0);
 }
+
+/// Holds the left flipper and a full plunger pull, swaps the table with
+/// `swap_key` toggling a pause or the menu around the swap (`None`: neither)
+/// and returns what the new simulation is given.
+fn swap_with_held_inputs(config: &str, swap_key: Option<Scancode>) -> Vec<InputEvent> {
+    let mut r = rig(config);
+    r.f.forward(&key(true, Scancode::LShift, 1));
+    r.f.forward(&stick(Axis::LeftY, 32767, 2));
+    assert_eq!(drain(&mut r.rx).len(), 2);
+    if let Some(sc) = swap_key {
+        r.f.forward(&key(true, sc, 3));
+    }
+    let (itx, mut irx) = channel(64);
+    r.f.replace_channels(itx, channel(8).0);
+    r.f.poll(4);
+    if let Some(sc) = swap_key {
+        assert_eq!(drain(&mut irx), [], "held back until {sc:?} ends it");
+        r.f.forward(&key(true, sc, 5));
+    }
+    r.f.poll(6);
+    r.f.poll(7);
+    drain(&mut irx)
+}
+
+/// A new simulation starts with nothing pressed: whatever the player holds
+/// at the swap is sent to it once, as soon as neither a pause nor the menu
+/// holds input back.
+#[test]
+fn held_inputs_reach_the_simulation_after_a_table_swap() {
+    for (config, swap_key, at) in [
+        (MENU_KEEPS_RUNNING, None, 4),
+        (MENU_KEEPS_RUNNING, Some(Scancode::Escape), 5),
+        ("", Some(Scancode::Escape), 5),
+        ("", Some(Scancode::P), 5),
+    ] {
+        let got = swap_with_held_inputs(config, swap_key);
+        assert_eq!(got.len(), 2, "{config:?} {swap_key:?}: {got:?}");
+        assert_eq!(got[0], press(at, CabinetInput::LeftFlipper));
+        assert_eq!(got[1].timestamp_ns, at);
+        assert!(
+            matches!(
+                got[1].kind,
+                InputEventKind::Axis { axis: CabinetAxis::Plunger, value } if value > 0.9
+            ),
+            "{got:?}"
+        );
+    }
+}
