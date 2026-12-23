@@ -576,8 +576,23 @@ fn hex(v: u64) -> String {
     format!("\"{v:016x}\"")
 }
 
+/// `s` with every control character but newline and tab written as its Rust
+/// escape (`\u{1b}`): text from an untrusted table must not drive the
+/// terminal that shows it.
+pub(crate) fn escape_controls(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() && !matches!(c, '\n' | '\t') {
+            o.extend(c.escape_default());
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
 fn md_cell(s: &str) -> String {
-    s.replace('|', "\\|").replace('\n', " ")
+    escape_controls(s).replace('|', "\\|").replace('\n', " ")
 }
 
 fn finding_json(f: &Finding) -> String {
@@ -1083,7 +1098,7 @@ impl SoakReport {
             if never.is_empty() {
                 "none".to_owned()
             } else {
-                never.join(", ")
+                escape_controls(&never.join(", ")).replace('\n', " ")
             }
         );
         let _ = writeln!(o, "| switch | hits |\n|---|---|");

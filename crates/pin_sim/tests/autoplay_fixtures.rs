@@ -6,7 +6,7 @@
 mod support;
 
 use pin_sim::autoplay::{FindingKind, GameEnd, SkillLevel, SoakReport, run_soak};
-use pin_sim::cli::{CliError, SOAK_JSON, SOAK_MARKDOWN, main_with_args};
+use pin_sim::cli::{CliError, SOAK_JSON, SOAK_MARKDOWN, main_with_args, soak_summary};
 use std::path::{Path, PathBuf};
 use support::*;
 
@@ -422,4 +422,39 @@ fn a_game_without_a_ball_fails_the_soak() {
     assert_eq!(found, unserved, "one finding per game without a ball");
     assert_eq!(r.failing_findings().count(), unserved.len());
     assert!(r.to_markdown_deterministic().contains("### NoBall"));
+}
+
+/// Script error text comes from the table: its control characters reach
+/// neither the terminal nor the Markdown report, and the line structure stays.
+#[test]
+fn table_text_in_soak_output_has_no_control_characters() {
+    let dir = clean_with_rules(
+        "control_chars",
+        "function on_tick() error(\"\\27]0;title\\7\\27[2J\\194\\155\") end\n",
+    );
+    let bundle = dir.clone();
+    let r = on_sim_thread(move || run_soak(&bundle, &cfg(1, 1, 100)).unwrap());
+    let summary = soak_summary(&r, &dir);
+    let md = r.to_markdown();
+    for text in [&summary, &md] {
+        let raw: Vec<char> = text
+            .chars()
+            .filter(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            .collect();
+        assert!(raw.is_empty(), "raw control characters {raw:?}");
+        assert!(
+            text.contains(r"\u{1b}]0;title\u{7}\u{1b}[2J\u{9b}"),
+            "{text}"
+        );
+    }
+    assert!(summary.lines().count() > 3, "{summary}");
+}
+
+/// An error message printed by the binary may quote the table.
+#[test]
+fn cli_error_text_has_no_control_characters() {
+    let e = CliError::Failed("line 1: \u{1b}[2J\u{7}\r\nline 2".into());
+    assert_eq!(e.to_string(), "line 1: \\u{1b}[2J\\u{7}\\r\nline 2");
+    let e = CliError::Usage("unknown flag --\u{1b}[2J".into());
+    assert!(e.to_string().starts_with("unknown flag --\\u{1b}[2J\n"));
 }
