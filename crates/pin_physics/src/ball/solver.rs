@@ -1503,7 +1503,8 @@ impl BallSolver {
                 let center = chain.ball_position(bi);
                 let d = pos.distance(center);
                 let gap = d - r - rc;
-                if gap <= TOUCH_TOL && d > 1.0e-9 {
+                coincident |= d <= COINCIDENT;
+                if gap <= TOUCH_TOL && d > COINCIDENT {
                     let normal = (pos - center) / d;
                     add(Contact {
                         normal,
@@ -1525,10 +1526,11 @@ impl BallSolver {
         out
     }
 
-    /// Adds the contacts of ball `i` with the balls at the very same point
-    /// (e.g. spawned at one exit in one tick) to `out`, which holds all its
-    /// other contacts. The position correction of the boundary then parts
-    /// the pair, so every later solve finds a line of centres again.
+    /// Adds the contacts of ball `i` with the balls, free or captive, at the
+    /// very same point (e.g. spawned at one exit in one tick) to `out`, which
+    /// holds all its other contacts. The position correction of the boundary
+    /// then parts the pair (a captive ball stays, the free one goes all the
+    /// way), so every later solve finds a line of centres again.
     #[cold]
     fn gather_coincident(
         &self,
@@ -1554,7 +1556,10 @@ impl BallSolver {
             }
             // The lower handle goes along the direction, the higher against.
             let (lo, hi) = (sc[i.min(j)].body, sc[i.max(j)].body);
-            let along = self.parting_direction(geo, &ball, lo, hi, out);
+            // The position correction shares the way by mass.
+            let way = (lo.radius + hi.radius) / (lo.mass + hi.mass);
+            let (lo, hi) = ((lo.radius, way * hi.mass), (hi.radius, way * lo.mass));
+            let along = self.parting_direction(geo, &ball, lo, Some(hi), out);
             let normal = if i < j { along } else { -along };
             let _ = out.try_push(Contact {
                 normal,
@@ -1568,19 +1573,49 @@ impl BallSolver {
                 body: BodyContactState::NEW,
             });
         }
+        for (ci, chain) in self.chains.iter().enumerate() {
+            let rc = chain.ball_radius();
+            if chain.layer_mask() & layers::layer_bit(ball.layer) == 0 || rc.is_nan() || rc <= 0.0 {
+                continue;
+            }
+            for bi in 0..chain.len() {
+                let center = chain.ball_position(bi);
+                let d = ball.position.distance(center);
+                if d.is_nan() || d > COINCIDENT {
+                    continue;
+                }
+                let reach = sc[i].body.radius + rc;
+                let own = (sc[i].body.radius, reach);
+                let normal = self.parting_direction(geo, &ball, own, None, out);
+                let _ = out.try_push(Contact {
+                    normal,
+                    point: center + normal * rc,
+                    depth: reach - d,
+                    active_eps: TOUCH_TOL,
+                    kind: ContactKind::Chain(ci, bi),
+                    persistent: false,
+                    target: 0.0,
+                    acc: ContactImpulse::default(),
+                    body: BodyContactState::NEW,
+                });
+            }
+        }
     }
 
-    /// The direction in which two balls at the position of `ball` part: the
-    /// first of a fixed list (up the table first, as lanes run, vertical
-    /// last) along which both have a free way to their new places and which
-    /// runs along everything in `contacts`, else the one that comes closest
-    /// to that.
+    /// The direction in which two balls at the position of `ball` part, one
+    /// along it and the other against it, each given by its radius and the
+    /// way it goes: the first of a fixed list (up the table first, as lanes
+    /// run, vertical last) along which both have a free way to their new
+    /// places and which runs along everything in `contacts`, else the one
+    /// that comes closest to that. Without an `against`, one ball leaves a
+    /// captive one: the opposite directions count too, and it may also move
+    /// away from its contacts.
     fn parting_direction(
         &self,
         geo: &Geometry<'_>,
         ball: &Ball,
-        lo: SphereBody,
-        hi: SphereBody,
+        along: (f32, f32),
+        against: Option<(f32, f32)>,
         contacts: &ContactList,
     ) -> Vec3 {
         const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -1591,9 +1626,25 @@ impl BallSolver {
             Vec3::new(S, -S, 0.0),
             Vec3::Z,
         ];
+        const ONE_WAY: [Vec3; 10] = [
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(S, S, 0.0),
+            Vec3::new(S, -S, 0.0),
+            Vec3::NEG_Y,
+            Vec3::NEG_X,
+            Vec3::new(-S, -S, 0.0),
+            Vec3::new(-S, S, 0.0),
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ];
+        let directions = match against {
+            Some(_) => &DIRECTIONS[..],
+            None => &ONE_WAY[..],
+        };
         let mask = layers::layer_bit(ball.layer);
         // The free part of the way `reach` of a sphere along `dir`.
-        let free = |radius: f32, dir: Vec3, reach: f32| {
+        let free = |(radius, reach): (f32, f32), dir: Vec3| {
             let mut limit = reach;
             if let Some(hit) = geo
                 .world
@@ -1612,16 +1663,20 @@ impl BallSolver {
             }
             limit / reach
         };
-        // The position correction shares the way by mass.
-        let way = (lo.radius + hi.radius) / (lo.mass + hi.mass);
-        let mut best = (DIRECTIONS[0], f32::NEG_INFINITY);
-        for dir in DIRECTIONS {
-            let mut score = min_f32(
-                free(lo.radius, dir, way * hi.mass),
-                free(hi.radius, -dir, way * lo.mass),
-            );
+        let mut best = (directions[0], f32::NEG_INFINITY);
+        for &dir in directions {
+            let mut score = free(along, dir);
+            if let Some(against) = against {
+                score = min_f32(score, free(against, -dir));
+            }
             for c in contacts {
-                score = min_f32(score, 1.0 - c.normal.dot(dir).abs());
+                let along_normal = c.normal.dot(dir);
+                let into = if against.is_some() {
+                    along_normal.abs()
+                } else {
+                    -along_normal
+                };
+                score = min_f32(score, 1.0 - into);
             }
             if score > best.1 {
                 best = (dir, score);
