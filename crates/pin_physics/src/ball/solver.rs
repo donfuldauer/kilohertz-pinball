@@ -104,6 +104,9 @@ const TRAVEL_FRACTION: f32 = 0.25;
 const REFINE_MIN_RADIUS: f32 = 0.0135;
 /// Same, while the ball is near a wireform (rails have no sphere cast).
 const RAIL_TRAVEL_FRACTION: f32 = 1.0 / 16.0;
+/// Force durations (s) up to this are rounding of a refined grid, not a
+/// remainder to integrate.
+const PREPAID_EPS: f32 = 1.0e-9;
 /// Capacity of `StaticWorld::sphere_contacts` (not re-exported by `world`).
 const MAX_SPHERE_CONTACTS: usize = 16;
 const MAX_TOUCH: usize = 8;
@@ -274,6 +277,10 @@ struct Scratch {
     /// Start of the sub-step grid: boundary `k` is at `t0 + k·h` (0 unless
     /// the grid was refined mid-tick, see `refine_substeps`).
     t0: f32,
+    /// How far past the end of the current sub-step the forces are already
+    /// integrated (negative: how far short of it). 0 unless the grid was
+    /// refined mid-tick (see `refine_substeps`); the next boundaries make up for it.
+    prepaid: f32,
     events: u8,
     frozen: bool,
     /// Captive balls (chain, ball, path speed bits) whose cast this ball
@@ -305,6 +312,7 @@ impl Scratch {
         k: 0,
         h: 0.0,
         t0: 0.0,
+        prepaid: 0.0,
         events: 0,
         frozen: false,
         passed: [(0, 0, 0); MAX_PASSED_CAPTIVES],
@@ -1579,7 +1587,17 @@ impl BallSolver {
         // Forces: gravity, then magnets and external hooks. Terms that do
         // not act on this ball are skipped entirely, so they cannot perturb
         // it even by rounding.
-        let h = me.h;
+        // `h` is the sub-step, less what was integrated before the grid was
+        // refined: over a tick the durations always add up to `dt`.
+        let mut h = me.h;
+        if me.prepaid != 0.0 {
+            h = max_f32(me.h - me.prepaid, 0.0);
+            sc[i].prepaid = max_f32(me.prepaid - me.h, 0.0);
+            if h <= PREPAID_EPS {
+                self.slots[i] = Some(ball);
+                return contacts;
+            }
+        }
         // Read once, so the gravity added here and the one the hooks see in
         // `ForceContext::gravity` cannot diverge.
         let gravity = self.cfg.gravity;
@@ -2305,7 +2323,9 @@ impl BallSolver {
                             }
                         }
                         if !applied {
-                            let wait = sc[i].horizon(self.tick_dt) - me.t;
+                            // `prepaid < 0`: the last part is not integrated.
+                            let wait =
+                                sc[i].horizon(self.tick_dt) - me.t + min_f32(me.prepaid, 0.0);
                             if wait > 0.0
                                 && let Some(b) = self.slots[i].as_mut()
                             {
@@ -2766,6 +2786,9 @@ impl BallSolver {
             return 0;
         }
         // Boundaries at now + h, now + 2h, ..., the last interval ends at dt.
+        // The forces are integrated up to the old grid's next boundary (or
+        // beyond, after an earlier refinement).
+        sc[i].prepaid += s.horizon(dt) - (now + h);
         sc[i].t0 = now;
         sc[i].h = h;
         sc[i].k = 1;
