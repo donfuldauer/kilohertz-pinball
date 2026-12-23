@@ -8,7 +8,14 @@ export function audio(report) {
     try {
       context ??= new AudioContext({latencyHint:'interactive'});
       if(context.state==='suspended') context.resume().catch(report);
+      // A call or alarm holds the output. Refusal is normal until it ends.
+      else if(context.state==='interrupted') context.resume().catch(()=>{});
     } catch(e) { report(e); }
+  }
+  // Starts the existing context again. Only setMuted() creates one, because it
+  // also loads the table's sounds.
+  function resume() {
+    if(context) unlock();
   }
   async function load(game) {
     const ticket=++request;
@@ -69,7 +76,7 @@ export function audio(report) {
   function visibility(frozen=paused) {
     paused=frozen;
     if(paused || document.hidden || muted) context?.suspend().catch(report);
-    else if(context) unlock();
+    else resume();
   }
   function setMuted(value,game){
     muted=value;
@@ -77,5 +84,5 @@ export function audio(report) {
     visibility();
     load(game);
   }
-  return {play,load,unlock,visibility,setMuted,get mode(){return mixer?.mode;}};
+  return {play,load,unlock,resume,visibility,setMuted,get mode(){return mixer?.mode;}};
 }

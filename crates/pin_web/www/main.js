@@ -99,8 +99,13 @@ function sync(){
   update();
   keepAwake();
 }
+// The browser can refuse to start sound: a touch grants activation when it
+// ends, not when it begins. Every later gesture tries again.
 function unlock(){
-  if(unlocked) return;
+  if(unlocked){
+    if(!paused())sound.resume();
+    return;
+  }
   unlocked=true;
   sound.setMuted(config.muted,game);
 }
@@ -409,7 +414,7 @@ for(const [id,key] of [['quality','quality'],['profile','profile']])
 $('touch').onchange=e=>{config.touch=e.target.checked;save();};
 $('pip').onchange=e=>{config.pip=e.target.checked;config.autoPip=false;save();};
 document.addEventListener('visibilitychange',sync);
-for(const event of ['pointerdown','keydown','touchend'])document.addEventListener(event,unlock,true);
+for(const event of ['pointerdown','keydown','pointerup','touchend'])document.addEventListener(event,unlock,true);
 window.addEventListener('resize',resize);
 window.addEventListener('dragover',e=>{e.preventDefault();$('drop').hidden=false;});
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').hidden=true;});
