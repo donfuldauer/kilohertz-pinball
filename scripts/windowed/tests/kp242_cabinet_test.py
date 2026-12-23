@@ -79,7 +79,8 @@ class CabinetTest(unittest.TestCase):
                        "-fill", "black" if blink_off else "#ff8000",
                        "-draw", f"rectangle {prompt}", "png:-")
 
-    def capture(self, name, frames, *, alive=None, decoded=None, clock=None):
+    def capture(self, name, frames, *, alive=None, decoded=None, clock=None,
+                observe=None, sleep=None):
         """Run the embedded poller with simulated time, liveness and import."""
         poller = section(SPEC, "capture_ready() {", "\nPY\n").split("<<'PY'\n")[1]
         argv = ["-", "123", str(self.out), name, str(self.summary)]
@@ -88,8 +89,11 @@ class CabinetTest(unittest.TestCase):
 
         def command(args, *, timeout, **kwargs):
             self.assertTrue(0 < timeout <= 24)
+            if observe is not None:
+                observe(args[0], timeout)
             if args[0] == "import":
-                self.assertEqual(args[1:], ["-window", "root", "png:-"])
+                self.assertEqual(args[1:], ["-window", "root", "-define",
+                                            "png:compression-level=1", "png:-"])
                 root = next(shots)  # Any extra capture fails the test.
                 if isinstance(root, Exception):
                     raise root
@@ -100,7 +104,7 @@ class CabinetTest(unittest.TestCase):
             return real_output(args, timeout=timeout, stderr=subprocess.PIPE, **kwargs)
 
         with patch.object(sys, "argv", argv), patch("os.kill", side_effect=alive), \
-             patch("subprocess.check_output", side_effect=command), patch("time.sleep"), \
+             patch("subprocess.check_output", side_effect=command), patch("time.sleep", side_effect=sleep), \
              patch("time.monotonic", return_value=0, side_effect=clock), redirect_stdout(io.StringIO()):
             exec(poller, {})
 
@@ -153,6 +157,96 @@ class CabinetTest(unittest.TestCase):
         self.assertIn("not ready after 100 attempts", self.summary.read_text())
         self.assertFalse(stale.exists())
         self.assertEqual((self.out / "B.rejected.png").read_bytes(), b"unlit")
+
+    def level_one_root(self, attempt, title, prompt):
+        # Distinguish even roots with identical lit counts outside the score.
+        rgb = bytearray((253, attempt, 127)) * (1920 * 1080)
+
+        def light(x, y, red):
+            rgb[3 * (1920 * y + x)] = red
+
+        light(0, 0, 254)
+        light(1919, 1079, 255)
+        light(1080, 540, 255)  # Between the two bands.
+        light(1559, 569, 255)
+        if title:
+            for i in range(title - 1):
+                light(1080 + i % 480, 480 + i // 480, 255)
+            light(1559, 539, 254)
+        if prompt:
+            for i in range(prompt - 1):
+                light(1559 - i % 480, 599 - i // 480, 255)
+            light(1080, 570, 254)
+
+        raw = self.out / "root.rgb"
+        raw.write_bytes(rgb)
+        png = convert("-size", "1920x1080", "-depth", "8", raw,
+                      "-define", "png:compression-level=1", "png:-")
+        saved = self.out / "encoded.png"
+        saved.write_bytes(png)
+        self.assertTrue(convert(saved, "-depth", "8", "rgb:-") == rgb,
+                        f"level-1 PNG changed root {attempt}")
+        score = b"".join(rgb[3 * (1920 * y + 1080):3 * (1920 * y + 1560)]
+                         for y in range(480, 600))
+        self.assertTrue(convert(saved, "-crop", "480x120+1080+480", "+repage",
+                                "-depth", "8", "rgb:-") == score,
+                        f"level-1 PNG changed score {attempt}")
+        return png
+
+    def check_fifth_import(self, timed_out):
+        counts = [(1045, 0), (0, 508)] * 2
+        if not timed_out:
+            counts.append((32, 32))
+        frames = [self.level_one_root(i, *pair) for i, pair in enumerate(counts, 1)]
+        if timed_out:
+            frames.append(subprocess.TimeoutExpired("import", 1.66))
+
+        # Advance only simulated time. Four import/decode pairs and their waits
+        # consume 22.34 seconds of a single 24-second budget.
+        now = 100.0
+        commands, waits = [], []
+
+        def observe(command, timeout):
+            nonlocal now
+            self.assertEqual(timeout, 124.0 - now)
+            commands.append(command)
+            if len(commands) == 9:
+                self.assertAlmostEqual(timeout, 1.66)
+            if len(commands) <= 8:
+                now += 4.0 if command == "import" else 1.4
+            else:
+                now += timeout if timed_out else 0.5
+
+        def sleep(seconds):
+            nonlocal now
+            waits.append(seconds)
+            now += seconds
+
+        options = dict(clock=lambda: now, observe=observe, sleep=sleep)
+        accepted = self.out / "A1.png"
+        if timed_out:
+            with self.assertRaises(SystemExit) as result:
+                self.capture("A1", frames, **options)
+            self.assertEqual(result.exception.code, 1)
+            self.assertFalse(accepted.exists())
+            self.assertIn("score capture failed: Command 'import' timed out", self.summary.read_text())
+        else:
+            self.capture("A1", frames, **options)
+            self.assertEqual(accepted.read_bytes(), frames[4])
+        self.assertEqual((self.out / "A1.rejected.png").read_bytes(), frames[3])
+        self.assertEqual(commands, ["import", "convert"] * 4 +
+                         (["import"] if timed_out else ["import", "convert"]))
+        self.assertEqual(waits, [0.19, 0.23, 0.13, 0.19])
+        log = self.summary.read_text()
+        self.assertEqual(log.count("lit pixels"), len(counts))
+        for i, (title, prompt) in enumerate(counts, 1):
+            self.assertIn(f"run A1: attempt {i}: lit pixels title={title} prompt={prompt}", log)
+
+    def test_fifth_import_timeout_retains_fourth_rejected_png(self):
+        self.check_fifth_import(timed_out=True)
+
+    def test_fifth_import_keeps_first_simultaneously_ready_png(self):
+        self.check_fifth_import(timed_out=False)
 
     def test_failed_or_late_capture_stops_immediately(self):
         ready = self.frame()

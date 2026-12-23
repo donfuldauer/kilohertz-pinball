@@ -176,7 +176,7 @@ def capture():
     rejected.unlink(missing_ok=True)
     for attempt in range(1, 101):
         check_app()
-        frame = subprocess.check_output(["import", "-window", "root", "png:-"], timeout=remaining())
+        frame = subprocess.check_output(["import", "-window", "root", "-define", "png:compression-level=1", "png:-"], timeout=remaining())
         check_app()
         if not frame:
             raise RuntimeError("empty root capture")
