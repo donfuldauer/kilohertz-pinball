@@ -51,6 +51,9 @@ fn magnetisation_decays_while_a_lift_holds_the_ball() {
         assert_eq!(t.mechs.vuk_ball(0), Some(h));
         let want = start * libm::expf(-f32::from(tau));
         let got = remanence.magnetisation(h);
-        assert!((got - want).abs() < 1.0e-3 * start, "{tau} tau: {got}, not {want}");
+        assert!(
+            (got - want).abs() < 1.0e-3 * start,
+            "{tau} tau: {got}, not {want}"
+        );
     }
 }

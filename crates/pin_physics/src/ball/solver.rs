@@ -98,6 +98,9 @@ const WARM_COS: f32 = 0.99;
 /// sub-step boundary instead of raising an impact (they sink by at most a
 /// micrometre per millisecond, which the position correction removes).
 const REST_SLOP_SPEED: f32 = 1.0e-3;
+/// Centres of two spheres closer than this (m) have no line of centres to
+/// take a contact normal from.
+const COINCIDENT: f32 = 1.0e-9;
 /// Travel per sub-step as a fraction of the ball radius.
 const TRAVEL_FRACTION: f32 = 0.25;
 /// Balls up to this radius (m, the 27 mm standard ball) keep their
@@ -1463,6 +1466,7 @@ impl BallSolver {
             }
         }
 
+        let mut coincident = false;
         for j in 0..MAX_BALLS {
             let Some(other) = self.slots[j] else {
                 continue;
@@ -1473,7 +1477,8 @@ impl BallSolver {
             let other_pos = self.position_at(&other, &sc[j], sc[i].t);
             let d = pos.distance(other_pos);
             let gap = d - r - sc[j].body.radius;
-            if gap <= TOUCH_TOL && d > 1.0e-9 {
+            coincident |= d <= COINCIDENT;
+            if gap <= TOUCH_TOL && d > COINCIDENT {
                 let normal = (pos - other_pos) / d;
                 add(Contact {
                     normal,
@@ -1514,7 +1519,118 @@ impl BallSolver {
                 }
             }
         }
+        if coincident {
+            self.gather_coincident(geo, i, sc, &mut out);
+        }
         out
+    }
+
+    /// Adds the contacts of ball `i` with the balls at the very same point
+    /// (e.g. spawned at one exit in one tick) to `out`, which holds all its
+    /// other contacts. The position correction of the boundary then parts
+    /// the pair, so every later solve finds a line of centres again.
+    #[cold]
+    fn gather_coincident(
+        &self,
+        geo: &Geometry<'_>,
+        i: usize,
+        sc: &[Scratch; MAX_BALLS],
+        out: &mut ContactList,
+    ) {
+        let Some(ball) = self.slots[i] else {
+            return;
+        };
+        for j in 0..MAX_BALLS {
+            let Some(other) = self.slots[j] else {
+                continue;
+            };
+            if j == i || !sc[j].active || other.layer != ball.layer {
+                continue;
+            }
+            let other_pos = self.position_at(&other, &sc[j], sc[i].t);
+            let d = ball.position.distance(other_pos);
+            if d > COINCIDENT {
+                continue;
+            }
+            // The lower handle goes along the direction, the higher against.
+            let (lo, hi) = (sc[i.min(j)].body, sc[i.max(j)].body);
+            let along = self.parting_direction(geo, &ball, lo, hi, out);
+            let normal = if i < j { along } else { -along };
+            let _ = out.try_push(Contact {
+                normal,
+                point: other_pos + normal * sc[j].body.radius,
+                depth: sc[i].body.radius + sc[j].body.radius - d,
+                active_eps: TOUCH_TOL,
+                kind: ContactKind::Ball(j),
+                persistent: false,
+                target: 0.0,
+                acc: ContactImpulse::default(),
+                body: BodyContactState::NEW,
+            });
+        }
+    }
+
+    /// The direction in which two balls at the position of `ball` part: the
+    /// first of a fixed list (up the table first, as lanes run, vertical
+    /// last) along which both have a free way to their new places and which
+    /// runs along everything in `contacts`, else the one that comes closest
+    /// to that.
+    fn parting_direction(
+        &self,
+        geo: &Geometry<'_>,
+        ball: &Ball,
+        lo: SphereBody,
+        hi: SphereBody,
+        contacts: &ContactList,
+    ) -> Vec3 {
+        const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        const DIRECTIONS: [Vec3; 5] = [
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(S, S, 0.0),
+            Vec3::new(S, -S, 0.0),
+            Vec3::Z,
+        ];
+        let mask = layers::layer_bit(ball.layer);
+        // The free part of the way `reach` of a sphere along `dir`.
+        let free = |radius: f32, dir: Vec3, reach: f32| {
+            let mut limit = reach;
+            if let Some(hit) = geo
+                .world
+                .cast_sphere(ball.position, radius, dir, limit, mask)
+            {
+                limit = min_f32(limit, hit.time);
+            }
+            for (gi, guide) in geo.guides.iter().enumerate() {
+                if self.guide_mask(gi) & mask != 0
+                    && let Some(
+                        GuideCast::Contact(GuideHit { time, .. }) | GuideCast::Advance { time },
+                    ) = guide.cast_sphere(ball.position, radius, dir, limit, None)
+                {
+                    limit = min_f32(limit, time);
+                }
+            }
+            limit / reach
+        };
+        // The position correction shares the way by mass.
+        let way = (lo.radius + hi.radius) / (lo.mass + hi.mass);
+        let mut best = (DIRECTIONS[0], f32::NEG_INFINITY);
+        for dir in DIRECTIONS {
+            let mut score = min_f32(
+                free(lo.radius, dir, way * hi.mass),
+                free(hi.radius, -dir, way * lo.mass),
+            );
+            for c in contacts {
+                score = min_f32(score, 1.0 - c.normal.dot(dir).abs());
+            }
+            if score > best.1 {
+                best = (dir, score);
+            }
+            if score > 0.999 {
+                break;
+            }
+        }
+        best.0
     }
 
     /// First half of a sub-step boundary of ball `i`: gather its contacts,

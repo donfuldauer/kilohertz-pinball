@@ -75,7 +75,10 @@ fn a_ball_struck_on_a_wireform_stays_on_its_rails() {
                 // A ball may travel r/16 between checks of its rails.
                 let limit = radius(STEEL) / 16.0;
                 assert!(depth < limit, "{label}: {depth} m into a rail");
-                assert!((z - own).abs() < 1.0e-3, "{label}: ends at z {z}, not {own}");
+                assert!(
+                    (z - own).abs() < 1.0e-3,
+                    "{label}: ends at z {z}, not {own}"
+                );
             }
         }
     }
@@ -118,7 +121,10 @@ fn forces_act_for_exactly_one_tick_when_a_ball_is_struck_near_rails() {
         assert!(s.ball(BallHandle(0)).unwrap().velocity.x > 5.0);
         for (i, t) in time.lock().unwrap().iter().enumerate() {
             let share = t / DT;
-            assert!((share - 1.0).abs() < 1.0e-3, "{hit_us} us, ball {i}: {share} of dt");
+            assert!(
+                (share - 1.0).abs() < 1.0e-3,
+                "{hit_us} us, ball {i}: {share} of dt"
+            );
         }
     }
 }
