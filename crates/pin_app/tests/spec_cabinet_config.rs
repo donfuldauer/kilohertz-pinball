@@ -3,17 +3,20 @@
 //! (requirement 7) and the Cabinet menu tab (requirement 8), through the
 //! public `pin_app::ui` API only.
 //!
-//! The section is checked through TOML text (load, save, load) so the tests
-//! hold whatever the `CabinetConfig` field names are; only the documented
-//! `CabinetConfig::effective_camera_preset(display_mode, chosen)` is called
-//! by name.
+//! Check the section's bytes through TOML and its behavior through the
+//! public menu, topology and camera configuration contracts.
 //!
 //! GPU-free, no sleeping, no wall-clock assertions (R5, R6).
 
 use pin_app::ui::config::CabinetConfig;
 use pin_app::ui::panels::{panel_for, visible_panels};
 use pin_app::ui::{
-    AppConfig, CameraPreset, ConfigWarning, DisplayMode, MenuInput, MenuState, Panel, SettingRow,
+    AppConfig, CameraPreset, ConfigWarning, DisplayMode, MenuController, MenuInput, MenuState,
+    Panel, SettingRow,
+};
+use pin_core::{CabinetInput, InputEvent};
+use pin_render::topology::{
+    DisplayInfo, DisplayReport, Rect, RoleAssignment, RoleTransform, Rotation, SurfaceRole,
 };
 use proptest::prelude::*;
 use std::path::Path;
@@ -514,31 +517,69 @@ fn open_on(cfg: AppConfig, label: &str) -> MenuState {
     panic!("no tab {label} reachable with Right");
 }
 
-/// Requirement 8: a visible panel titled "Cabinet" directly after "Game",
-/// and a `Panel::Cabinet` tab the menu switches to with the gamepad.
+/// Game stays fourth, followed by Frame pacing and Graphics before Cabinet.
 #[test]
 fn req8_cabinet_tab_after_game() {
     let shown: Vec<&str> = visible_panels().map(|p| p.title()).collect();
-    let game = shown.iter().position(|t| *t == "Game").expect("Game shown");
-    assert_eq!(shown.get(game + 1), Some(&"Cabinet"), "{shown:?}");
+    assert_eq!(
+        shown,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics",
+            "Cabinet"
+        ]
+    );
+    assert_eq!(Panel::COUNT, 7);
+    assert_eq!(Panel::ALL[6], Panel::Cabinet);
     assert_eq!(shown.iter().filter(|t| **t == "Cabinet").count(), 1);
     assert!(Panel::ALL.contains(&Panel::Cabinet));
     assert_eq!(Panel::Cabinet.label(), "Cabinet");
     assert_eq!(panel_for(Panel::Cabinet).title(), "Cabinet");
     assert!(panel_for(Panel::Cabinet).visible());
-    assert_eq!(Panel::Game.next(), Panel::Cabinet);
-    assert_eq!(Panel::Cabinet.prev(), Panel::Game);
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.prev(), Panel::Graphics);
+    assert_eq!(Panel::Cabinet.next(), Panel::Tables);
+    assert_eq!(Panel::Tables.prev(), Panel::Cabinet);
     let m = open_on(AppConfig::default(), "Cabinet");
     assert_eq!(m.panel(), Panel::Cabinet);
     assert_eq!(m.focus(), 0, "the tab bar has the focus after a switch");
 }
 
+const CABINET_ROWS: [SettingRow; 17] = [
+    SettingRow::CabinetSuggest,
+    SettingRow::CabinetLayout,
+    SettingRow::DisplayMode,
+    SettingRow::PlayfieldDisplay,
+    SettingRow::CabinetPlayfieldRotation,
+    SettingRow::CabinetPlayfieldMirror,
+    SettingRow::BackglassDisplay,
+    SettingRow::CabinetBackglassRotation,
+    SettingRow::CabinetBackglassMirror,
+    SettingRow::ScoreDisplayMonitor,
+    SettingRow::CabinetScoreRotation,
+    SettingRow::CabinetScoreMirror,
+    SettingRow::CabinetPanelWidth,
+    SettingRow::CabinetPanelHeight,
+    SettingRow::CabinetEyeX,
+    SettingRow::CabinetEyeY,
+    SettingRow::CabinetEyeZ,
+];
+
 /// Gamepad walk: Down through the open panel, the distinct focused setting
 /// rows in order.
 fn walk(m: &mut MenuState) -> Vec<SettingRow> {
     let mut rows = Vec::new();
-    for _ in 0..m.row_count() + 3 {
+    for step in 1..=m.row_count() + 3 {
         m.apply(MenuInput::Down);
+        let expected = step.min(17);
+        assert_eq!(m.focus(), expected);
+        assert_eq!(m.focused_setting(), Some(CABINET_ROWS[expected - 1]));
         match m.focused_setting() {
             Some(r) if rows.last() != Some(&r) => rows.push(r),
             _ => {}
@@ -562,16 +603,405 @@ fn req8_cabinet_rows_reachable_by_gamepad_in_order() {
         let p = panel_for(Panel::Cabinet);
         let rows = p.nav_rows(&state).to_vec();
         assert!(!rows.is_empty(), "the Cabinet panel has rows");
+        assert_eq!(rows, CABINET_ROWS);
+        assert_eq!(p.row_count(&state), 17);
+        assert_eq!(rows[0].label(), "Suggest layout");
+        assert_eq!(rows[1].label(), "Layout preset");
         assert_eq!(p.nav_rows(&state).to_vec(), rows, "stable across calls");
         let mut sorted = rows.clone();
         sorted.sort_by_key(|r| format!("{r:?}"));
         sorted.dedup();
         assert_eq!(sorted.len(), rows.len(), "distinct rows: {rows:?}");
         let mut m = open_on(cfg, "Cabinet");
+        assert_eq!(m.row_count(), 18);
         assert_eq!(walk(&mut m), rows);
         assert_eq!(m.focus(), rows.len(), "focus stops at the last row");
+        for focus in (0usize..17).rev() {
+            m.apply(MenuInput::Up);
+            assert_eq!(m.focus(), focus);
+            assert_eq!(
+                m.focused_setting(),
+                focus.checked_sub(1).map(|i| CABINET_ROWS[i])
+            );
+        }
+        m.apply(MenuInput::Up);
+        assert_eq!(m.focus(), 0);
         for r in &rows {
             assert!(!r.label().is_empty(), "{r:?}");
         }
     }
+}
+
+fn report(index: usize, bounds: Rect, physical_mm: [f32; 2]) -> DisplayReport {
+    DisplayReport {
+        info: DisplayInfo {
+            index,
+            bounds,
+            refresh_hz: 60.0,
+            content_scale: 1.0,
+        },
+        physical_mm: Some(physical_mm),
+    }
+}
+
+fn monitors(bg_x: i32, bg_y: i32) -> Vec<DisplayReport> {
+    vec![
+        report(
+            3,
+            Rect {
+                x: bg_x,
+                y: bg_y,
+                w: 1920,
+                h: 1080,
+            },
+            [500.0, 280.0],
+        ),
+        report(
+            1,
+            Rect {
+                x: 0,
+                y: 2160,
+                w: 1280,
+                h: 320,
+            },
+            [300.0, 75.0],
+        ),
+        report(
+            5,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 3840,
+                h: 2160,
+            },
+            [951.9, 535.4],
+        ),
+    ]
+}
+
+/// Width and height stay fixed as the backglass moves from left to above.
+/// The preset follows the playfield orientation. The windows follow the
+/// desktop offsets of the actual assigned displays, including negative ones.
+#[test]
+fn req8_connected_displays_suggestion_and_placement() {
+    use SurfaceRole::{Backglass, Playfield, Score};
+    let mut menu = open_on(AppConfig::default(), "Cabinet");
+    assert!(menu.suggested_layout().is_none());
+    for (x, y) in [(-1920, 0), (0, -1080)] {
+        let reports = monitors(x, y);
+        let infos: Vec<_> = reports.iter().map(|r| r.info).collect();
+        menu.set_display_reports(reports);
+        assert_eq!(menu.display_reports().len(), 3);
+        assert_eq!(
+            *menu.config(),
+            AppConfig::default(),
+            "suggestion is optional"
+        );
+        let proposal = menu.suggested_layout().expect("connected displays");
+        assert_eq!(proposal.preset.id, "cabinet3_landscape");
+        let mut config = menu.config().clone();
+        CabinetConfig::apply_suggestion(&mut config, &proposal);
+        assert_eq!(config.display_mode, DisplayMode::Multi);
+        assert_eq!(config.cabinet.layout, "cabinet3_landscape");
+        assert_eq!(config.playfield_display, 5);
+        assert_eq!(config.backglass_display, Some(3));
+        assert_eq!(config.score_display_monitor, Some(1));
+        let assignments = CabinetConfig::assignments(&config);
+        let plan = CabinetConfig::plan(&config, &infos).unwrap();
+        assert_eq!(assignments.len(), 3);
+        assert_eq!(plan.windows.len(), 3);
+        for (role, display, rotation, bounds) in [
+            (
+                Playfield,
+                5,
+                Rotation::Deg90,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 3840,
+                    h: 2160,
+                },
+            ),
+            (
+                Backglass,
+                3,
+                Rotation::Deg0,
+                Rect {
+                    x,
+                    y,
+                    w: 1920,
+                    h: 1080,
+                },
+            ),
+            (
+                Score,
+                1,
+                Rotation::Deg0,
+                Rect {
+                    x: 0,
+                    y: 2160,
+                    w: 1280,
+                    h: 320,
+                },
+            ),
+        ] {
+            assert_eq!(proposal.display_of(role), Some(display));
+            let transform = RoleTransform {
+                rotation,
+                mirror: false,
+            };
+            assert!(assignments.contains(&RoleAssignment {
+                role,
+                display,
+                transform
+            }));
+            let window = plan
+                .windows
+                .iter()
+                .find(|w| w.primary_role() == Some(role))
+                .unwrap();
+            assert_eq!(window.display, display);
+            assert_eq!(window.bounds, bounds);
+            assert_eq!(window.transform, transform);
+            assert_eq!(window.viewports.len(), 1);
+        }
+    }
+}
+
+/// The physical size belongs to the selected display. Entered calibration
+/// takes priority only when both sides are present and valid.
+#[test]
+fn req8_panel_calibration_precedence() {
+    let loaded = AppConfig::from_toml_str(
+        "display_mode = \"multi\"\nplayfield_display = 3\n[cabinet]\npanel_width_mm = 720.0\n",
+    );
+    assert_eq!(loaded.warnings, []);
+    let mut menu = open_on(loaded.config, "Cabinet");
+    let cabinet = menu.config().cabinet.clone();
+    assert_eq!(cabinet.panel_mm(None), None);
+    assert_eq!(cabinet.panel_mm(Some([f32::NAN, 450.0])), None);
+    menu.set_display_reports(monitors(0, -1080));
+    let reported = menu.reported_playfield_mm();
+    assert_eq!(reported, Some([500.0, 280.0]));
+    assert_eq!(cabinet.panel_mm(reported), Some([500.0, 280.0]));
+    let entered =
+        AppConfig::from_toml_str("[cabinet]\npanel_width_mm = 720.0\npanel_height_mm = 405.0\n");
+    assert_eq!(entered.warnings, []);
+    for size in [None, reported] {
+        assert_eq!(entered.config.cabinet.panel_mm(size), Some([720.0, 405.0]));
+    }
+    menu.set_display_reports(Vec::new());
+    assert_eq!(menu.reported_playfield_mm(), None);
+    assert_eq!(menu.config().cabinet, cabinet);
+}
+
+fn no_sim_input(_: InputEvent) {
+    panic!("an open menu leaked an event to simulation");
+}
+
+fn cabinet_press(controller: &mut MenuController, button: CabinetInput, time: &mut u64) {
+    *time += 1;
+    controller.route(InputEvent::button(*time, button, true), &mut no_sim_input);
+    let panel = controller.menu().panel();
+    let focus = controller.menu().focus();
+    let config = controller.config().clone();
+    let saves = controller.saves();
+    *time += 1;
+    controller.route(InputEvent::button(*time, button, false), &mut no_sim_input);
+    assert!(controller.menu().is_open());
+    assert_eq!(controller.menu().panel(), panel);
+    assert_eq!(controller.menu().focus(), focus);
+    assert_eq!(controller.config(), &config);
+    assert_eq!(controller.saves(), saves);
+}
+
+fn check_saved(controller: &mut MenuController, path: &Path, before: u64) {
+    assert!(controller.saves() > before);
+    assert_eq!(controller.last_save_error(), None);
+    let saved = AppConfig::load(path);
+    assert_eq!(saved.warnings, []);
+    assert_eq!(&saved.config, controller.config());
+    assert_eq!(controller.take_config_change(), Some(saved.config));
+    assert_eq!(controller.take_config_change(), None);
+}
+
+/// Six Right presses on the tab bar, then Down twice. The first control
+/// accepts the connected layout. The second edits only the named preset.
+#[test]
+fn req8_cabinet_events_reach_and_persist_the_two_layout_controls() {
+    use CabinetInput::{RightFlipper, RightUpper, Start};
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kp242_route.toml");
+    let initial = AppConfig::from_toml_str(
+        "camera_preset = \"top_down\"\nwireframe = true\n[cabinet]\nplayfield_rotation = 180\n\
+         playfield_mirror = true\nbackglass_rotation = 270\nbackglass_mirror = true\n\
+         score_rotation = 90\nscore_mirror = true\n",
+    );
+    assert_eq!(initial.warnings, []);
+    let mut original = initial.config;
+    original
+        .camera_overrides
+        .insert("example".to_owned(), CameraPreset::TopDown);
+    original.save(&path).unwrap();
+    let (mut controller, warnings) = MenuController::load(&path);
+    assert_eq!(warnings, []);
+    controller.set_display_reports(monitors(-1920, 0));
+    let mut time = 1;
+    controller.toggle(time, &mut no_sim_input);
+    assert_eq!(controller.menu().panel(), Panel::Tables);
+    assert_eq!(controller.menu().focus(), 0);
+    for expected in [
+        Panel::Display,
+        Panel::Input,
+        Panel::Game,
+        Panel::Pacing,
+        Panel::Graphics,
+        Panel::Cabinet,
+    ] {
+        cabinet_press(&mut controller, RightUpper, &mut time);
+        assert_eq!(controller.menu().panel(), expected);
+        assert_eq!(controller.menu().focus(), 0);
+    }
+    cabinet_press(&mut controller, RightFlipper, &mut time);
+    assert_eq!(controller.menu().focus(), 1);
+    assert_eq!(
+        controller.menu().focused_setting(),
+        Some(SettingRow::CabinetSuggest)
+    );
+    assert_eq!(controller.config(), &original);
+    assert_eq!(controller.saves(), 0);
+    cabinet_press(&mut controller, Start, &mut time);
+    let mut expected = original;
+    expected.display_mode = DisplayMode::Multi;
+    expected.playfield_display = 5;
+    expected.backglass_display = Some(3);
+    expected.score_display_monitor = Some(1);
+    expected.cabinet = CabinetConfig::default();
+    expected.cabinet.layout = "cabinet3_landscape".to_owned();
+    expected.cabinet.playfield_rotation = 90;
+    assert_eq!(controller.config(), &expected);
+    assert_eq!(
+        controller.menu().reported_playfield_mm(),
+        Some([951.9, 535.4])
+    );
+    check_saved(&mut controller, &path, 0);
+
+    cabinet_press(&mut controller, RightFlipper, &mut time);
+    assert_eq!(controller.menu().focus(), 2);
+    assert_eq!(
+        controller.menu().focused_setting(),
+        Some(SettingRow::CabinetLayout)
+    );
+    let saves = controller.saves();
+    cabinet_press(&mut controller, RightUpper, &mut time);
+    expected.cabinet.layout = "cabinet3_portrait".to_owned();
+    expected.cabinet.playfield_rotation = 0;
+    assert_eq!(controller.config(), &expected);
+    check_saved(&mut controller, &path, saves);
+
+    // Moving the backglass or losing the displays must not reapply the
+    // landscape suggestion over the player's explicit portrait choice.
+    let saves = controller.saves();
+    for reports in [monitors(0, -1080), Vec::new()] {
+        controller.set_display_reports(reports);
+        assert_eq!(controller.config(), &expected);
+        assert_eq!(controller.saves(), saves);
+    }
+    let (reopened, warnings) = MenuController::load(&path);
+    assert_eq!(warnings, []);
+    assert_eq!(reopened.config(), &expected);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Start with distinct monitor choices and a custom layout. The offsets in
+/// this script are row ordinals, independent of the registry and nav_rows.
+#[test]
+fn req8_gamepad_edits_and_saves_each_individual_setting() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kp242_custom.toml");
+    let initial = AppConfig::from_toml_str(
+        "camera_preset = \"top_down\"\nplayfield_display = 0\nbackglass_display = 2\n\
+         score_display_monitor = 4\n[cabinet]\npanel_width_mm = 800.0\npanel_height_mm = 450.0\n",
+    );
+    assert_eq!(initial.warnings, []);
+    initial.config.save(&path).unwrap();
+    let (mut controller, warnings) = MenuController::load(&path);
+    assert_eq!(warnings, []);
+    let displays = (0..6)
+        .map(|index| {
+            report(
+                index,
+                Rect {
+                    x: 1920 * index as i32,
+                    y: 0,
+                    w: 1920,
+                    h: 1080,
+                },
+                [500.0, 280.0],
+            )
+        })
+        .collect();
+    controller.set_display_reports(displays);
+    controller.toggle(1, &mut no_sim_input);
+    controller.apply(MenuInput::Left, 2, &mut no_sim_input);
+    assert_eq!(controller.menu().panel(), Panel::Cabinet);
+    controller.apply(MenuInput::Down, 3, &mut no_sim_input);
+    controller.apply(MenuInput::Down, 4, &mut no_sim_input);
+    let mut expected = initial.config;
+    for (index, &row) in CABINET_ROWS.iter().enumerate().skip(2) {
+        let time = 5 + 2 * index as u64;
+        controller.apply(MenuInput::Down, time, &mut no_sim_input);
+        assert_eq!(controller.menu().focus(), index + 1);
+        assert_eq!(controller.menu().focused_setting(), Some(row));
+        let saves = controller.saves();
+        let input = match row {
+            SettingRow::CabinetPlayfieldMirror
+            | SettingRow::CabinetBackglassMirror
+            | SettingRow::CabinetScoreMirror => MenuInput::Select,
+            _ => MenuInput::Right,
+        };
+        controller.apply(input, time + 1, &mut no_sim_input);
+        // The contract fixes the angle steps. For continuous settings check
+        // direction, bounds and isolation without imposing a step size.
+        let actual = &controller.config().cabinet;
+        let want = &mut expected.cabinet;
+        match row {
+            SettingRow::DisplayMode => expected.display_mode = DisplayMode::Multi,
+            SettingRow::PlayfieldDisplay => expected.playfield_display = 1,
+            SettingRow::CabinetPlayfieldRotation => want.playfield_rotation = 90,
+            SettingRow::CabinetPlayfieldMirror => want.playfield_mirror = true,
+            SettingRow::BackglassDisplay => expected.backglass_display = Some(3),
+            SettingRow::CabinetBackglassRotation => want.backglass_rotation = 90,
+            SettingRow::CabinetBackglassMirror => want.backglass_mirror = true,
+            SettingRow::ScoreDisplayMonitor => expected.score_display_monitor = Some(5),
+            SettingRow::CabinetScoreRotation => want.score_rotation = 90,
+            SettingRow::CabinetScoreMirror => want.score_mirror = true,
+            SettingRow::CabinetPanelWidth => {
+                assert!(actual.panel_width_mm > 800.0 && actual.panel_width_mm <= 5000.0);
+                want.panel_width_mm = actual.panel_width_mm;
+            }
+            SettingRow::CabinetPanelHeight => {
+                assert!(actual.panel_height_mm > 450.0 && actual.panel_height_mm <= 5000.0);
+                want.panel_height_mm = actual.panel_height_mm;
+            }
+            SettingRow::CabinetEyeX => {
+                assert!(actual.eye_x_m > 0.26 && actual.eye_x_m <= 10.0);
+                want.eye_x_m = actual.eye_x_m;
+            }
+            SettingRow::CabinetEyeY => {
+                assert!(actual.eye_y_m > -0.25 && actual.eye_y_m <= 10.0);
+                want.eye_y_m = actual.eye_y_m;
+            }
+            SettingRow::CabinetEyeZ => {
+                assert!(actual.eye_z_m > 0.65 && actual.eye_z_m <= 10.0);
+                want.eye_z_m = actual.eye_z_m;
+            }
+            _ => panic!("unexpected individual setting {row:?}"),
+        }
+        assert_eq!(controller.config(), &expected, "{row:?}");
+        check_saved(&mut controller, &path, saves);
+    }
+    assert_eq!(expected.cabinet.layout, "custom");
+    let (reopened, warnings) = MenuController::load(&path);
+    assert_eq!(warnings, []);
+    assert_eq!(reopened.config(), &expected);
+    std::fs::remove_file(path).unwrap();
 }

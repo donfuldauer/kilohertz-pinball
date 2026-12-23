@@ -920,3 +920,68 @@ fn cancelling_readback_releases_pending_and_completed_maps() {
         assert!(!buffer_is_mapped(&buf));
     }
 }
+
+mod adapter_format_features {
+    use super::*;
+
+    const FMT: wgpu::Features = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+    const TS: wgpu::Features =
+        wgpu::Features::TIMESTAMP_QUERY.union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+    const RQ: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+
+    /// requirement 1: requested when offered (native).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn requested_when_offered() {
+        let l = wgpu::Limits::default();
+        let r = device_request(FMT | TS, &l, wgpu::Features::empty());
+        assert!(r.features.contains(FMT));
+        assert_eq!(r.features, FMT | TS);
+        assert!(!r.experimental);
+    }
+
+    /// requirement 1: device creation unchanged when not offered.
+    #[test]
+    fn unchanged_when_not_offered() {
+        let l = wgpu::Limits::default();
+        let r = device_request(TS, &l, wgpu::Features::empty());
+        assert!(!r.features.contains(FMT));
+        assert_eq!(r.features, TS);
+        assert!(!r.experimental);
+    }
+
+    /// requirement 1: ray query only when wanted; the format feature rides along.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ray_query_only_when_wanted() {
+        let l = wgpu::Limits::default();
+        let all = FMT | TS | RQ;
+        let r = device_request(all, &l, wgpu::Features::empty());
+        assert_eq!(r.features, TS | FMT);
+        assert!(!r.experimental);
+        let r = device_request(all, &l, RQ);
+        assert_eq!(r.features, all);
+        assert!(r.experimental);
+    }
+
+    /// requirement 1: `device_features` itself is unchanged.
+    #[test]
+    fn device_features_unchanged() {
+        assert_eq!(device_features(FMT | TS | RQ, wgpu::Features::empty()), TS);
+    }
+
+    proptest::proptest! {
+        /// requirement 1: the request never exceeds the adapter, and the
+        /// format feature is requested exactly when offered (native).
+        #[test]
+        fn never_requested_when_adapter_lacks_it(a in 0u32..64) {
+            let pool = [FMT, wgpu::Features::TIMESTAMP_QUERY, wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS, RQ, wgpu::Features::DEPTH_CLIP_CONTROL, wgpu::Features::SHADER_F16];
+            let adapter = pool.iter().enumerate().filter(|(i, _)| a & (1 << i) != 0)
+                .fold(wgpu::Features::empty(), |acc, (_, f)| acc | *f);
+            let r = device_request(adapter, &wgpu::Limits::default(), wgpu::Features::empty());
+            proptest::prop_assert!(adapter.contains(r.features));
+            #[cfg(not(target_arch = "wasm32"))]
+            proptest::prop_assert_eq!(r.features.contains(FMT), adapter.contains(FMT));
+        }
+    }
+}

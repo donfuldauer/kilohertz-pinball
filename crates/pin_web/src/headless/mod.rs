@@ -3,7 +3,7 @@
 //! (the Node parity check).
 //!
 //! [`replay`] loads a bundle with the web limits ([`crate::loader`]) and the
-//! recording's seed, then steps the simulation through a recording and
+//! recording's seed and session, then steps the simulation through a recording and
 //! emits one [`TickDigest`] for tick 0 (after the load) and one after each
 //! tick through the recording's last tick: [`Simulation::state_hash`],
 //! [`ext_hash`] and [`queue_hash`] of the command queue applied at that
@@ -40,7 +40,9 @@ use pin_core::profiles::BUILTIN_PROFILE_NAMES;
 use pin_core::sim::SimStep;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_sim::hash::{Fnv64, fnv1a64};
-use pin_sim::replay::{GameOp, GameRecording, MAX_TICKS, Recording, ReplayError, apply_game_op};
+use pin_sim::replay::{
+    GameOp, GameRecording, MAX_TICKS, Recording, ReplayError, apply_game_op, check_settings,
+};
 use pin_sim::{SimConfig, SimError, Simulation};
 use std::fmt::Write as _;
 
@@ -602,11 +604,15 @@ impl ParsedRecording {
         }
     }
 
-    /// [`SimConfig::default`] with the recording's seed.
+    /// [`SimConfig::default`] with the recording's seed and session.
     #[must_use]
     pub fn config(&self) -> SimConfig {
         SimConfig {
             seed: self.seed(),
+            session: match &self.body {
+                RecordingBody::Game(g) => g.session,
+                RecordingBody::Input(r) => r.session,
+            },
             ..SimConfig::default()
         }
     }
@@ -646,9 +652,11 @@ impl<'a> Player<'a> {
     /// tick number.
     ///
     /// # Errors
+    /// [`HeadlessError::Recording`] if the session differs, before any state changes.
     /// [`HeadlessError::Op`] when a bot operation fails,
     /// [`HeadlessError::TooManyInputs`].
     pub fn prepare(&mut self, sim: &mut Simulation) -> Result<u64, HeadlessError> {
+        check_settings(self.rec.config().session, sim.config().session)?;
         let tick = sim.tick() + 1;
         self.inputs.clear();
         while let Some(s) = self.rec.spawns.get(self.next_spawn) {
@@ -708,7 +716,7 @@ fn apply_op(sim: &mut Simulation, op: GameOp, tick: u64) -> Result<(), HeadlessE
     apply_game_op(sim, op).map_err(|error| HeadlessError::Op { tick, error })
 }
 
-/// Parses `recording` and loads `bundle_zip` with its seed (web limits).
+/// Parses `recording` and loads `bundle_zip` with its seed and session (web limits).
 ///
 /// # Errors
 /// [`HeadlessError::Recording`], [`HeadlessError::Prelude`],

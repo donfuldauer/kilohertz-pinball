@@ -1073,7 +1073,9 @@ fn live_context_is_not_lost_and_enables_the_requested_features() {
     let adapter = ctx.adapter().features();
     assert_eq!(
         ctx.device().features(),
-        device_features(adapter, wgpu::Features::empty())
-            | (adapter & wgpu::Features::CORE_FEATURES_AND_LIMITS)
+        device_features(
+            adapter,
+            wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+        ) | (adapter & wgpu::Features::CORE_FEATURES_AND_LIMITS)
     );
 }

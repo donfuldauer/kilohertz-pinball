@@ -234,6 +234,23 @@ fn layout_inside(size: [u32; 2], ppp: f32) {
                     assert!(has_text(&out, t), "{t} missing");
                 }
             }
+            // KP-238: the Frame pacing tab shows its four rows.
+            Panel::Pacing => {
+                for t in [
+                    "VSync",
+                    "Variable refresh rate",
+                    "Frame limit",
+                    "FPS counter",
+                ] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
+            // KP-237 (#534) enables the Graphics panel: the trail rows.
+            Panel::Graphics => {
+                for t in ["Ball trails", "Trail length (ms)", "Trail colour"] {
+                    assert!(has_text(&out, t), "{t} missing");
+                }
+            }
             // #539 KP-242: the Cabinet tab shows its layout rows.
             Panel::Cabinet => {
                 for t in ["Suggest layout", "Layout preset", "Playfield rotation"] {

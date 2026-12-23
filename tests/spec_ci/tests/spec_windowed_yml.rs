@@ -48,59 +48,12 @@ fn steps() -> Vec<Yaml> {
 }
 
 #[test]
-fn triggers_are_exactly_pull_request_push_and_workflow_dispatch() {
-    let mut t = windowed().triggers();
-    t.sort();
-    assert_eq!(t, ["pull_request", "push", "workflow_dispatch"]);
-}
-
-#[test]
-fn pull_request_paths_cover_every_crate_the_lockfile_the_tables_the_scripts_and_the_workflow() {
-    let paths = windowed()
-        .trigger_paths("pull_request")
-        .expect("pull_request has a paths filter");
-    assert_eq!(
-        paths,
-        [
-            "crates/**",
-            "Cargo.toml",
-            "Cargo.lock",
-            "tables/**",
-            "scripts/windowed/**",
-            ".github/workflows/windowed.yml",
-        ]
-    );
-    // pin_app is built from the other crates, so a change deep in one of them
-    // (here the simulation loader) must match a listed glob.
-    let matches = |file: &str| {
-        paths.iter().any(|g| match g.strip_suffix("/**") {
-            Some(prefix) => file.starts_with(&format!("{prefix}/")),
-            None => file == g,
-        })
-    };
-    assert!(matches("crates/pin_sim/src/load/mod.rs"));
-    assert!(matches("Cargo.lock"));
-    assert!(matches("scripts/windowed/run.sh"));
-    assert!(!matches("docs/AUTHORING.md"));
-}
-
-#[test]
-fn push_runs_on_main_without_a_path_filter() {
-    let wf = windowed();
-    assert_eq!(wf.trigger_branches("push"), Some(vec!["main".to_owned()]));
-    assert_eq!(wf.trigger_paths("push"), None, "push to main is unfiltered");
-}
-
-#[test]
-fn concurrency_is_per_ref_per_event_and_cancels_only_pull_requests() {
+fn concurrency_is_per_ref_per_event_and_keeps_running_jobs() {
     let wf = windowed();
     let c = wf.concurrency().expect("workflow-level concurrency");
     assert!(c.is_per_ref(), "group `{}` is not per ref", c.group);
     assert!(c.is_per_event(), "group `{}` is not per event", c.group);
-    assert_eq!(
-        wf.concurrency_cancel_raw().as_deref(),
-        Some("${{ github.event_name == 'pull_request' }}")
-    );
+    assert!(!c.cancel_in_progress);
 }
 
 #[test]
@@ -227,6 +180,98 @@ fn run_step_forces_the_fallback_adapter() {
             .as_deref(),
         Some("1")
     );
+}
+
+/// #534 KP-237: one step runs the ball-trail windowed evidence script, right
+/// after the grey-box bundle build and right before the verdict unit tests,
+/// on the fallback (lavapipe) adapter.
+#[test]
+fn kp237_trails_step_runs_between_the_bundle_and_the_verdict_tests() {
+    let all = steps();
+    let name_at = |i: usize| all[i]["name"].as_str().unwrap_or("").to_owned();
+    let trail: Vec<usize> = (0..all.len())
+        .filter(|&i| {
+            all[i]["run"].as_str().is_some_and(|r| {
+                r.contains("scripts/windowed/kp237_trails.sh target/kp237_windowed")
+            })
+        })
+        .collect();
+    assert_eq!(
+        trail.len(),
+        1,
+        "one step runs scripts/windowed/kp237_trails.sh"
+    );
+    let i = trail[0];
+    assert!(i > 0 && i + 1 < all.len());
+    assert_eq!(name_at(i - 1), "Build the grey-box bundle");
+    assert_eq!(name_at(i + 1), "Windowed verdict unit tests");
+    assert_eq!(
+        all[i]["env"]["PIN_FORCE_FALLBACK_ADAPTER"].as_str(),
+        Some("1")
+    );
+}
+
+/// #535 KP-238: the default windowed job runs pacing on lavapipe after
+/// building the release app and grey-box bundle, then always uploads its frames.
+#[test]
+fn kp238_runs_pacing_after_the_builds_and_uploads_the_captures() {
+    let all = steps();
+    let info = job().step_infos();
+    let runs = |step: &StepInfo, command: &str| step.run.lines().any(|line| line == command);
+    let mut events = windowed().triggers();
+    events.sort();
+    assert_eq!(events, ["schedule", "workflow_dispatch"]);
+    for event in &events {
+        let active = |step: &StepInfo| match step.condition.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            condition => step_runs_for(condition, event, "Linux").unwrap(),
+        };
+        let pacing: Vec<_> = info
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                runs(s, "scripts/windowed/kp238_pacing.sh target/windowed") && active(s)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(pacing.len(), 1, "one active pacing step on {event}");
+        let i = pacing[0];
+        assert_eq!(
+            all[i]["env"]["PIN_FORCE_FALLBACK_ADAPTER"].as_str(),
+            Some("1")
+        );
+        assert!(
+            info[..i].iter().any(|s| {
+                cargo_lines(&s.run, "build").iter().any(|line| {
+                    line.split_whitespace().any(|flag| flag == "--release")
+                        && selected_packages(line).iter().any(|p| p == "pin_app")
+                }) && active(s)
+            }),
+            "pacing needs a prior release build of pin_app on {event}"
+        );
+        assert!(
+            info[..i]
+                .iter()
+                .any(|s| runs(s, "tables/greybox/build.sh target/greybox") && active(s)),
+            "pacing needs a prior grey-box bundle build on {event}"
+        );
+        assert!(
+            all[i + 1..].iter().any(|s| {
+                s["uses"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
+                    && s["if"].as_str() == Some("always()")
+                    && s["with"]["name"].as_str() == Some("windowed-latency")
+                    && s["with"]["path"].as_str().is_some_and(|paths| {
+                        paths
+                            .lines()
+                            .any(|p| p.trim() == "target/windowed/frame_*.png")
+                    })
+            }),
+            "pacing frames must always upload to windowed-latency on {event}"
+        );
+    }
 }
 
 #[test]

@@ -252,6 +252,7 @@ pub fn recording(
     events: &[(u64, InputEvent)],
 ) -> Recording {
     Recording {
+        session: Default::default(),
         seed,
         table_hash,
         ticks,

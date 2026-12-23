@@ -9,8 +9,8 @@
 //! toggle key or button and [`MenuController::route`] for every cabinet
 //! event, so the controller sits between the input router and the input ring.
 //! Everything here runs on the main thread (never on the sim or render
-//! thread, R4); the render thread only receives clones of the menu state
-//! through a [`MenuShare`].
+//! thread, R4). Through a [`MenuShare`], the render thread receives menu
+//! snapshots and reports its adapter's graphics options.
 
 use super::config::{AUTO_PROFILE, AppConfig, ConfigLoad, ConfigWarning};
 use super::menu::{InputRoute, MenuInput, MenuState, SettingChange, UiCommand};
@@ -18,6 +18,7 @@ use super::scan::{TableEntry, scan_tables};
 use crate::orchestrator::pause::{PauseReason, PauseState};
 use crate::platform::InputRouter;
 use pin_core::input::{InputEvent, InputEventKind};
+use pin_render::post::{AaCapabilities, RenderQuality};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +41,8 @@ const MAX_REPORTED_ERRORS: usize = 16;
 /// a failed load report, a close; the chain is short and finite).
 const MAX_DRAIN_ROUNDS: usize = 8;
 
+type QualityAdapter = (RenderQuality, AaCapabilities);
+
 /// A latest-value slot that carries the menu state from the main thread to
 /// the render thread (cheap to clone; every clone is the same slot).
 ///
@@ -55,6 +58,8 @@ const MAX_DRAIN_ROUNDS: usize = 8;
 #[derive(Clone, Debug, Default)]
 pub struct MenuShare {
     slot: Arc<Mutex<Option<MenuState>>>,
+    // Reverse direction, updated only on GPU startup and device recovery.
+    adapter: Arc<Mutex<Option<QualityAdapter>>>,
     pause: Option<Arc<PauseState>>,
 }
 
@@ -76,6 +81,10 @@ impl MenuShare {
     #[must_use]
     pub fn pause(&self) -> Option<&Arc<PauseState>> {
         self.pause.as_ref()
+    }
+
+    pub(crate) fn publish_quality_adapter(&self, automatic: RenderQuality, caps: AaCapabilities) {
+        *self.adapter.lock().unwrap_or_else(|e| e.into_inner()) = Some((automatic, caps));
     }
 
     /// Replaces the slot's content with a clone of `state` (an untaken older
@@ -131,6 +140,11 @@ pub enum AppSetting {
     /// `resume_countdown_s`; KP-223): the main thread's pause state follows
     /// them at once.
     Pause,
+    /// Frame pacing of the playfield (`[display_pacing] vsync`, `vrr`,
+    /// `frame_limit_hz`, `show_fps`; KP-238): the render thread re-selects
+    /// the playfield present mode, the frame-rate limit and the FPS counter
+    /// at once.
+    Pacing,
     /// The cabinet presentation (`[cabinet]`, #539 KP-242: rotations,
     /// mirrors, playfield panel size, eye point, layout label): the render
     /// thread's Cabinet camera and the backglass / score windows follow at
@@ -167,7 +181,7 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 11] = [
+    pub const ALL: [AppSetting; 12] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ShowPip,
@@ -178,6 +192,7 @@ impl AppSetting {
         AppSetting::CameraPreset,
         AppSetting::RenderQuality,
         AppSetting::Pause,
+        AppSetting::Pacing,
         AppSetting::Cabinet,
     ];
 
@@ -195,6 +210,7 @@ impl AppSetting {
             AppSetting::Wireframe => "debug wireframe",
             AppSetting::CameraPreset => "camera preset",
             AppSetting::Pause => "pause settings",
+            AppSetting::Pacing => "frame pacing",
             AppSetting::Cabinet => "cabinet layout",
         }
     }
@@ -209,6 +225,7 @@ impl AppSetting {
             | AppSetting::ShowPip
             | AppSetting::RenderQuality
             | AppSetting::Pause
+            | AppSetting::Pacing
             | AppSetting::Cabinet => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
@@ -250,6 +267,13 @@ impl AppSetting {
                 old.game.pause_on_menu != new.game.pause_on_menu
                     || old.game.pause_on_focus_loss != new.game.pause_on_focus_loss
                     || old.game.resume_countdown_s != new.game.resume_countdown_s
+            }
+            AppSetting::Pacing => {
+                let (o, n) = (&old.display_pacing, &new.display_pacing);
+                o.vsync != n.vsync
+                    || o.vrr != n.vrr
+                    || o.frame_limit_hz != n.frame_limit_hz
+                    || o.show_fps != n.show_fps
             }
         }
     }
@@ -381,6 +405,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | display mode (and monitors) | next start | the windows and surfaces are planned and created once at start-up from [`AppConfig::topology_mode`] |
 /// | PiP placement | next start | part of the same start-up topology plan (the PiP viewports are fixed per surface) |
 /// | picture-in-picture (`show_pip`) | live | the render thread receives every menu change ([`MenuShare`]) and re-filters each window's display routes (`AppSurfaces::set_show_pip`); the PiP rectangles stay in the plan |
+/// | render quality | live | the render thread applies the selected preset or custom values when it receives a new menu state |
 /// | score display (DMD / LCD) | no consumer yet | the table's own `backglass.toml` picks the display kind; nothing in the app reads the preference |
 /// | input profile | live | the main thread replaces the keyboard router ([`keyboard_router`]) after releasing everything the old one holds |
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
@@ -596,6 +621,21 @@ impl MenuController {
     pub fn set_share(&mut self, share: MenuShare) {
         share.publish(&self.menu);
         self.share = Some(share);
+    }
+
+    /// Apply a newly reported GPU's capabilities before processing menu input.
+    /// This changes available choices only, never the saved preference.
+    pub fn refresh_quality_adapter(&mut self) {
+        let Some(share) = &self.share else { return };
+        let update = share
+            .adapter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some((automatic, caps)) = update {
+            self.menu.set_quality_adapter(automatic, caps);
+            self.changed();
+        }
     }
 
     /// Connects the app's pause state (KP-223): from now on the menu sets
@@ -902,6 +942,29 @@ mod tests {
     }
 
     #[test]
+    fn adapter_change_republishes_menu_once_without_saving() {
+        let path = dir("adapter").join("config.toml");
+        let (mut controller, _) = MenuController::load(&path);
+        let share = MenuShare::new();
+        controller.set_share(share.clone());
+        let initial = share.take().unwrap();
+        share.publish_quality_adapter(
+            RenderQuality::Minimum,
+            AaCapabilities::from_sample_counts(&[4]),
+        );
+        controller.refresh_quality_adapter();
+        let published = share.take().unwrap();
+        assert_eq!(published.config(), initial.config());
+        assert_eq!(
+            published.quality_settings(),
+            RenderQuality::Minimum.settings()
+        );
+        controller.refresh_quality_adapter();
+        assert!(share.take().is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn settings_timing_table() {
         use ApplyTiming::*;
         let t: Vec<_> = AppSetting::ALL.iter().map(|s| s.timing()).collect();
@@ -918,6 +981,8 @@ mod tests {
                 Live,
                 Live,
                 // KP-223: the pause settings.
+                Live,
+                // KP-238: frame pacing.
                 Live,
                 // #539 KP-242: the cabinet presentation.
                 Live
@@ -945,6 +1010,8 @@ mod tests {
         b.camera_preset = crate::ui::CameraPreset::FullMachine;
         // KP-223: the pause settings.
         b.game.resume_countdown_s = 2;
+        // KP-238: frame pacing.
+        b.display_pacing.frame_limit_hz = 60;
         // #539 KP-242: the cabinet presentation.
         b.cabinet.playfield_rotation = 90;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());

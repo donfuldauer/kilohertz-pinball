@@ -61,7 +61,7 @@ fn runs(needle: &'static str) -> impl Fn(&Yaml) -> bool {
 
 // ---- the checks ---------------------------------------------------------------------------------
 
-/// The job exists, runs on Linux, never on pull requests, needs `version` but not `verify`, has a
+/// The job exists, runs on Linux, never on the nightly run, needs `version` but not `verify`, has a
 /// bounded timeout, no `continue-on-error`, no job-level `permissions`, no cache action.
 fn check_job_shape(text: &str) -> Check {
     let wf = Workflow::parse(text)?;
@@ -71,7 +71,7 @@ fn check_job_shape(text: &str) -> Check {
     }
     let cond = job.condition().ok_or("web-dist has no `if`")?;
     if cond.split_whitespace().collect::<Vec<_>>().join(" ")
-        != "github.event_name != 'pull_request'"
+        != "github.event_name == 'workflow_dispatch' || github.event_name == 'push'"
     {
         return Err(format!("web-dist `if` is `{cond}`"));
     }
@@ -123,13 +123,19 @@ fn check_no_continue_on_error(text: &str) -> Check {
     })
 }
 
-/// The `if` of `web-dist` excludes pull requests.
-fn check_pr_exclusion(text: &str) -> Check {
+/// The `if` of `web-dist` excludes the nightly run.
+fn check_schedule_exclusion(text: &str) -> Check {
     let job = Workflow::parse(text)?
         .job("web-dist")
         .ok_or("no web-dist job")?;
     match job.condition() {
-        Some(c) if c.contains("github.event_name != 'pull_request'") => Ok(()),
+        Some(c)
+            if c.contains(
+                "github.event_name == 'workflow_dispatch' || github.event_name == 'push'",
+            ) =>
+        {
+            Ok(())
+        }
         other => Err(format!("web-dist `if` is {other:?}")),
     }
 }
@@ -387,7 +393,7 @@ fn check_uses(text: &str) -> Check {
 fn web_dist_job_shape() {
     check_job_shape(&text()).unwrap();
     check_no_continue_on_error(&text()).unwrap();
-    check_pr_exclusion(&text()).unwrap();
+    check_schedule_exclusion(&text()).unwrap();
 }
 
 #[test]
@@ -441,7 +447,7 @@ fn mutate_web_dist(text: &str, from: &str, to: &str) -> String {
 }
 
 #[test]
-fn benchmark_tests_use_the_release_node_version_on_pull_requests() {
+fn benchmark_tests_use_the_release_node_version_on_nightly_runs() {
     let steps = steps_of(&root_of(&text()), "dry-run");
     let node = steps
         .iter()
@@ -522,15 +528,15 @@ fn mutation_continue_on_error_is_detected_issue_186() {
 }
 
 #[test]
-fn mutation_pull_request_exclusion_removed_is_detected_issue_186() {
+fn mutation_schedule_exclusion_removed_is_detected_issue_186() {
     let t = text();
-    let anchor = "    name: web-dist (kilohertz-web-<version>.zip)\n    if: github.event_name != 'pull_request'\n";
+    let anchor = "    name: web-dist (kilohertz-web-<version>.zip)\n    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'\n";
     let m = mutate(
         &t,
         anchor,
         "    name: web-dist (kilohertz-web-<version>.zip)\n",
     );
-    assert!(check_pr_exclusion(&m).is_err());
+    assert!(check_schedule_exclusion(&m).is_err());
     assert!(check_job_shape(&m).is_err());
 }
 

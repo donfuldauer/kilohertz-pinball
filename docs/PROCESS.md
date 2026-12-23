@@ -24,7 +24,7 @@ process rule. Where older text (`contracts/CHANGE_REQUESTS.md`, code comments, g
 | GitHub issues (`work-unit`) | **The plan and the requirements.** One issue per reviewable PR. Title `KP-NNN: <title>`; first body line `> **Plan ID:** KP-NNN · **Phase:** … · **Milestone:** … (tracking issue #…) · **Expected tier:** …`; then Summary, **Depends on** (the only dependency record), Requirements (stated in the issue itself), Deliverables, Acceptance criteria, Owned paths, Notes (`.github/ISSUE_TEMPLATE/work-unit.md`). The issue body is the unit's whole specification: nothing is cited from another document, and requirements are not tracked anywhere else. Plan IDs are zero-padded and number the issues in topological plan order. Status: the issue's GitHub status (Backlog, Todo, In progress, In review, Done, Not planned; "Statuses" below), never a label. Labels: `status:blocked-failure` (the P7 hold); `type:feature`, `type:fix`, `type:infra`, `type:docs`, `type:content`; `area:*`; `phase:NN-name`; `tier:T1` / `tier:T2` (expected tier; T3 is never planned); `review:gate` on an issue the plan designates to carry a gate review (P6). The retired per-PR review labels (`review:skip` / `review:sanity` / `review:full`) and any review-mode notes in older issue bodies are ignored. | `plan-from-request`; new issues for discovered work by any Orchestrator, with dependencies filled in. |
 | Tracking issues (`tracking`) | The milestones: #79 M1 — Play experience (must be complete before the owner repeats final acceptance) and #80 M2 — Backlog, plus any tracking issue the owner opens for a request. Their sub-issues are the work units. A tracking issue is not a work unit (no Plan ID line) and closes when its last sub-issue closes. "Milestone" in this file and in the skills means a tracking issue. | The owner, or `plan-from-request`. |
 | `human` issues (`human` + `p8:<kind>`) | The P8 items: actions only a person can carry out (P8), never decisions. Not work units: no Plan ID line, never in a "Depends on" list, never a blocker. | Any agent files one (P8); a person closes it when done. |
-| Pull requests | A routine PR's description records the unit's evidence, its **Decisions** (every judgement call, R8), new issues and model routing (`[Fable wanted]` / `[T3 wanted]` notes, T3 use). A gate review PR records each round's `fix paths` (a comment per round) and, in its closing comment, the gate's reviewed head (or `unreviewed`), rounds, `capped` when it applies, deferred issues and the phase-gate result (P6). | The Orchestrator. |
+| Pull requests | A routine PR's description records the unit's evidence, its **Decisions** (every judgement call, R8), new issues and model routing (`[Fable wanted]` / `[T3 wanted]` notes, T3 use). A gate review PR records each round's `fix paths` (a comment per round) and, in its closing comment, the gate's reviewed head (or `unreviewed`), rounds, `capped` when it applies and deferred issues. A separate comment records the phase-gate result (P6). | The Orchestrator. |
 | `docs/DEVELOPMENT.md` | Toolchain and pins, agent environment, workspace and crate map, exact commands, CI workflows, coverage floors, gate scripts, owned paths, contracts and their owners, cache and fixture paths. | Any unit whose change makes it stale updates it in its own PR. |
 | `docs/PROCESS.md` | This file. | The owner, or a PR for an issue the owner filed or asked for. |
 | `docs/BRIEF_TEMPLATE.md` | The delegation brief every agent receives. | Changed together with this file or the agent definitions. |
@@ -33,8 +33,8 @@ process rule. Where older text (`contracts/CHANGE_REQUESTS.md`, code comments, g
 
 The issue is the requirement. When an issue disagrees with the code, another issue or a
 contract, the work follows the issue where it can, and the conflict and its resolution are a
-decision (R8). When the issue itself is wrong or incomplete, the Orchestrator edits it while it is
-open (a comment on the issue says what changed and why) or, for a closed issue, opens a follow-up
+decision (R8). When the issue itself is wrong or incomplete, the Orchestrator follows
+`plan-from-request` §4 step 0 for open work (a comment explains any change) or, for a closed issue, opens a follow-up
 `work-unit` issue. A new file schema or protocol is documented by the unit that owns it, in the
 author or protocol documentation its issue names (for example `docs/AUTHORING.md`,
 `docs/TELEMETRY_PROTOCOL.md`), in its own PR.
@@ -54,8 +54,8 @@ nothing tracks requirements separately. Each record has one home:
   evidence, every `[Fable wanted]` / `[T3 wanted]` note, and the items the fast path routed.
 - **Gate reviews:** the gate review PR: one `fix paths: <paths>` comment per fix round, and a
   closing comment naming the reviewed head (or `unreviewed (<reason>)`), the rounds, `capped`
-  when it applies, the deferred issues, the merge commit and, once it runs on `main`, the
-  phase-gate result (P6).
+  when it applies, the deferred issues and the merge commit (review fix PRs for a missed gate).
+  Record the phase-gate result on `main` separately (P6).
 - **Contract changes:** `contracts/CHANGE_REQUESTS.md` (append only; R2).
 
 ### Working with GitHub
@@ -188,8 +188,8 @@ into the sim thread (interned `u16` IDs).
 ### R5. GPU-free core tests (D20)
 `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`, `pin_tablegen` and `pin_sim`
 pass `cargo test` with no display server and no GPU. Render tests live behind the `gpu-tests`
-feature and run in their own CI job (lavapipe on pull requests; lavapipe, WARP and Metal on
-`main`). `pin_web`'s host-testable modules are GPU-free too; its wasm tests run in Node.
+feature and run in full CI on lavapipe, WARP and Metal. `pin_web`'s host-testable modules are
+GPU-free too. Its wasm tests run in Node.
 
 ### R6. Simulated time in tests (D8)
 Headless tests never sleep and never assert on wall-clock time. Wall-clock accuracy is a
@@ -392,9 +392,10 @@ The Orchestrator writes no product code and reviews no code.
 ### Flow
 classify (inline via `triage` for eligible small items) → execute (Implementer and Independent
 Tester in parallel for an issue with code) → verify → on `fail`, investigate if the cause is
-unclear, then classify and execute the fix → verify again → open the PR (P6) → merge on green CI
-and a passing verifier. When the issue completes a phase or milestone, the gate review (P6) runs
-first and its CodeRabbit findings go through the same loop until the gate merge conditions hold.
+unclear, then classify and execute the fix → verify again → open the PR (P6) → merge on green PR
+checks and a passing verifier on the same head. When the issue completes a phase or milestone,
+the gate review (P6) runs first and its CodeRabbit findings go through the same loop until the
+gate merge conditions hold.
 
 ### Batching (D38)
 One gate-review round or one push is one batch: the Orchestrator lists every new finding;
@@ -407,8 +408,8 @@ all classifier-bound items to one work-classifier call; runs one Fixer brief per
 directory) group, with docs-only items as one docs group (items of different tiers on the same
 file go in one brief at the higher tier); and runs one work-verifier on the resulting head commit
 covering every item whenever the round changed the head. It skips the verifier only when the
-head is unchanged (for example a round answered only with replies, PR comments or new issues);
-the previous pass on that head stands.
+head is unchanged (for example a round answered only with replies, PR comments or new issues)
+and the last documented result is a still-current full pass on that head for the applicable brief.
 
 ### Briefs
 The work-classifier writes each brief from `docs/BRIEF_TEMPLATE.md` so it is self-contained: the
@@ -421,15 +422,17 @@ paths. Role agents never need the issue tracker or this file.
 latest `main` (`issue/<N>-<slug>` in its own worktree `../kilohertz-issue-<N>`, or directly in the
 checkout when a sandbox restricts sibling directories and only one issue runs in the VM) and
 reaches `main` only through its own PR, which closes the issue (`Closes #<N>`). One issue, one
-branch, one PR. Work found along the way that the issue cannot absorb becomes a new `work-unit`
-issue with its dependencies filled in, attached to its tracking issue. The `issue/` prefix is
+branch, one PR. Never split a requested implementation or review PR because of line count, file
+count, change size or reviewer limits. Distinct work that the issue cannot absorb becomes a new
+`work-unit` issue with its dependencies filled in, attached to its tracking issue. The `issue/` prefix is
 required when GitHub-triggered session chaining is enabled: merging an `issue/` branch starts the
 next session (`work-issue` §8). If the session can push only to one assigned branch, the PR body
 says so and that the chain will not continue from this merge; commit subjects name the issue as
 always (`<type>(<scope>): <summary> (#<N>)`). A session claims an issue before working it and
 releases the claim by editing it (P1 "Working with GitHub"). Git tags are not used (D39): a session
-git proxy may refuse tag pushes, and the gate review PR's closing comment (reviewed head, merge
-commit, and the phase-gate commit SHA and CI run) is the record. Release tags `v*` are pushed by the owner only (P8).
+git proxy may refuse tag pushes, and the gate review PR records the outcome in its closing
+comment and the phase-gate commit SHA and applicable evidence separately. Release tags `v*` are
+pushed by the owner only (P8).
 
 ### Unit gate (definition of done)
 All must hold:
@@ -470,21 +473,25 @@ All must hold:
 ### Phase gate (D39, D40)
 A phase is the set of issues with one `phase:NN-name` label. When every issue of the phase is
 complete under the merged-PR rule (P6 routine step 3), or optional and blocked under P7, the
-Orchestrator runs the phase gate on `main`: the full workspace tests on all three operating systems (the full
-matrix runs on every push to `main`, D40, and the gate reads it there); replay hashes stable;
-every earlier phase's tests still pass; the tick-time benchmark has not regressed by more than
-10 % against the previous phase gate's commit (method in `docs/DEVELOPMENT.md`); every
-automated gate the phase owns passes; and the phase's gate review (P6), run on the phase's last
-issue before it merges (or, when that gate was missed, the review the missed-gate backstop in P6
-"Gate issue" opens after the merge, which satisfies this condition once it is approved), is
-approved by CodeRabbit with every thread dispositioned. The gate review
-and the phase's automated gates are pre-merge checks on that issue's candidate head (P6 "Gate
-reviews" step 6); the checks on `main` confirm the phase after the merge. A milestone
-gate is the phase gate of the tracking issue's last open sub-issue plus the milestone's exit
-criteria. A green phase is recorded by a comment on the gate's review PR (the phase-gate commit
-SHA and CI run); no tag (D39). A red phase
-gate turns each failure into a new issue against the owning area (P7); it never pauses for a
-person.
+Orchestrator confirms the phase on `main`. Check replay hashes for stability, run every earlier
+phase's tests and require them to pass, and check that the tick-time benchmark has not regressed
+by more than 10 % against the previous phase gate's commit (method in `docs/DEVELOPMENT.md`).
+Every automated gate the phase owns must pass. A milestone gate also requires the milestone's
+exit criteria at the phase gate of the tracking issue's last open sub-issue.
+
+Green requires the applicable P6 "Review PR" step 6 outcome on the exact candidate before
+the last issue merges or, for a missed gate, before the backstop closes unmerged. A reviewed
+gate needs effective CodeRabbit approval on the cumulative review PR. Only documented step 5
+unavailability waives the reviewed-head and approval requirements for an `unreviewed` gate.
+The round-eight `capped` rule remains separate. A pending review within its limits still blocks.
+Every outcome requires the current PR checks and a passing work-verifier on the candidate, the
+automated gates and applicable exit criteria, all findings dispositioned, every resolvable
+thread resolved and no open blocker.
+After merge or missed-gate close-out, record the phase result in a separate comment on the
+review PR with the phase-gate commit SHA and the evidence above. Preserve the closing line and
+last reviewed base. No tag (D39), full CI matrix, dispatch or CI run link is required. An
+independently established phase failure becomes a new issue against the owning area (P7).
+An advisory run alone never establishes such a failure. Never pause for a person.
 
 ### Automated gates
 Gate A1 (physics reference suite on the grey box) and Gate A2 (table soak) are defined by their
@@ -499,9 +506,18 @@ area under P7; it never pauses for a person.
 Agents do not review their own code (R9). CodeRabbit is the only code reviewer, and it reviews
 **only at the completion of a phase or milestone**, never on every unit of work. Routine PRs merge
 on objective gates; a gate review covers, in one cumulative pass, everything merged since the
-previous gate. The Orchestrator drives every PR to a merge without a person.
+last reviewed head. The Orchestrator drives issue PRs to merge and closes review PRs unmerged.
 (`.coderabbit.yaml` keeps `auto_review.enabled: false`; every CodeRabbit pass is requested
 explicitly on a gate review PR.)
+
+**Advisory full runs.** Scheduled nightly and manual full runs on `main` are separate from PR
+checks. Failed, pending, queued, cancelled, runner-unavailable, stale, absent or unknown results
+never block, reorder or trigger work. This holds at selection, during work, before and after
+merge, at phase and milestone gates and at missed-gate close-out. No result authorizes a new
+claim or changes reservations or ordering. Do not seek a last green run, a previous job result
+or coverage of a particular SHA. No retry or dispatch is required. Troubleshoot separately as
+needed (`docs/DEVELOPMENT.md` "CI"). Independent evidence of a defect or failed gate still
+counts under P5 and P7.
 
 ### Routine PRs (every unit of work)
 
@@ -528,56 +544,31 @@ explicitly on a gate review PR.)
      persistent `/automation` job across sessions), handles CI failures and repeats until the PR
      is ready to merge.
 
-   Every CI failure is handled as it arrives or on check-in through the P5 loop; nobody
+   Every PR workflow failure is handled as it arrives or on check-in through the P5 loop. Nobody
    sleep-polls in a foreground loop. If CodeRabbit posts on a routine PR anyway (a person asked
    it to), its findings are accounted for under "Findings" below before merging.
 3. **Merge conditions.** The Orchestrator merges, without waiting for a person, when all of these
    hold on the current head commit:
-   - every PR check is green (D40: the Linux set), i.e. the single required status check
-     `pr-checks`, which aggregates the Linux set (`changes`, `fmt`, `clippy`, `core-tests`,
-     `replay-hash`, `gpu-tests`, `dof-bridge`) and fails if any of them failed or was cancelled,
-     or if `changes` did not succeed; a workflow outside `ci.yml` that ran on the PR (for example
-     `rules-wasm`, `spikes`, `windowed`, or the `release` dry run) is a PR check too and must be
-     green;
+   - **PR checks.** Require success on this PR for `pr-checks`, both its inputs (`fmt` and
+     `citation-guard`), all other required checks and applicable PR workflows, even for docs.
+     An empty or incomplete rollup cannot pass. Missing, pending, cancelled, failed or skipped
+     required checks block. In a mixed `statusCheckRollup`, use workflow event, ref and PR
+     association to separate scheduled or manually dispatched full runs, even on the same SHA.
+     Never discard a required or ambiguous check by name or SHA. Resolve ambiguity before
+     acting. Ignore intentionally inapplicable nonrequired jobs such as the full matrix skipped
+     on `pull_request`. Step 5 of "Review PR" can excuse only the unavailable review's nonrequired
+     signal, never a required check or applicable PR workflow.
    - the branch is up to date with `main` whenever merging `main` in would touch a file the PR
      also changes or conflicts; a clean merge that touches none of the PR's files does not require
-     a re-sync;
-   - `main`'s last push CI is green; if it is red, only a PR that fixes or reverts the failing
-     `main` run may merge (it must still meet every other condition here), and all other merges
-     stay blocked until `main` is green. **Runner hold (not red):** a job of `main`'s push run
-     that ended `cancelled` with no step run because GitHub never assigned it a hosted runner
-     (annotation "The job was not acquired by Runner ...") has not run, so it has not failed. If
-     every non-green job of the run is such a job, `main` is not red: no fix issue is filed and
-     merges are not blocked. Instead, each such job is judged by its latest attempt on an earlier
-     `main` push run in which it did run, and it must have passed there. Any session that sees a
-     runner hold re-runs the run's failed jobs (`gh api -X POST
-     repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`) at most once an hour, using
-     `send_later` or the next §7 check and never a sleep-poll. The next `main` push run re-runs
-     the job anyway. A held job that then runs and fails makes `main` red as usual.
-     **Red-`main` ownership:** a session that finds `main`'s
-     last push CI red checks for (i) an open PR that fixes or reverts the failing run, and (ii) a
-     fix issue for the failure with a live governing claim (P1 claim rules). If neither exists,
-     it takes the fix first: it claims the existing fix issue, or creates a `work-unit` fix issue
-     for the failure under P7 and claims it, and works that issue to merge with priority over its
-     own PR (its own PR waits, and its own claim stays live), then resumes its own work. A session
-     started with no issue number that finds `main` red chooses that fix issue before any other
-     candidate. A **red-`main` fix PR** is an open PR that fixes or reverts the failing `main` push
-     CI run (the PR of the fix issue found or created under red-`main` ownership). It is exempt
-     from "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even
-     a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to
-     be green; every other merge condition and the gate test still apply to it. Its fix issue's
-     claim also takes the paths it shares with an issue that waits on the fix (its PR is open and
-     waiting for `main` to be green, or its session paused it to take this fix, PR possibly not
-     yet open, including the fix session's own issue), without losing the overlap comparison;
-     that waiting issue keeps its claim (and its PR, if open, waits), does not push changes to
-     the shared paths until the fix merges, and then merges `main` into its branch and re-runs
-     its checks before it resumes (`work-issue` §1 step 4.3);
-   - the work-verifier's last result is `pass` for the head commit;
-   - the issue is not a gate issue, or its gate review is approved (below).
+     a re-sync.
+   - the work-verifier's last result is `pass` for the head commit.
+   - the issue is not a gate issue, or it meets the applicable gate conditions ("Review PR" step 6).
 
-   Then the Orchestrator merges with a merge commit (`merge_pull_request`, method `merge`, or
-   `gh pr merge <P> --merge --match-head-commit <sha>`), does not delete the branch (the repository
-   deletes merged branches automatically), unsubscribes from the PR if subscribed, and **unblocks
+   Immediately before merging recheck the head and base refs and SHAs, gate test and ordering.
+   Repeat affected checks on any change. Merge by matching the verified head (`merge_pull_request`
+   with method `merge` and that SHA, or `gh pr merge <P> --merge --match-head-commit <sha>`).
+   The Orchestrator leaves branch deletion to the repository, unsubscribes from the PR if
+   subscribed, and **unblocks
    dependents**: every open `work-unit` issue at status Backlog whose **Depends on** entries are
    now all satisfied moves to Todo (`scripts/issue_status.py <n> Todo --if Backlog`, skipping an
    issue labelled `status:blocked-failure`), with a comment "Unblocked by #<N> (PR #<P>)". The **merged-PR rule:** a dependency
@@ -625,59 +616,54 @@ the issue that waits for it); a ready PR whose issue is such a prerequisite of a
 issue with an open non-draft PR takes the lowest such number for this rule, so it does not wait
 on the PRs numbered in between (otherwise they can wait on each other in a cycle); the
 rule reads only the "Depends on" lists, so a dependency found during an issue's work is added to
-its "Depends on" list at once, not only named in a PR body; and
-except a red-`main` fix PR ("Merge conditions", red-`main` ownership), which never waits on this
-rule, even for a lower-numbered PR that is waiting for `main` to be green; when that
-PR merges or closes, or its issue is marked blocked (P7), it runs the gate test again, so the
-higher-numbered issue always tests last and becomes the gate issue; (3) backstop: after every
-routine merge, the Orchestrator re-reads the phase's open `work-unit` issues (and the tracking
+its "Depends on" list at once, not only named in a PR body. When the lower-numbered PR merges
+or closes, or its issue is marked blocked (P7), rerun the gate test on the waiting PR.
+(3) After every routine merge, the Orchestrator runs the backstop. It re-reads the phase's
+open `work-unit` issues (and the tracking
 issue's open sub-issues). If either set is empty (the phase's: a phase gate; the tracking
 issue's: a milestone gate; usually both at once, which is one review), a gate was missed and its
 review opens now:
 push `review/<gate>-missed` at that merge commit on `main` and open it against
 `review-base/<gate>` (step 1) as step 2 describes; there is no gate issue PR left to merge, fixes
 land on `main` through ordinary PRs (review fix issues, below) that are then merged into the
-review branch, and the review
-PR's reviewed head (the commit CodeRabbit last reviewed and approved, "Review PR" step 6; for a
-split review, the gate-head SHA the area PRs record as built-from) is recorded as
-`reviewed <reviewed head sha>`, never a later `main` commit. The review PR is never merged; it
-is closed as "Review PR" step 6 ("Missed gate") describes, in place of step 7's merge. The
-phase-gate result is not recorded until that review is approved. Gate reviews still run one at a
-time (below).
+review branch. Close the review PR unmerged under "Review PR" step 6 ("Missed gate") in
+place of step 7's merge. Record the phase-gate result only after that close-out and the P5
+checks on `main`. Gate reviews still run one at a time (below).
 
-**Review fix issues.** While a gate review of gate G is open (its `review/G-missed` PR or
-its area PRs, or a step 2 review PR or area PRs of G), a `work-unit` issue created under "Review
-PR" step 4 for a finding of that review, whose body names the review PR and the finding (a
+**Review fix issues.** While gate G's cumulative review PR is open (including a missed gate),
+a `work-unit` issue created under "Review PR" step 4 for a finding of that review, whose
+body names the review PR and the finding (a
 **review fix issue**), is not a gate issue for G, even when it is the last open `work-unit` issue
 of the phase or of the tracking issue. Its PR merges as a routine PR on the routine merge conditions, without waiting
 for the open review to close and without opening a second review: the gate test does not make it
 a gate issue, ordering rule (2) does not hold it, and the backstop (3) does not fire for G after
 its merge while that review of G is open. Its merged changes reach the review when `main` is
-merged into the review branch (area PRs are rebuilt from the new gate head, step 3), and the open
-review reviews them in its next round, inside its cumulative diff. Every other issue, fix and
+merged into the review branch. The next round covers them in the cumulative diff. Every other issue, fix and
 gate keeps the workflow above unchanged (when G's issue PR is still open, the fix issue is also
 a prerequisite of the gate issue, which waits for it and then merges `main` into the gate
 branch, step 4).
 
 **Review PR.** A gate review is one review-only pull request whose diff is everything merged since
-the previous gate review. Git tags are not used (D39), so the reviewed commit is recorded in the
-**closing comment** of the gate's review PR(s), which the Orchestrator writes when it closes them
+the last reviewed head. Git tags are not used (D39), so the outcome is recorded in the
+**closing comment** of the gate's review PR, which the Orchestrator writes at close-out
 (step 6 "Missed gate", step 7). Its first line is machine-readable:
 `Gate <gate> closed: reviewed <reviewed head sha>` or, for an `unreviewed` gate,
 `Gate <gate> closed: unreviewed (<reason>)`.
 
-1. **Base.** The base commit is the reviewed head named in the closing comment of the previous
-   gate review PR, never a merge commit. Find it by listing the closed PRs titled
-   `Gate review: …` (area PRs carry the same title prefix), newest first
-   (`gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:pr is:closed in:title "Gate review"' -f sort=updated -F per_page=100 -F page=<N>`,
-   paged explicitly), and reading each one's comments for the `Gate <gate> closed: reviewed <sha>`
-   line; an `unreviewed` gate's closing comment names no reviewed head and is skipped (go to the
-   next older review PR). If the latest gate's closing comment is not written yet, use the
-   reviewed head of that gate's review: the commit CodeRabbit's approving review covered on its
-   review PR (`commit.oid` of that review, which is the review PR's `headRefOid` at approval), or,
-   for a split review, the gate-head SHA its area PRs record as built-from. If no review PR closed
-   under this rule names one, the base is `00f0434` (the `11-contracts` gate, review PR #269, the
-   latest gate reviewed before this process). Push a branch `review-base/<gate>` at that commit.
+1. **Base.** Fetch all closed PRs titled `Gate review: …`, including historical areas, with
+   `gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:pr is:closed in:title "Gate review"' -F per_page=100 -F page=<N>`.
+   Page this search and each PR's comments (`issues/<PR>/comments`) explicitly from page 1
+   until fewer than 100 results, splitting the search by creation date if it hits the result
+   cap. Filter by title prefix and sort **all pages together locally** by `closed_at` descending,
+   then PR number descending. Later comments and update times have no bearing on closure order.
+   Skip superseded oversized PRs. Treat each historical split gate as one review of the common built-from
+   SHA across its areas. Read the machine-readable first lines above in this order. Skip
+   `unreviewed` gates and take the first `reviewed` SHA. If a closing comment is missing, use
+   only actual effective CodeRabbit approval covering the final review head (step 6), or for
+   split reviews the common built-from SHA with that evidence on **every** final area head.
+   Without that evidence continue to the next older gate. Never substitute the issue PR's
+   merge commit or an area snapshot. If no reviewed head qualifies, use `00f0434` (the
+   `11-contracts` gate, review PR #269). Push `review-base/<gate>` at that commit.
 2. **Open.** Once the gate issue's own PR passes its verifier, open a second PR with the gate
    issue's branch as head and `review-base/<gate>` as base, titled
    `Gate review: <phase or milestone> (do not merge)`, whose body links the gate issue's PR, lists
@@ -685,16 +671,10 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    acceptance criteria of the phase's issues and of the tracking issue, and the automated
    gates). Post `@coderabbitai full review` on it. Both PRs share one head
    branch, so every fix pushed for the review also lands in the gate issue's PR.
-3. **Too large.** If CodeRabbit reports the diff exceeds what it reviews in one PR, split the
-   review by area: for each group of top-level paths (for example `crates/pin_physics`,
-   `crates/pin_render`, `tables/`), push `review/<gate>-<area>` built fresh from the base
-   (`git switch -C review/<gate>-<area> review-base/<gate>`, also on every rebuild) plus a
-   committed snapshot `git restore --source=<gate head> --staged --worktree -- <paths>` (unlike
-   `git checkout`, it also removes files the gate head deleted), open it against
-   `review-base/<gate>` the same way, and rebuild it from the current gate head after each fix
-   push. The area PR's description, or a comment posted with each rebuild, records the gate-head SHA it was built from. Every area PR
-   must be approved. The oversized review PR they replace is closed without merging and no longer
-   counts as a review PR of the gate.
+3. **Keep the diff intact.** Use the single cumulative review-only PR for the complete range,
+   including for a missed gate. If CodeRabbit explicitly refuses the whole diff because of
+   size or file count, record the reason and apply step 5. Never split the PR, force a
+   resubmission, work around the limit or count the refusal as approval.
 4. **Findings.** Each review round is one batch (P5 "Batching"), for every CodeRabbit comment
    (inline, nitpick, outside-diff or summary item). Each ends in exactly one disposition, recorded
    as a reply on its thread (`add_reply_to_pull_request_comment` or
@@ -719,9 +699,10 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
      review PR, that records why it is not done now; the reply links it, and the thread is
      resolved. Never a `human` issue, unless the deferral itself needs an action only a person
      can carry out (P8). Security issues (R11),
-     verified correctness defects, R3/R4 violations and contract mismatches are never deferred: a
-     fix too large for the gate branch becomes a new issue the gate issue depends on, and the gate
-     waits for it to merge, then merges `main` into the gate branch.
+     verified correctness defects, R3/R4 violations and contract mismatches are never deferred.
+     Fix blockers on the gate branch regardless of size. If a genuinely distinct prerequisite
+     needs its own issue (including R2 contract work), add it to the gate issue's dependencies.
+     The gate waits for its merge and then incorporates it from `main`.
 
    Nitpicks are fixed when cheap (T0/T1), otherwise answered as above. No thread is resolved
    without a reply.
@@ -752,91 +733,87 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    findings (each linked from its thread reply), and the thread is resolved. The round count is
    recorded in the review PR's closing comment.
 5. **Re-review.** Batch fix commits locally and push once per round (for a missed gate: once the
-   round's fix PRs merged, merge `main` into the review branch or rebuild the area PRs), then
-   post `@coderabbitai review` on the review PR. Do not merge `main` into the gate branch while the
-   review is open unless the gate issue's PR conflicts with `main` or a required check needs a
-   change from `main`: a merge brings in whatever else merged meanwhile, which CodeRabbit then
-   reviews too, and that work belongs to the next gate's review. If
-   CodeRabbit has not reviewed the head commit, follow "CodeRabbit unavailable" below. When every thread is resolved or meets a resolve condition above, every other condition
-   holds, and CodeRabbit's approval is what is needed to clear "Automatic approval withheld",
-   post a plain comment `@coderabbitai approve` on the review PR.
+   round's fix PRs merged, fast-forward the backstop to `main`), then post `@coderabbitai review`
+   on the review PR. While the review is open, update the gate branch from `main` only for
+   branch currency under routine step 3, a required check or a merged prerequisite (step 4).
+   A merge brings other changes into the review that would otherwise belong to the next gate.
+   If CodeRabbit has not reviewed the head commit, follow "CodeRabbit unavailable" below.
+   After a completed review, when every thread is resolved or meets a resolve condition above
+   and only "Automatic approval withheld" remains, post a plain comment `@coderabbitai approve`
+   on the review PR.
 
-   **CodeRabbit unavailable.** CodeRabbit is never waited on past its limits. It is
-   unavailable for the head when it reports a rate limit, a review, usage or plan limit, or that
-   the review was paused, skipped or failed (and has not reviewed that head since), or when it has
-   not reviewed the head 15 minutes after the push and one re-ask. Ask at most once per head
-   (`@coderabbitai review`), and not at all after a rate-limit notice (asking only spends quota);
-   never wait out a quota reset, sleep-poll or schedule check-ins for it. Disposition and resolve
-   every thread it already posted as step 4 says (a blocking finding still blocks), and the gate
-   merges as `unreviewed` (step 6). This is never a reason to stop the run or ask a person.
-6. **Gate merge conditions.** Pre-merge, on the candidate head (the gate issue's PR head, merged
-   with `main` where the routine conditions require it): the routine merge conditions above,
-   with CI green on that head; on every review PR of the gate, CodeRabbit has finished reviewing
-   the gate's reviewed head (below), with an effective approval (no outstanding change request),
-   no actionable comment unanswered, and every thread dispositioned and resolved (except types
-   that cannot be resolved, where the reply is the disposition); and the phase's automated gates
-   (and, for a milestone, its exit criteria) pass on the candidate head. The gate's **reviewed
-   head** is the exact commit CodeRabbit last reviewed and approved on every review PR: the step
-   2 review PR's head at approval, or, for area PRs (step 3), the gate-head SHA every area PR
-   records as built-from, each approved on its own head; the superseded oversized review PR is
-   excluded. The candidate head is the reviewed head itself: CI (with `pr-checks`) must be green
-   and the work-verifier's last result `pass` on it, and the merge names it. Any commit pushed
-   after the last review, a merge of `main` into the gate branch included, needs another review
-   round first. The merge commit into `main`, and everything that reached `main` through other
-   PRs after the reviewed head, falls inside the next gate review's cumulative diff. Post-merge,
-   the P5 phase gate on `main` (tests on all three operating systems, replay hashes, earlier
-   phases' tests, the tick-time benchmark) confirms the phase; its result (commit SHA and CI run)
-   is posted as a comment on the gate's review PR. A red post-merge phase gate becomes new issues
-   (P7) and never reverts the merge by itself.
+   **CodeRabbit unavailable.** Check the review PR's current head even while review is pending.
+   A rate, review, usage or plan limit, an explicit refusal to review the whole diff for size
+   or file count, or a paused, skipped or failed review makes CodeRabbit unavailable immediately
+   unless it subsequently reviews that head. Do not re-ask after a refusal or rate-limit notice.
+   Otherwise a pending review blocks. If no review arrives by 15 minutes after the push and
+   one re-ask (`@coderabbitai review`, at most once per head), CodeRabbit is unavailable. A completed review supersedes
+   earlier notices. Withheld approval goes through the approval and round rules above.
+   Never wait out a quota reset, sleep-poll or schedule check-ins for an unavailable review.
+   Apply step 4 to all posted
+   findings and step 6 to merge or close out. Never stop the run or ask a person.
+6. **Gate merge conditions.** Pin the candidate SHA before merge or missed-gate close-out.
+   For an ordinary gate it is the issue PR head, updated from `main` where the routine conditions
+   require it. Apply all routine merge conditions to that PR. In every outcome require routine
+   step 3's PR checks on the issue and review PRs as applicable, the work-verifier's last result
+   `pass`, the phase's automated gates and any milestone exit criteria on the candidate itself.
+   Account for every finding, leave no actionable comment unanswered and resolve every
+   thread after disposition (reply alone for types that cannot be resolved). No blocking
+   finding may remain.
+
+   Immediately before action recheck the branches, bases, candidate and review head. The
+   review PR must share the candidate head. Repeat affected checks after any change. Any new
+   head, including a merge from `main`, requires a fresh review round.
+   For a **reviewed gate**, capture effective CodeRabbit approval on the review PR before
+   merging or closing. It must cover that PR's current head with no outstanding change request
+   or later dismissal. A later comment alone does not revoke it. Record the candidate as the
+   **reviewed head**. The merge commit into `main`, and everything that reached `main` through
+   other PRs after the reviewed head, falls inside the next gate review's cumulative diff.
+   Confirm the phase under P5 after merge or missed-gate close-out and post the separate
+   result with commit SHA and applicable evidence. A failed phase gate never reverts the merge
+   by itself.
 
    **Capped gate:** if after round 8 every thread is dispositioned and resolved, no blocking
    finding is open, and CodeRabbit still withholds approval after `@coderabbitai approve`, the
    gate is recorded as `capped` in its review PR's closing comment (with the open change request
    and the deferred issues) and merges on the other conditions.
 
-   **Unreviewed gate:** when CodeRabbit is unavailable (step 5), the gate merges (a missed gate
-   closes out) on every other condition of this step: CI green with every required check, the
-   work-verifier's last result `pass`, the phase's automated gates (and a milestone's exit
-   criteria), and every thread CodeRabbit did post dispositioned and resolved with no blocking
-   finding open; the reviewed-head and approval conditions are waived. Its review PR's closing
-   comment reads `Gate <gate> closed: unreviewed (<rate limit | review limit | no review after
-   15 min>)` and names **no** reviewed head, so the next gate review's base ("Review PR" step 1)
-   stays the last reviewed head and that review covers this gate's changes too. The run
-   continues without waiting.
+   **Unreviewed gate.** Only step 5 unavailability waives approval and reviewed-head
+   requirements. Pending review within limits and withheld approval still follow their own
+   rules. Keep every other condition on the pinned candidate, skip approval capture and close
+   the gate as `Gate <gate> closed: unreviewed (<reason>)`. Name **no** reviewed head. Step 1
+   keeps the last reviewed base so the next review covers these changes. Continue without waiting.
 
    **Missed gate.** This paragraph applies only to a gate opened by the backstop ("Gate issue"
    (3)), which has no gate issue PR to merge; every gate with a gate issue PR keeps the text
-   above and step 7 unchanged. Its candidate head is its reviewed head: the head of
-   `review/<gate>-missed` at approval or, for a split review, the gate-head SHA every area PR
-   records as built-from; no commit goes on top of it. Before its approval is recorded (the
-   closing comment and the phase-gate result), all of these hold on that head: the review
-   conditions above on every review PR; CI green, read from that commit's check runs and
-   statuses (if no completed `ci` run exists on it, point `review/<gate>-missed` at it and
-   dispatch one with `gh workflow run ci.yml --ref review/<gate>-missed`), with `main`'s last
-   push CI green as well; the work-verifier's last result `pass`; and the phase's automated
-   gates (and, for a milestone, its exit criteria). Close-out, in place of step 7's merge: close
-   every review PR of the gate (the `review/<gate>-missed` PR or every area PR) **without
-   merging**, with the closing comment (first line `Gate <gate> closed: reviewed <reviewed head
-   sha>`, then the review PR links, rounds, deferred issues and the review fix PRs); no commit
-   and no PR records the gate, and the backstop (3) does not fire again for it. Leave the
-   `review-base/<gate>` and any `review/<gate>-*` branches in place (they are inert; never delete
-   a branch); then unblock dependents. Nothing is pushed to `main` directly.
+   above and step 7 unchanged. Pin the current `review/<gate>-missed` head. It is the `main`
+   commit last brought into the backstop, never a later `main` tip. Require the backstop PR's
+   own current checks under routine step 3, a work-verifier `pass` on that SHA, the automated
+   gates, applicable milestone criteria and all review conditions above. A full run on the
+   same SHA cannot satisfy or block these checks. No dispatch on either branch is needed.
+   Instead of step 7's merge, close the backstop PR **without merging**, with the applicable
+   first line above (`reviewed` with the captured candidate or `unreviewed (<reason>)` with
+   no reviewed SHA), then the review PR link, rounds, `capped` when applicable, deferred issues
+   and review fix PRs. No extra commit or PR records the gate. The backstop (3) does not fire
+   again for it. Leave `review-base/<gate>` and `review/<gate>-missed` in place, then unblock
+   dependents. Nothing is pushed to `main` directly.
 7. **Close out.** (A missed gate has no gate issue PR and closes out as step 6, "Missed gate",
-   says instead.) Capture the reviewed head (step 6) **before** the merge, then merge the gate
-   issue's PR into `main`. Close every review PR **without merging**, with the closing comment:
-   first line `Gate <gate> closed: reviewed <reviewed head sha>` (or `unreviewed (<reason>)`),
-   then the merge commit, the review PR links, the rounds, `capped` when it applies, and the
-   deferred issues. The reviewed head named there is the base of the next gate review. The merge
+   says instead.) Complete step 6 **before** the merge. Merge only the gate issue's PR into
+   `main`, naming the pinned candidate SHA. Close the review PR **without merging**, with
+   first line `Gate <gate> closed: reviewed <reviewed head sha>` for a reviewed gate
+   (`Gate <gate> closed: unreviewed (<reason>)` for step 5 unavailability),
+   then the merge commit, the review PR link, the rounds, `capped` when it applies, and the
+   deferred issues. Only a reviewed head advances the base of the next gate review. The merge
    commit is never named as `reviewed`: commits that reached `main` after the reviewed head were
    not covered by this review, and starting the next review at the reviewed head (an ancestor of
-   the merge commit) keeps them in its diff. Leave the `review-base/<gate>` and any
-   `review/<gate>-*` branches in place: they are inert, and deleting a branch would stop an
-   unattended session at a permission prompt (P1 "Unattended sessions"); the owner may prune
-   them in bulk. Nothing is pushed to `main` directly. Then unblock dependents.
+   the merge commit) keeps them in its diff. Leave `review-base/<gate>` in place. Deleting a
+   branch would stop an unattended session at a permission prompt (P1 "Unattended sessions").
+   The owner may prune inert branches in bulk. Nothing is pushed to `main` directly. Then
+   unblock dependents.
 
 Gate reviews never run in parallel (a missed-gate review from the backstop above included): a
-second gate that becomes ready while one is open waits for the first to close out, so its base is
-the first gate's reviewed commit. A review fix issue of the open review ("Gate issue") is not a
+second gate that becomes ready while one is open waits for the first to close out, then uses
+the last reviewed commit under step 1. A review fix issue of the open review ("Gate issue") is not a
 second gate and does not wait.
 
 ## P7. Failure policy (D29)

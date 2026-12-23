@@ -4475,6 +4475,74 @@ mod cabinet_scale_tests {
         }
     }
 
+    /// KP-242 acceptance 1: measure both ends of a half-metre ruler on
+    /// each physical panel, along both axes and diagonals. The expected
+    /// screen directions are independent of the rig's rotation helper.
+    #[test]
+    fn impl_cabinet_4k_ruler_landscape_and_portrait() {
+        use std::f64::consts::FRAC_1_SQRT_2 as D;
+        let f = frame(DEFAULT_PLAN);
+        let (lo, hi, _) = f.plan64();
+        let cx = (lo[0] + hi[0]) * 0.5;
+        let cy = (lo[1] + hi[1]) * 0.5;
+        let portrait = CabinetPanel {
+            width_m: 0.5354,
+            height_m: 0.9519,
+        };
+        for (pw, ph, panel) in [(3840.0, 2160.0, PANEL_43), (2160.0, 3840.0, portrait)] {
+            let w = f64::from(panel.width_m);
+            let h = f64::from(panel.height_m);
+            for (rot, right, up) in [
+                (ScreenRotation::Deg0, [1.0, 0.0], [0.0, 1.0]),
+                (ScreenRotation::Deg90, [0.0, 1.0], [-1.0, 0.0]),
+                (ScreenRotation::Deg180, [-1.0, 0.0], [0.0, -1.0]),
+                (ScreenRotation::Deg270, [0.0, -1.0], [1.0, 0.0]),
+            ] {
+                for eye in EYES {
+                    for mirror in [false, true] {
+                        let mut rig = rig(f, (pw / ph) as f32, eye, rot);
+                        rig.set_cabinet_panel(Some(panel));
+                        rig.set_cabinet_mirror(mirror);
+                        let cam = rig.camera();
+                        let centre = ndc(&f, &cam, [cx, cy, 0.0]);
+                        assert!(centre[0].abs() < 1e-4 && centre[1].abs() < 1e-4);
+                        for (x, y) in [(1.0, 0.0), (0.0, 1.0), (D, D), (-D, D)] {
+                            let dx = x * right[0] + y * up[0];
+                            let dy = x * right[1] + y * up[1];
+                            let [a, b] = [-0.25, 0.25].map(|offset| {
+                                let p = [cx + offset * dx, cy + offset * dy, 0.0];
+                                let n = ndc(&f, &cam, p);
+                                let mx = n[0] * w * 0.5;
+                                let my = n[1] * h * 0.5;
+                                let want_x = if mirror { -x } else { x } * offset;
+                                assert!((mx - want_x).hypot(my - y * offset) <= 0.0025);
+                                [mx, my]
+                            });
+                            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                            assert!((length - 0.5).abs() <= 0.005, "{rot:?} {eye:?}: {length}");
+                            if y == 0.0 {
+                                assert!((b[1] - a[1]).abs() * ph / h < 2.0);
+                                let pixels = (b[0] - a[0]).abs() * pw / w;
+                                assert!((pixels - 2017.0).abs() <= 20.17);
+                            }
+                        }
+                        // A 5% error in entered dimensions must be detectable
+                        // against the real panel's known pixel pitch.
+                        rig.set_cabinet_panel(Some(CabinetPanel {
+                            width_m: panel.width_m * 1.05,
+                            height_m: panel.height_m * 1.05,
+                        }));
+                        let wrong = rig.camera();
+                        let [a, b] = [-0.25, 0.25].map(|s| {
+                            ndc(&f, &wrong, [cx + s * right[0], cy + s * right[1], 0.0])[0]
+                        });
+                        assert!(((b - a).abs() * 0.5 * w - 0.5).abs() > 0.005);
+                    }
+                }
+            }
+        }
+    }
+
     /// Requirement 5: the eye changes only the parallax of geometry above
     /// the plane: a point on the plane projects identically from every eye,
     /// a point 5 cm above it does not.

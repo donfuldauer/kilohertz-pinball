@@ -17,8 +17,8 @@
 use pin_render::topology::{
     DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, DisplayInfo, DisplayReport, LAYOUT_PRESETS,
     LayoutSuggestion, Rect, RoleAssignment, RoleTransform, Rotation, SurfaceRole, TopologyError,
-    TopologyMode, TopologyPlan, edid_physical_size_mm, plan_assignments, plan_topology,
-    preset_by_id, suggest_layout,
+    TopologyMode, TopologyPlan, edid_physical_size_mm, parse_mock_displays, plan_assignments,
+    plan_topology, preset_by_id, suggest_layout,
 };
 use proptest::prelude::*;
 
@@ -447,6 +447,26 @@ fn req2_five_displays_three_assigned() {
     );
 }
 
+/// The second report for display 7 would win on area and switch the
+/// orientation if duplicate indices were resolved after ranking.
+#[test]
+fn req2_first_report_for_each_index_counts() {
+    let d = [
+        rep(7, -1280, 1280, 720, None),
+        rep(3, 0, 1920, 1080, None),
+        rep(7, 1920, 2160, 3840, None),
+    ];
+    let suggestion = expect(
+        &d,
+        "cabinet2_landscape",
+        &[(P, 3, Rotation::Deg90), (B, 7, Rotation::Deg0)],
+        "later duplicate is larger",
+    );
+    assert_eq!(suggestion.display_of(P), Some(3));
+    assert_eq!(suggestion.display_of(B), Some(7));
+    assert_eq!(suggestion.display_of(S), None);
+}
+
 /// Requirement 2: no displays -> no suggestion.
 #[test]
 fn req2_empty_is_none() {
@@ -689,6 +709,54 @@ proptest! {
 // ---------------------------------------------------------------------------
 // Requirement 3: EDID physical size
 // ---------------------------------------------------------------------------
+
+/// Mock reports exercise the same physical-unit and offset contract as a
+/// real desktop. Reject an entire list if even one display is out of bounds.
+#[test]
+fn req3_mock_display_units_and_limits() {
+    let reports = parse_mock_displays("3840x2160+0+0@120/951.9x535.4,1920x480+320+2160").unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0].info.index, 0);
+    assert_eq!(reports[0].info.bounds, rect(0, 0, 3840, 2160));
+    assert_eq!(reports[0].info.content_scale, 1.0);
+    assert_eq!(reports[0].info.refresh_hz, 120.0);
+    assert_eq!(reports[0].physical_mm, Some([951.9, 535.4]));
+    assert_eq!(reports[1].info.index, 1);
+    assert_eq!(reports[1].info.bounds, rect(320, 2160, 1920, 480));
+    assert_eq!(reports[1].info.refresh_hz, 60.0);
+    assert_eq!(reports[1].physical_mm, None);
+    let valid = "32768x1+0+0@1000/10000x1";
+    assert_eq!(parse_mock_displays(&[valid; 8].join(",")).unwrap().len(), 8);
+    assert!(parse_mock_displays(&[valid; 9].join(",")).is_err());
+    assert!(parse_mock_displays(&format!("1x1+0+{}", "0".repeat(1024))).is_err());
+    for bad in [
+        "0x1080+0+0",
+        "1x32769+0+0",
+        "1920x1080+2147483648+0",
+        "2x2+0+0@0",
+        "2x2+0+0@1001",
+        "2x2+0+0@NaN",
+        "2x2+0+0/0x1",
+        "2x2+0+0/10001x1",
+        "2x2+0+0/100xinf",
+    ] {
+        assert!(
+            parse_mock_displays(&format!("{valid},{bad}")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+proptest! {
+    /// The parser takes UTF-8. Exercise arbitrary bytes converted lossily as
+    /// a full list and as trailing data after a valid first report.
+    #[test]
+    fn req3_mock_display_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..1200)) {
+        let text = String::from_utf8_lossy(&bytes);
+        let _ = parse_mock_displays(&text);
+        let _ = parse_mock_displays(&format!("1920x1080+0+0@60/500x300,{text}"));
+    }
+}
 
 /// A valid 128-byte EDID base block with the given size in cm.
 fn edid(w_cm: u8, h_cm: u8) -> [u8; 128] {
@@ -957,12 +1025,79 @@ fn req4_plan_topology_transform_is_default() {
     }
 }
 
+/// Missing roles use the first display and the default local PiP rectangles.
+/// These dimensions give whole pixels at width 25% and aspects 4:3 and 4:1.
+#[test]
+fn req4_first_display_and_exact_pip_bounds() {
+    let d = [
+        info(7, rect(-1920, -1080, 1920, 1080)),
+        info(3, rect(0, 0, 1280, 720)),
+    ];
+    let plan = plan_assignments(&d, &[]).unwrap();
+    assert_eq!(plan.windows.len(), 1);
+    let pf = &plan.windows[0];
+    assert_eq!(pf.display, 7);
+    assert_eq!(pf.bounds, rect(-1920, -1080, 1920, 1080));
+    assert_eq!(pf.primary_role(), Some(P));
+    assert_eq!(pf.transform, none());
+    assert_eq!(pf.viewports.len(), 3);
+    for expected in [
+        (P, rect(0, 0, 1920, 1080)),
+        (B, rect(1440, 0, 480, 360)),
+        (S, rect(1440, 960, 480, 120)),
+    ] {
+        assert!(
+            pf.viewports.contains(&expected),
+            "{pf:?} lacks {expected:?}"
+        );
+    }
+
+    // The first assignment for each role wins, including its transform.
+    let assignments = [
+        ra(P, 7, tf(Rotation::Deg270, true)),
+        ra(P, 3, none()),
+        ra(B, 3, tf(Rotation::Deg180, false)),
+        ra(B, 7, none()),
+    ];
+    let plan = plan_assignments(&d, &assignments).unwrap();
+    assert_eq!(plan.windows.len(), 2);
+    let pf = &plan.windows[window_of(&plan, P)];
+    assert_eq!(pf.display, 7);
+    assert_eq!(pf.transform, tf(Rotation::Deg270, true));
+    assert!(pf.viewports.contains(&(S, rect(1440, 960, 480, 120))));
+    let bg = &plan.windows[window_of(&plan, B)];
+    assert_eq!(bg.display, 3);
+    assert_eq!(bg.transform, tf(Rotation::Deg180, false));
+}
+
 fn arb_transform() -> impl Strategy<Value = RoleTransform> {
     (0usize..4, any::<bool>()).prop_map(|(r, m)| tf(ROTATIONS[r], m))
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// Map a source pixel forward, turning clockwise and then reflecting in
+    /// the panel, to test inverse lookup on rectangular and one-pixel axes.
+    #[test]
+    fn req4_source_pixel_inverts_turn_then_horizontal_mirror(
+        w in 1u32..=8192, h in 1u32..=8192, x in any::<u32>(), y in any::<u32>(),
+    ) {
+        let (x, y) = (x % w, y % h);
+        for (rotation, window, (u, v)) in [
+            (Rotation::Deg0, (w, h), (x, y)),
+            (Rotation::Deg90, (h, w), (h - 1 - y, x)),
+            (Rotation::Deg180, (w, h), (w - 1 - x, h - 1 - y)),
+            (Rotation::Deg270, (h, w), (y, w - 1 - x)),
+        ] {
+            for mirror in [false, true] {
+                let transform = tf(rotation, mirror);
+                let panel_x = if mirror { window.0 - 1 - u } else { u };
+                prop_assert_eq!(transform.layout_size(window), (w, h));
+                prop_assert_eq!(transform.source_pixel(window, panel_x, v), (x, y));
+            }
+        }
+    }
 
     /// Requirement 4 (property): for any 1..5 displays and any playfield /
     /// optional backglass / optional score displays (in range or not,

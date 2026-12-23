@@ -57,6 +57,9 @@ use pin_render::reflections::{
     ReflectiveBall,
 };
 use pin_render::topology::SurfaceRole;
+use pin_render::trails::{
+    SAMPLE_INTERVAL_TICKS, TrailHistory, TrailParams, TrailRenderer, TrailSample,
+};
 
 mod apertures;
 mod cabinet;
@@ -904,13 +907,20 @@ impl Default for TableRenderOptions {
     }
 }
 
-/// Scene (PBR and post) size for a `width`×`height` output: the preset's
-/// render scale through [`pin_render::post::scene_size`] (Low is
-/// `ceil(w / 2)`×`ceil(h / 2)`, the others the output); without a preset
-/// the scene has the output size.
-fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
+/// Lower supersampling in scale steps when the scene would exceed the
+/// device's texture limit. Leave manually configured offscreen sizes alone.
+fn scene_size(
+    quality: Option<RenderQuality>,
+    width: u32,
+    height: u32,
+    max_side: u32,
+) -> (u32, u32) {
     match quality {
-        Some(q) => pin_render::post::scene_size((width, height), q.settings().render_scale),
+        Some(q) => pin_render::post::scene_size_within(
+            (width, height),
+            q.settings().render_scale,
+            max_side,
+        ),
         None => (width, height),
     }
 }
@@ -1201,6 +1211,7 @@ pub struct TableRenderer {
     layer_format: wgpu::TextureFormat,
     size: (u32, u32),
     pbr: PbrRenderer,
+    max_texture_side: u32,
     quality: Option<RenderQuality>,
     post: PostChain,
     /// The camera as set (room frame).
@@ -1277,6 +1288,95 @@ pub struct TableRenderer {
     overlay: Option<(DebugRenderer, DebugLines, Vec<DebugLine>, Camera)>,
     hud: Option<HudOverlay>,
     display_commands: u64,
+    /// Ball trails (#534 KP-237): settings, history, renderer.
+    trails: Trails,
+}
+
+/// The ball-trail state of a [`TableRenderer`] (#534 KP-237): presentation
+/// only, fed from the published snapshot and the held-ball rule.
+struct Trails {
+    device: wgpu::Device,
+    params: TrailParams,
+    history: TrailHistory,
+    /// Created on the first frame with trails on (and again if the main
+    /// pass's sample count changes).
+    renderer: Option<TrailRenderer>,
+    /// This frame's samples (reused buffer).
+    samples: [Option<TrailSample>; pin_core::snapshot::MAX_BALLS],
+    /// Tick of the last recorded frame.
+    last_tick: Option<u64>,
+    /// Radius and trail tint of each built-in ball profile (by id), then
+    /// the fallback for unknown ids, computed once (the profile lookups
+    /// allocate; the per-frame hook must not).
+    looks: Vec<(f32, [f32; 3])>,
+}
+
+impl Trails {
+    fn new(device: &wgpu::Device) -> Trails {
+        let count = pin_core::profiles::builtin_profiles().count();
+        let looks = (0..=count)
+            .map(|i| {
+                let id = pin_core::ProfileId(u16::try_from(i).unwrap_or(u16::MAX));
+                (default_ball_radius(id), trail_tint(id))
+            })
+            .collect();
+        Trails {
+            looks,
+            device: device.clone(),
+            params: TrailParams::default(),
+            history: TrailHistory::new(),
+            renderer: None,
+            samples: [None; pin_core::snapshot::MAX_BALLS],
+            last_tick: None,
+        }
+    }
+}
+
+/// Linear RGB tint of a ball profile's trail: its material's base colour
+/// scaled so the brightest channel is 0.9 (a dark fluorescent core gives
+/// its hue at a visible level).
+fn trail_tint(profile: pin_core::ProfileId) -> [f32; 3] {
+    let c = ball_material(profile).params().base_color;
+    let max = c[0].max(c[1]).max(c[2]);
+    if max > 1e-6 && max.is_finite() {
+        [c[0], c[1], c[2]].map(|v| (v / max * 0.9).clamp(0.0, 1.0))
+    } else {
+        [0.9; 3]
+    }
+}
+
+/// The trail samples of one frame: slot `i` is ball `i` where it is drawn
+/// (`ball_at[i]`, table frame, moved to the room frame by `room_from_table`)
+/// with the radius and tint `looks` gives for its profile (index = profile
+/// id, the last entry for any other id), or `None` when it is absent,
+/// hidden in a mechanism (`ball_at[i] == None`) or drawn in the backbox
+/// (`in_backbox`). Never allocates.
+fn trail_samples(
+    balls: &[pin_core::snapshot::BallState],
+    ball_at: &[Option<[f32; 3]>],
+    in_backbox: &dyn Fn(&pin_core::snapshot::BallState) -> bool,
+    room_from_table: &Mat4,
+    looks: &[(f32, [f32; 3])],
+    out: &mut [Option<TrailSample>],
+) {
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = match (balls.get(i), ball_at.get(i).copied().flatten()) {
+            (Some(b), Some(at)) if !in_backbox(b) => {
+                let (radius, tint) = looks
+                    .get(b.profile.index())
+                    .or(looks.last())
+                    .copied()
+                    .unwrap_or((0.0135, [0.9; 3]));
+                Some(TrailSample {
+                    position: transform_point(room_from_table, at),
+                    radius,
+                    tint,
+                    layer: b.layer,
+                })
+            }
+            _ => None,
+        };
+    }
 }
 
 impl TableRenderer {
@@ -1330,7 +1430,23 @@ impl TableRenderer {
             )));
         }
         let mut opts = opts;
-        let quality = opts.quality.map(RenderQuality::settings);
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut quality = opts.quality.map(RenderQuality::settings);
+        let max_texture_side = ctx.device().limits().max_texture_dimension_2d;
+        let (rw, rh) = scene_size(opts.quality, width, height, max_texture_side);
+        let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
+        // #532 KP-235: an anti-aliasing mode the adapter lacks (MSAA 8x on
+        // a device with 1 and 4 only) falls back to the next lower one, with
+        // one log line giving the reason. The browser presets fit the WebGL2
+        // capabilities, so its build leaves this out (download size budget).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Some(q), Some(preset)) = (&mut quality, opts.quality) {
+            let resolved = q.resolved(pbr.aa_capabilities());
+            if let Some(reason) = &resolved.aa.reason {
+                eprintln!("pin_app: {} render quality: {reason}", preset.label());
+            }
+            *q = resolved.settings;
+        }
         if let Some(q) = quality {
             opts.post = PostConfig {
                 exposure: opts.post.exposure,
@@ -1341,12 +1457,19 @@ impl TableRenderer {
                 opts.shadows = q.shadows;
             }
         }
-        let (rw, rh) = scene_size(opts.quality, width, height);
-        let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
         pbr.set_msaa_samples(opts.post.aa.samples())?;
         let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
-        let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
+        // The preset's upscaler and anisotropic filtering (both apply live).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(q) = quality {
+            post.set_upscale(q.upscale);
+            pbr.set_anisotropy(q.anisotropy);
+        }
+        let images = capped_images(
+            &visuals.images,
+            quality.map_or(u32::MAX, |q| q.texture_cap.min(max_texture_side)),
+        );
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
         let has_cabinet =
@@ -1655,6 +1778,7 @@ impl TableRenderer {
             camera_set: false,
             room_from_table,
             pbr,
+            max_texture_side,
             quality: opts.quality,
             post,
             plan,
@@ -1698,7 +1822,118 @@ impl TableRenderer {
             overlay,
             hud,
             display_commands: 0,
+            trails: Trails::new(ctx.device()),
         })
+    }
+
+    /// Sets the ball trail settings (#534 KP-237; applied from the next
+    /// frame). Turning trails off forgets their history.
+    /// A quality preset caps the length at its
+    /// [`trail_max_length_ms`](pin_render::post::QualitySettings::trail_max_length_ms)
+    /// (#532 KP-235).
+    pub fn set_trails(&mut self, params: TrailParams) {
+        let mut params = params.sanitized();
+        if let Some(q) = self.quality {
+            params.length_ms = params.length_ms.min(q.settings().trail_max_length_ms);
+        }
+        if !params.enabled {
+            self.trails.history.clear();
+            self.trails.last_tick = None;
+        }
+        self.trails.params = params;
+        self.pbr.set_keep_msaa_color(params.enabled);
+    }
+
+    /// The ball trail settings in effect ([`set_trails`](Self::set_trails)).
+    pub fn trails(&self) -> TrailParams {
+        self.trails.params
+    }
+
+    /// The ball trail history (room frame), as recorded by the playfield
+    /// frames drawn with trails on.
+    pub fn trail_history(&self) -> &TrailHistory {
+        &self.trails.history
+    }
+
+    /// Vertices of the ball trails drawn in the last playfield frame (0:
+    /// none drawn).
+    pub fn trail_vertex_count(&self) -> usize {
+        self.trails
+            .renderer
+            .as_ref()
+            .map_or(0, TrailRenderer::last_vertex_count)
+    }
+
+    /// Records `snap`'s drawn balls into the trail history (every playfield
+    /// frame does this after building the frame; a no-op with trails off).
+    /// A ball held in a mechanism or drawn in the backbox records nothing,
+    /// which breaks its trail. Frames less than
+    /// [`SAMPLE_INTERVAL_TICKS`] apart after the last recorded one are
+    /// skipped (a tick going backwards always records, which clears the
+    /// history). Never allocates.
+    pub fn update_trails(&mut self, snap: &FrameStateSnapshot) {
+        let t = &mut self.trails;
+        if !t.params.enabled {
+            return;
+        }
+        if t.last_tick
+            .is_some_and(|last| snap.tick >= last && snap.tick - last < SAMPLE_INTERVAL_TICKS)
+        {
+            return;
+        }
+        let backbox = self.backbox.as_ref();
+        trail_samples(
+            snap.balls(),
+            &self.parts.ball_at,
+            &|b| backbox.is_some_and(|bb| bb.owns(b)),
+            &self.room_from_table,
+            &t.looks,
+            &mut t.samples,
+        );
+        t.history.record(snap.tick, &t.samples);
+        t.last_tick = Some(snap.tick);
+    }
+
+    /// Draws the ball trails over the main pass's HDR image, depth-tested
+    /// against its depth, before the post chain (#534 KP-237). Nothing is
+    /// recorded with trails off.
+    fn encode_trails(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder) {
+        let t = &mut self.trails;
+        if !t.params.enabled {
+            return;
+        }
+        let ms = self.pbr.msaa_color_view();
+        let samples = if ms.is_some() {
+            self.pbr.msaa_samples()
+        } else {
+            1
+        };
+        if t.renderer.as_ref().map(TrailRenderer::sample_count) != Some(samples) {
+            t.renderer = Some(TrailRenderer::with_samples(
+                &t.device,
+                pin_render::pbr::HDR_FORMAT,
+                Some(pin_render::pbr::DEPTH_FORMAT),
+                samples,
+            ));
+        }
+        let Some(r) = t.renderer.as_mut() else {
+            return;
+        };
+        let view_proj = self.room_camera.view_proj();
+        let (color, resolve) = match ms {
+            Some(ms) => (ms, Some(self.pbr.hdr_view())),
+            None => (self.pbr.hdr_view(), None),
+        };
+        r.draw_resolved(
+            encoder,
+            queue,
+            color,
+            resolve,
+            Some(self.pbr.depth_view()),
+            &view_proj,
+            &t.history,
+            &t.params,
+        );
     }
 
     /// Target format (post chain, debug overlay).
@@ -1787,7 +2022,7 @@ impl TableRenderer {
         if (width, height) == self.size {
             return Ok(());
         }
-        let (rw, rh) = scene_size(self.quality, width, height);
+        let (rw, rh) = scene_size(self.quality, width, height, self.max_texture_side);
         self.pbr.resize(rw, rh)?;
         self.post.resize(rw, rh)?;
         self.size = (width, height);
@@ -2381,6 +2616,7 @@ impl TableRenderer {
     ) {
         let prepared = self.prepared.take();
         self.build_frame(snap);
+        self.update_trails(snap);
         // The backbox display textures redraw (and submit) before this
         // frame, which samples them, is submitted (#115 KP-034).
         self.update_backbox_displays(snap);
@@ -2421,6 +2657,7 @@ impl TableRenderer {
         if !textured {
             self.pbr.encode_reflected(encoder, &frame, Some(&binding));
         }
+        self.encode_trails(queue, encoder);
         let pf = PostFrame {
             camera: &self.room_camera,
             balls: &self.motion,
@@ -3072,13 +3309,28 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
-            let (a,b)=scene_size(Some(RenderQuality::Low),w,h);
-            proptest::prop_assert_eq!(a,w/2+w%2);
-            proptest::prop_assert_eq!(b,h/2+h%2);
-            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h),(w,h));
-            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::Medium),w,h),(w,h));
-            proptest::prop_assert_eq!(scene_size(None,w,h),(w,h));
+        fn preset_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
+            // #532 KP-235: every preset shades `ceil(side · percent / 100)`.
+            for (q, percent) in [
+                (RenderQuality::Minimum, 70u64),
+                (RenderQuality::Low, 85),
+                (RenderQuality::Ultra, 125),
+            ] {
+                let side = |s: u32| (u64::from(s) * percent).div_ceil(100).min(u64::from(u32::MAX)) as u32;
+                proptest::prop_assert_eq!(scene_size(Some(q),w,h,u32::MAX),(side(w),side(h)));
+            }
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h,u32::MAX),(w,h));
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::Medium),w,h,u32::MAX),(w,h));
+            proptest::prop_assert_eq!(scene_size(None,w,h,u32::MAX),(w,h));
+        }
+    }
+
+    #[test]
+    fn supersampling_fits_the_device_on_an_8k_display() {
+        let mut custom = RenderQuality::Ultra.settings();
+        custom.render_scale = 2.0;
+        for preset in [RenderQuality::Ultra, RenderQuality::Custom(custom)] {
+            assert_eq!(scene_size(Some(preset), 7680, 4320, 8192), (8064, 4536));
         }
     }
 
@@ -3681,7 +3933,8 @@ mod tests {
             let Some(ctx) = ctx() else { return };
             let v = visuals(false);
             for quality in RenderQuality::ALL {
-                let settings = quality.settings();
+                let caps = pin_render::post::AaCapabilities::query(ctx);
+                let settings = quality.resolved(&caps).settings;
                 let mut r = TableRenderer::new(
                     ctx,
                     wgpu::TextureFormat::Rgba8Unorm,
@@ -3697,9 +3950,12 @@ mod tests {
                 assert_eq!(r.post.config(), &settings.post);
                 assert_eq!(r.pbr.shadow_settings(), settings.shadows);
                 assert_eq!(r.probes.is_some(), settings.probe_captures);
+                assert_eq!(r.pbr.msaa_samples(), settings.post.aa.samples());
+                assert_eq!(r.post.upscale(), &settings.upscale);
+                assert_eq!(u32::from(r.pbr.anisotropy()), settings.anisotropy);
                 for (w, h) in [(W, H), (H + 1, W + 1)] {
                     r.resize(w, h).unwrap();
-                    let size = scene_size(Some(quality), w, h);
+                    let size = scene_size(Some(quality), w, h, r.max_texture_side);
                     assert_eq!(r.post.size(), size);
                     assert_eq!(r.pbr.size(), size);
                     let img = render(&mut r, ctx);
@@ -3709,7 +3965,7 @@ mod tests {
                             assert!(luma(pixel(&img, x, y)) >= 16.);
                         }
                     }
-                    if quality == RenderQuality::Low {
+                    if settings.render_scale < 1.0 {
                         // Sampling the small source with full-size pixel
                         // coordinates would clamp the lower right quarter.
                         let mut values = std::collections::BTreeSet::new();
@@ -3722,6 +3978,97 @@ mod tests {
                     }
                 }
             }
+        }
+
+        /// #532 KP-235 item 4: Ultra (MSAA 8x) builds on the test adapter and
+        /// runs the resolved mode: 8x where the adapter has it, otherwise the
+        /// next lower supported count (4x on a 1-and-4 adapter), never
+        /// failing; Custom settings apply their upscaler and anisotropy.
+        #[test]
+        fn ultra_builds_on_the_resolved_msaa() {
+            use pin_render::post::{AaCapabilities, AaMode, Upscaler};
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let caps = AaCapabilities::query(ctx);
+            let resolved = RenderQuality::Ultra.resolved(&caps);
+            let want = if caps.supports_samples(8) {
+                assert!(resolved.aa.reason.is_none());
+                AaMode::Msaa8
+            } else {
+                let reason = resolved.aa.reason.clone().expect("a reason");
+                assert!(reason.contains("MSAA 8x"), "{reason}");
+                resolved.aa.mode
+            };
+            assert_ne!(want, AaMode::PostAa);
+            let mut custom = RenderQuality::Minimum.settings();
+            custom.upscale.upscaler = Upscaler::Bilinear;
+            custom.anisotropy = 8;
+            for (quality, aa) in [
+                (RenderQuality::Ultra, want),
+                (RenderQuality::Custom(custom), AaMode::Off),
+            ] {
+                let mut r = TableRenderer::new(
+                    ctx,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    (W, H),
+                    &v,
+                    TableRenderOptions {
+                        quality: Some(quality),
+                        shadows: quality.settings().shadows,
+                        ..TableRenderOptions::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(r.post.config().aa, aa, "{quality:?}");
+                assert_eq!(r.pbr.msaa_samples(), aa.samples());
+                assert_eq!(r.post.upscale(), &quality.settings().upscale);
+                assert_eq!(u32::from(r.pbr.anisotropy()), quality.settings().anisotropy);
+                assert_eq!(
+                    r.post.size(),
+                    scene_size(Some(quality), W, H, r.max_texture_side)
+                );
+                let img = render(&mut r, ctx);
+                assert_eq!((img.width, img.height), (W, H));
+            }
+        }
+
+        /// #532 KP-235 item 2: a preset caps the player's trail length at
+        /// its `trail_max_length_ms`; no preset, no cap.
+        #[test]
+        fn trail_length_is_capped_by_the_preset() {
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let long = TrailParams {
+                enabled: true,
+                length_ms: 1000,
+                ..TrailParams::default()
+            };
+            for quality in RenderQuality::ALL.map(Some).into_iter().chain([None]) {
+                let mut r = TableRenderer::new(
+                    ctx,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    (W, H),
+                    &v,
+                    TableRenderOptions {
+                        quality,
+                        ..TableRenderOptions::default()
+                    },
+                )
+                .unwrap();
+                let cap = quality.map_or(1000, |q| q.settings().trail_max_length_ms);
+                r.set_trails(long);
+                assert_eq!(r.trails().length_ms, cap.min(1000), "{quality:?}");
+                r.set_trails(TrailParams {
+                    length_ms: 100,
+                    ..long
+                });
+                assert_eq!(r.trails().length_ms, 100, "{quality:?}");
+            }
+            assert_eq!(
+                RenderQuality::Minimum.settings().trail_max_length_ms,
+                250,
+                "Minimum caps trails below the maximum"
+            );
         }
 
         /// With nothing but the room in view (an oblique
@@ -4091,6 +4438,67 @@ mod tests {
             // The playfield itself is pitched: in the player view its back
             // edge is higher on screen than its front edge.
             assert!(project(&lines, [0.26, 1.07, 0.0]).1 < project(&lines, [0.26, 0.0, 0.0]).1);
+        }
+    }
+}
+
+/// #534 KP-237: the scene's trail hook (GPU-free part).
+#[cfg(test)]
+mod kp237_trail_tests {
+    use super::*;
+    use pin_core::snapshot::{BallState, MAX_BALLS};
+
+    fn balls(n: usize) -> Vec<BallState> {
+        (0..n)
+            .map(|i| BallState {
+                position_m: [0.1 * i as f32, 0.5, 0.0135],
+                layer: (i % 2) as u8,
+                ..BallState::default()
+            })
+            .collect()
+    }
+
+    /// Requirement "never drawn while the ball is hidden in a mechanism"
+    /// and the backbox rule: a held ball (`ball_at == None`) and a
+    /// backbox-owned ball get no sample; a drawn ball gets its room-frame
+    /// position, radius, tint and layer; missing balls are `None`.
+    #[test]
+    fn kp237_held_and_backbox_balls_get_no_sample() {
+        let b = balls(4);
+        let mut at = [None; MAX_BALLS];
+        at[0] = Some([0.0, 0.5, 0.0135]);
+        at[2] = Some([0.2, 0.5, 0.0135]);
+        at[3] = Some([0.3, 0.5, 0.0135]);
+        // Ball 1 is held (at[1] == None); ball 3 is on the backbox layer.
+        let mut m = IDENTITY;
+        m[3] = [1.0, 2.0, 3.0, 1.0];
+        let mut out = [Some(TrailSample::default()); MAX_BALLS];
+        let looks = [(default_ball_radius(b[0].profile), trail_tint(b[0].profile))];
+        trail_samples(
+            &b,
+            &at,
+            &|x: &BallState| x.layer == 1 && x.position_m[0] > 0.25,
+            &m,
+            &looks,
+            &mut out,
+        );
+        let s0 = out[0].expect("drawn ball");
+        assert_eq!(s0.position, [1.0, 2.5, 3.0135]);
+        assert_eq!(s0.radius, default_ball_radius(b[0].profile));
+        assert_eq!(s0.tint, trail_tint(b[0].profile));
+        assert!(out[1].is_none(), "held in a mechanism");
+        assert_eq!(out[2].map(|s| s.layer), Some(0));
+        assert!(out[3].is_none(), "drawn in the backbox");
+        assert!(out[4..].iter().all(Option::is_none), "absent balls");
+    }
+
+    /// The trail tint of every built-in profile is a visible colour in 0..=1.
+    #[test]
+    fn kp237_trail_tint_visible_for_every_profile() {
+        for id in 0..8u16 {
+            let t = trail_tint(pin_core::ProfileId(id));
+            assert!(t.iter().all(|v| (0.0..=0.9 + 1e-6).contains(v)), "{t:?}");
+            assert!(t.iter().copied().fold(0.0, f32::max) > 0.89, "{t:?}");
         }
     }
 }

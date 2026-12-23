@@ -48,8 +48,15 @@
 //!   reached` and exits non-zero (as does asking for frames when nothing
 //!   renders). `--run-ms T` alone quits silently after T ms, as before.
 //!   After the shutdown line (`pin_app: N sim ticks (D dropped), F frames,
-//!   ...`) a render diagnostics line follows (`pin_app: render: gpu ready
-//!   after X ms, first frame after Y ms, ...`).
+//!   ...`) the pacing line follows (KP-238: `pin_app: pacing:
+//!   present_mode=<mode> frame_latency=<n> limit_hz=<n|off> presented=<n>
+//!   window_ms=<n> fps=<f>`, the playfield's presents after a 1 s warm-up),
+//!   then a render diagnostics line (`pin_app: render: gpu ready after X
+//!   ms, first frame after Y ms, ...`).
+//! * Frame pacing (KP-238): `[display_pacing]` in `config.toml` (and the
+//!   menu's Frame pacing tab) sets the playfield's VSync (On / Off /
+//!   Adaptive), variable refresh rate (ORed with `--vrr`), a frame-rate
+//!   limit and the FPS counter; `F` toggles the counter for the session.
 //! * `--latency-trace <file>`: records every delivered button
 //!   event's SDL timestamp, applying tick, first bat-move tick, the first
 //!   frame that drew it and that frame's present time, plus the presented
@@ -114,10 +121,11 @@ use pin_app::orchestrator::trace::{
 };
 use pin_app::orchestrator::{
     AudioConfig, AudioSink, AudioStats, CameraShare, ClosePolicy, DeviceStream, DropMonitor,
-    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits,
-    StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink,
-    TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget, open_telemetry,
-    parse_telemetry_endpoint, run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
+    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RenderPacing,
+    RunExit, RunLimits, StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats,
+    TelemetryLink, TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget,
+    open_telemetry, pacing_line, parse_telemetry_endpoint, run_headless, run_headless_table,
+    spawn_threads, ssf_playfield_mm,
 };
 use pin_app::platform::rumble::{RumbleCommand, RumbleDriver, RumbleOutput};
 use pin_app::platform::{
@@ -1023,6 +1031,23 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
     })))
 }
 
+/// Seed a new render thread at startup or after joining the old thread
+/// during a table swap. Both slots are consumed, so the preset alone
+/// would lose the cabinet transforms and physical calibration on reload.
+fn select_table_camera(
+    camera: &CameraShare,
+    preset: pin_app::orchestrator::CameraPreset,
+    menu: Option<&MenuController>,
+    playfield_mm: Option<[f32; 2]>,
+) {
+    if let Some(menu) = menu {
+        camera.select_with_custom(preset, menu.config().custom_camera());
+        camera.set_cabinet(&menu.config().cabinet, playfield_mm);
+    } else {
+        camera.select(preset);
+    }
+}
+
 /// Applies a settings change from the menu (issue #84): live where the app
 /// can (the input profile replaces the keyboard router, first releasing
 /// everything the old one holds at the current SDL time; the camera preset
@@ -1034,6 +1059,7 @@ fn apply_config_change(
     forwarder: &mut EventForwarder,
     camera: &CameraShare,
     running_mode: DisplayMode,
+    playfield_mm: Option<[f32; 2]>,
     applied: &mut AppConfig,
     new: AppConfig,
 ) {
@@ -1052,10 +1078,7 @@ fn apply_config_change(
         if s == AppSetting::Cabinet {
             // #539 KP-242: the Cabinet camera and the backglass / score
             // windows follow at once.
-            let reported = forwarder
-                .menu()
-                .and_then(MenuController::reported_playfield_mm);
-            camera.set_cabinet(&new.cabinet, reported);
+            camera.set_cabinet(&new.cabinet, playfield_mm);
         }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
@@ -1485,7 +1508,12 @@ struct SwapContext<'a> {
     guards: &'a [WindowGuard],
     menu_share: &'a MenuShare,
     camera_share: &'a CameraShare,
+    /// Size of the panel that owns the existing playfield window.
+    playfield_mm: Option<[f32; 2]>,
     pause: &'a Arc<PauseState>,
+    /// Frame pacing (KP-238): the FPS counter flag and the pacing share
+    /// carry over to the new engine.
+    pacing: &'a RenderPacing,
     headless: bool,
     options: &'a EngineOptions,
 }
@@ -1562,17 +1590,20 @@ fn swap_table(
     let (input_tx, input_rx) = pin_core::spsc::channel(INPUT_RING_CAPACITY);
     let (window_tx, window_rx) = pin_core::spsc::channel(WINDOW_RING_CAPACITY);
     forwarder.replace_channels(input_tx, window_tx);
-    let gpu = render_gpu(cx.platform, cx.guards, cx.options.vrr)?;
+    // The current `[display_pacing]` settings (KP-238).
+    let pacing_settings = forwarder
+        .menu()
+        .map(|m| m.config().display_pacing.clone())
+        .unwrap_or_else(|| cx.pacing.settings.clone());
+    let gpu = render_gpu(
+        cx.platform,
+        cx.guards,
+        cx.options.vrr || pacing_settings.vrr,
+    )?;
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
     // The old render thread is joined: the new one takes this first.
-    cx.camera_share.select_with_custom(
-        camera,
-        forwarder
-            .menu()
-            .map(|m| m.config().custom_camera())
-            .unwrap_or_default(),
-    );
+    select_table_camera(cx.camera_share, camera, forwarder.menu(), cx.playfield_mm);
     let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
@@ -1587,6 +1618,10 @@ fn swap_table(
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
     cfg.pause = Some(Arc::clone(cx.pause));
+    cfg.render.pacing = Some(RenderPacing {
+        settings: pacing_settings,
+        ..cx.pacing.clone()
+    });
     attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
 }
@@ -1753,7 +1788,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     });
 
     let mut platform = Platform::init(PlatformConfig { headless }).map_err(|e| e.to_string())?;
-    let manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
+    let mut manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
     let first_plan = if headless {
         None
     } else {
@@ -1780,6 +1815,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // The display mode the windows were created for: the cabinet-mode
     // default camera follows it, not a mode edited in the menu since.
     let running_mode = applied.display_mode;
+    // Even if the menu chooses a new monitor for the next start, scale
+    // this run's camera to the panel carrying the playfield window.
+    let playfield = plan.windows[0].display;
     let created = DisplayTopologyManager::create_windows(platform.video(), &plan)
         .map_err(|e| e.to_string())?;
     // One line per window (#539 KP-242: the windowed cabinet evidence reads
@@ -1824,6 +1862,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let pause = Arc::new(PauseState::new());
     menu.set_pause(Arc::clone(&pause));
     forwarder.set_pause(Arc::clone(&pause));
+    // Frame pacing (KP-238): the `[display_pacing]` settings and `--vrr`
+    // for the render thread; the FPS counter key toggles the session flag
+    // (seeded from `show_fps`, never written to config.toml).
+    let pacing = RenderPacing::new(applied.display_pacing.clone(), options.vrr);
+    forwarder.set_fps_counter(Arc::clone(&pacing.show_fps));
     if limits.is_bounded() {
         // A scripted run (--run-frames/--run-ticks/--run-ms) must end by
         // itself: focus loss never pauses it (KP-223).
@@ -1839,10 +1882,12 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let start_camera =
         CabinetConfig::effective_camera_preset(running_mode, menu.effective_camera());
     eprintln!("pin_app: camera: {}", start_camera.label());
-    camera_share.select_with_custom(start_camera.to_view(), menu.config().custom_camera());
-    // The cabinet presentation (#539 KP-242): Cabinet camera eye, rotation,
-    // panel and mirror, and the backglass / score transforms.
-    camera_share.set_cabinet(&menu.config().cabinet, menu.reported_playfield_mm());
+    select_table_camera(
+        &camera_share,
+        start_camera.to_view(),
+        Some(&menu),
+        manager.physical_mm(playfield),
+    );
     menu.set_share(menu_share.clone());
     if browser.is_some() {
         // The table browser: menu loads and rescans go to the I/O worker,
@@ -1863,7 +1908,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
     if let Some(t) = table.as_mut() {
         cabinet.attach(t);
     }
-    let gpu = render_gpu(&platform, &guards, options.vrr)?;
+    let gpu = render_gpu(
+        &platform,
+        &guards,
+        options.vrr || applied.display_pacing.vrr,
+    )?;
     // Declared before `threads`: dropped after the audio thread was joined.
     let (mut audio_device, sink) = audio_output(&platform, headless, options.mixer);
     let (
@@ -1887,6 +1936,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     );
     cfg.timed_nudges = Some(forwarder.clock_nudges());
     cfg.pause = Some(Arc::clone(&pause));
+    cfg.render.pacing = Some(pacing.clone());
     attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
@@ -1900,7 +1950,24 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // window close pending (`Swap::Closed`).
     let mut stopped_report: Option<EngineReport> = None;
     while let Some(running) = threads.as_ref() {
+        if let Some(menu) = forwarder.menu_mut() {
+            menu.refresh_quality_adapter();
+        }
         let outcome = platform.pump(&mut forwarder, PUMP_TIMEOUT);
+        if outcome.displays_changed
+            && let Some(menu) = forwarder.menu_mut()
+        {
+            // Update the suggestion and calibration, leaving the player's
+            // assignments and the open windows alone until the next start.
+            match manager.refresh(platform.video()) {
+                Ok(()) => {
+                    menu.set_display_reports(manager.reports());
+                    camera_share
+                        .set_cabinet(&menu.config().cabinet, manager.physical_mm(playfield));
+                }
+                Err(e) => eprintln!("pin_app: could not refresh displays: {e}"),
+            }
+        }
         if let Some(new) = forwarder
             .menu_mut()
             .and_then(MenuController::take_config_change)
@@ -1914,6 +1981,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                 &mut forwarder,
                 &camera_share,
                 running_mode,
+                manager.physical_mm(playfield),
                 &mut applied,
                 new,
             );
@@ -1988,7 +2056,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             guards: &guards,
                             menu_share: &menu_share,
                             camera_share: &camera_share,
+                            playfield_mm: manager.physical_mm(playfield),
                             pause: &pause,
+                            pacing: &pacing,
                             headless,
                             options: &options,
                         };
@@ -2153,6 +2223,8 @@ fn run_app(args: &[String]) -> Result<(), String> {
             forwarder.stats().input_dropped,
             audio.haptic_events
         );
+        // KP-238: the playfield's pacing, right after the shutdown line.
+        eprintln!("{}", pacing_line(&pacing.share.summary()));
         eprintln!("{}", stats.render_diagnostics());
         if let Some(reader) = profiler.as_ref().filter(|_| options.profiler_hud) {
             for line in hud_lines(&reader.snapshot()) {
@@ -2192,6 +2264,65 @@ mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// KP-242: a browser swap starts a new render thread after the last
+    /// one has consumed both camera slots. Pending monitor edits apply on
+    /// restart, while presentation changes and new scale reports apply now.
+    #[test]
+    fn impl_cabinet_table_swap_republishes_the_active_panel_and_transforms() {
+        use pin_app::orchestrator::{CameraPreset, CameraShare};
+        use pin_app::platform::DisplayTopologyManager;
+        use pin_app::ui::{MenuController, MenuInput, SettingChange};
+        use pin_render::topology::SurfaceRole;
+
+        let dir = fresh_dir("cabinet_swap");
+        let mut menu = MenuController::load(dir.join("config.toml")).0;
+        let share = CameraShare::new();
+        let manager =
+            DisplayTopologyManager::from_mock("1080x1920+0+0/530x940,1280x720+1080+0/400x225")
+                .unwrap();
+        menu.set_display_reports(manager.reports());
+        let active = menu.config().playfield_display as usize;
+        super::select_table_camera(
+            &share,
+            CameraPreset::Cabinet,
+            Some(&menu),
+            manager.physical_mm(active),
+        );
+        assert_eq!(share.take(), Some(CameraPreset::Cabinet));
+        assert_eq!(share.take_cabinet().unwrap().1, Some([530.0, 940.0]));
+        assert!(share.take_cabinet().is_none());
+
+        menu.toggle(1, &mut |_| {});
+        for change in [
+            SettingChange::PlayfieldDisplay(1),
+            SettingChange::CabinetRotation(SurfaceRole::Playfield, 90),
+            SettingChange::CabinetRotation(SurfaceRole::Backglass, 180),
+            SettingChange::CabinetMirror(SurfaceRole::Score, true),
+            SettingChange::CabinetEyeZ(0.8),
+        ] {
+            menu.apply(MenuInput::Set(change), 2, &mut |_| {});
+        }
+        assert_eq!(menu.reported_playfield_mm(), Some([400.0, 225.0]));
+        let refreshed =
+            DisplayTopologyManager::from_mock("1080x1920+0+0/540x960,1280x720+1080+0/400x225")
+                .unwrap();
+        menu.set_display_reports(refreshed.reports());
+        super::select_table_camera(
+            &share,
+            CameraPreset::TopDown,
+            Some(&menu),
+            refreshed.physical_mm(active),
+        );
+        assert_eq!(share.take(), Some(CameraPreset::TopDown));
+        let (cabinet, mm) = share.take_cabinet().unwrap();
+        assert_eq!(mm, Some([540.0, 960.0]));
+        assert_eq!(cabinet.playfield_rotation, 90);
+        assert_eq!(cabinet.backglass_rotation, 180);
+        assert!(cabinet.score_mirror);
+        assert_eq!(cabinet.eye_z_m, 0.8);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn fresh_score_tracks_lcd_aspect_without_changing_dmd_or_saved_layouts() {

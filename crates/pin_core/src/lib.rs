@@ -7,6 +7,7 @@
 //! * [`profiles`]: data-driven [`BallProfile`]s and the seven built-ins.
 //! * [`flipper`]: runtime flipper contract.
 //! * [`fmath`]: portable `min`/`max` with target-independent bits (CR-010).
+//! * [`session`]: game-start settings and published session state.
 //! * [`script`]: scripting contract.
 //! * [`input`]: input events, cabinet inputs and haptics events.
 //! * [`materials`]: material pairs (restitution and friction).
@@ -26,6 +27,7 @@ pub mod materials;
 pub mod profiles;
 pub mod schema;
 pub mod script;
+pub mod session;
 pub mod sim;
 pub mod snapshot;
 pub mod spsc;
@@ -45,6 +47,7 @@ pub use schema::{BackglassManifest, LayoutManifest, PhysicsDefaults, SchemaError
 pub use script::{
     HostCommandQueue, HostCtx, HostView, ScriptError, SwitchEdge, TableScriptBackend,
 };
+pub use session::{SessionSettings, SessionState};
 pub use sim::{MAX_CATCH_UP_TICKS, SimStep, TICK_NS};
 pub use snapshot::FrameStateSnapshot;
 pub use triple_buffer::{TripleBuffer, TripleReader, TripleWriter};

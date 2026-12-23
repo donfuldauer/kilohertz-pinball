@@ -19,6 +19,7 @@ use pin_app::orchestrator::{
 };
 use pin_core::schema::cabinet::CabinetGeometry;
 use pin_render::pbr::math::PbrCamera;
+use proptest::prelude::*;
 
 type Mat4 = [[f32; 4]; 4];
 
@@ -540,9 +541,68 @@ fn req5_no_panel_is_fit_to_frame() {
     }
 }
 
+/// A bad calibration must preserve the same fitted view as no calibration.
+#[test]
+fn req5_invalid_panel_falls_back_to_fit() {
+    let f = frame();
+    let base = Setup {
+        rotation: ScreenRotation::Deg90,
+        eye: [0.35, -0.3, 0.9],
+        mirror: true,
+        panel: None,
+        aspect: LANDSCAPE_ASPECT,
+    };
+    let fitted = rig(&f, &base).camera();
+    for bad in [0.0, -0.5, f32::INFINITY, f32::NAN] {
+        for (width_m, height_m) in [(bad, 0.5354), (0.9519, bad)] {
+            let mut calibrated = rig(&f, &base);
+            calibrated.set_cabinet_panel(Some(LANDSCAPE));
+            assert!(!cams_equal(&calibrated.camera(), &fitted));
+            calibrated.set_cabinet_panel(Some(CabinetPanel { width_m, height_m }));
+            assert!(
+                cams_equal(&calibrated.camera(), &fitted),
+                "{width_m} × {height_m}"
+            );
+        }
+    }
+}
+
+proptest! {
+    /// Changing the eye and the physical size must preserve scale, including
+    /// equal cropping at opposite edges when the plan extends off the panel.
+    #[test]
+    fn req5_finite_eye_and_panel_preserve_plane_scale(
+        x in -0.5f32..1.0, y in -0.8f32..1.5, z in 0.25f32..2.0,
+        height_m in 0.30f32..1.8, portrait in any::<bool>(),
+        turn in 0usize..4, mirror in any::<bool>(),
+    ) {
+        let aspect = if portrait { PORTRAIT_ASPECT } else { LANDSCAPE_ASPECT };
+        let s = Setup {
+            rotation: ROTATIONS[turn],
+            eye: [x, y, z],
+            mirror,
+            panel: Some(CabinetPanel { width_m: aspect * height_m, height_m }),
+            aspect,
+        };
+        let f = frame();
+        check_true_scale(&f, &s, "variable physical size");
+        let cam = rig(&f, &s).camera();
+        prop_assert!(cam.view_proj().iter().flatten().all(|v| v.is_finite()));
+        let lo = ndc(&f, &cam, [f64::from(PLAN.0[0]), f64::from(PLAN.0[1]), 0.0]);
+        let hi = ndc(&f, &cam, [f64::from(PLAN.1[0]), f64::from(PLAN.1[1]), 0.0]);
+        prop_assert!((lo[0] + hi[0]).abs() < 1e-3);
+        prop_assert!((lo[1] + hi[1]).abs() < 1e-3);
+    }
+}
+
 /// Requirement 7 (camera cycle part): Cabinet is not in the desktop camera
 /// cycle.
 #[test]
 fn req7_cabinet_not_in_desktop_cycle() {
+    assert_eq!(CameraPreset::DESKTOP.len(), 12);
     assert!(!CameraPreset::DESKTOP.contains(&CameraPreset::Cabinet));
+    assert!(!CameraPreset::DESKTOP.contains(&CameraPreset::Custom));
+    for (i, preset) in CameraPreset::DESKTOP.iter().enumerate() {
+        assert!(!CameraPreset::DESKTOP[..i].contains(preset), "{preset:?}");
+    }
 }

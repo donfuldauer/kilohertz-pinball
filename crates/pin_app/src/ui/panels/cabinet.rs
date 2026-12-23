@@ -19,7 +19,7 @@ use pin_render::ui::egui;
 /// inches), the reference the panel's crop line is computed for.
 pub const REFERENCE_PLAYFIELD_M: [f32; 2] = [0.5207, 1.0668];
 
-/// The cabinet panel (menu tab "Cabinet", after Game).
+/// The cabinet panel (menu tab "Cabinet", after Graphics).
 #[derive(Copy, Clone, Debug, Default)]
 pub struct CabinetPanel;
 
@@ -44,7 +44,7 @@ pub fn cabinet_info_lines(state: &MenuState) -> Vec<String> {
         };
         out.push(format!(
             "Monitor {}: {} x {} at ({}, {}){size}",
-            r.info.index + 1,
+            r.info.index.saturating_add(1),
             b.w,
             b.h,
             b.x,

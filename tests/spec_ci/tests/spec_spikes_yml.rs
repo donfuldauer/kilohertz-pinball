@@ -28,32 +28,6 @@ fn spec_0_1_lines(sub: &str) -> Vec<String> {
 }
 
 #[test]
-fn parses_and_still_triggers_on_push() {
-    let t = spikes().triggers();
-    assert!(t.iter().any(|e| e == "push"), "push trigger missing: {t:?}");
-}
-
-/// The decision log and queue files are deleted, so the spikes workflow no longer lists them
-/// (and the removed per-unit folders of the old layout stay out of the filters). The spike
-/// tests read nothing under `docs/`, so no push or pull-request path filter names anything
-/// there: this covers every removed record file and folder without naming them.
-#[test]
-fn push_and_pr_paths_do_not_list_the_deleted_record_files() {
-    for event in ["push", "pull_request"] {
-        let paths = spikes()
-            .trigger_paths(event)
-            .unwrap_or_else(|| panic!("{event}: no paths filter"));
-        assert!(!paths.is_empty(), "{event}: empty paths filter");
-        for p in &paths {
-            assert!(
-                !p.trim_start_matches("./").starts_with("docs/"),
-                "{event} paths list {p} under docs/ (the removed record files lived there): {paths:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn runs_spec_0_1_tests_on_linux() {
     let lines = spec_0_1_lines("test");
     assert!(
@@ -97,7 +71,7 @@ fn every_job_has_a_timeout_of_at_most_45_minutes() {
 }
 
 #[test]
-fn concurrency_cancels_superseded_runs_per_ref() {
+fn concurrency_keeps_runs_per_ref_and_event() {
     let wf = spikes();
     let groups: Vec<Concurrency> = match wf.concurrency() {
         Some(c) => vec![c],
@@ -122,8 +96,8 @@ fn concurrency_cancels_superseded_runs_per_ref() {
             c.group
         );
         assert!(
-            c.cancel_in_progress,
-            "cancel-in-progress not enabled for `{}`",
+            !c.cancel_in_progress,
+            "cancel-in-progress enabled for `{}`",
             c.group
         );
     }

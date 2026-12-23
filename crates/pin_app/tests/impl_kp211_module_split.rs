@@ -231,9 +231,8 @@ fn acc1_audio_budget_range_check_unchanged() {
 
 // ---- T4 (acceptance 2): panels -------------------------------------------
 
-/// Acceptance 2: the tab order and labels are exactly Tables, Display, Input,
-/// (KP-223) Game and (#539 KP-242) Cabinet, and the shown panels of the
-/// registry are the same five in the same order.
+/// Acceptance 2: Tables, Display, Input, Game, Frame pacing, Graphics and
+/// Cabinet are the seven tabs, in the same order as the visible registry.
 #[test]
 fn acc2_shown_panels_are_tables_display_input() {
     assert_eq!(
@@ -243,41 +242,78 @@ fn acc2_shown_panels_are_tables_display_input() {
             Panel::Display,
             Panel::Input,
             Panel::Game,
+            Panel::Pacing,
+            Panel::Graphics,
             Panel::Cabinet
         ]
     );
     let labels: Vec<_> = Panel::ALL.iter().map(|p| p.label()).collect();
-    assert_eq!(labels, ["Tables", "Display", "Input", "Game", "Cabinet"]);
+    assert_eq!(
+        labels,
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Graphics",
+            "Cabinet"
+        ]
+    );
     let shown: Vec<_> = visible_panels().map(|p| p.title()).collect();
     assert_eq!(shown, labels);
     for p in Panel::ALL {
         assert_eq!(panel_for(p).title(), p.label());
         assert!(panel_for(p).visible());
     }
+    assert_eq!(Panel::Input.next(), Panel::Game);
+    // KP-238: the Frame pacing tab follows Game; KP-237 (#534) Graphics
+    // follows it, then KP-242 Cabinet wraps to Tables.
+    assert_eq!(Panel::Game.next(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.next(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.next(), Panel::Cabinet);
     assert_eq!(Panel::Cabinet.next(), Panel::Tables);
     assert_eq!(Panel::Tables.prev(), Panel::Cabinet);
+    assert_eq!(Panel::Cabinet.prev(), Panel::Graphics);
+    assert_eq!(Panel::Graphics.prev(), Panel::Pacing);
+    assert_eq!(Panel::Pacing.prev(), Panel::Game);
 }
 
-/// Deliverable 3: the Physics, Graphics, Audio and Controls panels are
-/// registered, hidden, have no rows and are in no tab bar (the Game panel
-/// is shown since KP-223, the Cabinet panel since #539 KP-242).
+/// Deliverable 3: Physics, Audio and Controls stay registered, hidden,
+/// empty and absent from the tab bar.
 #[test]
 fn acc2_m3_panels_are_registered_but_hidden_and_empty() {
-    assert_eq!(ALL_PANELS.len(), 9);
+    // KP-238 added the shown Frame pacing panel.
+    assert_eq!(ALL_PANELS.len(), 10);
+    assert_eq!(
+        ALL_PANELS.map(|p| p.title()),
+        [
+            "Tables",
+            "Display",
+            "Input",
+            "Game",
+            "Frame pacing",
+            "Physics",
+            "Graphics",
+            "Audio",
+            "Controls",
+            "Cabinet"
+        ]
+    );
     let hidden: Vec<&dyn PanelTrait> = ALL_PANELS
         .iter()
         .copied()
         .filter(|p| !p.visible())
         .collect();
     let titles: Vec<_> = hidden.iter().map(|p| p.title()).collect();
-    assert_eq!(titles, ["Physics", "Graphics", "Audio", "Controls"]);
+    assert_eq!(titles, ["Physics", "Audio", "Controls"]);
     let state = MenuState::new(AppConfig::default());
     for p in hidden {
         assert!(p.nav_rows(&state).is_empty(), "{}", p.title());
         assert_eq!(p.row_count(&state), 0);
     }
     for p in Panel::ALL {
-        assert!(!["Physics", "Graphics", "Audio", "Controls"].contains(&p.label()));
+        assert!(!["Physics", "Audio", "Controls"].contains(&p.label()));
     }
 }
 
@@ -712,8 +748,8 @@ fn drawn_texts(out: &pin_render::ui::egui::FullOutput) -> Vec<String> {
 }
 
 /// Acceptance 2 (analytic): the drawn tab bar of every panel shows exactly
-/// the tabs Tables, Display, Input, (KP-223) Game and (#539 KP-242) Cabinet, in that order, and no registered
-/// hidden panel title appears anywhere in the frame; each panel's body draws
+/// Tables, Display, Input, Game, Frame pacing, Graphics and Cabinet in
+/// that order. No hidden panel title appears in the frame. Each body draws
 /// through the `Panel` trait (its first row label or filter box is present).
 #[test]
 fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
@@ -740,17 +776,35 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
         last.drop_without_applying_deltas();
         let tabs: Vec<_> = texts
             .iter()
-            .filter(|t| ["Tables", "Display", "Input", "Game", "Cabinet"].contains(&t.as_str()))
+            .filter(|t| {
+                [
+                    "Tables",
+                    "Display",
+                    "Input",
+                    "Game",
+                    "Frame pacing",
+                    "Graphics",
+                    "Cabinet",
+                ]
+                .contains(&t.as_str())
+            })
             .map(String::as_str)
             .collect();
-        // KP-223: the Game tab is shown after Input; #539 KP-242: the
-        // Cabinet tab after Game.
+        // KP-242 adds Cabinet after the existing six tabs.
         assert_eq!(
             tabs,
-            ["Tables", "Display", "Input", "Game", "Cabinet"],
+            [
+                "Tables",
+                "Display",
+                "Input",
+                "Game",
+                "Frame pacing",
+                "Graphics",
+                "Cabinet"
+            ],
             "{panel:?}"
         );
-        for hidden in ["Physics", "Graphics", "Audio", "Controls"] {
+        for hidden in ["Physics", "Audio", "Controls"] {
             assert!(!texts.iter().any(|t| t == hidden), "{panel:?}: {hidden}");
         }
         let body = match panel {
@@ -758,6 +812,8 @@ fn acc2_drawn_tab_bar_shows_exactly_the_three_tabs() {
             Panel::Display => "Monitors",
             Panel::Input => "Input profile",
             Panel::Game => "Pause when the menu opens",
+            Panel::Pacing => "VSync",
+            Panel::Graphics => "Trail length (ms)",
             Panel::Cabinet => "Suggest layout",
         };
         assert!(

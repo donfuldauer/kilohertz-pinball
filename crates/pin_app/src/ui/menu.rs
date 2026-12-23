@@ -5,7 +5,7 @@
 //! ## Navigation model
 //! Each panel is a list of rows. Row 0 is the tab bar; `Left`/`Right` (or
 //! `Select`) there switch panels. In the table browser rows `1..` are the
-//! (filtered) tables; `Select` loads the focused one. In the display and input
+//! (filtered) tables; `Select` loads the focused one. In settings
 //! panels rows `1..` are [`SettingRow`]s; `Left`/`Right` step the value and
 //! `Select` cycles choices / toggles switches. `Back` on a row returns focus
 //! to the tab bar; `Back` on the tab bar closes the menu. Mouse clicks and
@@ -33,18 +33,24 @@ use super::config::overrides;
 use super::config::{
     AUTO_PROFILE, AppConfig, CabinetConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
     MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
-    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
+    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, TRAIL_LENGTH_MAX_MS,
+    TRAIL_LENGTH_MIN_MS, TrailsColor, is_override_table_id,
 };
+use super::config::{FRAME_LIMIT_PRESETS_HZ, MAX_FRAME_LIMIT_HZ, MIN_FRAME_LIMIT_HZ, VsyncMode};
 use super::live::InputMonitor;
 use super::panels;
 use super::scan::TableEntry;
 use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
+use pin_render::post::{AaCapabilities, RenderQuality};
 use pin_render::topology::{
     DisplayReport, LayoutSuggestion, Rotation, SurfaceRole, suggest_layout,
 };
 use std::path::{Path, PathBuf};
+
+mod quality;
+pub use quality::QualityRow;
 
 /// SDL scancode of `Esc` (`SDL_SCANCODE_ESCAPE`), which toggles the menu.
 pub const MENU_TOGGLE_SCANCODE: u32 = 41;
@@ -86,7 +92,7 @@ pub fn is_menu_rescan_button(button: GamepadButton) -> bool {
     button == MENU_RESCAN_BUTTON
 }
 
-/// The shown menu panels.
+/// The shown menu panels (tabs).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Panel {
     /// Table browser.
@@ -98,19 +104,29 @@ pub enum Panel {
     Input,
     /// Game modes and player options (KP-223: the pause settings).
     Game,
+    /// Frame pacing of the playfield (KP-238): VSync, variable refresh
+    /// rate, frame-rate limit and the FPS counter.
+    Pacing,
+    /// Graphics options (#534 KP-237: the ball trails).
+    Graphics,
     /// Home-cabinet display layout (#539 KP-242).
     Cabinet,
 }
 
 impl Panel {
     /// Every panel, in tab order.
-    pub const ALL: [Panel; 5] = [
+    pub const ALL: [Panel; 7] = [
         Panel::Tables,
         Panel::Display,
         Panel::Input,
         Panel::Game,
+        Panel::Pacing,
+        Panel::Graphics,
         Panel::Cabinet,
     ];
+
+    /// Number of panels.
+    pub const COUNT: usize = Panel::ALL.len();
 
     /// Tab label.
     pub const fn label(self) -> &'static str {
@@ -119,6 +135,8 @@ impl Panel {
             Panel::Display => "Display",
             Panel::Input => "Input",
             Panel::Game => "Game",
+            Panel::Pacing => "Frame pacing",
+            Panel::Graphics => "Graphics",
             Panel::Cabinet => "Cabinet",
         }
     }
@@ -129,22 +147,24 @@ impl Panel {
             Panel::Display => 1,
             Panel::Input => 2,
             Panel::Game => 3,
-            Panel::Cabinet => 4,
+            Panel::Pacing => 4,
+            Panel::Graphics => 5,
+            Panel::Cabinet => 6,
         }
     }
 
     /// The next panel (wraps).
     pub const fn next(self) -> Panel {
-        Panel::ALL[(self.index() + 1) % Panel::ALL.len()]
+        Panel::ALL[(self.index() + 1) % Panel::COUNT]
     }
 
     /// The previous panel (wraps).
     pub const fn prev(self) -> Panel {
-        Panel::ALL[(self.index() + Panel::ALL.len() - 1) % Panel::ALL.len()]
+        Panel::ALL[(self.index() + Panel::COUNT - 1) % Panel::COUNT]
     }
 }
 
-/// One editable setting row of the display or input panel.
+/// One editable row of a settings panel.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SettingRow {
     /// [`AppConfig::display_mode`].
@@ -160,6 +180,8 @@ pub enum SettingRow {
     ShowPip,
     /// Scene quality preset or adapter default.
     RenderQuality,
+    /// One individual graphics quality setting.
+    Quality(QualityRow),
     /// [`AppConfig::backglass_pip`] corner.
     BackglassPipCorner,
     /// [`AppConfig::backglass_pip`] width.
@@ -221,6 +243,16 @@ pub enum SettingRow {
     CameraFov,
     /// Custom camera lateral offset (m).
     CameraLateral,
+    /// Ball trails on/off (`[graphics.trails] enabled`, #534 KP-237).
+    TrailsEnabled,
+    /// Ball trail length, ms of history.
+    TrailsLength,
+    /// Ball trail opacity at the ball.
+    TrailsOpacity,
+    /// Ball trail colour: the ball's tint or a palette colour.
+    TrailsColor,
+    /// Ball trail fade towards the oldest point.
+    TrailsFade,
     /// [`GameConfig::pause_on_menu`](super::config::GameConfig): opening the
     /// menu pauses the game (KP-223; applied live).
     PauseOnMenu,
@@ -230,6 +262,20 @@ pub enum SettingRow {
     /// [`GameConfig::resume_countdown_s`](super::config::GameConfig): the
     /// resume countdown, 0..=3 s in whole seconds (KP-223; next resume).
     ResumeCountdown,
+    /// [`DisplayPacingConfig::vsync`](super::config::DisplayPacingConfig):
+    /// On / Off / Adaptive (KP-238; applied live).
+    Vsync,
+    /// [`DisplayPacingConfig::vrr`](super::config::DisplayPacingConfig):
+    /// variable refresh rate on/off (KP-238; applied live).
+    Vrr,
+    /// [`DisplayPacingConfig::frame_limit_hz`](super::config::DisplayPacingConfig):
+    /// Off, the presets ([`FRAME_LIMIT_PRESETS_HZ`]), then Custom
+    /// (`245..=500` in steps of 5; any `30..=500` value that is not a
+    /// preset shows as Custom and steps by 5). KP-238; applied live.
+    FrameLimit,
+    /// [`DisplayPacingConfig::show_fps`](super::config::DisplayPacingConfig):
+    /// the FPS and frame-time counter on/off (KP-238; applied live).
+    ShowFps,
     /// Cabinet panel action (#539 KP-242): apply the layout suggested for
     /// the connected displays (mode, monitors, layout, rotations, mirrors).
     CabinetSuggest,
@@ -316,6 +362,14 @@ impl SettingRow {
         SettingRow::ResumeCountdown,
     ];
 
+    /// Rows of the frame pacing panel, in order (menu rows `1..`; KP-238).
+    pub const PACING: [SettingRow; 4] = [
+        SettingRow::Vsync,
+        SettingRow::Vrr,
+        SettingRow::FrameLimit,
+        SettingRow::ShowFps,
+    ];
+
     /// Rows of the cabinet panel, in gamepad order (menu rows `1..`; #539
     /// KP-242). The monitor rows are the display panel's (same keys).
     pub const CABINET: [SettingRow; 17] = [
@@ -347,6 +401,7 @@ impl SettingRow {
             SettingRow::ScoreDisplayMonitor => "Score display monitor",
             SettingRow::ShowPip => "Picture-in-picture",
             SettingRow::RenderQuality => "Render quality",
+            SettingRow::Quality(row) => row.label(),
             SettingRow::BackglassPipCorner => "Backglass PiP corner",
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
@@ -375,9 +430,18 @@ impl SettingRow {
             SettingRow::Wireframe => "Debug wireframe",
             SettingRow::DecodedAudioBudget => "Audio decode budget",
             SettingRow::TableCameraPreset => "Camera (this table)",
+            SettingRow::TrailsEnabled => "Ball trails",
+            SettingRow::TrailsLength => "Trail length (ms)",
+            SettingRow::TrailsOpacity => "Trail opacity",
+            SettingRow::TrailsColor => "Trail colour",
+            SettingRow::TrailsFade => "Trail fade",
             SettingRow::PauseOnMenu => "Pause when the menu opens",
             SettingRow::PauseOnFocusLoss => "Pause on focus loss",
             SettingRow::ResumeCountdown => "Resume countdown (s)",
+            SettingRow::Vsync => "VSync",
+            SettingRow::Vrr => "Variable refresh rate",
+            SettingRow::FrameLimit => "Frame limit",
+            SettingRow::ShowFps => "FPS counter",
             SettingRow::CabinetSuggest => "Suggest layout",
             SettingRow::CabinetLayout => "Layout preset",
             SettingRow::CabinetPlayfieldRotation => "Playfield rotation",
@@ -442,6 +506,12 @@ impl SettingRow {
                 f64::from(MAX_DECODED_BUDGET_MIB),
                 64.0,
             ),
+            SettingRow::TrailsLength => r(
+                f64::from(TRAIL_LENGTH_MIN_MS),
+                f64::from(TRAIL_LENGTH_MAX_MS),
+                50.0,
+            ),
+            SettingRow::TrailsOpacity | SettingRow::TrailsFade => r(0.0, 1.0, 0.05),
             SettingRow::ResumeCountdown => r(
                 0.0,
                 f64::from(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S),
@@ -488,6 +558,9 @@ impl SettingRow {
             SettingRow::NudgeMax => cal.nudge.max.into(),
             SettingRow::UiScale => c.ui_scale.into(),
             SettingRow::DecodedAudioBudget => c.audio.decoded_budget_mib.into(),
+            SettingRow::TrailsLength => c.graphics.trails.length_ms.into(),
+            SettingRow::TrailsOpacity => c.graphics.trails.opacity.into(),
+            SettingRow::TrailsFade => c.graphics.trails.fade.into(),
             SettingRow::ResumeCountdown => c.game.resume_countdown_s.into(),
             SettingRow::CabinetPanelWidth => c.cabinet.panel_width_mm.into(),
             SettingRow::CabinetPanelHeight => c.cabinet.panel_height_mm.into(),
@@ -534,10 +607,19 @@ impl SettingRow {
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
+            SettingRow::Quality(row) => row.text(c.render_quality.unwrap_or_default().settings()),
             SettingRow::RenderQuality => c
                 .render_quality
-                .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
+                .map_or_else(|| "Automatic".to_owned(), |q| q.label().to_owned()),
             SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
+            SettingRow::TrailsEnabled => if c.graphics.trails.enabled {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
+            SettingRow::TrailsLength => format!("{} ms", c.graphics.trails.length_ms),
+            SettingRow::TrailsColor => trail_color_label(c.graphics.trails.color),
             SettingRow::PlungerReleaseWindow => {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
@@ -553,6 +635,15 @@ impl SettingRow {
                 0 => "Off".to_owned(),
                 s => format!("{s} s"),
             },
+            SettingRow::Vsync => c.display_pacing.vsync.label().to_owned(),
+            SettingRow::Vrr => if c.display_pacing.vrr { "On" } else { "Off" }.to_owned(),
+            SettingRow::FrameLimit => frame_limit_text(c.display_pacing.frame_limit_hz),
+            SettingRow::ShowFps => if c.display_pacing.show_fps {
+                "On"
+            } else {
+                "Off"
+            }
+            .to_owned(),
             SettingRow::CabinetSuggest => "Apply".to_owned(),
             SettingRow::CabinetLayout => pin_render::topology::preset_by_id(&c.cabinet.layout)
                 .map_or("Custom", |p| p.name)
@@ -589,6 +680,70 @@ impl SettingRow {
 
 /// The value text of [`SettingRow::TableCameraPreset`] without an override.
 pub const GLOBAL_CAMERA_LABEL: &str = "Global";
+
+/// The text of a frame-rate limit (KP-238): "Off" for `0`, `"<n> Hz"` for a
+/// preset ([`FRAME_LIMIT_PRESETS_HZ`]), `"Custom (<n> Hz)"` otherwise.
+pub fn frame_limit_text(hz: u32) -> String {
+    if hz == 0 {
+        "Off".to_owned()
+    } else if FRAME_LIMIT_PRESETS_HZ.contains(&hz) {
+        format!("{hz} Hz")
+    } else {
+        format!("Custom ({hz} Hz)")
+    }
+}
+
+/// Step of a custom frame-rate limit, Hz (KP-238).
+pub const FRAME_LIMIT_CUSTOM_STEP_HZ: u32 = 5;
+
+/// One `Left` (`dir < 0`) or `Right` / `Select` (`dir > 0`) step of the
+/// frame-rate limit `hz` (KP-238, pure). The scale is Off (`0`), the
+/// presets ([`FRAME_LIMIT_PRESETS_HZ`]), then Custom: from the last preset
+/// a step right gives the next multiple of 5 above it. A value that is not
+/// a preset (Custom, `30..=500`) steps by 5 on the grid of multiples of 5
+/// and is clamped to `30..=500`, becoming a preset again when it lands on
+/// one. The ends clamp (Off stays Off, 500 stays 500); an invalid `hz` is
+/// treated as its clamped value.
+pub fn step_frame_limit(hz: u32, dir: i32) -> u32 {
+    let step = FRAME_LIMIT_CUSTOM_STEP_HZ;
+    let hz = clamp_frame_limit(hz);
+    if dir == 0 {
+        return hz;
+    }
+    let up = dir > 0;
+    if hz == 0 {
+        return if up { FRAME_LIMIT_PRESETS_HZ[0] } else { 0 };
+    }
+    if let Some(i) = FRAME_LIMIT_PRESETS_HZ.iter().position(|p| *p == hz) {
+        return match (up, i) {
+            (false, 0) => 0,
+            (false, i) => FRAME_LIMIT_PRESETS_HZ[i - 1],
+            (true, i) if i + 1 < FRAME_LIMIT_PRESETS_HZ.len() => FRAME_LIMIT_PRESETS_HZ[i + 1],
+            (true, _) => (hz / step + 1) * step,
+        };
+    }
+    // Custom: the next multiple of 5 in the direction of the step.
+    let next = if up {
+        (hz / step + 1) * step
+    } else {
+        (hz - 1) / step * step
+    };
+    next.clamp(MIN_FRAME_LIMIT_HZ, MAX_FRAME_LIMIT_HZ)
+}
+
+/// A frame-rate limit as the menu stores it (KP-238): `0` stays off,
+/// `1..=29` becomes 30 and anything above 500 becomes 500.
+pub const fn clamp_frame_limit(hz: u32) -> u32 {
+    if hz == 0 {
+        0
+    } else if hz < MIN_FRAME_LIMIT_HZ {
+        MIN_FRAME_LIMIT_HZ
+    } else if hz > MAX_FRAME_LIMIT_HZ {
+        MAX_FRAME_LIMIT_HZ
+    } else {
+        hz
+    }
+}
 
 /// A direct edit of one setting (from a slider, combo box or checkbox).
 /// Values are clamped to the row's range when applied.
@@ -666,12 +821,31 @@ pub enum SettingChange {
     DecodedAudioBudget(u32),
     /// Menu scale factor (clamped to 0.5..=4; non-finite → the default).
     UiScale(f32),
+    /// Ball trails on/off.
+    TrailsEnabled(bool),
+    /// Ball trail length, ms (clamped to 50..=1000).
+    TrailsLength(u32),
+    /// Ball trail opacity (clamped to 0..=1; non-finite → the default).
+    TrailsOpacity(f32),
+    /// Ball trail colour.
+    TrailsColor(TrailsColor),
+    /// Ball trail fade (clamped to 0..=1; non-finite → the default).
+    TrailsFade(f32),
     /// Pause when the menu opens on/off (KP-223).
     PauseOnMenu(bool),
     /// Pause on focus loss or minimise on/off (KP-223).
     PauseOnFocusLoss(bool),
     /// Resume countdown, whole seconds (clamped to 0..=3; KP-223).
     ResumeCountdown(u8),
+    /// VSync of the playfield (KP-238).
+    Vsync(VsyncMode),
+    /// Variable refresh rate on/off (KP-238).
+    Vrr(bool),
+    /// Frame-rate limit, Hz; `0` = off (clamped with
+    /// [`clamp_frame_limit`]; KP-238).
+    FrameLimit(u32),
+    /// FPS counter on/off (KP-238).
+    ShowFps(bool),
     /// Apply the layout suggested for the connected displays
     /// ([`MenuState::set_display_reports`]; #539 KP-242). Without reported
     /// displays a notice says so and nothing changes.
@@ -711,6 +885,39 @@ pub fn cabinet_row_role(row: SettingRow) -> Option<SurfaceRole> {
     }
 }
 
+/// The colours the Trail colour row cycles through after the ball's own
+/// tint, with their names: `(name, #RRGGBB bytes)`.
+pub const TRAIL_PALETTE: [(&str, [u8; 3]); 8] = [
+    ("White", [0xFF, 0xFF, 0xFF]),
+    ("Red", [0xFF, 0x40, 0x40]),
+    ("Orange", [0xFF, 0x9A, 0x2E]),
+    ("Yellow", [0xFF, 0xE0, 0x40]),
+    ("Green", [0x40, 0xFF, 0x70]),
+    ("Cyan", [0x40, 0xE0, 0xFF]),
+    ("Blue", [0x40, 0x80, 0xFF]),
+    ("Magenta", [0xFF, 0x40, 0xD0]),
+];
+
+/// The choices of the Trail colour row, in cycle order: the ball's tint,
+/// then [`TRAIL_PALETTE`].
+pub fn trail_color_choices() -> [TrailsColor; 1 + TRAIL_PALETTE.len()] {
+    std::array::from_fn(|i| match i.checked_sub(1) {
+        None => TrailsColor::Ball,
+        Some(k) => TrailsColor::Custom(TRAIL_PALETTE[k].1),
+    })
+}
+
+/// The menu text of a trail colour: "Ball", a palette name, or `#RRGGBB`.
+pub fn trail_color_label(c: TrailsColor) -> String {
+    match c {
+        TrailsColor::Ball => "Ball".to_owned(),
+        TrailsColor::Custom(rgb) => TRAIL_PALETTE
+            .iter()
+            .find(|(_, p)| *p == rgb)
+            .map_or_else(|| c.to_config_string(), |(name, _)| (*name).to_owned()),
+    }
+}
+
 impl SettingChange {
     /// The change setting numeric `row` to `value` (`None` for a row that is
     /// not numeric). The value is clamped when applied.
@@ -743,6 +950,10 @@ impl SettingChange {
                 // Saturating cast; NaN → 0 (clamped to the minimum on apply).
                 SettingChange::DecodedAudioBudget(value.round() as u32)
             }
+            // Saturating cast; NaN → 0 (clamped to the minimum on apply).
+            SettingRow::TrailsLength => SettingChange::TrailsLength(value.round() as u32),
+            SettingRow::TrailsOpacity => SettingChange::TrailsOpacity(v),
+            SettingRow::TrailsFade => SettingChange::TrailsFade(v),
             SettingRow::ResumeCountdown => {
                 // Saturating cast; NaN → 0 (clamped to 0..=3 on apply).
                 SettingChange::ResumeCountdown(value.round() as u8)
@@ -931,12 +1142,14 @@ pub struct MenuState {
     pub(crate) reading_apron: bool,
     panel: Panel,
     /// Focused row per panel (0 = tab bar).
-    focus: [usize; Panel::ALL.len()],
+    focus: [usize; Panel::COUNT],
     tables: Vec<TableEntry>,
     filter: String,
     /// Indices into `tables` passing the filter.
     visible: Vec<usize>,
     config: AppConfig,
+    automatic_quality: RenderQuality,
+    pub(crate) aa_caps: AaCapabilities,
     profiles: Vec<String>,
     display_count: u32,
     load: TableLoadState,
@@ -952,6 +1165,9 @@ pub struct MenuState {
     load_id: u64,
     /// `meta.id` of the table being played (the per-table camera row).
     current_table: Option<String>,
+    /// Why the playfield's present mode differs from the VSync setting
+    /// (KP-238), shown beside the VSync row; set by the render thread.
+    pacing_note: Option<String>,
     /// The connected displays with their reported physical sizes (#539
     /// KP-242: "Suggest layout" and the cabinet panel's display text).
     reports: Vec<DisplayReport>,
@@ -998,11 +1214,13 @@ impl MenuState {
             open: false,
             reading_apron: false,
             panel: Panel::Tables,
-            focus: [0; Panel::ALL.len()],
+            focus: [0; Panel::COUNT],
             tables: Vec::new(),
             filter: String::new(),
             visible: Vec::new(),
             config,
+            automatic_quality: RenderQuality::default(),
+            aa_caps: AaCapabilities::from_sample_counts(&[2, 4, 8]),
             profiles: default_profile_choices(),
             display_count: 1,
             load: TableLoadState::Idle,
@@ -1013,6 +1231,7 @@ impl MenuState {
             sim_axes: 0,
             load_id: 0,
             current_table: None,
+            pacing_note: None,
             reports: Vec::new(),
         }
     }
@@ -1121,7 +1340,31 @@ impl MenuState {
     /// The value text of `row` as the menu shows it
     /// ([`SettingRow::value_text_for`] with the current table).
     pub fn setting_text(&self, row: SettingRow) -> String {
-        row.value_text_for(&self.config, self.current_table.as_deref())
+        if let SettingRow::Quality(q) = row {
+            let mut settings = self.quality_settings();
+            if q == QualityRow::Aa {
+                settings.post.aa = self.aa_caps.resolve(settings.post.aa).mode;
+            }
+            return q.text(settings);
+        }
+        let text = row.value_text_for(&self.config, self.current_table.as_deref());
+        match (row, self.pacing_note.as_deref()) {
+            (SettingRow::Vsync, Some(note)) => format!("{text} ({note})"),
+            _ => text,
+        }
+    }
+
+    /// Sets the reason the playfield's present mode differs from the VSync
+    /// setting (KP-238; `None`: it does not), shown beside the VSync row
+    /// ([`setting_text`](Self::setting_text)). The render thread sets it on
+    /// the state it paints. Emits nothing.
+    pub fn set_pacing_note(&mut self, note: Option<String>) {
+        self.pacing_note = note;
+    }
+
+    /// The note of [`set_pacing_note`](Self::set_pacing_note).
+    pub fn pacing_note(&self) -> Option<&str> {
+        self.pacing_note.as_deref()
     }
 
     /// Applies a camera change ([`SettingChange::CameraPreset`] or
@@ -1219,8 +1462,32 @@ impl MenuState {
     /// KP-242), and the monitor count ([`set_display_count`](Self::set_display_count))
     /// from them (at least 1). Emits nothing.
     pub fn set_display_reports(&mut self, reports: Vec<DisplayReport>) {
-        self.set_display_count(u32::try_from(reports.len()).unwrap_or(u32::MAX));
         self.reports = reports;
+        self.set_display_count(self.reported_monitor_ids().len() as u32);
+    }
+
+    // A platform report carries the actual monitor key. Like the layout
+    // suggestion, offer each reported index once, in report order.
+    fn reported_monitor_ids(&self) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for report in &self.reports {
+            if let Ok(id) = u32::try_from(report.info.index)
+                && id <= MAX_DISPLAY_INDEX
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    fn monitor_choices(&self) -> Vec<u32> {
+        let mut ids = self.reported_monitor_ids();
+        if ids.is_empty() {
+            // Legacy callers supply just a count, always at least one.
+            ids.extend(0..self.display_count);
+        }
+        ids
     }
 
     /// The connected displays ([`set_display_reports`](Self::set_display_reports)).
@@ -1534,7 +1801,12 @@ impl MenuState {
                     let _ = self.request_load_index(i);
                 }
             }
-            Panel::Display | Panel::Input | Panel::Game | Panel::Cabinet => {
+            Panel::Display
+            | Panel::Input
+            | Panel::Game
+            | Panel::Pacing
+            | Panel::Graphics
+            | Panel::Cabinet => {
                 if let Some(row) = self.focused_setting()
                     && row.range().is_none()
                 {
@@ -1573,132 +1845,158 @@ impl MenuState {
     /// One `Left` (`dir < 0`) or `Right` / `Select` (`dir > 0`) step of `row`.
     fn step(&mut self, row: SettingRow, dir: i32) {
         let c = &self.config;
-        let n = self.display_count;
-        let monitors: Vec<Option<u32>> = std::iter::once(None).chain((0..n).map(Some)).collect();
-        let change =
-            if let Some(r) = row.range() {
-                let cur = row.number(c).unwrap_or(r.min);
-                let v = match row {
-                    // From "reported / auto-fit" (0) up: the reported size,
-                    // else the smallest valid size.
-                    SettingRow::CabinetPanelWidth | SettingRow::CabinetPanelHeight
-                        if cur == 0.0 && dir > 0 =>
-                    {
-                        let k = usize::from(row == SettingRow::CabinetPanelHeight);
-                        self.reported_playfield_mm()
-                            .map_or(f64::from(CabinetConfig::MIN_PANEL_MM), |mm| {
-                                f64::from(mm[k]).round()
-                            })
-                    }
-                    _ => step_value(cur, dir, r),
-                };
-                SettingChange::number(row, v)
-            } else {
-                match row {
-                    SettingRow::DisplayMode => Some(SettingChange::DisplayMode(cycle(
-                        &[DisplayMode::Single, DisplayMode::Multi],
-                        c.display_mode,
-                        dir,
-                    ))),
-                    SettingRow::PlayfieldDisplay => {
-                        let all: Vec<u32> = (0..n).collect();
-                        let cur = c.playfield_display.min(n - 1);
-                        Some(SettingChange::PlayfieldDisplay(cycle(&all, cur, dir)))
-                    }
-                    SettingRow::BackglassDisplay => Some(SettingChange::BackglassDisplay(cycle(
-                        &monitors,
-                        c.backglass_display.filter(|i| *i < n),
-                        dir,
-                    ))),
-                    SettingRow::ScoreDisplayMonitor => Some(SettingChange::ScoreDisplayMonitor(
-                        cycle(&monitors, c.score_display_monitor.filter(|i| *i < n), dir),
-                    )),
-                    SettingRow::BackglassPipCorner => Some(SettingChange::BackglassPipCorner(
-                        cycle(&PipCorner::ALL, c.backglass_pip.corner, dir),
-                    )),
-                    SettingRow::ScorePipCorner => Some(SettingChange::ScorePipCorner(cycle(
-                        &PipCorner::ALL,
-                        c.score_pip.corner,
-                        dir,
-                    ))),
-                    SettingRow::CameraPreset => Some(SettingChange::CameraPreset(cycle(
-                        &CameraPreset::ALL,
-                        c.camera_preset,
-                        dir,
-                    ))),
-                    SettingRow::TableCameraPreset => {
-                        // "Global" (no override), then the fourteen presets.
-                        let choices: [Option<CameraPreset>; 15] =
-                            std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
-                        let cur = self
-                            .current_table
-                            .as_deref()
-                            .and_then(|id| c.camera_overrides.get(id).copied());
-                        Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
-                    }
-                    SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
-                        &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
-                        c.score_display,
-                        dir,
-                    ))),
-                    SettingRow::InputProfile => {
-                        let len = self.profiles.len() as i64;
-                        let i = self
-                            .profiles
-                            .iter()
-                            .position(|p| *p == c.input_profile)
-                            .map(|i| i as i64)
-                            // An unlisted profile: Right goes to the first, Left to the last.
-                            .unwrap_or(if dir > 0 { -1 } else { 0 });
-                        let next = (i + i64::from(dir.signum())).rem_euclid(len) as usize;
-                        Some(SettingChange::InputProfile(self.profiles[next].clone()))
-                    }
-                    SettingRow::StagingMode => Some(SettingChange::StagingMode(cycle(
-                        &StagingMode::ALL,
-                        c.staging_mode,
-                        dir,
-                    ))),
-                    SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
-                    SettingRow::RenderQuality => {
-                        let [low, medium, high] = pin_render::post::RenderQuality::ALL.map(Some);
-                        Some(SettingChange::RenderQuality(cycle(
-                            &[None, low, medium, high],
-                            c.render_quality,
-                            dir,
-                        )))
-                    }
-                    SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
-                    SettingRow::PauseOnMenu => {
-                        Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu))
-                    }
-                    SettingRow::PauseOnFocusLoss => {
-                        Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
-                    }
-                    SettingRow::CabinetSuggest => Some(SettingChange::CabinetSuggest),
-                    SettingRow::CabinetLayout => {
-                        let all = CabinetConfig::layout_choices();
-                        let cur = all
-                            .iter()
-                            .copied()
-                            .find(|id| *id == c.cabinet.layout)
-                            .unwrap_or(CabinetConfig::CUSTOM_LAYOUT);
-                        Some(SettingChange::CabinetLayout(
-                            cycle(&all, cur, dir).to_owned(),
-                        ))
-                    }
-                    SettingRow::CabinetPlayfieldRotation
-                    | SettingRow::CabinetBackglassRotation
-                    | SettingRow::CabinetScoreRotation => cabinet_row_role(row).map(|role| {
-                        let next = cycle(&Rotation::ALL, c.cabinet.rotation(role), dir);
-                        SettingChange::CabinetRotation(role, next.degrees())
-                    }),
-                    SettingRow::CabinetPlayfieldMirror
-                    | SettingRow::CabinetBackglassMirror
-                    | SettingRow::CabinetScoreMirror => cabinet_row_role(row)
-                        .map(|role| SettingChange::CabinetMirror(role, !c.cabinet.mirror(role))),
-                    _ => None,
+        let secondary = |current| {
+            let choices: Vec<_> = std::iter::once(None)
+                .chain(self.monitor_choices().into_iter().map(Some))
+                .collect();
+            cycle(&choices, current, dir)
+        };
+        let change = if let Some(r) = row.range() {
+            let cur = row.number(c).unwrap_or(r.min);
+            let v = match row {
+                // From "reported / auto-fit" (0) up: the reported size,
+                // else the smallest valid size.
+                SettingRow::CabinetPanelWidth | SettingRow::CabinetPanelHeight
+                    if cur == 0.0 && dir > 0 =>
+                {
+                    let k = usize::from(row == SettingRow::CabinetPanelHeight);
+                    self.reported_playfield_mm()
+                        .map_or(f64::from(CabinetConfig::MIN_PANEL_MM), |mm| {
+                            f64::from(mm[k]).round()
+                        })
                 }
+                _ => step_value(cur, dir, r),
             };
+            SettingChange::number(row, v)
+        } else {
+            match row {
+                SettingRow::DisplayMode => Some(SettingChange::DisplayMode(cycle(
+                    &[DisplayMode::Single, DisplayMode::Multi],
+                    c.display_mode,
+                    dir,
+                ))),
+                SettingRow::PlayfieldDisplay => {
+                    let all = self.monitor_choices();
+                    let cur = if all.contains(&c.playfield_display) {
+                        c.playfield_display
+                    } else {
+                        all[all.len() - 1]
+                    };
+                    Some(SettingChange::PlayfieldDisplay(cycle(&all, cur, dir)))
+                }
+                SettingRow::BackglassDisplay => Some(SettingChange::BackglassDisplay(secondary(
+                    c.backglass_display,
+                ))),
+                SettingRow::ScoreDisplayMonitor => Some(SettingChange::ScoreDisplayMonitor(
+                    secondary(c.score_display_monitor),
+                )),
+                SettingRow::BackglassPipCorner => Some(SettingChange::BackglassPipCorner(cycle(
+                    &PipCorner::ALL,
+                    c.backglass_pip.corner,
+                    dir,
+                ))),
+                SettingRow::ScorePipCorner => Some(SettingChange::ScorePipCorner(cycle(
+                    &PipCorner::ALL,
+                    c.score_pip.corner,
+                    dir,
+                ))),
+                SettingRow::CameraPreset => Some(SettingChange::CameraPreset(cycle(
+                    &CameraPreset::ALL,
+                    c.camera_preset,
+                    dir,
+                ))),
+                SettingRow::TableCameraPreset => {
+                    // "Global" (no override), then the fourteen presets.
+                    let choices: [Option<CameraPreset>; 15] =
+                        std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
+                    let cur = self
+                        .current_table
+                        .as_deref()
+                        .and_then(|id| c.camera_overrides.get(id).copied());
+                    Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
+                }
+                SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
+                    &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
+                    c.score_display,
+                    dir,
+                ))),
+                SettingRow::InputProfile => {
+                    let len = self.profiles.len() as i64;
+                    let i = self
+                        .profiles
+                        .iter()
+                        .position(|p| *p == c.input_profile)
+                        .map(|i| i as i64)
+                        // An unlisted profile: Right goes to the first, Left to the last.
+                        .unwrap_or(if dir > 0 { -1 } else { 0 });
+                    let next = (i + i64::from(dir.signum())).rem_euclid(len) as usize;
+                    Some(SettingChange::InputProfile(self.profiles[next].clone()))
+                }
+                SettingRow::StagingMode => Some(SettingChange::StagingMode(cycle(
+                    &StagingMode::ALL,
+                    c.staging_mode,
+                    dir,
+                ))),
+                SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
+                SettingRow::RenderQuality => {
+                    let [minimum, low, medium, high, ultra] = RenderQuality::ALL.map(Some);
+                    let custom = Some(RenderQuality::Custom(self.quality_settings()));
+                    Some(SettingChange::RenderQuality(cycle(
+                        &[None, minimum, low, medium, high, ultra, custom],
+                        c.render_quality,
+                        dir,
+                    )))
+                }
+                SettingRow::Quality(q) => Some(q.step(self.quality_settings(), dir, &self.aa_caps)),
+                SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
+                SettingRow::TrailsEnabled => {
+                    Some(SettingChange::TrailsEnabled(!c.graphics.trails.enabled))
+                }
+                SettingRow::TrailsColor => Some(SettingChange::TrailsColor(cycle(
+                    &trail_color_choices(),
+                    c.graphics.trails.color,
+                    dir,
+                ))),
+                SettingRow::PauseOnMenu => Some(SettingChange::PauseOnMenu(!c.game.pause_on_menu)),
+                SettingRow::PauseOnFocusLoss => {
+                    Some(SettingChange::PauseOnFocusLoss(!c.game.pause_on_focus_loss))
+                }
+                SettingRow::Vsync => Some(SettingChange::Vsync(cycle(
+                    &VsyncMode::ALL,
+                    c.display_pacing.vsync,
+                    dir,
+                ))),
+                SettingRow::Vrr => Some(SettingChange::Vrr(!c.display_pacing.vrr)),
+                SettingRow::FrameLimit => Some(SettingChange::FrameLimit(step_frame_limit(
+                    c.display_pacing.frame_limit_hz,
+                    dir,
+                ))),
+                SettingRow::ShowFps => Some(SettingChange::ShowFps(!c.display_pacing.show_fps)),
+                SettingRow::CabinetSuggest => Some(SettingChange::CabinetSuggest),
+                SettingRow::CabinetLayout => {
+                    let all = CabinetConfig::layout_choices();
+                    let cur = all
+                        .iter()
+                        .copied()
+                        .find(|id| *id == c.cabinet.layout)
+                        .unwrap_or(CabinetConfig::CUSTOM_LAYOUT);
+                    Some(SettingChange::CabinetLayout(
+                        cycle(&all, cur, dir).to_owned(),
+                    ))
+                }
+                SettingRow::CabinetPlayfieldRotation
+                | SettingRow::CabinetBackglassRotation
+                | SettingRow::CabinetScoreRotation => cabinet_row_role(row).map(|role| {
+                    let next = cycle(&Rotation::ALL, c.cabinet.rotation(role), dir);
+                    SettingChange::CabinetRotation(role, next.degrees())
+                }),
+                SettingRow::CabinetPlayfieldMirror
+                | SettingRow::CabinetBackglassMirror
+                | SettingRow::CabinetScoreMirror => cabinet_row_role(row)
+                    .map(|role| SettingChange::CabinetMirror(role, !c.cabinet.mirror(role))),
+                _ => None,
+            }
+        };
         if let Some(ch) = change {
             self.set(ch);
         }
@@ -1820,12 +2118,29 @@ impl MenuState {
                     mib.clamp(MIN_DECODED_BUDGET_MIB, MAX_DECODED_BUDGET_MIB);
             }
             SettingChange::UiScale(v) => c.ui_scale = clamp(v, SettingRow::UiScale),
+            SettingChange::TrailsEnabled(on) => c.graphics.trails.enabled = on,
+            SettingChange::TrailsLength(ms) => {
+                c.graphics.trails.length_ms = ms.clamp(TRAIL_LENGTH_MIN_MS, TRAIL_LENGTH_MAX_MS);
+            }
+            SettingChange::TrailsOpacity(v) => {
+                c.graphics.trails.opacity = clamp(v, SettingRow::TrailsOpacity);
+            }
+            SettingChange::TrailsColor(k) => c.graphics.trails.color = k,
+            SettingChange::TrailsFade(v) => {
+                c.graphics.trails.fade = clamp(v, SettingRow::TrailsFade);
+            }
             SettingChange::PauseOnMenu(on) => c.game.pause_on_menu = on,
             SettingChange::PauseOnFocusLoss(on) => c.game.pause_on_focus_loss = on,
             SettingChange::ResumeCountdown(s) => {
                 c.game.resume_countdown_s =
                     s.min(crate::orchestrator::pause::MAX_RESUME_COUNTDOWN_S);
             }
+            SettingChange::Vsync(m) => c.display_pacing.vsync = m,
+            SettingChange::Vrr(on) => c.display_pacing.vrr = on,
+            SettingChange::FrameLimit(hz) => {
+                c.display_pacing.frame_limit_hz = clamp_frame_limit(hz)
+            }
+            SettingChange::ShowFps(on) => c.display_pacing.show_fps = on,
             SettingChange::CabinetSuggest => match suggest_layout(&self.reports) {
                 Some(sug) => {
                     CabinetConfig::apply_suggestion(c, &sug);
@@ -2157,13 +2472,12 @@ mod tests {
         }
     }
 
-    /// #246 / PR #197 thread r4713880943: the
-    /// rescan key and button are their own inputs: not the toggle, not a
-    /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
-    /// any shipped profile (as a button or a nudge), so taking them while
-    /// the menu is open never steals a cabinet input.
+    /// #246 / PR #197 thread r4713880943 and KP-262. Rescan stays separate
+    /// from menu toggle, camera and nudge controls. R is unbound in every
+    /// shipped profile. Only the two gamepads share D-pad down with Tilt,
+    /// which applies when the menu is closed.
     #[test]
-    fn spec_4_4_rescan_inputs_are_unbound_by_shipped_profiles() {
+    fn spec_4_4_rescan_inputs_only_share_dpad_down_with_tilt() {
         use pin_input::RawInput;
         assert!(is_menu_rescan_key(MENU_RESCAN_SCANCODE));
         assert!(is_menu_rescan_button(MENU_RESCAN_BUTTON));
@@ -2183,17 +2497,27 @@ mod tests {
         for camera in [GamepadButton::DpadLeft, GamepadButton::DpadRight] {
             assert!(!is_menu_rescan_button(camera));
         }
+        let mut dpad_down = Vec::new();
         for p in pin_input::builtin_profiles() {
-            let raws = p
-                .buttons
-                .iter()
-                .map(|(r, _)| *r)
-                .chain(p.nudge_buttons.iter().map(|(r, _)| *r));
-            for raw in raws {
+            for &(raw, input) in &p.buttons {
+                assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
+                if raw == RawInput::Button(MENU_RESCAN_BUTTON) {
+                    dpad_down.push((p.id.as_str(), input));
+                }
+            }
+            for &(raw, _) in &p.nudge_buttons {
                 assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
                 assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
             }
         }
+        dpad_down.sort_unstable();
+        assert_eq!(
+            dpad_down,
+            [
+                ("generic_gamepad", CabinetInput::Tilt),
+                ("xarcade_gamepad", CabinetInput::Tilt),
+            ]
+        );
     }
 
     #[test]
@@ -2203,14 +2527,22 @@ mod tests {
         assert_eq!(m.setting_text(row), "Automatic");
         for preset in pin_render::post::RenderQuality::ALL {
             m.step(row, 1);
-            assert_eq!(m.setting_text(row), format!("{preset:?}"));
+            assert_eq!(m.setting_text(row), preset.label());
             let saved = toml::to_string(m.config()).unwrap();
             let result = AppConfig::from_toml_str(&saved);
             assert!(result.warnings.is_empty());
             assert_eq!(result.config.render_quality, Some(preset));
         }
         m.step(row, 1);
+        assert_eq!(m.setting_text(row), "Custom");
+        assert_eq!(m.quality_settings(), RenderQuality::Ultra.settings());
+        m.step(row, 1);
         assert!(m.config().render_quality.is_none());
+        m.step(row, -1);
+        assert_eq!(m.setting_text(row), "Custom");
+        assert_eq!(m.quality_settings(), RenderQuality::Medium.settings());
+        m.step(row, -1);
+        assert_eq!(m.config().render_quality, Some(RenderQuality::Ultra));
     }
 
     /// #115 KP-034: the "Picture-in-picture" row sits right

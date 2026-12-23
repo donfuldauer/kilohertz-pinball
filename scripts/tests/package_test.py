@@ -1093,17 +1093,14 @@ class WorkflowTextTest(unittest.TestCase):
         text = workflow_text()
         self.assertRegex(text, r"(?m)^name: release$")
         on = text.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
-        self.assertRegex(on, r"(?m)^  pull_request:$")
+        self.assertNotIn("pull_request", on)
+        self.assertIn("  schedule:\n    - cron: '23 3 * * *'", on)
         self.assertRegex(on, r"(?m)^  workflow_dispatch:$")
         self.assertRegex(on, r"(?m)^  push:\n    tags: \['v\*'\]$")
         self.assertNotIn("branches", on)
-        for path in ("scripts/package.py", "scripts/tests/**", "tables/**",
-                     "scripts/windows_gpu/**", "scripts/browser_gpu/**",
-                     "tools/dof_bridge/**", "crates/pin_app/**", ".github/workflows/release.yml"):
-            self.assertIn(f'      - "{path}"', on)
         self.assertRegex(on, r"(?m)^      version:$")
-        self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}\n", text)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
+        self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}\n", text)
+        self.assertIn("cancel-in-progress: false", text)
 
     def jobs(self):
         text = workflow_text().split("\njobs:\n", 1)[1]
@@ -1113,9 +1110,9 @@ class WorkflowTextTest(unittest.TestCase):
     def test_jobs(self):
         jobs = self.jobs()
         self.assertEqual(set(jobs), {"dry-run", "verify", "version", "package", "web-dist", "draft-release"})
-        self.assertIn("if: github.event_name == 'pull_request'", jobs["dry-run"])
-        for j in ("verify", "version", "package"):
-            self.assertIn("if: github.event_name != 'pull_request'", jobs[j], j)
+        self.assertIn("if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'", jobs["dry-run"])
+        for j in ("verify", "version", "package", "web-dist"):
+            self.assertIn("if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'", jobs[j], j)
         self.assertIn("python3 -m unittest discover -s scripts/tests -p '*_test.py'", jobs["dry-run"])
         self.assertLess(jobs["dry-run"].index("uses: actions/setup-node@v4"),
                         jobs["dry-run"].index("run: node --test scripts/browser_gpu/*.test.mjs"))

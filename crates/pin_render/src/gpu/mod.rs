@@ -548,13 +548,29 @@ fn optional_timestamp_features() -> wgpu::Features {
     wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
 }
 
+/// Format-specific adapter features requested whenever offered: native
+/// only, so `AaCapabilities::query` sees the adapter's real MSAA counts
+/// (not just the WebGPU-guaranteed 1 and 4). Empty on wasm32 (the browser
+/// build is unchanged); never required.
+#[cfg(not(target_arch = "wasm32"))]
+fn adapter_specific_format_features() -> wgpu::Features {
+    wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+}
+
+/// See the native variant: empty on wasm32.
+#[cfg(target_arch = "wasm32")]
+fn adapter_specific_format_features() -> wgpu::Features {
+    wgpu::Features::empty()
+}
+
 /// The features a context's device requests on an adapter offering
 /// `adapter`, when the caller wants `wanted`: `(wanted | timestamp
 /// queries) & adapter`. Features the adapter lacks are silently left out
 /// (check [`wgpu::Device::features`]); the timestamp queries
 /// (`TIMESTAMP_QUERY`, `TIMESTAMP_QUERY_INSIDE_ENCODERS`) are always added
-/// when offered. Pure; every [`GpuContext`] constructor requests exactly
-/// this (§4 Subphase 1.4).
+/// when offered. Pure. Every [`GpuContext`] constructor requests this
+/// for `wanted | TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` on native (see
+/// `device_request`; §4 Subphase 1.4).
 pub fn device_features(adapter: wgpu::Features, wanted: wgpu::Features) -> wgpu::Features {
     (wanted | optional_timestamp_features()) & adapter
 }
@@ -575,13 +591,19 @@ pub(crate) struct DeviceRequest {
 
 /// The device request for an adapter with `adapter_features` and
 /// `adapter_limits` when `wanted` is asked for (the one request path of
-/// every [`GpuContext`] constructor).
+/// every [`GpuContext`] constructor). On native it also asks for
+/// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when the adapter offers it
+/// (so `AaCapabilities::query` reports the adapter's real MSAA counts);
+/// on wasm32 the request is unchanged.
 pub(crate) fn device_request(
     adapter_features: wgpu::Features,
     adapter_limits: &wgpu::Limits,
     wanted: wgpu::Features,
 ) -> DeviceRequest {
-    let features = device_features(adapter_features, wanted);
+    let features = device_features(
+        adapter_features,
+        wanted | adapter_specific_format_features(),
+    );
     // Cluster ranges and indices need two fragment storage buffers. Some
     // adapters support both but fewer than the four downlevel defaults.
     let storage = adapter_limits
@@ -619,8 +641,10 @@ impl GpuContext {
     /// A context on an existing instance whose adapter can present to
     /// `compatible_surface` (created from the same instance). The device
     /// enables `TIMESTAMP_QUERY` and `TIMESTAMP_QUERY_INSIDE_ENCODERS` when
-    /// the adapter offers them (check [`wgpu::Device::features`]); nothing
-    /// else beyond the defaults. Same as
+    /// the adapter offers them, and
+    /// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when offered (so the
+    /// device reports the adapter's real MSAA counts); nothing else beyond
+    /// the defaults (check [`wgpu::Device::features`]). Same as
     /// [`with_instance_features`](Self::with_instance_features) with
     /// `wgpu::Features::empty()`.
     pub fn with_instance(
@@ -634,7 +658,9 @@ impl GpuContext {
     /// [`with_instance`](Self::with_instance) whose device additionally
     /// enables every feature of `wanted` the adapter reports
     /// ([`device_features`]; features the adapter lacks are silently left
-    /// out: check [`wgpu::Device::features`]). Experimental features (e.g.
+    /// out: check [`wgpu::Device::features`]).
+    /// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` is also requested when
+    /// offered, as for every context. Experimental features (e.g.
     /// [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`])
     /// are opted into only when requested and supported; with ray queries
     /// the adapter's acceleration-structure limits are requested as well.
@@ -656,7 +682,8 @@ impl GpuContext {
     /// [`with_instance_features`](Self::with_instance_features) without a
     /// surface. Features the adapter lacks are silently left out: check
     /// [`wgpu::Device::features`] on the result. Timestamp queries are
-    /// enabled when offered, as for every context.
+    /// enabled when offered, as for every context, and so are the
+    /// adapter-specific texture format features.
     pub fn new_headless_with_features(
         opts: &GpuOptions,
         wanted: wgpu::Features,

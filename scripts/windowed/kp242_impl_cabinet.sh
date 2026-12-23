@@ -13,7 +13,7 @@
 #   (no transform): frame_cabinet_a_plain.png.
 # Run B: the same plus [cabinet] playfield_rotation = 90,
 #   backglass_rotation = 180, score_mirror = true:
-#   frame_cabinet_b_rotated.png; then Esc, Right Ctrl x4 (to the Cabinet
+#   frame_cabinet_b_rotated.png; then Esc, Right Ctrl x6 (to the Cabinet
 #   tab), Right Shift x2 (focus on "Layout preset"):
 #   frame_cabinet_c_menu.png.
 # Checks (each failure exits non-zero):
@@ -34,9 +34,8 @@
 # Every capture is <out_dir>/frame_cabinet_*.png; the measured values and
 # the result go to <out_dir>/cabinet_summary.txt (also appended to
 # $GITHUB_STEP_SUMMARY when set); the app's stderr and configs stay in
-# <out_dir>/kp242/. Keys go through xdotool when installed, else XTest from
-# a python3 ctypes helper; captures through ImageMagick import (xwd + convert
-# when xwd is installed).
+# <out_dir>/kp242/. Keys use the shared XTest sender. Captures use
+# ImageMagick import (xwd + convert when xwd is installed).
 # Environment: CARGO_TARGET_DIR (default <repo>/target), KP_GREYBOX_BUNDLE
 # (default <target>/greybox), KP242_PROFILE (release | dev, default
 # release), LP_NUM_THREADS (default 2).
@@ -79,8 +78,6 @@ for tool in Xvfb convert compare python3; do
     exit 2
   }
 done
-have_xdotool=0
-command -v xdotool >/dev/null 2>&1 && have_xdotool=1
 have_xwd=0
 command -v xwd >/dev/null 2>&1 && have_xwd=1
 if [ "$have_xwd" = 0 ]; then
@@ -119,7 +116,6 @@ app_pid=
 cleanup() {
   if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || :; fi
   if [ -n "$xvfb_pid" ]; then kill "$xvfb_pid" 2>/dev/null || :; fi
-  if [ -n "${xtest_py:-}" ]; then rm -f "$xtest_py" || :; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -159,40 +155,13 @@ DISPLAY=:$(tr -d '\n' <"$dispfile")
 export DISPLAY
 rm -f "$dispfile"
 
-xtest_py=$(mktemp)
-cat >"$xtest_py" <<'PY'
-import ctypes, sys, time
-x11 = ctypes.CDLL("libX11.so.6")
-xt = ctypes.CDLL("libXtst.so.6")
-x11.XOpenDisplay.restype = ctypes.c_void_p
-x11.XStringToKeysym.restype = ctypes.c_ulong
-x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
-x11.XFlush.argtypes = [ctypes.c_void_p]
-x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-d = x11.XOpenDisplay(None)
-if not d:
-    sys.exit("cannot open the X display")
-key = sys.argv[1]
-code = x11.XKeysymToKeycode(d, x11.XStringToKeysym(key.encode()))
-if code == 0:
-    sys.exit("unknown key " + key)
-xt.XTestFakeMotionEvent(d, -1, 270, 480, 0)
-xt.XTestFakeKeyEvent(d, code, 1, 0)
-x11.XFlush(d)
-time.sleep(0.1)
-xt.XTestFakeKeyEvent(d, code, 0, 0)
-x11.XFlush(d)
-x11.XCloseDisplay(d)
-PY
-# tap <keysym>: one synthetic key press and release.
+KP_WINDOWED_DIR=$root/scripts/windowed
+# shellcheck source=/dev/null  # sibling xtest_keys.sh, found via KP_WINDOWED_DIR at run time
+. "$KP_WINDOWED_DIR/xtest_keys.sh"
+
+# One press and release, with time for the app to process each tap.
 tap() {
-  if [ "$have_xdotool" = 1 ]; then
-    xdotool key "$1"
-  else
-    python3 -I "$xtest_py" "$1"
-  fi
+  key tap "$1"
   sleep 0.3
 }
 
@@ -297,10 +266,10 @@ expect_line "$log_a" "pin_app: camera: Cabinet"
 start_app rotated "$cfg_b"
 sleep 4
 capture "$out/frame_cabinet_b_rotated.png"
-# The menu's Cabinet tab (Esc, then the right upper flipper to the tab,
-# the right flipper down to the "Layout preset" row).
+# From Tables through Display, Input, Game, Frame pacing and Graphics
+# to Cabinet. Down once selects Suggest layout, twice Layout preset.
 tap Escape
-for _ in 1 2 3 4; do tap Control_R; done
+for _ in 1 2 3 4 5 6; do tap Control_R; done
 tap Shift_R
 tap Shift_R
 sleep 1

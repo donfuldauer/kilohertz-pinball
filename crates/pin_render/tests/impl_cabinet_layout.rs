@@ -157,6 +157,52 @@ fn impl_cabinet_suggestions_for_synthetic_topologies() {
     );
 }
 
+/// KP-242: same two display IDs and pixel areas, different playfield
+/// orientations. The first report for an ID wins even if a later duplicate
+/// is much larger. Each role is placed at the reported desktop position.
+#[test]
+fn impl_cabinet_orientation_and_positions_with_sparse_ids() {
+    for (w, h, id, rotation) in [
+        (3840, 2160, "cabinet2_landscape", Rotation::Deg90),
+        (2160, 3840, "cabinet2_portrait", Rotation::Deg0),
+    ] {
+        let displays = [
+            info(7, -1600, -400, 1600, 900),
+            info(4, 0, 0, w, h),
+            info(7, 5000, 5000, 8192, 8192),
+        ];
+        let reports = displays.map(|info| DisplayReport {
+            info,
+            physical_mm: None,
+        });
+        let s = suggest_layout(&reports).unwrap();
+        assert_eq!(s.preset.id, id);
+        assert_eq!(
+            roles(&s),
+            [(PF, 4, rot(rotation)), (BG, 7, RoleTransform::NONE)]
+        );
+        let plan = plan_assignments(&displays, &s.assignments).unwrap();
+        assert_eq!(plan.windows.len(), 2);
+        let pf = &plan.windows[0];
+        assert_eq!(pf.bounds, Rect::new(0, 0, w, h));
+        assert_eq!(pf.transform, rot(rotation));
+        assert_eq!(pf.transform.layout_size((w, h)), (2160, 3840));
+        let bg = &plan.windows[1];
+        assert_eq!(bg.primary_role(), Some(BG));
+        assert_eq!(bg.bounds, Rect::new(-1600, -400, 1600, 900));
+        assert_eq!(bg.transform, RoleTransform::NONE);
+        assert_eq!(
+            pf.viewport(SC),
+            Some(Rect::new(
+                (w * 3 / 4) as i32,
+                (h - w / 16) as i32,
+                w / 4,
+                w / 16
+            ))
+        );
+    }
+}
+
 /// Requirement 2 rule 2: physical area ranks only when every display
 /// reports a size; otherwise pixel area.
 #[test]
@@ -525,6 +571,8 @@ fn impl_cabinet_plan_assignments_pips() {
         w.viewports.iter().map(|v| v.0).collect::<Vec<_>>(),
         [PF, BG, SC]
     );
+    assert_eq!(w.viewport(BG), Some(Rect::new(960, 0, 320, 240)));
+    assert_eq!(w.viewport(SC), Some(Rect::new(960, 944, 320, 80)));
     let plan = plan_assignments(&d, &[assign(BG, 2, RoleTransform::NONE)]).unwrap();
     assert_eq!(plan.windows[0].display, 0);
     assert_eq!(plan.windows[1].display, 2);

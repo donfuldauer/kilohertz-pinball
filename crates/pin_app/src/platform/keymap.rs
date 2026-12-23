@@ -21,14 +21,20 @@
 //! to the simulation. Keyboard `P` and `Pause` ([`is_pause_key`]) and the
 //! gamepad View / Back button ([`is_pause_button`]) toggle the pause; the
 //! [`EventForwarder`](super::EventForwarder) consumes them before the input
-//! router. Back was the gamepad tilt before; tilt moved to D-pad down (the
-//! forwarder hands a closed-menu D-pad down to the device profiles as the
-//! profiles' tilt button, [`TILT_PROFILE_BUTTON`]).
+//! router. Both shipped gamepad profiles bind Tilt directly to D-pad down
+//! ([`TILT_PROFILE_BUTTON`]).
 //!
 //! | Key / button | Host action |
 //! |---|---|
 //! | P (scancode 19), Pause (scancode 72) | pause / resume |
 //! | gamepad Back (View) | pause / resume |
+//! | F (scancode 9) | show / hide the FPS counter ([`HostAction::ToggleFpsCounter`], KP-238) |
+//!
+//! FPS counter (KP-238): `F` ([`FPS_COUNTER_SCANCODE`]) is a named default
+//! host key like Pause: consumed before the input router, never a cabinet
+//! input, never sent to the simulation. It toggles the session's FPS
+//! counter flag only (never `config.toml`). No shipped input profile and no
+//! menu key binds it.
 //!
 //! Camera keys and buttons (issue #101): never a
 //! cabinet input ([`key_input`] returns `None` for each, and no shipped input
@@ -63,6 +69,11 @@ pub const PAUSE_SCANCODE: u32 = 19;
 /// SDL scancode of `Pause` (`SDL_SCANCODE_PAUSE`): pause / resume (KP-223).
 pub const PAUSE_KEY_SCANCODE: u32 = 72;
 
+/// SDL scancode of `F` (`SDL_SCANCODE_F`): show / hide the FPS counter
+/// (KP-238; [`HostAction::ToggleFpsCounter`]). The named default of the
+/// key, kept here so a key remapper can replace it.
+pub const FPS_COUNTER_SCANCODE: u32 = 9;
+
 /// Gamepad button that toggles the pause: View / Back (KP-223).
 pub const PAUSE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Back;
 
@@ -71,10 +82,8 @@ pub const PAUSE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Bac
 /// while the menu is open; while it is closed it tilts.
 pub const TILT_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::DpadDown;
 
-/// The button the shipped gamepad profiles bind to tilt (`button:back`):
-/// the forwarder routes a [`TILT_BUTTON`] event to the profiles as this
-/// button, so every profile's tilt follows the move without editing it.
-pub const TILT_PROFILE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButton::Back;
+/// The shipped gamepad profiles use the same [`TILT_BUTTON`] as the default keymap.
+pub const TILT_PROFILE_BUTTON: pin_input::GamepadButton = TILT_BUTTON;
 
 /// A host action of a key or button (never a cabinet input, never sent to
 /// the simulation).
@@ -82,6 +91,9 @@ pub const TILT_PROFILE_BUTTON: pin_input::GamepadButton = pin_input::GamepadButt
 pub enum HostAction {
     /// Toggle the pause (KP-223).
     Pause,
+    /// Show or hide the FPS and frame-time counter for this session
+    /// (KP-238; never written to `config.toml`).
+    ToggleFpsCounter,
 }
 
 /// Whether a key with this SDL scancode toggles the pause (`P`, `Pause`).
@@ -94,10 +106,14 @@ pub fn is_pause_button(button: pin_input::GamepadButton) -> bool {
     button == PAUSE_BUTTON
 }
 
-/// The host action of a key (`None`: not a host key).
+/// The host action of a key (`None`: not a host key): `P` and `Pause`
+/// are [`HostAction::Pause`], `F` ([`FPS_COUNTER_SCANCODE`]) is
+/// [`HostAction::ToggleFpsCounter`].
 pub const fn key_host_action(scancode: u32) -> Option<HostAction> {
     if is_pause_key(scancode) {
         Some(HostAction::Pause)
+    } else if scancode == FPS_COUNTER_SCANCODE {
+        Some(HostAction::ToggleFpsCounter)
     } else {
         None
     }
@@ -277,6 +293,29 @@ mod tests {
         assert_eq!(TILT_BUTTON, pin_input::GamepadButton::DpadDown);
         assert_eq!(camera_button_action(TILT_BUTTON), None);
         assert_eq!(camera_button_action(PAUSE_BUTTON), None);
+    }
+
+    /// KP-238 req 5: `F` is the FPS counter host key, never the pause,
+    /// never a cabinet input, never a camera key; P and Pause stay the
+    /// pause.
+    #[test]
+    fn fps_counter_key() {
+        assert_eq!(Scancode::F as u32, FPS_COUNTER_SCANCODE);
+        assert_eq!(
+            key_host_action(FPS_COUNTER_SCANCODE),
+            Some(HostAction::ToggleFpsCounter)
+        );
+        assert!(!is_pause_key(FPS_COUNTER_SCANCODE));
+        assert_eq!(key_input(Scancode::F), None);
+        assert_eq!(camera_key_action(FPS_COUNTER_SCANCODE), None);
+        assert_eq!(key_host_action(PAUSE_SCANCODE), Some(HostAction::Pause));
+        assert_eq!(key_host_action(PAUSE_KEY_SCANCODE), Some(HostAction::Pause));
+        // Exactly three host keys.
+        let hosts: Vec<u32> = (0..512).filter(|s| key_host_action(*s).is_some()).collect();
+        assert_eq!(
+            hosts,
+            [FPS_COUNTER_SCANCODE, PAUSE_SCANCODE, PAUSE_KEY_SCANCODE]
+        );
     }
 
     /// Every camera key maps to its action, every

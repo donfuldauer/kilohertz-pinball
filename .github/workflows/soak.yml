@@ -12,19 +12,9 @@ name: soak
 # Kept out of ci.yml (decision 2026-11-19-7.1, "new workflow file"): the soak
 # takes tens of minutes per OS, too long for every push.
 on:
-  workflow_dispatch:
   schedule:
-    # Weekly, Monday 03:17 UTC.
-    - cron: "17 3 * * 1"
-  push:
-    branches: [main]
-    paths:
-      - "crates/pin_app/**"
-      - "crates/pin_sim/**"
-      - "crates/pin_physics/**"
-      - "crates/pin_script/**"
-      - "tables/**"
-      - ".github/workflows/soak.yml"
+    - cron: "33 4 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
