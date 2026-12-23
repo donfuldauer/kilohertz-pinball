@@ -485,8 +485,13 @@ fn layer_geometry(
                 "{LAYOUT}: window slope must oppose the mounted pitch"
             )));
         }
+        // The generator accepts an outline that repeats its first point last.
+        let mut outline = d.outline.as_slice();
+        if outline.len() == 5 && outline[0] == outline[4] {
+            outline = &outline[..4];
+        }
         let bounds = |k: usize| {
-            let values = d.outline.iter().map(|p| p[k]);
+            let values = outline.iter().map(|p| p[k]);
             (
                 values.clone().fold(f32::INFINITY, min_f32),
                 values.fold(f32::NEG_INFINITY, max_f32),
@@ -496,19 +501,19 @@ fn layer_geometry(
         let (y0, y1) = bounds(1);
         // A bounding box cannot represent a notch, a skew or a repeated
         // corner. Require four alternating nonzero axis-aligned edges.
-        if d.outline.len() != 4
+        if outline.len() != 4
             || !(x0 > 0.0
                 && x1 < layout.playfield.width
                 && y0 > 0.0
                 && y1 < layout.playfield.length)
             || x1 - x0 < 30.0
             || y1 - y0 < 30.0
-            || d.outline.iter().enumerate().any(|(i, &[x, y])| {
-                let [nx, ny] = d.outline[(i + 1) % 4];
+            || outline.iter().enumerate().any(|(i, &[x, y])| {
+                let [nx, ny] = outline[(i + 1) % 4];
                 !x.is_finite()
                     || !y.is_finite()
                     || (x == nx) == (y == ny)
-                    || (x == nx) == (x == d.outline[(i + 3) % 4][0])
+                    || (x == nx) == (x == outline[(i + 3) % 4][0])
             })
         {
             return Err(build_err(format!(
@@ -521,7 +526,7 @@ fn layer_geometry(
         let m = &cabinet.mount;
         let mp = f64::from(m.pitch_deg).to_radians();
         let mr = f64::from(m.roll_deg).to_radians();
-        for &[x, y] in &d.outline {
+        for &[x, y] in outline {
             let z = d.z + d.slope_y * (y - y0);
             let depth = f64::from(m.height)
                 + f64::from(x) * libm::sin(mr)

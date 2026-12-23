@@ -27,17 +27,18 @@ impl Well {
     // Only open a stock floor over a matching generated rectangular panel.
     // The layout is optional in user bundles and never trusted on its own.
     fn resolve(d: &Deck, i: usize, meshes: &[VisualMesh]) -> Option<Self> {
-        if !d.window
-            || d.layer == 0
-            || d.layer > 7
-            || d.outline.len() != 4
-            || !d.slope_y.is_finite()
+        // The outline may repeat its first point last.
+        let mut outline = d.outline.as_slice();
+        if outline.len() == 5 && outline[0] == outline[4] {
+            outline = &outline[..4];
+        }
+        if !d.window || d.layer == 0 || d.layer > 7 || outline.len() != 4 || !d.slope_y.is_finite()
         {
             return None;
         }
         let mut lo = [f32::INFINITY; 2];
         let mut hi = [f32::NEG_INFINITY; 2];
-        for p in &d.outline {
+        for p in outline {
             for k in 0..2 {
                 lo[k] = lo[k].min(p[k]);
                 hi[k] = hi[k].max(p[k]);
@@ -65,7 +66,7 @@ impl Well {
             for y in [lo[1], hi[1]] {
                 let z = well.height(y);
                 if !(-200.0..=-30.0).contains(&z)
-                    || !d.outline.contains(&[x, y])
+                    || !outline.contains(&[x, y])
                     || !surface.positions.iter().any(|p| {
                         (p[0] * 1000. - x).abs() < 0.01
                             && (p[1] * 1000. - y).abs() < 0.01
@@ -402,6 +403,17 @@ mod tests {
                 .flatten()
                 .all(|x| x.is_finite())
         );
+    }
+
+    #[test]
+    fn an_outline_repeating_its_first_point_is_the_same_window() {
+        let (mut d, meshes) = sample();
+        let open = Well::resolve(&d, 0, &meshes).unwrap();
+        d.outline.push(d.outline[0]);
+        let closed = Well::resolve(&d, 0, &meshes).expect("closed outline");
+        assert_eq!(closed.bounds, open.bounds);
+        d.outline.push([90., 300.]);
+        assert!(Well::resolve(&d, 0, &meshes).is_none());
     }
 
     #[test]
