@@ -123,3 +123,9 @@ required-features = ["gpu-tests"]
 name = "windows_gpu"
 harness = false
 required-features = ["gpu-tests"]
+
+# Opt-in evaluation harness (#648). Driven by tools/pinball_eval/run.py.
+[[test]]
+name = "pinball_eval"
+harness = false
+required-features = ["gpu-tests"]
