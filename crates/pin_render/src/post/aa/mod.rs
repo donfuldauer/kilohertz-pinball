@@ -22,7 +22,10 @@ pub(super) use pass::{AaTarget, PostAaPass};
 /// The post-process AA shader module (`post_aa` in
 /// [`shader_sources`](super::shader_sources)).
 #[cfg(not(feature = "webgl"))]
-pub(super) const POST_AA_SOURCE: &str = include_str!("post_aa.wgsl");
+pub(super) const POST_AA_SOURCE: &str = concat!(
+    include_str!("../shaders/dither.wgsl"),
+    include_str!("post_aa.wgsl")
+);
 
 /// Whether this build contains the post-process AA pass (desktop and the
 /// WebGPU browser build do; the WebGL2 browser build leaves it out to stay
