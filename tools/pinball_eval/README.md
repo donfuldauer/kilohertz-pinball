@@ -30,10 +30,8 @@ existing directory is never written again: take a new run id. `compare` writes
 `artifacts/eval/comparisons/<base>__<new>/`, which it may write again.
 
 The driver runs the `pinball_eval` test target of `pin_app` with `PIN_EVAL_DIR` set. The target
-does nothing without that variable or without `--ignored --exact pinball_eval`. On Windows the
-driver removes `CC`, `CXX`, `CMAKE_C_COMPILER` and `CMAKE_CXX_COMPILER` from Cargo's environment,
-since a MinGW compiler there breaks the MSVC link. The adapter and backend are the application's
-defaults; the record names what was used.
+does nothing without that variable or without `--ignored --exact pinball_eval`. The
+adapter and backend are the application's defaults; the record names what was used.
 
 ## Scenarios
 

@@ -26,8 +26,6 @@ TABLES = ("apex_circuit", "sky_deck")
 SCENARIOS = ("drain_drop", "flipper_catch_shot", "high_speed_orbit", "ball_profile_swap",
              "multiball_stress")
 IMAGES = ("overview", "flipper_zone", "bumper_ramp", "top_down", "sheet_views", "sheet_timeline")
-# Compilers that this repository's MSVC build must not pick up.
-COMPILERS = ("CC", "CXX", "CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER")
 DIFF_GAIN = 8
 
 
@@ -59,12 +57,8 @@ def new_run_dir(run_id, records=None):
     return path
 
 
-def cargo_env(out=None, windows=os.name == "nt", allow_software=False):
+def cargo_env(out=None, allow_software=False):
     env = dict(os.environ)
-    if windows:
-        for name in list(env):
-            if name.upper() in COMPILERS:
-                del env[name]
     for name in ("WGPU_BACKEND", "PIN_EVAL_DIR", "PIN_EVAL_ALLOW_SOFTWARE"):
         env.pop(name, None)
     if out:

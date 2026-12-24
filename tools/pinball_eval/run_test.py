@@ -128,13 +128,11 @@ class Records(unittest.TestCase):
         self.assertEqual(list(self.records.iterdir()), [])
 
     def test_req1_cargo_environment(self):
-        dirty = {"CC": "gcc", "Cxx": "g++", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
-                 "WGPU_BACKEND": "gl", "PATH": "p"}
+        dirty = {"WGPU_BACKEND": "gl", "PATH": "p"}
         with mock.patch.dict("os.environ", dirty, clear=True):
-            env = TOOL["cargo_env"]("out", windows=True)
+            env = TOOL["cargo_env"]("out")
             self.assertEqual(env.pop("PATH"), "p")
             self.assertEqual(env, {"PIN_EVAL_DIR": "out"})
-            self.assertEqual(TOOL["cargo_env"](windows=False)["CC"], "gcc")
 
     # Requirement 5: values that could not be measured.
 
