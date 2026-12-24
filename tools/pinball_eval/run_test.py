@@ -34,8 +34,8 @@ def side(p99):
 
 
 def scenario(table, name):
-    energy = {"qualifying_ball_ticks": 0, "largest_gain_j_per_kg": None, "ticks_above_noise": 0,
-              "reason": "no tick qualified"}
+    energy = {"qualifying_ball_ticks": 0, "ticks_above_noise": 0,
+              "largest_gain_j_per_kg": {"value": None, "reason": "no tick qualified"}}
     telemetry = {
         "fixed_steps": 10, "balls_max": 1, "escapes_engine": 0, "escapes_independent": 0,
         "non_finite_states": 0, "layer_errors": 0, "unaccounted_removals": 0, "max_speed_m_s": 1.5,
@@ -152,11 +152,27 @@ class Records(unittest.TestCase):
             self.assertIsNone(row["delta"])
             self.assertEqual(row["note"], "unavailable: no timestamp queries")
         self.assertIn("no timestamp queries", TOOL["run_md"](record()))
+        gain = [r for r in TOOL["physics_rows"](record(), record()) if "largest_gain" in r["metric"]]
+        self.assertEqual({r["note"] for r in gain}, {"unavailable: no tick qualified"})
 
     def test_req5_deltas_are_compared_with_the_repeat_spread(self):
         row = TOOL["delta_row"]
         self.assertEqual(row("t", "m", 1.0, 1.05, 0.1)["note"], "within noise")
-        self.assertEqual(row("t", "m", 1.0, 1.5, 0.1)["note"], "beyond noise")
+        self.assertEqual(row("t", "m", 1.0, 1.5, 0.1)["note"], "beyond the measured noise")
+
+    def test_req5_a_second_base_run_widens_the_noise(self):
+        for run in (record(), record("again", 5.4), record("new", 5.3), record("slow", 5.5)):
+            self.save(run)
+
+        def note(*args):
+            self.assertEqual(self.main("compare", "base", *args), 0)
+            card = self.records / "comparisons" / f"base__{args[0]}" / "scorecard.json"
+            rows = json.loads(card.read_text(encoding="utf-8"))["rendering"]
+            return next(r["note"] for r in rows if r["metric"] == "shadows_on frame_ms p99")
+        self.assertEqual(note("new"), "beyond the measured noise")
+        self.assertEqual(note("new", "--base-repeat", "again"), "within noise")
+        self.assertEqual(note("slow", "--base-repeat", "again"), "beyond the measured noise")
+        self.assertEqual(self.main("compare", "base", "new", "--base-repeat", "base"), 2)
 
     # Requirement 7: the locked target and every hard gate.
 

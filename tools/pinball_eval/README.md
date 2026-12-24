@@ -11,7 +11,7 @@ GPU and CPU work first, because the frame times are wall-clock times.
 
 ```sh
 python3 tools/pinball_eval/run.py run <run_id>          # about a minute after the build
-python3 tools/pinball_eval/run.py compare <base> <new>
+python3 tools/pinball_eval/run.py compare <base> <new> [--base-repeat <run_id>]
 python3 -I -m unittest discover -s tools/pinball_eval -p "*_test.py"
 ```
 
@@ -106,7 +106,11 @@ The first 120 frames of each pass are discarded and 600 are measured.
 - **`cpu_encode_submit_ms`** ends at the submit. **`gpu_ms`** comes from timestamp queries.
 - Percentiles are nearest-rank. Each is given per pass, with the median and the spread
   (highest minus lowest) over the passes. `compare` calls a change "within noise" when it is no
-  larger than the greater spread of the two runs. Three passes give only a rough noise estimate.
+  larger than the greater spread of the two runs.
+- **Noise between runs is larger than between passes.** Two runs of one commit on an RTX 4070 PC
+  differed by up to 0.2 ms in frame p95 and p99 while the passes agreed within 0.1 ms. Take a second
+  run of the base commit and pass it as `--base-repeat`: its difference from the base then counts as
+  noise too. That is still one sample, so repeat a run before relying on a small gain.
 - **`scene_draws`** counts the renderer's scene draws. The calls of the shadow, probe and post
   passes, and pipeline stalls, are not counted anywhere and are `null` with that reason.
 - **Shadow cost** is the median frame with shadows minus the median frame without.

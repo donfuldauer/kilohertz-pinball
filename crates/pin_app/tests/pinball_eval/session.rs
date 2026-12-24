@@ -2,7 +2,7 @@
 //!
 //! The simulation is only read between ticks, so observing cannot change a
 //! run. README.md defines each metric.
-use crate::json::{Json, obj};
+use crate::json::{Json, obj, unavailable};
 use crate::stats::{Fold, energy, length};
 use crate::tables::{R_MM, Table, bat_reach_mm, inside, mech_reach_mm};
 use pin_app::orchestrator::DisplayCommand;
@@ -688,8 +688,11 @@ impl Totals {
             obj! {
                 "qualifying_ball_ticks" => g.qualifying,
                 "excluded_ball_ticks" => counts(&g.excluded),
-                "largest_gain_j_per_kg" => (g.qualifying > 0).then_some(g.worst),
-                "reason" => if g.qualifying > 0 { Json::Null } else { "no tick qualified".into() },
+                "largest_gain_j_per_kg" => if g.qualifying > 0 {
+                    g.worst.into()
+                } else {
+                    unavailable("no tick qualified")
+                },
                 "largest_gain_at" => g.worst_at.clone(),
                 "ticks_above_noise" => g.above_noise,
                 "sum_above_noise_j_per_kg" => g.sum_above_noise,
@@ -725,7 +728,7 @@ impl Totals {
                 "assembly_saturated_ticks" => self.assembly_saturated_ticks,
                 "drops" => counts(&self.drops),
                 "script_faulted_trials" => self.script_faulted_trials,
-                "impulse_clamps" => crate::json::unavailable(
+                "impulse_clamps" => unavailable(
                     "the solver has no impulse clamp, so there is no counter"),
             },
             "strikes" => counts(&self.strikes),

@@ -276,7 +276,7 @@ def check_comparable(base, new):
 
 
 def delta_row(table, metric, base, new, noise=None):
-    """One scorecard line. `noise`: the larger spread between the repeats of either run."""
+    """One scorecard line. `noise`: the largest difference seen without any change."""
     (a, why_a), (b, why_b) = number(base), number(new)
     row = {"table": table, "metric": metric, "base": a, "new": b, "delta": None, "noise": noise}
     if a is None or b is None:
@@ -284,7 +284,7 @@ def delta_row(table, metric, base, new, noise=None):
         return row
     row["delta"] = b - a
     if noise is not None:
-        row["note"] = "within noise" if abs(b - a) <= noise else "beyond noise"
+        row["note"] = "within noise" if abs(b - a) <= noise else "beyond the measured noise"
     else:
         row["note"] = "same" if a == b else "changed"
     return row
@@ -318,6 +318,16 @@ def render_rows(base, new):
                                   dig(y, "median"), noise))
         for metric in ("gpu_draw_calls", "pipeline_stalls"):
             rows.append(delta_row(table, metric, a.get(metric), b.get(metric)))
+    return rows
+
+
+def widen_noise(rows, repeat_rows):
+    """Raises each row's noise to the difference between two runs of the base commit."""
+    for row, repeat in zip(rows, repeat_rows):
+        if None not in (row["noise"], row["delta"], repeat["delta"]):
+            row["noise"] = max(row["noise"], abs(repeat["delta"]))
+            row["note"] = "within noise" if abs(row["delta"]) <= row["noise"] \
+                else "beyond the measured noise"
     return rows
 
 
@@ -507,12 +517,16 @@ def compare_md(card):
     parts = [f"# {card['base']} against {card['new']}\n", f"**{verdict(card['gates'])}**\n",
              "## Hard gates of the new run\n", gates_md(card["gates"]), "## Notices\n"]
     parts.append("".join(f"- {n}\n" for n in card["notices"]) or "None.\n")
-    header = ("Table", "Metric", "Base", "New", "Delta", "Repeat spread", "Note")
+    header = ("Table", "Metric", "Base", "New", "Delta", "Noise", "Note")
 
     def lines(rows):
         return [(r["table"], r["metric"], show(r["base"]), show(r["new"]), show(r["delta"]),
                  show(r["noise"]), r["note"]) for r in rows]
-    parts += ["## Rendering\n", table_md(header, lines(card["rendering"])), "## Physics\n"]
+    noise = f"the difference between {card['base']} and {card['noise_from']}, if larger" \
+        if card["noise_from"] else \
+        "nothing else. Two runs of one commit differ by more than that: pass --base-repeat"
+    parts += ["## Rendering\n", f"Noise is the spread between the passes of a run, and {noise}.\n",
+              table_md(header, lines(card["rendering"])), "## Physics\n"]
     moved = [r for r in card["physics"] if r["note"] != "same"]
     same = len(card["physics"]) - len(moved)
     if moved:
@@ -599,11 +613,18 @@ def load_record(run_id, records=None):
         raise Refused(f"{path}: {error}") from error
 
 
-def compare(base_id, new_id, records=None):
+def compare(base_id, new_id, repeat_id=None, records=None):
     """Writes the scorecard and images of a comparison and returns the scorecard."""
     records = Path(records or RECORDS)
     base, new = load_record(base_id, records), load_record(new_id, records)
     check_comparable(base, new)
+    rendering = render_rows(base, new)
+    if repeat_id:
+        repeat = load_record(repeat_id, records)
+        check_comparable(base, repeat)
+        require(repeat["git"] == base["git"] and repeat_id != base_id,
+                f"{repeat_id} is not a second run of the commit of {base_id}")
+        rendering = widen_noise(rendering, render_rows(base, repeat))
     files = [i["file"] for i in base["images"]]
     require(files == [i["file"] for i in new["images"]], "the runs hold different images")
     for record, run_id in ((base, base_id), (new, new_id)):
@@ -619,7 +640,7 @@ def compare(base_id, new_id, records=None):
     card = {"schema": SCHEMA, "base": base_id, "new": new_id, "targets": base["targets"],
             "base_git": base["git"], "new_git": new["git"],
             "gates": evaluate_gates(new, base["targets"]), "notices": notices(base, new),
-            "rendering": render_rows(base, new), "physics": physics_rows(base, new),
+            "noise_from": repeat_id, "rendering": rendering, "physics": physics_rows(base, new),
             "restitution_changes": restitution_changes(base, new), "images": pictures}
     write_json(out / "scorecard.json", card)
     (out / "scorecard.md").write_text(compare_md(card), encoding="utf-8", newline="\n")
@@ -632,7 +653,7 @@ def command_compare(args):
             print("would read: ", run_dir(run_id) / "record.json")
         print("would write:", RECORDS / COMPARISONS / f"{args.base}__{args.new}")
         return 0
-    card, out = compare(args.base, args.new)
+    card, out = compare(args.base, args.new, args.base_repeat)
     for g in card["gates"]:
         if not g["ok"]:
             print(f"FAIL {g['gate']}: {g['table']}/{g['scenario']}: {g['detail']}")
@@ -655,6 +676,8 @@ def main(argv=None):
     pair = commands.add_parser("compare", help="compare two records; exits 1 on a failed hard gate")
     pair.add_argument("base")
     pair.add_argument("new")
+    pair.add_argument("--base-repeat", metavar="RUN_ID",
+                      help="a second run of the base commit, to measure the noise between runs")
     pair.set_defaults(act=command_compare)
     for p in (run, pair):
         p.add_argument("--dry-run", action="store_true", help="print what would happen")
