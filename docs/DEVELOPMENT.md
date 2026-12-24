@@ -179,6 +179,7 @@ kilohertz-pinball/
 │   ├── lewton/         # Vendored Ogg Vorbis decoder with hardening patches (KHZ_PATCHES.md)
 │   └── sdl3-sys/       # Vendored SDL3 bindings; builds SDL3 from checkout paths with spaces (KHZ_PATCHES.md)
 ├── tools/
+│   ├── pinball_eval/   # Opt-in physics and rendering evaluation: run, compare (README.md)
 │   └── dof_bridge/     # Windows-only .NET 8 companion: UDP telemetry → DirectOutput Framework
 └── tables/
     ├── greybox/        # Gate A1 reference table
@@ -562,6 +563,12 @@ cargo run --release -p pin_sim -- target/greybox --replay-inputs /tmp/run.khzrec
 cargo run --release -p pin_sim -- soak target/greybox --games 100 --skill standard --out target/soak
 cargo run --release -p pin_app -- --table target/greybox                         # windowed app
 cargo run -p pin_app -- --headless-ticks 1000 --table target/greybox             # no window, no GPU
+
+# Evaluation harness: physics, frame cost and images of both tables (tools/pinball_eval/README.md).
+# Opt-in, needs a hardware GPU; records go to the git-ignored artifacts/eval/<run_id>/.
+python3 tools/pinball_eval/run.py run <run_id>                                   # never overwrites a run
+python3 tools/pinball_eval/run.py compare <base> <new>                           # exit 1 on a failed hard gate
+python3 -I -m unittest discover -s tools/pinball_eval -p '*_test.py'
 
 # Gates (see "Gate scripts")
 GAMES=1000 scripts/gate_a1.sh
