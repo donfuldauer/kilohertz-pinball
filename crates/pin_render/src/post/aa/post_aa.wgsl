@@ -15,7 +15,9 @@
 // (writes linear values, for sRGB targets that encode on write), and
 // fs_bilinear / fs_bilinear_srgb: the bilinear render-scale upscale of the
 // anti-aliased scene-size image to a larger target, filtered in linear
-// light with clamp-to-edge (the bilinear upscaler's filter).
+// light with clamp-to-edge (the bilinear upscaler's filter) and dithered.
+// The anti-aliasing pass is not dithered: pixels it passes through are exact
+// 8-bit codes, and the pixels it blends are edges.
 //
 // WebGL2 (GLSL ES 3.00) compatible: fragment stage only, textureLoad only,
 // straight-line code, no arrays, no derivatives.
@@ -137,10 +139,10 @@ fn upscale(uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_bilinear(v: VsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(srgb_encode(upscale(v.uv)), 1.0);
+    return vec4<f32>(dither_display(srgb_encode(upscale(v.uv)), v.pos.xy), 1.0);
 }
 
 @fragment
 fn fs_bilinear_srgb(v: VsOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(upscale(v.uv), 1.0);
+    return vec4<f32>(srgb_decode(dither_display(srgb_encode(upscale(v.uv)), v.pos.xy)), 1.0);
 }

@@ -152,7 +152,10 @@ impl UpscaleConfig {
 pub(super) const DISPLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// The upscaler shader module.
-pub(super) const UPSCALE_SOURCE: &str = include_str!("shaders/upscale.wgsl");
+pub(super) const UPSCALE_SOURCE: &str = concat!(
+    include_str!("shaders/dither.wgsl"),
+    include_str!("shaders/upscale.wgsl")
+);
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]

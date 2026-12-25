@@ -63,10 +63,10 @@ fn srgb_decode(x: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.04045));
 }
 
-// Display value -> what the output format stores (an sRGB format encodes
-// on write, so give it the linear value).
-fn to_output(c: vec3<f32>) -> vec4<f32> {
-    var v = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+// Dithered display value -> what the output format stores (an sRGB format
+// encodes on write, so give it the linear value).
+fn to_output(c: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
+    var v = dither_display(c, frag);
     if (up.params.y > 0.5) {
         v = srgb_decode(v);
     }
@@ -238,12 +238,12 @@ fn resample(frag: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_resample_mid(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return vec4<f32>(resample(frag.xy), 1.0);
+    return vec4<f32>(dither_display(resample(frag.xy), frag.xy), 1.0);
 }
 
 @fragment
 fn fs_resample_out(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return to_output(resample(frag.xy));
+    return to_output(resample(frag.xy), frag.xy);
 }
 
 // ---- contrast-adaptive sharpening -------------------------------------------
@@ -282,5 +282,5 @@ fn sharpen(frag: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_sharpen(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return to_output(sharpen(frag.xy));
+    return to_output(sharpen(frag.xy), frag.xy);
 }
