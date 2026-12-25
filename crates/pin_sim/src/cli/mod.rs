@@ -24,7 +24,8 @@
 //!
 //! ```text
 //! pin_sim soak <bundle> [--games N] [--seed S] [--skill novice|standard|expert]
-//!                       [--threads T] [--max-ticks N] [--no-tick-budget] [--gate a1] --out DIR
+//!                       [--threads T] [--max-ticks N] [--no-tick-budget] [--play-on-stuck]
+//!                       [--gate a1] --out DIR
 //! ```
 //!
 //! Plays `N` (default 100) seeded bot games with
@@ -35,6 +36,10 @@
 //! NoBall, ScriptError or QueueOverflow finding, or incomplete switch / shot / mode
 //! coverage; the summary then goes to stderr) or cannot run, 2 for bad
 //! arguments. A bundle literally named `soak` must be given as `./soak`.
+//!
+//! `--play-on-stuck` ([`SoakConfig::play_on_stuck`]) lets a game go on when
+//! every ball is reported stuck, so that the ball search can free them. The
+//! findings and the exit code are judged the same way.
 //!
 //! `--gate a1` also applies [`SoakReport::gate_a1`]: after the soak, stdout
 //! gets one `PASS|FAIL|REPORTED  <name>  <value>` line per Gate A1 soak
@@ -391,7 +396,7 @@ pub fn hash_line(hash: u64) -> String {
 }
 
 /// Usage text of `pin_sim soak`.
-pub const SOAK_USAGE: &str = "usage: pin_sim soak <bundle> [--games N] [--seed S] [--skill novice|standard|expert] [--threads T] [--max-ticks N] [--no-tick-budget] [--gate a1] [--record-games SPEC [--record-dir DIR]] --out DIR\n       SPEC: ascending game indices below N (0,49,99) or spread:K";
+pub const SOAK_USAGE: &str = "usage: pin_sim soak <bundle> [--games N] [--seed S] [--skill novice|standard|expert] [--threads T] [--max-ticks N] [--no-tick-budget] [--play-on-stuck] [--gate a1] [--record-games SPEC [--record-dir DIR]] --out DIR\n       SPEC: ascending game indices below N (0,49,99) or spread:K";
 
 /// File name of the recorded-games index in the record folder.
 pub const RECORDED_GAMES_TSV: &str = "recorded_games.tsv";
@@ -555,6 +560,7 @@ pub fn parse_soak_args(args: &[String]) -> Result<SoakArgs, CliError> {
                 cfg.max_game_ticks = n;
             }
             "--no-tick-budget" => cfg.check_tick_budget = false,
+            "--play-on-stuck" => cfg.play_on_stuck = true,
             "--gate" => {
                 let v = value("--gate")?;
                 if !v.eq_ignore_ascii_case("a1") {

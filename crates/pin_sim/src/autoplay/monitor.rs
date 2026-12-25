@@ -26,6 +26,12 @@
 //!   moved to the ball's position whenever it leaves the circle. The same
 //!   exemptions apply, and the speed test above still runs; a ball is
 //!   reported stuck once, by whichever test trips first.
+//! * **Freed:** the [ball search](crate::ball_search) moved a stuck ball or
+//!   the ball left its place while the search was active for it. The finding
+//!   ([`FindingKind::FreedBall`], reported, not failing) has the subject of
+//!   the ball's StuckBall finding, which stays; the ball can then be
+//!   reported stuck again. A ball the search acts on with no StuckBall yet
+//!   gets one at that tick, so every FreedBall follows a StuckBall.
 //! * **Endless:** a ball still on the table when its age exceeds
 //!   `endless_ticks` (default [`DEFAULT_ENDLESS_BALL_TICKS`] = 300 s), or
 //!   still on the table when the soak stops a game at `max_game_ticks`
@@ -102,6 +108,7 @@ use pin_core::snapshot::{BallState, FlipperState, MAX_BALLS};
 use super::bot::BALL_RADIUS_M;
 use super::report::{CounterTotals, Finding, FindingKind};
 use super::table::{TableInfo, fmt_mm};
+use crate::ball_search::Cause;
 use crate::{BallHandle, Simulation};
 
 /// Speed below which a ball may be stuck, m/s (1 cm/s).
@@ -313,6 +320,18 @@ pub struct GameMonitor<'t> {
     window_sec: [u64; MAX_BALLS],
     /// Held endless-ball findings per ball slot.
     pending: [Option<Pending>; MAX_BALLS],
+    /// The unresolved StuckBall finding per ball slot.
+    stuck: [Option<Stuck>; MAX_BALLS],
+    /// The last tick whose ball-search events were read.
+    search_tick: u64,
+}
+
+/// What a FreedBall finding needs of its ball's StuckBall finding.
+#[derive(Clone, Debug)]
+struct Stuck {
+    handle: BallHandle,
+    subject: String,
+    tick: u64,
 }
 
 fn bit(bits: &[u64; 4], n: usize) -> bool {
@@ -388,6 +407,8 @@ impl<'t> GameMonitor<'t> {
             window: vec![0; MAX_BALLS * HIT_BUCKETS * hit_row],
             window_sec: [0; MAX_BALLS],
             pending: std::array::from_fn(|_| None),
+            stuck: std::array::from_fn(|_| None),
+            search_tick: 0,
         }
     }
 
@@ -434,12 +455,86 @@ impl<'t> GameMonitor<'t> {
     /// Checks the state after the last tick.
     pub fn observe(&mut self, sim: &Simulation) {
         let tick = sim.tick();
+        self.observe_search(sim, tick);
         self.observe_balls(sim, tick);
         self.observe_flippers(sim, tick);
         self.observe_switches(sim, tick);
         self.observe_endless(tick);
         self.observe_modes(sim);
         self.observe_script(sim, tick);
+    }
+
+    /// Reports what the ball search did in this tick, before
+    /// [`observe_balls`](Self::observe_balls) sees where it left the balls.
+    fn observe_search(&mut self, sim: &Simulation, tick: u64) {
+        if core::mem::replace(&mut self.search_tick, tick) == tick {
+            return;
+        }
+        for e in sim.search_events() {
+            let slot = usize::from(e.slot);
+            let handle = Simulation::search_handle(e);
+            if self.stuck[slot].as_ref().is_none_or(|s| s.handle != handle) {
+                self.report_stuck(
+                    handle,
+                    self.info.subject_at(e.position),
+                    tick,
+                    format!(
+                        "ball in slot {} rested until the ball search acted on it",
+                        e.slot
+                    ),
+                );
+            }
+            let track = self.tracks[slot].as_mut().filter(|t| t.handle == handle);
+            let Some(cause) = e.freed else {
+                if let Some(t) = track {
+                    t.stuck = true;
+                }
+                continue;
+            };
+            if let Some(t) = track {
+                t.stuck = false;
+                t.slow_ticks = 0;
+            }
+            let how = match cause {
+                Cause::Moved => "left its place while the ball search was active".to_owned(),
+                Cause::Pulses => "left after mechanism pulses".to_owned(),
+                Cause::OtherReturned => "left after another ball was returned".to_owned(),
+                Cause::Drained => "drained by the ball search (no dispenser)".to_owned(),
+                Cause::Returned(d) => {
+                    // The ball starts afresh at the exit.
+                    if let (Some(t), Some(b)) = (&mut self.tracks[slot], sim.ball(handle)) {
+                        t.anchor = Vec3::from_array(b.position_m);
+                        t.near_ticks = 0;
+                    }
+                    self.clear_shot_progress();
+                    let name = sim.ids().name(pin_assets::IdKind::Dispenser, d.0);
+                    format!("returned to dispenser {}", name.unwrap_or("?"))
+                }
+            };
+            if let Some(s) = self.stuck[slot].take() {
+                self.push(
+                    FindingKind::FreedBall,
+                    s.subject,
+                    tick,
+                    format!(
+                        "ball in slot {slot} {how}, {} ms after detection",
+                        tick.saturating_sub(s.tick)
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Raises a StuckBall finding for ball `handle`.
+    fn report_stuck(&mut self, handle: BallHandle, subject: String, tick: u64, detail: String) {
+        let slot = usize::from(handle.slot());
+        self.flush_pending(slot);
+        self.stuck[slot] = Some(Stuck {
+            handle,
+            subject: subject.clone(),
+            tick,
+        });
+        self.push(FindingKind::StuckBall, subject, tick, detail);
     }
 
     fn observe_balls(&mut self, sim: &Simulation, tick: u64) {
@@ -598,8 +693,7 @@ impl<'t> GameMonitor<'t> {
                         speed
                     )
                 };
-                self.flush_pending(slot);
-                self.push(FindingKind::StuckBall, subject, tick, detail);
+                self.report_stuck(h, subject, tick, detail);
             }
             self.tracks[slot] = Some(t);
         }

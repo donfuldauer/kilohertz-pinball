@@ -26,6 +26,11 @@ Inputs under OUT (all written by gate_a2.sh):
   (``pin_sim --record-inputs`` / ``--replay-inputs`` state hashes).
 * ``readiness.tsv``: ``id<TAB>status<TAB>detail`` per readiness test.
 
+Freed balls: the soaks run with ``--play-on-stuck``, so a StuckBall may be
+followed by a FreedBall of the same game and subject. Such pairs pass A2.1a, the
+exit status row and A2.4a, and are judged by A2.1e, which prints every place
+and fails above ``FREED_GAMES_PER_1000`` distinct games per 1,000.
+
 Outputs: ``OUT/gate_a2_verdict.txt`` (one ``STATUS<TAB>table<TAB>criterion
 <TAB>value`` line per criterion, then the final line) and
 ``OUT/gate_a2_table.txt`` (the human table, then the final line). Both are
@@ -60,6 +65,12 @@ BALL_KINDS = ("StuckBall", "EndlessBall", "EscapedBall", "NonFinite", "NoBall")
 LONG_BALL_KINDS = ("LongBall",)
 SCRIPT_KINDS = ("ScriptError",)
 QUEUE_KINDS = ("QueueOverflow",)
+# FindingKind::FreedBall: a StuckBall the engine's ball search freed. Its
+# StuckBall stays in the report. A2 accepts the pair, in at most this many
+# distinct games per 1,000 played.
+FREED_GAMES_PER_1000 = 2
+# Kinds that never fail a soak (FindingKind::fails_soak, is_coverage).
+REPORTED_KINDS = LONG_BALL_KINDS + ("FreedBall", "TickBudget")
 THIN_SHOTS = 3
 HEX16 = frozenset("0123456789abcdef")
 # Context REPORT lines for modes that are not observable (table-specific REPORT lines).
@@ -155,13 +166,90 @@ def fmt_counts(d):
     return ", ".join("%s=%d" % (k, v) for k, v in d.items())
 
 
+def pair_freed(report):
+    """Pairs every FreedBall with an earlier StuckBall of its game and subject.
+
+    Returns (freed, unfreed, unmatched): the FreedBall findings, the StuckBall
+    findings without one, and the FreedBall findings without a StuckBall. The
+    monitor can raise both in one tick, always the StuckBall first.
+    """
+    freed, waiting, unmatched = [], [], []
+    for f in report.get("findings", []):
+        if f.get("kind") == "StuckBall":
+            waiting.append(f)
+        elif f.get("kind") == "FreedBall":
+            freed.append(f)
+            pair = next((s for s in waiting if s["game"] == f["game"] and s["subject"] == f["subject"]
+                         and s["tick"] <= f["tick"]), None)
+            if pair is None:
+                unmatched.append(f)
+            else:
+                waiting.remove(pair)
+    return freed, waiting, unmatched
+
+
+def places(findings):
+    return ", ".join("%s (game %s, tick %s)" % (f.get("subject", "?"), f.get("game", "?"), f.get("tick", "?"))
+                     for f in findings)
+
+
+def coverage_complete(report):
+    """No coverage finding, no zero count, and the report says so itself."""
+    cov = report["coverage"]
+    return (report["summary"]["coverage_complete"] is True
+            and not any(kind_count(report, ("UnreachableSwitch", "ShotCoverage", "ModeCoverage")).values())
+            and all(as_int(s.get("hits"), 0) > 0 for s in cov["switches"])
+            and all(as_int(s.get("count"), 0) > 0 for s in cov["shots"])
+            and all(as_int(m.get("starts"), 0) > 0 for m in cov["modes"] if m.get("observable") is True))
+
+
+def only_freed_balls(report):
+    """Whether freed StuckBalls are the only reason this soak can have failed."""
+    freed, unfreed, unmatched = pair_freed(report)
+    allowed = REPORTED_KINDS + ("StuckBall",)
+    return (bool(freed) and not unfreed and not unmatched and coverage_complete(report)
+            and all(f.get("kind") in allowed for f in report["findings"]))
+
+
+def judge_exit(v, t, skill, report, rc, log):
+    crit = "A2.0 soak exit status [%s]" % skill
+    if rc == 0:
+        v.add("PASS", t, crit, "pin_sim soak exit 0")
+    elif rc == 1 and only_freed_balls(report):
+        v.add("PASS", t, crit, "pin_sim soak exit 1, only for %d resting balls the ball search freed "
+              "(judged by A2.1e)" % kind_count(report, ("StuckBall",))["StuckBall"])
+    else:
+        v.add("FAIL", t, crit, "no exit status recorded" if rc is None else
+              "pin_sim soak exit %d (see %s)" % (rc, log))
+
+
+def judge_freed(v, t, skill, report):
+    """A2.1e: the ball search is a safety net, so it may be needed rarely."""
+    freed, _, unmatched = pair_freed(report)
+    in_games = len({f["game"] for f in freed})
+    played = len(report.get("games", []))
+    ok = not unmatched and in_games * 1000 <= FREED_GAMES_PER_1000 * played
+    value = "%d balls in %d of %d games (limit %d per 1,000)" % (len(freed), in_games, played, FREED_GAMES_PER_1000)
+    if freed:
+        value += ": " + places(freed)
+    if unmatched:
+        value += "; without an earlier StuckBall: " + places(unmatched)
+    v.add("PASS" if ok else "FAIL", t, "A2.1e resting balls freed by the ball search [%s]" % skill, value)
+
+
 def judge_soundness(v, t, skill, r):
     c = r.get("counters", {})
     ball = kind_count(r, BALL_KINDS)
     esc = as_int(c.get("balls_escaped"), -1)
-    ok = all(n == 0 for n in ball.values()) and esc == 0
-    v.add("PASS" if ok else "FAIL", t, "A2.1a zero stuck/endless/escaped/non-finite balls [%s]" % skill,
-          "%s, counters.balls_escaped=%d" % (fmt_counts(ball), esc))
+    freed, unfreed, _ = pair_freed(r)
+    ok = not unfreed and all(n == 0 for k, n in ball.items() if k != "StuckBall") and esc == 0
+    value = "%s, counters.balls_escaped=%d" % (fmt_counts(ball), esc)
+    if freed or unfreed:
+        value += "; StuckBall not freed: %d" % len(unfreed)
+        if unfreed:
+            value += ": " + places(unfreed)
+    v.add("PASS" if ok else "FAIL", t, "A2.1a zero stuck/endless/escaped/non-finite balls [%s]" % skill, value)
+    judge_freed(v, t, skill, r)
     lb = kind_count(r, LONG_BALL_KINDS)
     lb_subjects = subjects(r, "LongBall")
     v.add("REPORT", t, "A2.1a long balls (>300 s, drained, broad play; reported, not failing) [%s]" % skill,
@@ -428,12 +516,7 @@ def judge_table(v, out, t, run):
         else:
             v.add("FAIL", t, "A2.0 games >= %d [%s]" % (GATE_GAMES, skill), value)
         src_rc = read_rc(os.path.join(tdir, "soak_%s.rc" % skill))
-        if src_rc == 0:
-            v.add("PASS", t, "A2.0 soak exit status [%s]" % skill, "pin_sim soak exit 0")
-        else:
-            v.add("FAIL", t, "A2.0 soak exit status [%s]" % skill,
-                  "no exit status recorded" if src_rc is None else
-                  "pin_sim soak exit %d (see %s/logs/%s.log)" % (src_rc, tdir, src))
+        judge_exit(v, t, skill, r, src_rc, "%s/logs/%s.log" % (tdir, src))
         judge_soundness(v, t, skill, r)
         checkpoints[skill] = judge_duration(v, t, skill, r)
         judge_coverage(v, t, skill, r)
@@ -516,10 +599,14 @@ def judge_table(v, out, t, run):
         again = {as_int(g.get("game"), -1): g for g in rep.get("games", [])}
         bad = []
         # Coverage may be incomplete in the shorter repeat. Physical faults still fail.
+        # A freed ball is judged as in the main run, whose first games these
+        # are: A2.1e applies its limit there, over enough games.
         faults = kind_count(rep, BALL_KINDS + SCRIPT_KINDS + QUEUE_KINDS)
-        if any(faults.values()) or any(rep.get("counters", {}).get(k) != 0 for k in
+        _, unfreed, unmatched = pair_freed(rep)
+        if unfreed or unmatched or any(n for k, n in faults.items() if k != "StuckBall") or any(rep.get("counters", {}).get(k) != 0 for k in
                                        ("balls_escaped", "script_faults", "script_queue_overflows")):
-            bad.append("re-run soundness failure: %s" % fmt_counts(faults))
+            bad.append("re-run soundness failure: %s, StuckBall not freed=%d, FreedBall unmatched=%d"
+                       % (fmt_counts(faults), len(unfreed), len(unmatched)))
         for i in range(replays):
             a, b = full.get(i), again.get(i)
             if a is None or b is None:

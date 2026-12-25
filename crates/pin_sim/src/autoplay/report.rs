@@ -18,7 +18,8 @@
 //! incomplete: a declared switch never hit (UnreachableSwitch), a shot never
 //! completed (ShotCoverage) or a mode never observed started
 //! (ModeCoverage). LongBall (a ball past the endless limit that drained
-//! naturally after broad play) is reported but never fails the soak.
+//! naturally after broad play) is reported but never fails the soak, and so
+//! is FreedBall (a stuck ball the ball search freed; its StuckBall still fails).
 //! TickBudget is wall-clock and lives in the timing section;
 //! it is reported but never fails the soak (it is not reproducible across
 //! machines; Gate A1 checks it separately).
@@ -68,6 +69,10 @@ pub enum FindingKind {
     /// A ball left the table's bounds (collider bounds plus a margin, or
     /// below the floor).
     EscapedBall,
+    /// A ball reported stuck that the [ball search](crate::ball_search)
+    /// freed. Reported, not failing; its [`StuckBall`](Self::StuckBall)
+    /// finding stays and fails the soak.
+    FreedBall,
     /// NaN or infinity in a ball or flipper state.
     NonFinite,
     /// A game ended because no ball appeared within the start timeout
@@ -90,11 +95,12 @@ pub enum FindingKind {
 
 impl FindingKind {
     /// Every kind, in report order.
-    pub const ALL: [FindingKind; 12] = [
+    pub const ALL: [FindingKind; 13] = [
         FindingKind::StuckBall,
         FindingKind::EndlessBall,
         FindingKind::LongBall,
         FindingKind::EscapedBall,
+        FindingKind::FreedBall,
         FindingKind::NonFinite,
         FindingKind::NoBall,
         FindingKind::UnreachableSwitch,
@@ -113,6 +119,7 @@ impl FindingKind {
             FindingKind::EndlessBall => "EndlessBall",
             FindingKind::LongBall => "LongBall",
             FindingKind::EscapedBall => "EscapedBall",
+            FindingKind::FreedBall => "FreedBall",
             FindingKind::NonFinite => "NonFinite",
             FindingKind::NoBall => "NoBall",
             FindingKind::UnreachableSwitch => "UnreachableSwitch",

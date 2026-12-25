@@ -184,6 +184,86 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(thin[0][3], "left_orbit=4, drop_bank=9, ramp=12")
         self.assertFalse(any("Firewall" in r[3] for r in rows if r[1] == "feature_lab"))
 
+    # Issue #651 requirements 4 and 5: balls the ball search freed.
+    def add_stuck(self, key, games, freed=True, subject="walls[1] @ (1, 2, 14) mm"):
+        """Two resting balls per game, freed or not; the soak exits 1."""
+        found = self.out.reports[key]["findings"]
+        for g in games:
+            for tick in (20_000, 50_000):
+                found.append({"kind": "StuckBall", "subject": subject, "game": g, "tick": tick, "detail": "d"})
+                if freed:
+                    found.append({"kind": "FreedBall", "subject": subject, "game": g, "tick": tick + 5_000,
+                                  "detail": "d"})
+        if key[1] != "replay":
+            write(os.path.join(self.out.dir, key[0], "soak_%s.rc" % key[1]), "1\n")
+
+    def value(self, rows, crit):
+        return [r[3] for r in rows if r[1] == "sky_deck" and r[2] == crit][0]
+
+    def failing(self):
+        rc, lines, _, rows = self.out.run()
+        self.assertEqual(rc, 1, lines[-1])
+        return sorted(r[2].split()[0] for r in rows if r[0] == "FAIL"), rows
+
+    def test_freed_within_the_limit_passes_and_prints_the_places(self):
+        self.add_stuck(("sky_deck", "expert"), [3, 700])
+        rc, lines, _, rows = self.out.run()
+        self.assertEqual((rc, lines[-1]), (0, "GATE A2: PASS"))
+        got = self.value(rows, "A2.1e resting balls freed by the ball search [expert]")
+        self.assertTrue(got.startswith("4 balls in 2 of 1000 games (limit 2 per 1,000): "), got)
+        self.assertEqual(got.count("walls[1] @ (1, 2, 14) mm"), 4)
+        self.assertIn("(game 700, tick 55000)", got)
+        a = self.value(rows, "A2.1a zero stuck/endless/escaped/non-finite balls [expert]")
+        self.assertTrue(a.startswith("StuckBall=4, "), a)
+        self.assertIn("only for 4 resting balls", self.value(rows, "A2.0 soak exit status [expert]"))
+        none = self.value(rows, "A2.1e resting balls freed by the ball search [novice]")
+        self.assertEqual(none, "0 balls in 0 of 1000 games (limit 2 per 1,000)")
+
+    def test_freed_above_the_limit_fails(self):
+        self.add_stuck(("sky_deck", "expert"), [3, 4, 700])
+        self.assertEqual(self.failing()[0], ["A2.1e"])
+
+    def test_unfreed_ball_fails(self):
+        self.add_stuck(("sky_deck", "expert"), [3], freed=False)
+        fails, rows = self.failing()
+        self.assertEqual(fails, ["A2.0", "A2.1a"])
+        a = self.value(rows, "A2.1a zero stuck/endless/escaped/non-finite balls [expert]")
+        self.assertIn("StuckBall not freed: 2", a)
+
+    def test_unmatched_freed_ball_fails(self):
+        # No StuckBall, one of another game, another subject, or a later one.
+        ball = {"kind": "FreedBall", "subject": "a", "game": 5, "tick": 9_000, "detail": "d"}
+        for stuck in ({}, {"game": 6}, {"subject": "b"}, {"tick": 9_001}):
+            with self.subTest(stuck=stuck):
+                found = [{**ball, "kind": "StuckBall", "tick": 8_000, **stuck}] if stuck else []
+                self.out.reports[("sky_deck", "expert")]["findings"] = found + [ball]
+                self.assertIn("A2.1e", self.failing()[0])
+
+    def test_exit_1_for_any_other_reason_fails(self):
+        key = ("sky_deck", "expert")
+        self.add_stuck(key, [])
+        self.assertEqual(self.failing()[0], ["A2.0"])
+        self.add_stuck(key, [3])
+        rep = self.out.reports[key]
+        rep["summary"]["coverage_complete"] = False
+        self.assertEqual(self.failing()[0], ["A2.0"])
+        rep["summary"]["coverage_complete"] = True
+        for kind in ("NoBall", "QueueOverflow", "NewKind"):
+            with self.subTest(kind=kind):
+                rep["findings"].append({"kind": kind, "subject": "s", "game": 1, "tick": 1, "detail": "d"})
+                self.assertIn("A2.0", self.failing()[0])
+                rep["findings"].pop()
+        write(os.path.join(self.out.dir, "sky_deck", "soak_expert.rc"), "2\n")
+        self.assertEqual(self.failing()[0], ["A2.0"])
+
+    def test_replay_soak_treats_freed_balls_the_same_way(self):
+        for skill in ("standard", "replay"):
+            self.add_stuck(("sky_deck", skill), [3])
+        rc, lines, _, _ = self.out.run()
+        self.assertEqual((rc, lines[-1]), (0, "GATE A2: PASS"))
+        self.out.reports[("sky_deck", "replay")]["findings"].pop()
+        self.assertEqual(self.failing()[0], ["A2.4a"])
+
     def test_pass_needs_replay_data(self):
         os.remove(os.path.join(self.out.dir, "feature_lab", "replay_pattern.tsv"))
         self.check_fail("feature_lab", "A2.4b")

@@ -60,6 +60,11 @@ pub const TIMING_BUCKET_NS: u64 = 100;
 /// are tracked by the maximum).
 pub const TIMING_RANGE_NS: u64 = 10_000_000;
 
+/// Consecutive ticks with every ball reported stuck after which a game played
+/// with [`SoakConfig::play_on_stuck`] ends as [`GameEnd::Stuck`]: twice the
+/// time in which the ball search returns a ball it can return.
+pub const STUCK_END_TICKS: u64 = 30_000;
+
 /// Soak settings.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct SoakConfig {
@@ -82,6 +87,11 @@ pub struct SoakConfig {
     pub start_timeout_ticks: u64,
     /// Slow ticks before a ball is reported stuck.
     pub stuck_ticks: u64,
+    /// Whether a game goes on when every ball on the table is reported
+    /// stuck, so that the [ball search](crate::ball_search) can free them.
+    /// It then ends as [`GameEnd::Stuck`] only after
+    /// [`STUCK_END_TICKS`] consecutive such ticks; `false` ends it at once.
+    pub play_on_stuck: bool,
     /// Ball age after which a ball still on the table is an
     /// [`FindingKind::EndlessBall`], ticks.
     pub endless_ball_ticks: u64,
@@ -113,6 +123,7 @@ impl Default for SoakConfig {
             idle_end_ticks: DEFAULT_IDLE_TICKS,
             start_timeout_ticks: 10_000,
             stuck_ticks: DEFAULT_STUCK_TICKS,
+            play_on_stuck: false,
             endless_ball_ticks: DEFAULT_ENDLESS_BALL_TICKS,
             measure_timing: true,
             check_tick_budget: true,
@@ -286,6 +297,12 @@ fn completed_at_limit(
     seen_ball && empty && !faulted && games >= 0 && games.checked_add(1) == Some(finished)
 }
 
+/// Whether a game ends after `ticks` consecutive ticks in which every ball on
+/// the table was reported stuck.
+fn stuck_for_good(ticks: u64, play_on: bool) -> bool {
+    ticks >= if play_on { STUCK_END_TICKS } else { 1 }
+}
+
 /// Plays game `game` of the soak, reporting the bot's operations to `sink`
 /// (`()` for none).
 fn play_game<S: GameOpSink>(
@@ -308,6 +325,7 @@ fn play_game<S: GameOpSink>(
     let before = progress(&sim);
     let mut end = GameEnd::MaxTicks;
     let mut checkpoint = None;
+    let mut all_stuck = 0u64;
     while sim.tick() < cfg.max_game_ticks {
         bot.tick_recorded(&mut sim, sink);
         if cfg.measure_timing {
@@ -334,7 +352,12 @@ fn play_game<S: GameOpSink>(
             end = GameEnd::NoBall;
             break;
         }
-        if mon.all_balls_stuck() {
+        all_stuck = if mon.all_balls_stuck() {
+            all_stuck + 1
+        } else {
+            0
+        };
+        if stuck_for_good(all_stuck, cfg.play_on_stuck) {
             end = GameEnd::Stuck;
             break;
         }
@@ -819,6 +842,17 @@ fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #651 requirements 1 and 4: with play_on_stuck a game whose balls
+    /// are never freed still ends, after longer than a return takes.
+    #[test]
+    fn a_game_that_cannot_go_on_ends() {
+        use crate::ball_search::{RETURN_SPACING_TICKS, RETURN_TICKS};
+        assert!(!stuck_for_good(0, false) && stuck_for_good(1, false));
+        assert!(!stuck_for_good(STUCK_END_TICKS - 1, true));
+        assert!(stuck_for_good(STUCK_END_TICKS, true));
+        const { assert!(STUCK_END_TICKS > RETURN_TICKS + RETURN_SPACING_TICKS) };
+    }
 
     #[test]
     fn terminal_rules_can_confirm_a_final_drain_inside_the_idle_window() {

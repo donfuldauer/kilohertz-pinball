@@ -470,6 +470,20 @@ same time interval using the calibration notes in
 [bumper observations](bumper-observations.tsv) and
 [sling observations](sling-observations.tsv).
 
+## Balls at rest (ball search)
+
+The engine frees a ball that rests where no player control reaches it; a table needs no
+rules for this. After 12 s it pulses each coil that drives only bumpers, slings or
+kickbacks once, in `[[mechs]]` order. After 15 s it moves the ball to the exit of a
+dispenser, at once if the ball rests again within a minute of a pulse. It
+prefers a dispenser that feeds the shooter lane and whose `contents` hold a ball at least as
+large. It never acts on a ball on a raised flipper, in the shooter lane, in a VUK, in range
+of a powered magnet or in a closed trough. The rules get no event for a return: the ball
+does not drain and `balls_in_play` stays the same. A rules script that lets a
+ball wait anywhere else for 12 s must hold it with a VUK or a magnet. The search is a
+safety net, not a fix: the soak still reports each such ball as `StuckBall`, and a
+`FreedBall` finding says how it was freed.
+
 ## Flipper count
 
 A table may have at most **16 flippers**. More `[[flippers]]` entries are a
