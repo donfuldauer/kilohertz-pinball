@@ -324,8 +324,9 @@ fn scripted_game() -> (i64, u64) {
         0,
         "ceramic: no eddy"
     );
-    // Doubled scoring: a bumper shot.
-    g.step(2500);
+    // Doubled scoring: a bumper shot. The Powerball rolls free until then; with
+    // the ceramic/steel pair (#648) it drains 2.04 s after the start of Mania.
+    g.step(1500);
     let combo = g.p("combo_level");
     let before = g.score();
     let a = hits(&g.s);

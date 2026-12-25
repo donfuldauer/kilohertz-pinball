@@ -412,3 +412,16 @@ The request records were added during review, after implementation.
 - **Why** Reproducing a run requires the same game-start choices. Displays need the same per-player state without allocating in the simulation tick.
 - **Affected crates** pin_core, pin_sim, pin_web, pin_engine, pin_render and pin_app.
 - **Workaround meanwhile** Keep v1 recordings and use the default session for existing runs. Consumers can use struct update syntax with defaults or the recording constructors. The published view starts idle until game flow populates it.
+
+### CR-031: ceramic–acrylic, plastic–acrylic and ceramic–steel material pairs
+
+- **Requested by:** #648 (KP-268), material pairs of ceramic and plastic balls
+- **Status:** open for combined integration in the KP-268 PR
+- **Kind:** additive (a new material pair; three rows)
+- **Items:** `physics_defaults.toml` (three new `[[material_pairs]]` rows); tests in `crates/pin_core/src/schema/physics.rs` (pair count 10 → 13, `steel_acrylic_pair_is_symmetric` asserts the new rows in both orders and that resin still has no acrylic pair).
+- **Change:** new rows `["ceramic", "acrylic"]` with `restitution = 0.50`, `friction = 0.14`; `["plastic", "acrylic"]` with `restitution = 0.55`, `friction = 0.19`; `["ceramic", "steel"]` with `restitution = 0.65`, `friction = 0.14`. Provisional engineering values, not measurements. No Rust type, field, key or `schema_version` change. A table's own `[[material_pairs]]` still takes precedence.
+- **Why:** without a row, a surface contact used the ball profile's fallback restitution (0.78 ceramic, 0.84 plastic) and friction 0.2, so these balls bounced off the playfield glass, clear decks and steel guides as off rubber.
+- **Affected crates:** none (data only). Behaviour note: surface restitution moves from 0.78 (ceramic) and 0.84 (plastic) to the new values. Between a ceramic and a steel ball restitution stays 0.65, equal to the old fallback min(0.78, 0.65), and friction moves from 0.2 to 0.14. Contacts of steel balls with surfaces and with each other are bit-identical (`crates/pin_physics/tests/kp268_material_pairs.rs`).
+- **Hashes moved:** all by the ceramic–steel row alone; the two acrylic rows move none. Seam digest `box` 0x7850af7058aace12 → 0x5ae76386635d13e8. The seven Apex Circuit web goldens, rolling `fnv`: `bot60` (Lua and Wasm) fca44abd46de7448 → 93b2b43d93997d1f, `pat60` (Lua and Wasm) aa7b50db590de67f → 7158f919828a010a, `mb8` (Lua and Wasm) 740f0db9f80393ee → c98032f0c8e06c17, `soak` (Lua) a5ae933e648d89dc → c24a16ba79fd45c5. Unchanged: `replay_table.golden` (80d113cd80ddbf48) and its web golden, the other four seam digests, and the Sky Deck and Feature Lab goldens.
+- **Integration:** the owner asked for one PR, so this request merges together with the rest of KP-268, following the combined-merge precedent of CR-018 to CR-027.
+- **Workaround meanwhile:** none.

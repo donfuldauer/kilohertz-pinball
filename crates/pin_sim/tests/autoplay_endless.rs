@@ -422,13 +422,18 @@ fn greybox_game(
 /// The single-stroke pop and resting-leaf sensor (#499) let all three
 /// games drain. The same soak still catches game 370 coming to rest
 /// at the old upper rail. Exercise the old drive strengths separately.
+/// The ceramic pairs (#648) moved the end ticks of games 6, 76 and 186 (60_595,
+/// 51_039 and 46_779 before), and game 370 (stuck at 99_241 before) now
+/// drains. Over 6000 games of this soak a ball stuck there in two games (370
+/// and 1431) without the pairs and in one (1431) with them, at the same tick;
+/// game 1431 is the stuck case now.
 #[test]
 fn the_pre_fix_greybox_traps_are_caught_and_named() {
     let runs = [
         (6u32, 320_000u64),
         (76, 330_000),
         (186, 120_000),
-        (370, 120_000),
+        (1431, 120_000),
     ];
     let handles: Vec<_> = runs
         .iter()
@@ -460,7 +465,8 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 // End tick was 72_764 before variant B of the guide cast fix,
                 // 82_935 before the #211 Newton end-stop rest rule, 84_586
                 // before the KP-147 in-skin guide cast step bound and 53_534
-                // before the #277 coil retune, then 97_843 before #499.
+                // before the #277 coil retune, then 97_843 before #499 and
+                // 60_595 before the ceramic/steel pair (#648).
                 // Changed by user ruling A3 (VUK eject scatter). Before the scatter, every eject
                 // was
                 // identical, the steel ball looped VUK <-> deck to the cap
@@ -469,7 +475,7 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 // breaks, and the game drains to game_over well before the
                 // cap with no EndlessBall and nothing naming the VUK.
                 assert_eq!(summary.end, GameEnd::GameOver, "game 6: {findings:?}");
-                assert_eq!(summary.ticks, 60_595, "game 6 end tick");
+                assert_eq!(summary.ticks, 101_202, "game 6 end tick");
                 assert!(
                     findings.iter().all(|f| f.kind != FindingKind::EndlessBall),
                     "game 6: {findings:?}"
@@ -483,17 +489,17 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
             }
             76 | 186 => {
                 assert_eq!(summary.end, GameEnd::GameOver, "game {g}: {findings:?}");
-                assert_eq!(summary.ticks, if g == 76 { 51_039 } else { 46_779 });
+                assert_eq!(summary.ticks, if g == 76 { 28_109 } else { 54_690 });
                 assert!(findings.is_empty(), "game {g}: {findings:?}");
             }
-            370 => {
+            1431 => {
                 assert_eq!(summary.end, GameEnd::Stuck);
-                assert_eq!(summary.ticks, 99_241);
+                assert_eq!(summary.ticks, 25_378);
                 assert_eq!(findings.len(), 1, "{findings:?}");
                 let f = &findings[0];
                 assert_eq!(f.kind, FindingKind::StuckBall);
                 assert!(f.detail.contains("within one ball diameter (27 mm)"));
-                assert_eq!(f.subject, "walls[0] @ (252, 1039, 14) mm");
+                assert_eq!(f.subject, "walls[0] @ (240, 1039, 14) mm");
             }
             _ => unreachable!(),
         }
@@ -502,6 +508,11 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
 
 /// Replay the high-power loop using table overrides, without changing
 /// the pinned bundle, engine defaults, ball-age threshold or bot.
+///
+/// The loop is the ceramic ball's. Without the ceramic pairs of #648 it
+/// caught 75 of 6000 games, with them none, so the overrides also restore the
+/// former ceramic surface restitution and friction. That includes contacts
+/// with steel balls (0.78, not 0.65), which moves the case from game 76 to 420.
 #[test]
 fn legacy_drives_reproduce_the_endless_bumper_loop() {
     let dir = sim_support::scratch_dir("legacy_drives");
@@ -519,8 +530,14 @@ fn legacy_drives_reproduce_the_endless_bumper_loop() {
         assert_eq!(manifest.matches(&key).count(), 1);
         manifest = manifest.replace(&key, &format!("{key}\n{setting}"));
     }
+    for other in ["steel", "acrylic"] {
+        manifest.push_str(&format!(
+            "\n[[material_pairs]]\nmaterials = [\"ceramic\", \"{other}\"]\n\
+             restitution = 0.78\nfriction = 0.2\n"
+        ));
+    }
     std::fs::write(path, manifest).unwrap();
-    let (summary, findings) = on_sim_thread(move || greybox_game(&dir, 76, 330_000));
+    let (summary, findings) = on_sim_thread(move || greybox_game(&dir, 420, 330_000));
     assert_eq!(summary.end, GameEnd::MaxTicks);
     let loops: Vec<_> = findings
         .iter()

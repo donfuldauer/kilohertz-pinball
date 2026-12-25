@@ -623,7 +623,7 @@ mod tests {
     #[test]
     fn builtin_matches_appendix_c() {
         let d = PhysicsDefaults::builtin();
-        assert_eq!(d.material_pairs.len(), 10);
+        assert_eq!(d.material_pairs.len(), 13);
         let p = d.material_pair(Material::Rubber, Material::Steel).unwrap();
         assert_eq!((p.restitution, p.friction), (0.65, 0.80));
         let p = d.material_pair(Material::Resin, Material::Wood).unwrap();
@@ -848,10 +848,26 @@ mod tests {
         let b = d.material_pair(Material::Acrylic, Material::Steel).unwrap();
         assert_eq!(a, b);
         assert_eq!((a.restitution, a.friction), (0.45, 0.15));
-        // Only steel gained an acrylic pair.
-        for m in [Material::Ceramic, Material::Plastic, Material::Resin] {
-            assert!(d.material_pair(m, Material::Acrylic).is_none(), "{m:?}");
+        // CR-031 (#648): ceramic and plastic on acrylic, ceramic on steel.
+        for (m, n, want) in [
+            (Material::Ceramic, Material::Acrylic, (0.50, 0.14)),
+            (Material::Plastic, Material::Acrylic, (0.55, 0.19)),
+            (Material::Ceramic, Material::Steel, (0.65, 0.14)),
+        ] {
+            for (x, y) in [(m, n), (n, m)] {
+                let p = d.material_pair(x, y).unwrap();
+                assert_eq!((p.restitution, p.friction), want, "{x:?}/{y:?}");
+            }
         }
+        // Resin has no acrylic pair, in either order.
+        assert!(
+            d.material_pair(Material::Resin, Material::Acrylic)
+                .is_none()
+        );
+        assert!(
+            d.material_pair(Material::Acrylic, Material::Resin)
+                .is_none()
+        );
         // Exactly one row names the pair, so duplicate detection still
         // passes on the shipped file, and repeating it (either order) fails.
         let rows = d

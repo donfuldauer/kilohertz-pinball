@@ -787,7 +787,9 @@ fn table_run() -> (u64, Vec<u32>, usize) {
     let mut ev = BallEvents::new();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     let mut body_hits = 0;
-    for tick in 0..4000u32 {
+    // 8 s, not 4: with the ceramic/steel pair (#648) the balls bounce less and
+    // reach the bodies more slowly.
+    for tick in 0..8000u32 {
         t.drive(tick);
         ev.clear();
         t.step(&mut ev);
