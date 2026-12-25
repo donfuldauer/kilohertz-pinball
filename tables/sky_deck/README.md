@@ -23,7 +23,9 @@ with a 514 × 1070 mm main playfield.
   bridge and upper deck share a collision layer so balls approaching from
   opposite directions meet on the rail or bridge. Balls on the main deck
   can pass underneath independently. A ball that falls off the landing,
-  also beside its left side, returns to the main deck. The left guide bends in by 2 mm
+  also beside its left side, normally returns to the main deck; a very
+  hard throw can still leave past the top, the far left or over the
+  cabinet. The left guide bends in by 2 mm
   just above the entry to steer descending shots towards the left bat.
   The chrome runner pair uses 2.5 mm diameter rods on 13 mm centres.
   The `wire_rails` drawing follows both physical rail curves of
