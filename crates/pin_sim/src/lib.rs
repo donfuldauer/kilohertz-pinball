@@ -17,10 +17,13 @@
 //! * [`commands`]: `HostCommandQueue` application (tick step 3).
 //! * [`load`]: building a [`Simulation`] from a bundle.
 //! * [`hash`]: the FNV-1a 64 hash used for state and table hashes.
+//! * [`ball_search`]: frees a ball that rests where no player control
+//!   reaches it (in tick step 3, after the commands).
 //! * [`autoplay`]: Subphase 2.9 (stub).
 
 pub mod alloc_guard;
 pub mod autoplay;
+pub mod ball_search;
 pub mod cli;
 pub mod commands;
 pub mod hash;
