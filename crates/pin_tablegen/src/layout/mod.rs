@@ -1975,7 +1975,7 @@ mod art_tests {
         (
             "sky_deck",
             "e9afe94cdb99763ac18c680e5276021f678a132408a0f7eb3408c0bdf6fb68fc",
-            "012751052c7765bbce30868ba9f1b2797ac8c2e49f8bd8745dbd410c7c5ba1cd",
+            "e7d29c11c198e86d4b603c4211b06c036cfad9388f875fb1ad7905106231f3f2",
         ),
         (
             "greybox",

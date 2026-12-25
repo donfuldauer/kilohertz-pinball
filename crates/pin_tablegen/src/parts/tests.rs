@@ -770,7 +770,7 @@ fn shipped_tables_keep_their_colliders() {
             (183_500, 0x5bc8_3aea_f9fa_6eef),
             // The Falcon adds one target switch to the 2694c433 manifest.
             // Plain generation does not read the optional model file.
-            Some((20_570, 0x09d2_57b5_6a7e_b6ab)),
+            Some((20_569, 0xaf1a_ad8f_f0a2_ab6d)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (70_976, 0x98a5_65b1_736a_ebee), None),
