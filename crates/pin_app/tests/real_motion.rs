@@ -333,8 +333,11 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
     for period in [329, 340, 341] {
         check_returns(period, 10_000, 0, 0);
     }
-    check_returns(325, 20_000, 21, -1);
-    check_returns(325, 20_000, 26, 1);
+    // The first trials, in a fixed order of periods and delays, whose flights
+    // touch nothing before landing (by contact record) and carry enough spin
+    // to measure.
+    check_returns(323, 20_000, 6, -1);
+    check_returns(325, 20_000, 28, 1);
 }
 
 fn check_returns(period: u64, end: u64, deck_delay: u64, spin_sign: i32) {
