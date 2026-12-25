@@ -501,11 +501,12 @@ fn restitution_comes_from_material_pair_table() {
 #[test]
 fn missing_pair_falls_back_to_profile_restitution() {
     let d = defaults();
-    // resin–rubber and ceramic–steel are not in the table.
+    // Not in the table. Ceramic on steel and acrylic have rows since #648.
     for (name, mat) in [
         ("jumbo_xl_resin", Material::Rubber),
-        ("ceramic_powerball", Material::Steel),
-        ("ceramic_powerball", Material::Acrylic),
+        ("jumbo_xl_resin", Material::Acrylic),
+        ("ceramic_powerball", Material::Plastic),
+        ("uv_globall", Material::Plastic),
     ] {
         let p = profile(name);
         assert!(d.material_pair(p.material, mat).is_none());

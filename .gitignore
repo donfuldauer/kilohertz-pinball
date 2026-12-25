@@ -34,3 +34,6 @@ __pycache__/
 
 # Gemini CLI per-project personal settings (user settings live in ~/.gemini/settings.json)
 .gemini/settings.json
+
+# Evaluation harness records (tools/pinball_eval)
+/artifacts/

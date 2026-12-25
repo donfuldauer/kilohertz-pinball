@@ -252,10 +252,13 @@ fn slope_scenario() -> u64 {
 /// (was 0x360d6fa3b46cb723 and 0x9896df4948301cd5): the golden scenario's
 /// Newton chain hits an end stop, which now keeps its post-bounce travel.
 /// The issue #8 contact and closest-point fixes moved no digest.
+/// `box` re-recorded for #648 (was 0x7850af7058aace12): its ceramic balls hit
+/// steel balls, which now use the `ceramic/steel` row. Removing that row
+/// returns the old value; the `ceramic/acrylic` row moves no digest.
 const EXPECTED: [(&str, u64); 5] = [
     ("spec_scenario", 0xa8e8957e1b4cee40),
     ("spec_scenario_hook", 0x9da6a4436316c72e),
-    ("box", 0x7850af7058aace12),
+    ("box", 0x5ae76386635d13e8),
     ("belt", 0x710c25cd832c76c2),
     ("slope", 0x1764f34e6e37436f),
 ];

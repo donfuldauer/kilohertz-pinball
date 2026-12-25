@@ -228,6 +228,8 @@ fn c_normal_restitution_matches_the_pair_table() {
         (STEEL_BALL, Material::Plastic),
         (RESIN, Material::Wood),
         (STEEL_BALL, Material::Acrylic),
+        (CERAMIC, Material::Acrylic),
+        (CERAMIC, Material::Steel),
     ];
     assert_eq!(cases.len(), d.material_pairs.len(), "every pair is covered");
     for (profile, material) in cases {

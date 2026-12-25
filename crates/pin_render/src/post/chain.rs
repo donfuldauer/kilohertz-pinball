@@ -18,10 +18,12 @@ fn motion_tag(index: usize) -> f32 {
 // Keep the inventory directly translatable by naga without resolving overrides.
 const POST_SOURCE: &str = concat!(
     "const METAL_BLOOM = false;\n",
+    include_str!("shaders/dither.wgsl"),
     include_str!("shaders/post.wgsl")
 );
 const METAL_POST_SOURCE: &str = concat!(
     "const METAL_BLOOM = true;\n",
+    include_str!("shaders/dither.wgsl"),
     include_str!("shaders/post.wgsl")
 );
 

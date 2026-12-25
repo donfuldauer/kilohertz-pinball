@@ -64,6 +64,18 @@ materials = ["steel", "acrylic"]
 restitution = 0.45
 friction = 0.15
 
+# Ceramic balls on acrylic (glass, clear decks) and on steel (guides, other
+# balls), CR-031. Provisional engineering values, not measurements.
+[[material_pairs]]
+materials = ["ceramic", "acrylic"]
+restitution = 0.50
+friction = 0.14
+
+[[material_pairs]]
+materials = ["ceramic", "steel"]
+restitution = 0.65
+friction = 0.14
+
 [tunables]
 flipper_inertia              = { default = 1.02e-4, min = 0.5e-4, max = 3.0e-4 }  # kg·m², 76 mm bat
 flipper_power_torque         = { default = 3.0,    min = 0.6,    max = 3.0 }     # N·m

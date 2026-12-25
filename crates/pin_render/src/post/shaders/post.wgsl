@@ -401,7 +401,7 @@ fn scattered(p: vec2<i32>, scene: vec3<f32>) -> vec3<f32> {
     return clean(scene - k * bloom_bright(scene) + k * upsample_b(p));
 }
 
-fn composite_output(c: vec3<f32>) -> vec4<f32> {
+fn composite_output(c: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     if (post.flags.z > 0.5) {
         return vec4<f32>(c, 1.0);
     }
@@ -411,10 +411,17 @@ fn composite_output(c: vec3<f32>) -> vec4<f32> {
     } else {
         mapped = aces_film(c);
     }
+    return display_output(srgb_encode(mapped), frag);
+}
+
+// Dithered display value `d`, written for the output format (an sRGB
+// format encodes on write, so it gets the linear value).
+fn display_output(d: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
+    let v = dither_display(d, frag);
     if (post.flags.y > 0.5) {
-        mapped = srgb_encode(mapped);
+        return vec4<f32>(v, 1.0);
     }
-    return vec4<f32>(mapped, 1.0);
+    return vec4<f32>(srgb_decode(v), 1.0);
 }
 
 // ---- supersampling (scene larger than the output, KP-233) -----------------
@@ -469,14 +476,10 @@ fn footprint(frag: vec2<f32>) -> Footprint {
     );
 }
 
-// The box mean `sum` / weights, written for the output format (an sRGB
-// format encodes on write, so it gets the linear value).
-fn downscaled_output(sum: vec3<f32>, f: Footprint) -> vec4<f32> {
+// The box mean `sum` / weights, written for the output format.
+fn downscaled_output(sum: vec3<f32>, f: Footprint, frag: vec2<f32>) -> vec4<f32> {
     let d = sum / max((f.wx.x + f.wx.y + f.wx.z) * (f.wy.x + f.wy.y + f.wy.z), 1e-6);
-    if (post.flags.y > 0.5) {
-        return vec4<f32>(d, 1.0);
-    }
-    return vec4<f32>(srgb_decode(d), 1.0);
+    return display_output(d, frag);
 }
 
 fn scene_texel(p: vec2<i32>) -> vec2<i32> {
@@ -504,7 +507,7 @@ fn downscale_plain(frag: vec2<f32>) -> vec4<f32> {
     var sum = f.wy.x * plain_row(f.start.y, f.start.x, f.wx);
     sum = sum + f.wy.y * plain_row(f.start.y + 1, f.start.x, f.wx);
     sum = sum + f.wy.z * plain_row(f.start.y + 2, f.start.x, f.wx);
-    return downscaled_output(sum, f);
+    return downscaled_output(sum, f, frag);
 }
 
 fn downscale_bloom(frag: vec2<f32>) -> vec4<f32> {
@@ -512,7 +515,7 @@ fn downscale_bloom(frag: vec2<f32>) -> vec4<f32> {
     var sum = f.wy.x * bloom_row(f.start.y, f.start.x, f.wx);
     sum = sum + f.wy.y * bloom_row(f.start.y + 1, f.start.x, f.wx);
     sum = sum + f.wy.z * bloom_row(f.start.y + 2, f.start.x, f.wx);
-    return downscaled_output(sum, f);
+    return downscaled_output(sum, f, frag);
 }
 
 // The Metal no-bloom pipeline has no reachable bloom sampling code.
@@ -522,9 +525,9 @@ fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         return downscale_plain(frag.xy);
     }
     if (post.image.z > 0.0) {
-        return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb);
+        return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb, frag.xy);
     }
-    return composite_output(load_a(vec2<i32>(floor(frag.xy))));
+    return composite_output(load_a(vec2<i32>(floor(frag.xy))), frag.xy);
 }
 
 // tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
@@ -554,5 +557,5 @@ fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     } else if (post.flags.w > 0.5) {
         c = scattered(p, c);
     }
-    return composite_output(c);
+    return composite_output(c, frag.xy);
 }

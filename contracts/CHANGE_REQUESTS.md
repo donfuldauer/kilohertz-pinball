@@ -412,3 +412,18 @@ The request records were added during review, after implementation.
 - **Why** Reproducing a run requires the same game-start choices. Displays need the same per-player state without allocating in the simulation tick.
 - **Affected crates** pin_core, pin_sim, pin_web, pin_engine, pin_render and pin_app.
 - **Workaround meanwhile** Keep v1 recordings and use the default session for existing runs. Consumers can use struct update syntax with defaults or the recording constructors. The published view starts idle until game flow populates it.
+
+### CR-031: ceramic–acrylic and ceramic–steel material pairs
+
+- **Requested by:** #648 (KP-268), material pairs of ceramic balls
+- **Status:** open for combined integration in the KP-268 PR
+- **Kind:** additive (a new material pair; two rows)
+- **Items:** `physics_defaults.toml` (two new `[[material_pairs]]` rows); tests in `crates/pin_core/src/schema/physics.rs` (pair count 10 → 12, `steel_acrylic_pair_is_symmetric` asserts the new rows in both orders and that plastic and resin have no acrylic pair).
+- **Change:** new rows `["ceramic", "acrylic"]` with `restitution = 0.50`, `friction = 0.14`; `["ceramic", "steel"]` with `restitution = 0.65`, `friction = 0.14`. Provisional engineering values, not measurements. No Rust type, field, key or `schema_version` change. A table's own `[[material_pairs]]` still takes precedence.
+- **Why:** without a row, a surface contact used the ceramic profile's fallback restitution (0.78) and friction 0.2, so these balls bounced off the playfield glass, clear decks and steel guides as off rubber.
+- **Held back:** `["plastic", "acrylic"]` (0.55 / 0.19). With it, Sky Deck expert soaks had 6 stuck games in 6,000 (seeds 1–6), against 2 without it. The balls jam in two existing pockets of that table, the left inlane mouth and the gap between the Falcon model and the wood wall beside it; the row can return once that geometry is fixed. Plastic balls keep the 0.84 / 0.2 fallback.
+- **Affected crates:** none (data only). Behaviour note: the ceramic ball's restitution on acrylic and steel surfaces moves from 0.78 to the new values. Between a ceramic and a steel ball restitution stays 0.65, equal to the old fallback min(0.78, 0.65), and friction moves from 0.2 to 0.14. Contacts of steel balls with surfaces and with each other are bit-identical (`crates/pin_physics/tests/kp268_material_pairs.rs`).
+- **Hashes moved:** all by the ceramic–steel row alone; the ceramic–acrylic row moves none. Seam digest `box` 0x7850af7058aace12 → 0x5ae76386635d13e8. The seven Apex Circuit web goldens, rolling `fnv`: `bot60` (Lua and Wasm) fca44abd46de7448 → 96ffa0e9c2966d15, `pat60` (Lua and Wasm) aa7b50db590de67f → 7158f919828a010a, `mb8` (Lua and Wasm) 740f0db9f80393ee → c98032f0c8e06c17, `soak` (Lua) a5ae933e648d89dc → c24a16ba79fd45c5. Unchanged: `replay_table.golden` (80d113cd80ddbf48) and its web golden, the other four seam digests, and the Sky Deck and Feature Lab goldens.
+- **Recording refreshed:** `apex_circuit_bot60.khzrec`, because the bot chooses its inputs against the physics; the other eight web recordings are unchanged.
+- **Integration:** the owner asked for one PR, so this request merges together with the rest of KP-268, following the combined-merge precedent of CR-018 to CR-027.
+- **Workaround meanwhile:** none.

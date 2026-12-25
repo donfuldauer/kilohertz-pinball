@@ -449,5 +449,7 @@ fn chain_camera_history() {
 
 #[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
 mod coverage;
+#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod dither;
 
 mod spec_kp233_upscale;

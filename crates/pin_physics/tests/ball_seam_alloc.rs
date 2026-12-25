@@ -110,7 +110,9 @@ fn step_with_bodies_and_hooks_does_not_allocate() {
     let mut ev = BallEvents::new();
     let mut body_events = 0usize;
     let before = allocs();
-    for tick in 0..4000u32 {
+    // 8 s, not 4: with the ceramic/steel pair (#648) the balls bounce less and
+    // reach the bodies more slowly.
+    for tick in 0..8000u32 {
         t.drive(tick);
         ev.clear();
         if tick == 2000 {
