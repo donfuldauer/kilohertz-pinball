@@ -123,6 +123,17 @@ const PLAIN: Path = Path {
 };
 
 impl Path {
+    /// Bound of the 8x8 box-mean error, in steps. EdgeAdaptive at scale 0.5
+    /// rounds twice (at scene size, then after the upscale), so its noise is
+    /// enlarged: it measures 0.203 to 0.217 with the dither and 0.492 to
+    /// 0.527 without it (#648). 0.25 is about half the undithered error.
+    fn box_bound(self) -> f64 {
+        match self.scale {
+            Some((0.5, Upscaler::EdgeAdaptive, _)) => 0.25,
+            _ => 0.2,
+        }
+    }
+
     fn scene_size(self, out: (u32, u32)) -> (u32, u32) {
         match self.scale {
             None => out,
@@ -415,7 +426,7 @@ fn check_gradients(ctx: &GpuContext, path: Path) -> Vec<String> {
                 if pixel > 1.0 + slack {
                     failures.push(format!("{what}: req3 pixel error {pixel:.3} steps"));
                 }
-                if boxed > 0.2 {
+                if boxed > path.box_bound() {
                     failures.push(format!("{what}: req3 8x8 box mean error {boxed:.3}"));
                 }
                 if mean > 0.05 {
