@@ -254,7 +254,7 @@ fn slope_scenario() -> u64 {
 /// The issue #8 contact and closest-point fixes moved no digest.
 /// `box` re-recorded for #648 (was 0x7850af7058aace12): its ceramic balls hit
 /// steel balls, which now use the `ceramic/steel` row. Removing that row
-/// returns the old value; the two acrylic rows move no digest.
+/// returns the old value; the `ceramic/acrylic` row moves no digest.
 const EXPECTED: [(&str, u64); 5] = [
     ("spec_scenario", 0xa8e8957e1b4cee40),
     ("spec_scenario_hook", 0x9da6a4436316c72e),

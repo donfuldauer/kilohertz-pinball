@@ -64,18 +64,12 @@ materials = ["steel", "acrylic"]
 restitution = 0.45
 friction = 0.15
 
-# Ceramic and plastic balls on acrylic (glass, clear decks) and ceramic on
-# steel (guides, other balls), CR-031. Provisional engineering values, not
-# measurements.
+# Ceramic balls on acrylic (glass, clear decks) and on steel (guides, other
+# balls), CR-031. Provisional engineering values, not measurements.
 [[material_pairs]]
 materials = ["ceramic", "acrylic"]
 restitution = 0.50
 friction = 0.14
-
-[[material_pairs]]
-materials = ["plastic", "acrylic"]
-restitution = 0.55
-friction = 0.19
 
 [[material_pairs]]
 materials = ["ceramic", "steel"]

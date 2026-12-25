@@ -17,8 +17,8 @@ fn bounded_autoplay_soak_covers_the_table() {
     let report = on_big_stack(move || {
         let cfg = SoakConfig {
             // 15 games were too few: over 200 seeds they made every shot and
-            // hit every switch in 98 soaks before the new ceramic and plastic
-            // pairs (#648) and in 100 with them, so seed 1 passed by chance.
+            // hit every switch in 98 soaks before the ceramic pairs (#648)
+            // and in 100 with them, so seed 1 passed by chance.
             // The rarest shot (cross_ramp) is missed by 23 % of 15-game
             // soaks, which makes 0.3 % of 60-game ones.
             games: 60,

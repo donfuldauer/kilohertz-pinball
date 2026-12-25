@@ -1,6 +1,6 @@
-//! KP-268 (#648): the `ceramic/acrylic`, `plastic/acrylic` and
-//! `ceramic/steel` rows of `physics_defaults.toml` reach the ball solver, and
-//! contacts of steel balls do not depend on them.
+//! KP-268 (#648): the `ceramic/acrylic` and `ceramic/steel` rows of
+//! `physics_defaults.toml` reach the ball solver, and contacts of steel balls
+//! do not depend on them.
 
 #[path = "ball_util.rs"]
 mod util;
@@ -18,9 +18,8 @@ use util::*;
 const LOW_REM: ProfileId = ProfileId(1);
 
 /// The pairs added by #648.
-const NEW_PAIRS: [(Material, Material); 3] = [
+const NEW_PAIRS: [(Material, Material); 2] = [
     (Material::Ceramic, Material::Acrylic),
-    (Material::Plastic, Material::Acrylic),
     (Material::Ceramic, Material::Steel),
 ];
 
@@ -58,14 +57,11 @@ fn drop_ratio(profile: ProfileId, surface: Material, height: f32) -> f32 {
 /// each new row (literals, so a changed row fails here too).
 #[test]
 fn dropped_balls_rebound_with_the_new_pair_restitution() {
-    for (profile, name, surface, want) in [
-        (POWERBALL, "ceramic_powerball", Material::Acrylic, 0.50f32),
-        (GLOBALL, "uv_globall", Material::Acrylic, 0.55),
-        (POWERBALL, "ceramic_powerball", Material::Steel, 0.65),
-    ] {
-        assert_eq!(profiles()[profile.index()].name, name);
+    let name = "ceramic_powerball";
+    assert_eq!(profiles()[POWERBALL.index()].name, name);
+    for (surface, want) in [(Material::Acrylic, 0.50f32), (Material::Steel, 0.65)] {
         for height in [0.5f32, 1.0, 1.5] {
-            let got = drop_ratio(profile, surface, height);
+            let got = drop_ratio(POWERBALL, surface, height);
             println!("{name} on {surface:?} from {height} m: {got:.5} (row {want})");
             assert!(
                 (got - want).abs() <= 0.005,
@@ -204,14 +200,12 @@ fn steel_only_scene_is_bit_identical_without_the_new_rows() {
     }
 }
 
-/// The comparison above can see the new rows: with one ceramic or plastic
-/// ball in the same scene, removing them changes the motion.
+/// The comparison above can see the new rows: with one ceramic ball in the
+/// same scene, removing them changes the motion.
 #[test]
 fn the_same_scene_with_an_affected_ball_depends_on_the_new_rows() {
-    for affected in [POWERBALL, GLOBALL] {
-        let balls = [STEEL, LOW_REM, affected, STEEL];
-        let with = run_scene(&PhysicsDefaults::builtin(), balls);
-        let without = run_scene(&defaults_without_new_pairs(), balls);
-        assert!(with.ticks != without.ticks, "{affected:?}");
-    }
+    let balls = [STEEL, LOW_REM, POWERBALL, STEEL];
+    let with = run_scene(&PhysicsDefaults::builtin(), balls);
+    let without = run_scene(&defaults_without_new_pairs(), balls);
+    assert!(with.ticks != without.ticks);
 }
