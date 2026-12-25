@@ -216,8 +216,9 @@ impl Simulation {
         self.view.balls_in_play = self.solver.ball_count().min(255) as u8;
         self.deliver_edges();
 
-        // 3. Commands.
+        // 3. Commands, then the ball search.
         self.apply_commands(tick);
+        self.run_ball_search();
 
         // 4. Physics.
         self.update_flipper_drive();
@@ -295,7 +296,8 @@ impl Simulation {
         // were sampled in `mechs.step`, before the transitions; a drained
         // ball's trough switches are recorded with its final layer so that
         // the trough closes this tick even when the ball changed layer.
-        self.drain_bits = [0; 4];
+        // A ball the ball search drained in step 3 closes its trough too.
+        self.drain_bits = core::mem::take(&mut self.search_drains);
         for slot in 0..MAX_BALLS {
             let h = PhysHandle(slot as u8);
             let Some(b) = self.solver.ball(h).copied() else {
@@ -323,6 +325,7 @@ impl Simulation {
                 || p.cmpgt(self.bounds.1).any();
             if drained {
                 self.counters.balls_drained = self.counters.balls_drained.saturating_add(1);
+                self.search_drained(slot);
                 self.remove_slot(slot);
             } else if escaped {
                 self.counters.balls_escaped = self.counters.balls_escaped.saturating_add(1);

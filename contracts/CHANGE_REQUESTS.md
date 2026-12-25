@@ -427,3 +427,17 @@ The request records were added during review, after implementation.
 - **Recording refreshed:** `apex_circuit_bot60.khzrec`, because the bot chooses its inputs against the physics; the other eight web recordings are unchanged.
 - **Integration:** the owner asked for one PR, so this request merges together with the rest of KP-268, following the combined-merge precedent of CR-018 to CR-027.
 - **Workaround meanwhile:** none.
+
+### CR-032: plastic–acrylic material pair
+
+- **Requested by:** #651 (KP-270), requirement 5
+- **Status:** open for combined integration in the KP-270 PR
+- **Kind:** additive (one row)
+- **Items:** `physics_defaults.toml` (one new `[[material_pairs]]` row); tests in `crates/pin_core/src/schema/physics.rs` (pair count 12 → 13, `steel_acrylic_pair_is_symmetric` asserts the new row in both orders and that resin still has no acrylic pair), `crates/pin_physics/tests/kp268_material_pairs.rs`, `crates/pin_physics/tests/feel_regress.rs` (the new pair in `c_normal_restitution_matches_the_pair_table`) and `crates/pin_app/tests/real_motion.rs` (the two scripted glo-ball trials of `upper_deck_roll_off_is_a_ballistic_drop` use new inputs, because the row changes the ball's path).
+- **Change:** new row `["plastic", "acrylic"]` with `restitution = 0.55`, `friction = 0.19`. Provisional engineering values, not measurements. No Rust type, field, key or `schema_version` change. A table's own `[[material_pairs]]` still takes precedence.
+- **Why:** without a row, a plastic ball on acrylic uses its profile's fallback restitution (0.84) and friction 0.2, so it bounces off the playfield glass and clear decks as off rubber. CR-031 held the row back because Sky Deck balls jammed more often with it. The ball search of the same issue now frees a ball at rest on every table, and the soak still reports each one.
+- **Affected crates:** none (data only). Behaviour note: only contacts between a plastic ball and acrylic change. Contacts of steel balls are bit-identical (`crates/pin_physics/tests/kp268_material_pairs.rs`).
+- **Hashes moved:** none. The five seam digests, `replay_table.golden` and every web golden (Apex Circuit, Feature Lab, Sky Deck) are the same with and without the row.
+- **Recording refreshed:** none. The generators still make the inputs of all nine web recordings; they write v2 envelopes, and the committed v1 envelopes stay.
+- **Integration:** merges together with the rest of #651, following the combined-merge precedent of CR-018 to CR-027 and CR-031.
+- **Workaround meanwhile:** none.

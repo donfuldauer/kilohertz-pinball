@@ -776,6 +776,11 @@ gate.
   `GAMES`, `SEED`, `THREADS`, `TABLES`, `REPLAYS`, `PATTERN_TICKS`, `DRY=1` (smoke run, never a
   pass), `READINESS=0`; `scripts/gate_a2.sh --verdict-only OUT` recomputes the verdict. Only a run
   with `GAMES>=1000`, `REPLAYS>=20` and no `DRY` prints `GATE A2: PASS`.
+  The soaks run with `--play-on-stuck`: a game goes on after a ball is reported stuck, so that
+  the engine's ball search can free it. Each `FreedBall` finding must follow a `StuckBall` of
+  the same game and subject. Row A2.1a fails on a `StuckBall` that was not freed; row A2.1e
+  lists every freed ball and its place, and fails when more than 2 games per 1,000 needed the
+  search. Gate A1 fails on every `StuckBall`, freed or not.
 - **Gate A3** (#124 KP-043): run `scripts/gate_a3.sh` on Linux or dispatch
   `gate-a3.yml`. The gate validates each shipped bundle from the release manifest and checks
   117 screenshots under `target/gate_a3/screenshots/<table>/` (12 landscape presets and

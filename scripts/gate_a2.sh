@@ -32,6 +32,10 @@
 # Cargo: CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 and line-tables-only debug info
 # are defaulted; CARGO_TARGET_DIR comes from the caller.
 #
+# The soaks run with --play-on-stuck: a game goes on after a ball rests, so that
+# the engine's ball search can free it. pin_sim then still exits 1 (StuckBall);
+# the verdict judges the freed balls (A2.1e).
+#
 # Only a run with GAMES>=1000, REPLAYS>=20 and no DRY can print "GATE A2: PASS".
 # Thresholds are judged in gate_a2_verdict.py, not in this runner.
 set -euo pipefail
@@ -264,7 +268,7 @@ for t in $TABLES; do
       rec_args=(--record-games "spread:$REPLAYS")
     fi
     "$PIN_SIM" soak "$tdir/bundle" --max-ticks 1200000 --games "$GAMES" --seed "$SEED" --skill "$skill" \
-      --threads "$THREADS" ${rec_args[@]+"${rec_args[@]}"} --out "$tdir/soak_$skill" >"$log" 2>&1 || rc=$?
+      --threads "$THREADS" --play-on-stuck ${rec_args[@]+"${rec_args[@]}"} --out "$tdir/soak_$skill" >"$log" 2>&1 || rc=$?
     echo "$rc" >"$tdir/soak_$skill.rc"
     grep -E '^soak ' "$log" || tail -n 3 "$log" || true
     echo "   [$t] soak $skill: exit $rc, $(($(now) - t0)) s wall"
@@ -310,7 +314,7 @@ for t in $TABLES; do
   echo "== [$t] A2.4a (supplemental): standard soak re-run for $REPLAYS games with $REPLAY_THREADS threads"
   rc=0
   "$PIN_SIM" soak "$tdir/bundle" --max-ticks 1200000 --games "$REPLAYS" --seed "$SEED" --skill standard \
-    --threads "$REPLAY_THREADS" --out "$tdir/replay_soak" >"$tlogs/replay_soak.log" 2>&1 || rc=$?
+    --threads "$REPLAY_THREADS" --play-on-stuck --out "$tdir/replay_soak" >"$tlogs/replay_soak.log" 2>&1 || rc=$?
   echo "$rc" >"$tdir/replay_soak.rc"
 
   echo "== [$t] A2.4b (supplemental): $REPLAYS built-in pattern recordings of $PATTERN_TICKS ticks, replayed"

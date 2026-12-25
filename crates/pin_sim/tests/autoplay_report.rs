@@ -428,8 +428,24 @@ fn policy_follows_the_finding_kinds() {
         .push(finding(FindingKind::LongBall, "newton_sw", 0, 300_075, "d"));
     assert!(x.passed());
     assert!(x.failing_findings().next().is_none());
+    // FreedBall (#651) is reported and does not fail the soak by itself; the
+    // StuckBall it belongs to still does.
+    let freed = finding(FindingKind::FreedBall, "walls[5]", 0, 15_000, "d");
+    let mut x = r.clone();
+    x.findings.push(freed.clone());
+    assert!(x.passed());
+    assert!(x.failing_findings().next().is_none());
+    x.findings.insert(
+        0,
+        finding(FindingKind::StuckBall, "walls[5]", 0, 10_000, "d"),
+    );
+    assert!(!x.passed(), "a freed ball does not excuse its StuckBall");
+    assert_eq!(x.failing_findings().count(), 1);
     for k in FindingKind::ALL {
-        if k == FindingKind::TickBudget || k == FindingKind::LongBall {
+        if matches!(
+            k,
+            FindingKind::TickBudget | FindingKind::LongBall | FindingKind::FreedBall
+        ) {
             continue;
         }
         let mut x = r.clone();
@@ -813,12 +829,12 @@ fn bundles_that_do_not_load_are_errors() {
     assert!(matches!(e, pin_sim::SimError::Asset(_)), "{e:?}");
 }
 
-/// fix-a2-longball: LongBall is one of the 12 kinds, right after EndlessBall; it
+/// fix-a2-longball: LongBall is one of the 13 kinds, right after EndlessBall; it
 /// serialises by name, is counted in findings_by_kind and the Markdown, does
 /// not fail the soak and is not a failing Gate A1 check.
 #[test]
 fn long_ball_is_a_reported_kind() {
-    assert_eq!(FindingKind::ALL.len(), 12);
+    assert_eq!(FindingKind::ALL.len(), 13);
     assert_eq!(FindingKind::ALL[1], FindingKind::EndlessBall);
     assert_eq!(FindingKind::ALL[2], FindingKind::LongBall);
     assert_eq!(FindingKind::LongBall.name(), "LongBall");

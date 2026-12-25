@@ -108,6 +108,7 @@ use pin_script::lua::LuaScriptBackend;
 use pin_script::wasm::WasmScriptBackend;
 use std::path::Path;
 
+use crate::ball_search::{BallSearch, SearchPlan};
 use crate::hash::Fnv64;
 use crate::sim::{
     DiverterBinding, ExternalScript, FlipperDrive, GateBinding, NewtonBinding, Script, SimConfig,
@@ -1379,6 +1380,7 @@ impl Simulation {
                 }
             }
         }
+        let mut motor_coils = Vec::new();
         if let Some(motors) = pin_assets::validate::load_motors(vfs, &table).map_err(build_err)? {
             for name in motors.indexed_targets.iter().flat_map(|t| &t.switches) {
                 if scene.meshes.iter().any(|m| {
@@ -1412,6 +1414,13 @@ impl Simulation {
                 bounds.add((pivot - Vec3::new(radius, radius, 0.)) * 0.001);
                 bounds.add((pivot + Vec3::new(radius, radius, height)) * 0.001);
             }
+            motor_coils = motors
+                .discs
+                .iter()
+                .map(|d| &d.coil)
+                .chain(motors.indexed_targets.iter().map(|t| &t.coil))
+                .filter_map(|name| table.ids.coil(name))
+                .collect();
             mechs
                 .install_motors(
                     &motors,
@@ -1501,6 +1510,7 @@ impl Simulation {
             None => build_script(entry, &source, &names, &cfg)?,
         };
 
+        let search_plan = SearchPlan::new(&table, solver.profiles(), &motor_coils);
         let mut sim = Simulation {
             cfg,
             ids: table.ids,
@@ -1553,6 +1563,9 @@ impl Simulation {
             prev_positions: [Vec3::ZERO; MAX_BALLS],
             tick: 0,
             counters: Default::default(),
+            search: BallSearch::new(),
+            search_plan,
+            search_drains: [0; 4],
         };
         // Initial switch states (EOS closed at rest, ...) without edges.
         sim.collect_physics_bits();

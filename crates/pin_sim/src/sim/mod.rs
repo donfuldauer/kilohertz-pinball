@@ -31,6 +31,7 @@ use pin_script::wasm::WasmConfig;
 #[cfg(feature = "native-backends")]
 use pin_script::wasm::WasmScriptBackend;
 
+use crate::ball_search::{BallSearch, SearchPlan};
 use crate::hash::Fnv64;
 
 /// Players a table can report scores for (`HostCommandQueue::scores`
@@ -174,6 +175,13 @@ pub struct SimCounters {
     /// `MAX_BALLS` entries, summed over ticks (each dropped captive ball
     /// counts once per tick in which it was dropped; saturating).
     pub captive_balls_unpublished: u32,
+    /// Coils the [ball search](crate::ball_search) fired.
+    pub ball_search_pulses: u32,
+    /// Balls that left their resting place while the ball search was active
+    /// for them, [returned](Self::balls_returned) ones included.
+    pub balls_freed: u32,
+    /// Balls the ball search moved to a dispenser.
+    pub balls_returned: u32,
 }
 
 /// A rules backend supplied by the host through
@@ -385,7 +393,8 @@ pub(crate) struct PendingEdge {
 /// 2. deliver the switch edges collected since the last delivery to the
 ///    script (`on_switch_edge`, in the order they happened), then `on_tick`;
 /// 3. apply the `HostCommandQueue` (coils, magnets, zippers, diverters,
-///    spawns, lamps, scores, persistent values), then clear it;
+///    spawns, lamps, scores, persistent values), then clear it; then the
+///    [ball search](crate::ball_search) looks for a ball at rest;
 /// 4. step physics: flippers (body set 0), mechs (body set 1), balls with
 ///    CCD sub-steps, the Magnus/remanence hooks, layer transitions, drains
 ///    and escapes;
@@ -479,6 +488,14 @@ pub struct Simulation {
     pub(crate) prev_positions: [Vec3; MAX_BALLS],
     pub(crate) tick: u64,
     pub(crate) counters: SimCounters,
+    /// The ball search's clocks (not in `state_hash`: they follow from the
+    /// ball states).
+    pub(crate) search: BallSearch,
+    /// What the ball search knows about the table.
+    pub(crate) search_plan: SearchPlan,
+    /// Trough switches the ball search drained a ball through in step 3,
+    /// merged into `drain_bits` by step 4.
+    pub(crate) search_drains: [u64; 4],
 }
 
 /// Words of [`Simulation::held_coils`]: every `u16` coil number has a bit.

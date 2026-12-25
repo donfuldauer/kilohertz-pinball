@@ -180,6 +180,8 @@ fn clean_game_with_flipping_covers_every_switch_without_stuck_or_escape() {
 fn trap_pocket_holds_the_served_ball_at_rest() {
     on_sim_thread(|| {
         let mut sim = load(&geometry("trap"), 1);
+        // The pocket itself is under test: the ball search (#651) would free the ball.
+        sim.set_ball_search(false);
         tap(&mut sim, "start");
         sim.advance(3 * SECOND);
         let h = sim.ball_handles()[0];
