@@ -494,12 +494,14 @@ zone = { min = [153.0, 540.0, -50.0], max = [197.0, 880.0, -7.0] }
 
 # Below the top of the wire and its landing: a layer-1 ball that
 # falls off them (ball centre under 40 mm; on the wire there it is above
-# 68 mm) returns to layer 0.
+# 60 mm) returns to layer 0. The zone reaches 75 mm past the landing's
+# left edge (x 150) and down to y 840, so a ball that bounces off that
+# side is caught too, before it falls through the floor (#649).
 [[layer_transitions]]
 id = "landing_catch"
 from_layer = 1
 to_layer = 0
-zone = { min = [120.0, 881.0, -50.0], max = [189.9, 1030.0, 40.0] }
+zone = { min = [75.0, 840.0, -50.0], max = [189.9, 1030.0, 40.0] }
 
 # The acrylic return funnel: over the upper deck's lower edge (y 770) back to
 # the main deck. Every ball that leaves the deck flipper's area through the
